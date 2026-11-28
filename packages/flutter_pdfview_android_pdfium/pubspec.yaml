@@ -4,7 +4,7 @@ description: >-
   (PDFium), for horizontal paging and Android 5.0-8.1 support.
 version: 1.0.0-beta.1
 homepage: https://github.com/endigo/flutter_pdfview
-repository: https://github.com/endigo/flutter_pdfview/tree/master/packages/flutter_pdfview_android_pdfium
+repository: https://github.com/endigo/flutter_pdfview
 issue_tracker: https://github.com/endigo/flutter_pdfview/issues
 
 # Resolved as part of the workspace declared in the repository-root pubspec.
