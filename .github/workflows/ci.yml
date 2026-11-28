@@ -5,9 +5,11 @@ on:
     branches: ['**']
   pull_request:
 
+# Runs on the same ref queue rather than cancel each other, so a long
+# emulator run still reports its logs when a newer commit lands.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   dart:
@@ -143,6 +145,8 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: packages/flutter_pdfview/example
-          # On failure, dump the engine's log lines plus every warning/error so
-          # the cause is visible in the job log.
-          script: adb logcat -c; flutter test integration_test --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} -r expanded || { adb logcat -d -v brief FlutterPDFView:V '*:W' | grep -v -E 'ResourceType|Choreographer' | tail -n 400; exit 1; }
+          # One `flutter test` per file: running several integration files in a
+          # single invocation fails the second with "Failed to start Dart
+          # Development Service". On failure, print the log lines that matter:
+          # the engine's own, PDF/Flutter components, and crashes.
+          script: adb logcat -c; fail=0; for f in integration_test/*_test.dart; do flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} -r expanded || fail=1; done; if [ "$fail" -ne 0 ]; then adb logcat -d -v brief | grep -i -E 'FlutterPDFView|pdf|AndroidRuntime|FATAL|flutter' | tail -n 300; exit 1; fi
