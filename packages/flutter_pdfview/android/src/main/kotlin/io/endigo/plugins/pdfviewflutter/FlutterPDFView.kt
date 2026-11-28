@@ -16,6 +16,7 @@ import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.ext.SdkExtensions
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -137,6 +138,10 @@ class FlutterPDFView(
 
     // ---------------------------------------------------------------- text layer
     private class SearchMatch(val page: Int, val bounds: List<RectF>, val text: String)
+
+    /** Whether this device's renderer can search / select (see [ViewportMath.textLayerAvailable]). */
+    private val textLayerAvailable: Boolean =
+        ViewportMath.textLayerAvailable(Build.VERSION.SDK_INT, sExtensionVersion())
 
     private var searchMatches: List<SearchMatch> = emptyList()
     private var currentSearchIndex = -1
@@ -521,6 +526,10 @@ class FlutterPDFView(
             result.success(null)
             return
         }
+        if (!textLayerAvailable && methodCall.method in TEXT_QUERY_METHODS) {
+            textLayerUnsupported(result)
+            return
+        }
         when (methodCall.method) {
             "pageCount" -> result.success(pageCount)
             "currentPageSize" -> getCurrentPageSize(result)
@@ -544,7 +553,7 @@ class FlutterPDFView(
                 result.success(null)
             }
             "setZoomLimits" -> setZoomLimits(methodCall, result)
-            "isTextLayerSupported" -> result.success(true)
+            "isTextLayerSupported" -> result.success(textLayerAvailable)
             "searchText" -> searchText(methodCall, result)
             "nextMatch" -> result.success(
                 activateMatch(ViewportMath.nextMatchIndex(currentSearchIndex, searchMatches.size)),
@@ -746,6 +755,12 @@ class FlutterPDFView(
             } catch (e: CancellationException) {
                 result.success(emptyList<Map<String, Any?>>())
                 throw e
+            } catch (e: UnsupportedOperationException) {
+                // The renderer refused despite the version check; report it as
+                // the documented "no text layer" outcome, not a failure.
+                Log.w(TAG, "searchText unsupported on this device", e)
+                textLayerUnsupported(result)
+                return@launch
             } catch (e: Exception) {
                 Log.w(TAG, "searchText", e)
                 result.error("SEARCH_FAILED", e.toString(), null)
@@ -858,6 +873,23 @@ class FlutterPDFView(
             mapOf("currentIndex" to currentIndex, "total" to total),
         )
     }
+
+    /** Reports that this device's renderer has no text layer (#137, #285). */
+    private fun textLayerUnsupported(result: Result) {
+        result.error(
+            TEXT_LAYER_UNSUPPORTED_CODE,
+            "Text search and selection need Android 15, or Android 11+ with the PDF system " +
+                "update (S extension 13). Check PDFViewController.isTextLayerSupported() first.",
+            null,
+        )
+    }
+
+    private fun sExtensionVersion(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S)
+        } else {
+            0
+        }
 
     private fun selectedText(): String? {
         if (!enableTextSelection) return null
@@ -1038,6 +1070,17 @@ class FlutterPDFView(
 
         /** Matches Dart [PDFView.enableCopy] default. */
         const val DEFAULT_ENABLE_COPY = true
+
+        /**
+         * Mirrors `kPdfTextLayerUnsupportedCode` in the platform interface; Dart
+         * turns it into an `UnsupportedError`.
+         */
+        const val TEXT_LAYER_UNSUPPORTED_CODE = "text_layer_unsupported"
+
+        /** Text-layer queries that throw where there is no text layer. */
+        private val TEXT_QUERY_METHODS = setOf(
+            "searchText", "nextMatch", "previousMatch", "setCurrentMatch", "getSelectedText",
+        )
 
         /** Every match is tinted; the current one stronger. */
         private const val MATCH_COLOR = 0x55FFEB3B

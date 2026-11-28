@@ -43,7 +43,9 @@ Pre-releases are not picked up by a `^` constraint; pin `flutter_pdfview: 2.0.0-
 - **iOS**: implemented on PDFKit — `findString` with every match highlighted, the active one
   scrolled into view, wrapping navigation, and an edit menu that drops copy / share / look-up
   when `enableCopy` is `false`
-- **Android**: implemented on `androidx.pdf` — `searchDocument` with every match highlighted and
+- **Android**: implemented on `androidx.pdf` for Android 15+, and Android 11+ with the PDF system
+  update (SDK extension 13); `isTextLayerSupported()` is `false` on Android 9–10, where the
+  renderer cannot search — `searchDocument` with every match highlighted and
   the active one scrolled into view, wrapping navigation, `PdfView` selection reported through
   `onTextSelectionChanged`, and `enableCopy: false` removing Copy, Copy link and smart actions
   from the selection menu. The renderer searches case-insensitively; `caseSensitive: true`

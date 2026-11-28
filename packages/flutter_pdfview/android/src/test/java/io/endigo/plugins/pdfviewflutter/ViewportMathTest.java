@@ -90,6 +90,29 @@ public class ViewportMathTest {
                 new int[0], new float[0], new float[0], 1000f, 7));
     }
 
+    // ------------------------------------------------------------ text layer availability
+
+    @Test
+    public void textLayerAvailable_android15_always() {
+        assertTrue(ViewportMath.textLayerAvailable(35, 0));
+        assertTrue(ViewportMath.textLayerAvailable(36, 0));
+    }
+
+    @Test
+    public void textLayerAvailable_android11to14_needsExtension13() {
+        assertTrue(ViewportMath.textLayerAvailable(31, 13));
+        assertTrue(ViewportMath.textLayerAvailable(30, 15));
+        assertFalse(ViewportMath.textLayerAvailable(34, 12));
+    }
+
+    @Test
+    public void textLayerAvailable_android9and10_never() {
+        // The emulator found androidx.pdf's Android 9 backport renders but
+        // throws on search.
+        assertFalse(ViewportMath.textLayerAvailable(28, 0));
+        assertFalse(ViewportMath.textLayerAvailable(29, 0));
+    }
+
     // ------------------------------------------------------------ match navigation
 
     @Test

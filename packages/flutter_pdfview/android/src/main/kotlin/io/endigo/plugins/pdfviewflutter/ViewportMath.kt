@@ -77,6 +77,18 @@ object ViewportMath {
         return best
     }
 
+    /**
+     * Whether androidx.pdf can search and select text on this device.
+     *
+     * Its Android 9+ support covers opening and rendering only; text search
+     * needs Android 15 (API 35), or Android 11+ with the S SDK extension at
+     * level 13 or higher (the platform's PdfRendererPreV). Below that the
+     * renderer throws "Operation supported above S + SDK extension >= 13".
+     */
+    @JvmStatic
+    fun textLayerAvailable(sdkInt: Int, sExtensionVersion: Int): Boolean =
+        sdkInt >= 35 || (sdkInt >= 30 && sExtensionVersion >= 13)
+
     /** Index after [current] in a list of [count] matches, wrapping around. */
     @JvmStatic
     fun nextMatchIndex(current: Int, count: Int): Int =

@@ -30,8 +30,19 @@ const int textPageCount = 3;
 /// Which Android engine the example was built with; see the header comment.
 const String androidEngine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
 
-/// Whether the engine under test is expected to have a text layer.
-bool get expectsTextLayer => Platform.isIOS || (Platform.isAndroid && androidEngine != 'pdfium');
+/// `true` / `false` when the runner knows whether this device should have a
+/// text layer (CI sets it per emulator); empty otherwise.
+const String expectedTextLayerDefine = String.fromEnvironment('PDFVIEW_EXPECT_TEXT_LAYER');
+
+/// Whether the engine under test is expected to have a text layer, or null
+/// when it depends on the device: androidx.pdf searches on Android 15, or on
+/// Android 11+ with the PDF system update, but not on Android 9 / 10.
+bool? get expectsTextLayer {
+  if (expectedTextLayerDefine.isNotEmpty) return expectedTextLayerDefine == 'true';
+  if (Platform.isIOS) return true;
+  if (androidEngine == 'pdfium') return false;
+  return null;
+}
 
 Future<File> copyAsset(String asset, String fileName) async {
   final Directory dir = await getApplicationDocumentsDirectory();
@@ -108,7 +119,10 @@ void main() {
 
     // This is the contract the rest of the suite branches on, so pin it per
     // platform rather than accepting whatever the native side happens to say.
-    expect(supported, expectsTextLayer);
+    final bool? expected = expectsTextLayer;
+    if (expected != null) {
+      expect(supported, expected);
+    }
   });
 
   group('search', () {

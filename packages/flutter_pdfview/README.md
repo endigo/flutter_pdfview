@@ -78,7 +78,7 @@ Nothing else changes in your code; iOS is unaffected.
 |---|---|---|
 | Minimum Android | 9 (API 28) | 5.0 (API 21) |
 | Bundled native PDF libraries | None | PDFium, several MB per CPU architecture |
-| Text layer (search, selection, copy control) | ✅ | ❌ (`UnsupportedError`) |
+| Text layer (search, selection, copy control) | ✅ on Android 15+, or Android 11+ with the PDF system update; ❌ on Android 9–10 | ❌ (`UnsupportedError`) |
 | Horizontal paging (`swipeHorizontal`, `pageFling`, `pageSnap`) | ❌ vertical only | ✅ |
 | `thumbnailRatio`, `useBestQuality`, `enableAntialiasing`, `enableRenderDuringScale` | Ignored (managed by Android) | ✅ |
 | `setPage(withAnimation:)` | Ignored | ✅ |
@@ -291,7 +291,10 @@ find-in-document ([#137](https://github.com/endigo/flutter_pdfview/issues/137))
 and blocking copy ([#108](https://github.com/endigo/flutter_pdfview/issues/108))
 all need the document's text layer.
 
-**Supported on iOS (PDFKit) and on Android's default engine (`androidx.pdf`).**
+**Supported on iOS (PDFKit) and on Android's default engine (`androidx.pdf`)** on
+Android 15+, or Android 11+ devices that have the PDF system update (SDK
+extension 13). On Android 9–10 the default engine renders documents but has no
+text layer, so `isTextLayerSupported()` reports it per device.
 The opt-in `flutter_pdfview_android_pdfium` engine has no text layer:
 AndroidPdfViewer's `PdfiumCore` binds none of Pdfium's `FPDFText_*` API in Java.
 On Android, a search is case-insensitive in the renderer; `caseSensitive: true`
