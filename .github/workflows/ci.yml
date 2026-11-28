@@ -102,21 +102,25 @@ jobs:
         include:
           # androidx.pdf's floor: Android 9, where it runs without the
           # S Extensions 13 system update.
-          # text_layer: whether the device should report one. androidx.pdf
-          # renders on Android 9 but only searches from Android 15 (or 11+
-          # with the PDF system update); the PDFium engine never does.
+          # text_layer / password_open: what the device should support.
+          # androidx.pdf renders on Android 9, but only searches and opens
+          # password-protected files from Android 15 (or 11+ with the PDF
+          # system update). The PDFium engine opens them, but never searches.
           - engine: androidx
             api: 28
             target: google_apis
             text_layer: false
+            password_open: false
           - engine: androidx
             api: 35
             target: google_apis
             text_layer: true
+            password_open: true
           - engine: pdfium
             api: 35
             target: google_apis
             text_layer: false
+            password_open: true
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM
@@ -156,4 +160,4 @@ jobs:
           # Development Service". Each file gets 15 minutes, so a hang shows
           # up as that file's failure instead of stalling the job. When a file
           # fails, its own engine log (and any crash) is printed right after.
-          script: fail=0; for f in integration_test/*_test.dart; do echo "=== $f"; adb logcat -c; timeout 900 flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }} -r expanded || { fail=1; echo "--- engine log for $f"; adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E | tail -n 250; }; done; exit $fail
+          script: fail=0; for f in integration_test/*_test.dart; do echo "=== $f"; adb logcat -c; timeout 900 flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }} --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }} -r expanded || { fail=1; echo "--- engine log for $f"; adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E | tail -n 250; }; done; exit $fail

@@ -143,6 +143,14 @@ class FlutterPDFView(
     private val textLayerAvailable: Boolean =
         ViewportMath.textLayerAvailable(Build.VERSION.SDK_INT, sExtensionVersion())
 
+    /**
+     * Whether the renderer can open a document with a password. Same platform
+     * requirement as the text layer (LoadParams: Android 15, or S extension
+     * 13). Found on the Android 9 emulator: there, a wrong password fails
+     * normally but an open that would succeed with a password never returns.
+     */
+    private val passwordOpenAvailable: Boolean = textLayerAvailable
+
     private var searchMatches: List<SearchMatch> = emptyList()
     private var currentSearchIndex = -1
     private var searchJob: Job? = null
@@ -222,8 +230,14 @@ class FlutterPDFView(
                     completeUnlock(false)
                     return@launch
                 }
-                Log.i(TAG, "Opening $uri (password: ${password != null})")
-                val opened = loader.openDocument(uri, password)
+                // Never hand a password to a renderer that cannot use one (it
+                // would hang); an unencrypted file still opens without it.
+                val effectivePassword = if (passwordOpenAvailable) password else null
+                Log.i(
+                    TAG,
+                    "Opening $uri (password: ${password != null}, used: ${effectivePassword != null})",
+                )
+                val opened = loader.openDocument(uri, effectivePassword)
                 Log.i(TAG, "Opened document: ${opened.pageCount} pages")
                 if (disposed) {
                     opened.close()
@@ -237,8 +251,14 @@ class FlutterPDFView(
             } catch (e: PdfPasswordException) {
                 Log.i(TAG, "Password required or incorrect: ${e.message}")
                 if (!disposed) {
-                    notifyPasswordRequired(passwordSupplied = !password.isNullOrEmpty())
-                    reportError(e.toString())
+                    if (password != null && !passwordOpenAvailable) {
+                        // Not onPasswordRequired: another password cannot help
+                        // here, and apps would re-prompt forever.
+                        reportError(PASSWORD_UNSUPPORTED_MESSAGE)
+                    } else {
+                        notifyPasswordRequired(passwordSupplied = !password.isNullOrEmpty())
+                        reportError(e.toString())
+                    }
                 }
                 completeUnlock(false)
             } catch (e: Exception) {
@@ -360,6 +380,22 @@ class FlutterPDFView(
             // withholding one-finger drags; pinch-zoom and taps still work.
             !enableSwipe && event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_MOVE
         }
+
+        container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                // Seen on the emulators: a document set while the view was not
+                // yet attached sometimes never reported its first content.
+                // Setting it again once attached restarts the load.
+                val doc = document ?: return
+                if (!firstContentLoaded && view.pdfDocument === doc) {
+                    Log.i(TAG, "View attached before first content; re-attaching document")
+                    view.pdfDocument = null
+                    view.pdfDocument = doc
+                }
+            }
+
+            override fun onViewDetachedFromWindow(v: View) = Unit
+        })
 
         container.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
@@ -1076,6 +1112,13 @@ class FlutterPDFView(
          * turns it into an `UnsupportedError`.
          */
         const val TEXT_LAYER_UNSUPPORTED_CODE = "text_layer_unsupported"
+
+        /** Error for a password the device's renderer cannot use. */
+        const val PASSWORD_UNSUPPORTED_MESSAGE =
+            "This PDF is password-protected. Opening protected PDFs with flutter_pdfview's " +
+                "default Android engine needs Android 15, or Android 11+ with the PDF system " +
+                "update (S extension 13). Add flutter_pdfview_android_pdfium to support " +
+                "older devices."
 
         /** Text-layer queries that throw where there is no text layer. */
         private val TEXT_QUERY_METHODS = setOf(

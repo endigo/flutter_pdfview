@@ -79,6 +79,7 @@ Nothing else changes in your code; iOS is unaffected.
 | Minimum Android | 9 (API 28) | 5.0 (API 21) |
 | Bundled native PDF libraries | None | PDFium, several MB per CPU architecture |
 | Text layer (search, selection, copy control) | ✅ on Android 15+, or Android 11+ with the PDF system update; ❌ on Android 9–10 | ❌ (`UnsupportedError`) |
+| Password-protected PDFs | ✅ on Android 15+, or Android 11+ with the PDF system update; on Android 9–10 `onError` explains why it cannot open them | ✅ |
 | Horizontal paging (`swipeHorizontal`, `pageFling`, `pageSnap`) | ❌ vertical only | ✅ |
 | `thumbnailRatio`, `useBestQuality`, `enableAntialiasing`, `enableRenderDuringScale` | Ignored (managed by Android) | ✅ |
 | `setPage(withAnimation:)` | Ignored | ✅ |

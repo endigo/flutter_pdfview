@@ -18,6 +18,14 @@ const String userPassword = 'hunter2';
 const String ownerPassword = '0wn3r-s3cret';
 const int protectedPageCount = 2;
 
+/// Whether this device's engine can open a document with a password. CI sets
+/// it per emulator: androidx.pdf needs Android 15, or Android 11+ with the PDF
+/// system update; elsewhere it reports an explanatory error instead.
+const bool canOpenWithPassword = bool.fromEnvironment(
+  'PDFVIEW_EXPECT_PASSWORD_OPEN',
+  defaultValue: true,
+);
+
 /// Everything the widget reported back, so tests assert on callbacks, not pixels.
 class Reported {
   final List<PDFPasswordFailure> passwordFailures = <PDFPasswordFailure>[];
@@ -177,7 +185,7 @@ void main() {
       expect(reported.didRender, isFalse);
 
       await unmount(tester);
-    });
+    }, skip: !canOpenWithPassword);
 
     testWidgets('renders when the user password is supplied up front', (WidgetTester tester) async {
       final Reported reported = await pumpViewer(
@@ -197,7 +205,7 @@ void main() {
       expect(await onPlatform(tester, reported.controller!.getPageCount), protectedPageCount);
 
       await unmount(tester);
-    });
+    }, skip: !canOpenWithPassword);
 
     testWidgets('accepts the owner password too', (WidgetTester tester) async {
       final Reported reported = await pumpViewer(
@@ -211,7 +219,7 @@ void main() {
       expect(reported.passwordFailures, isEmpty);
 
       await unmount(tester);
-    });
+    }, skip: !canOpenWithPassword);
 
     testWidgets('opens an encrypted document loaded from bytes', (WidgetTester tester) async {
       final Reported reported = await pumpViewer(
@@ -228,8 +236,29 @@ void main() {
       expect(reported.renderedPages, protectedPageCount);
 
       await unmount(tester);
-    });
+    }, skip: !canOpenWithPassword);
   });
+
+  testWidgets('explains that this device cannot open protected documents', (
+    WidgetTester tester,
+  ) async {
+    final Reported reported = await pumpViewer(
+      tester,
+      filePath: protectedPath,
+      password: userPassword,
+    );
+
+    expect(
+      await waitFor(tester, () => reported.errors.any((String e) => e.contains('Android 15'))),
+      isTrue,
+      reason: 'the error must say what the device is missing',
+    );
+    // Another password cannot help, so the app is not asked for one.
+    expect(reported.passwordFailures, isEmpty);
+    expect(reported.didRender, isFalse);
+
+    await unmount(tester);
+  }, skip: canOpenWithPassword);
 
   group('unlocking after the prompt', () {
     testWidgets('controller.unlock opens the document without remounting', (
@@ -259,7 +288,7 @@ void main() {
       );
 
       await unmount(tester);
-    });
+    }, skip: !canOpenWithPassword);
 
     testWidgets('a wrong unlock is rejected and can be retried', (WidgetTester tester) async {
       final Reported reported = await pumpViewer(tester, filePath: protectedPath);
@@ -288,7 +317,7 @@ void main() {
       expect(reported.renderedPages, protectedPageCount);
 
       await unmount(tester);
-    });
+    }, skip: !canOpenWithPassword);
 
     testWidgets('rebuilding with the password opens the document in place', (
       WidgetTester tester,
@@ -314,7 +343,7 @@ void main() {
       );
 
       await unmount(tester);
-    });
+    }, skip: !canOpenWithPassword);
 
     testWidgets('navigation works on a document opened by unlock', (WidgetTester tester) async {
       final Reported reported = await pumpViewer(tester, filePath: protectedPath);
@@ -333,7 +362,7 @@ void main() {
       expect(await onPlatform(tester, controller.getCurrentPage), 1);
 
       await unmount(tester);
-    });
+    }, skip: !canOpenWithPassword);
   });
 
   group('documents that are not encrypted', () {

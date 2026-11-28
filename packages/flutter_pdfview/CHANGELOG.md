@@ -23,7 +23,9 @@ Pre-releases are not picked up by a `^` constraint; pin `flutter_pdfview: 2.0.0-
   `compileSdkExtension 19`, pages scroll vertically only (`swipeHorizontal`, `pageFling`,
   `pageSnap` are ignored), and the PDFium-specific `enableAntialiasing`, `useBestQuality`,
   `enableRenderDuringScale`, `thumbnailRatio` and `setPage(withAnimation:)` have no effect. Apps
-  that need horizontal paging or Android 5.0–8.1 add the new opt-in
+  that need horizontal paging, Android 5.0–8.1, or password-protected PDFs on Android 9–10 (the
+  default engine opens those from Android 15, or 11+ with the PDF system update, and otherwise
+  reports an explanatory `onError`) add the new opt-in
   `flutter_pdfview_android_pdfium` package, which keeps the 1.x engine unchanged
 - **BREAKING (build)**: the Android plugin is written in Kotlin (Kotlin Gradle plugin 2.0.0,
   JVM 17) and the iOS plugin in Swift 5.9. Public Dart API, import path and the registered
