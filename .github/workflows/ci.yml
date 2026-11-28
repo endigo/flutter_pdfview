@@ -147,6 +147,8 @@ jobs:
           working-directory: packages/flutter_pdfview/example
           # One `flutter test` per file: running several integration files in a
           # single invocation fails the second with "Failed to start Dart
-          # Development Service". On failure, print the log lines that matter:
-          # the engine's own, PDF/Flutter components, and crashes.
-          script: adb logcat -c; fail=0; for f in integration_test/*_test.dart; do flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} -r expanded || fail=1; done; if [ "$fail" -ne 0 ]; then adb logcat -d -v brief | grep -i -E 'FlutterPDFView|pdf|AndroidRuntime|FATAL|flutter' | tail -n 300; exit 1; fi
+          # Development Service". Each file gets 15 minutes, so a hang shows
+          # up as that file's failure instead of stalling the job. On failure,
+          # print the log lines that matter: the engine's own, PDF/Flutter
+          # components, and crashes.
+          script: adb logcat -c; fail=0; for f in integration_test/*_test.dart; do echo "=== $f"; timeout 900 flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} -r expanded || fail=1; done; if [ "$fail" -ne 0 ]; then adb logcat -d -v brief | grep -i -E 'FlutterPDFView|pdf|AndroidRuntime|FATAL|flutter' | tail -n 300; exit 1; fi
