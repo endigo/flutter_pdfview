@@ -121,6 +121,8 @@ class FlutterPDFView(
     private var hasAppliedInitialFit = false
     private var defaultPage = getInt(params, "defaultPage")
     private var firstContentLoaded = false
+    private var stallRestarts = 0
+    private val stallCheck = Runnable { restartStalledLoad() }
     private var currentPage = -1
     private var lastDrawTime = 0L
     private val onDrawArgs: MutableMap<String, Any> = HashMap()
@@ -291,6 +293,7 @@ class FlutterPDFView(
         maxPageHeight = pageHeights.maxOrNull() ?: 0f
 
         firstContentLoaded = false
+        stallRestarts = 0
         hasAppliedInitialFit = false
         currentPage = -1
 
@@ -307,6 +310,40 @@ class FlutterPDFView(
         )
 
         methodChannel.invokeMethod("onLoadComplete", mapOf("pages" to pageCount))
+        scheduleStallCheck()
+    }
+
+    /**
+     * Seen on the emulators: a document set while the view was detached or
+     * not yet laid out sometimes never reports its first content. Once the
+     * view is attached and has a size, a load that has still not shown
+     * anything after [STALL_CHECK_MS] is restarted by setting the document
+     * again, at most [MAX_STALL_RESTARTS] times.
+     */
+    private fun scheduleStallCheck() {
+        mainHandler.removeCallbacks(stallCheck)
+        if (disposed || firstContentLoaded || document == null) return
+        mainHandler.postDelayed(stallCheck, STALL_CHECK_MS)
+    }
+
+    private fun restartStalledLoad() {
+        val view = pdfView ?: return
+        val doc = document ?: return
+        if (disposed || firstContentLoaded || view.pdfDocument !== doc) return
+        if (!view.isAttachedToWindow || container.width <= 0 || container.height <= 0) {
+            // Not showable yet: attach and layout reschedule the check.
+            return
+        }
+        if (stallRestarts >= MAX_STALL_RESTARTS) {
+            Log.w(TAG, "First content still not loaded after $stallRestarts restarts")
+            return
+        }
+        stallRestarts++
+        Log.i(TAG, "No first content yet; setting the document again (restart $stallRestarts)")
+        view.pdfDocument = null
+        view.pdfDocument = doc
+        applyFitZoom(view)
+        scheduleStallCheck()
     }
 
     private fun onFirstContentLoad() {
@@ -314,6 +351,7 @@ class FlutterPDFView(
         val view = pdfView ?: return
         if (disposed || document == null) return
         firstContentLoaded = true
+        mainHandler.removeCallbacks(stallCheck)
         applyFitZoom(view)
         if (defaultPage in 1 until pageCount) {
             view.scrollToPage(defaultPage)
@@ -383,15 +421,7 @@ class FlutterPDFView(
 
         container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
-                // Seen on the emulators: a document set while the view was not
-                // yet attached sometimes never reported its first content.
-                // Setting it again once attached restarts the load.
-                val doc = document ?: return
-                if (!firstContentLoaded && view.pdfDocument === doc) {
-                    Log.i(TAG, "View attached before first content; re-attaching document")
-                    view.pdfDocument = null
-                    view.pdfDocument = doc
-                }
+                scheduleStallCheck()
             }
 
             override fun onViewDetachedFromWindow(v: View) = Unit
@@ -400,6 +430,10 @@ class FlutterPDFView(
         container.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
                 pdfView?.let { applyFitZoom(it) }
+                if (oldRight - oldLeft <= 0 || oldBottom - oldTop <= 0) {
+                    // First real size: give the load a fresh window to show content.
+                    scheduleStallCheck()
+                }
             }
         }
     }
@@ -1064,6 +1098,7 @@ class FlutterPDFView(
 
     override fun dispose() {
         disposed = true
+        mainHandler.removeCallbacks(stallCheck)
         // Settle an unlock that will never finish now, so its caller stops waiting.
         completeUnlock(false)
         methodChannel.setMethodCallHandler(null)
@@ -1099,6 +1134,8 @@ class FlutterPDFView(
         private const val DEFAULT_MAX_ZOOM = 4.0f
         private const val DEFAULT_MIN_ZOOM = 1.0f
         private const val DRAW_THROTTLE_MS = 16L
+        private const val STALL_CHECK_MS = 1500L
+        private const val MAX_STALL_RESTARTS = 3
         private const val DATA_DIR = "flutter_pdfview"
 
         /** Matches Dart [PDFView.enableTextSelection] default. */

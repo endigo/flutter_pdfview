@@ -157,9 +157,10 @@ jobs:
           working-directory: packages/flutter_pdfview/example
           # One `flutter test` per file: running several integration files in a
           # single invocation fails the second with "Failed to start Dart
-          # Development Service". DDS is not needed here, so it is off; a file
-          # that still fails to *load* for that reason (before any test runs)
-          # is retried once. Each attempt gets 15 minutes, so a hang shows up
-          # as that file's failure instead of stalling the job. When a file
-          # fails, its own engine log (and any crash) is printed right after.
-          script: fail=0; for f in integration_test/*_test.dart; do for attempt in 1 2; do echo "=== $f (attempt $attempt)"; adb logcat -c; timeout 900 flutter test "$f" --no-dds --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }} --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }} -r expanded > /tmp/test.log 2>&1; rc=$?; cat /tmp/test.log; [ "$rc" -eq 0 ] && break; if [ "$attempt" -eq 1 ] && grep -q 'Failed to start Dart Development Service' /tmp/test.log; then echo "--- $f failed to load; retrying"; continue; fi; fail=1; echo "--- engine log for $f"; adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E | tail -n 250; break; done; done; exit $fail
+          # Development Service". That error also hits a first file now and
+          # then, before any test runs, so a file that fails to load for that
+          # reason is retried once; real test failures are not. Each attempt
+          # gets 15 minutes, so a hang shows up as that file's failure instead
+          # of stalling the job. When a file fails, its own engine log (and any
+          # crash) is printed right after.
+          script: fail=0; for f in integration_test/*_test.dart; do for attempt in 1 2; do echo "=== $f (attempt $attempt)"; adb logcat -c; timeout 900 flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }} --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }} -r expanded > /tmp/test.log 2>&1; rc=$?; cat /tmp/test.log; [ "$rc" -eq 0 ] && break; if [ "$attempt" -eq 1 ] && grep -q 'Failed to start Dart Development Service' /tmp/test.log; then echo "--- $f failed to load; retrying"; continue; fi; fail=1; echo "--- engine log for $f"; adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E | tail -n 250; break; done; done; exit $fail
