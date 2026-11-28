@@ -268,10 +268,12 @@ class FlutterPDFView(
         firstContentLoaded = false
         hasAppliedInitialFit = false
         currentPage = -1
-        clearSearchState(notify = false)
 
         view.pdfDocument = opened
         previous?.close()
+        // After the document is attached: PdfView rejects highlight changes
+        // while it has none.
+        clearSearchState(notify = false)
         applyFitZoom(view)
         Log.i(
             TAG,
@@ -756,7 +758,7 @@ class FlutterPDFView(
             searchMatches = matches
             if (matches.isEmpty()) {
                 currentSearchIndex = -1
-                pdfView?.setHighlights(emptyList())
+                applyHighlights(emptyList())
                 reportSearchResultChanged(-1, 0)
                 result.success(emptyList<Map<String, Any?>>())
                 return@launch
@@ -812,7 +814,7 @@ class FlutterPDFView(
                 highlights.add(Highlight(PdfRect(match.page, rect), color))
             }
         }
-        view.setHighlights(highlights)
+        applyHighlights(highlights)
         val target = searchMatches[index]
         val first = target.bounds.firstOrNull()
         if (first != null) {
@@ -824,6 +826,16 @@ class FlutterPDFView(
         return matchMap(index)
     }
 
+    /**
+     * Sets the search highlights. PdfView throws IllegalStateException when it
+     * has no document attached, so this is a no-op until one is.
+     */
+    private fun applyHighlights(highlights: List<Highlight>) {
+        val view = pdfView ?: return
+        if (view.pdfDocument == null) return
+        view.setHighlights(highlights)
+    }
+
     private fun matchMap(index: Int): Map<String, Any?>? {
         val match = searchMatches.getOrNull(index) ?: return null
         return mapOf("pageIndex" to match.page, "matchIndex" to index, "text" to match.text)
@@ -833,7 +845,7 @@ class FlutterPDFView(
         searchJob?.cancel()
         searchMatches = emptyList()
         currentSearchIndex = -1
-        pdfView?.setHighlights(emptyList())
+        applyHighlights(emptyList())
         // Deliberately leaves any user text selection alone, like iOS.
         if (notify) {
             reportSearchResultChanged(-1, 0)
