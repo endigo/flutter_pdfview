@@ -451,9 +451,9 @@ class _TextSearchScreenState extends State<TextSearchScreen> {
             const Padding(
               padding: EdgeInsets.all(12),
               child: Text(
-                'This platform has no text layer, so search and selection are '
-                'unavailable. On Android, AndroidPdfViewer does not bind '
-                "Pdfium's text API — see issue #137.",
+                'This device has no text layer, so search and selection are '
+                'unavailable. Android needs Android 15, or Android 11+ with the '
+                'PDF system update; the PDFium engine has none.',
               ),
             ),
           if (_error != null)

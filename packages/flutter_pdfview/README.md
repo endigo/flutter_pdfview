@@ -1,56 +1,48 @@
 # flutter_pdfview
 
-Native PDF View for iOS and Android
+Native PDF viewer for Flutter on iOS and Android. It shows documents with the
+platform's own renderer: PDFKit on iOS, and Android's PDF renderer (Jetpack
+`androidx.pdf`) on Android, so there is no PDF engine to bundle.
 
 <p align="center">
 <a  href="https://www.buymeacoffee.com/endigo" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/lato-blue.png" alt="Buy Me A Coffee" height=60 ></a>
 </p>
 
+- **Open from anywhere:** assets, files, `content://` URIs, bytes and URLs ([Loading documents](#loading-documents))
+- **Text layer:** search with highlights, text selection, and control over copying ([Text layer](#text-layer))
+- **Password-protected PDFs,** with a callback to prompt the user and retry ([Passwords](#password-protected-documents))
+- **Dark mode** that follows your app's theme, without turning photos into negatives
+- **Paging, zoom, fit and alignment** controls, driven from Dart through `PDFViewController`
 
-# Use this package as a library
+## Contents
 
-## 1. Depend on it
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Loading documents](#loading-documents)
+- [Navigating and zooming](#navigating-and-zooming)
+- [Android engines](#android-engines)
+- [All options](#all-options) · [Controller methods](#controller-methods)
+- [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer)
+- [Migrating from 1.x](#migrating-from-1x)
+- [Troubleshooting](#troubleshooting)
+- [Limitations](#limitations)
 
-Add this to your package's pubspec.yaml file:
-
-```yaml
-dependencies:
-  flutter_pdfview: ^1.4.5
-```
-
-#### Trying the 2.0.0 beta
-
-`2.0.0-beta.1` is the Kotlin/Swift rewrite with a new Android engine (Android's own PDF
-renderer, no bundled PDFium) and a **text layer** — search, selection and copy control on iOS
-and Android ([#137](https://github.com/endigo/flutter_pdfview/issues/137),
-[#285](https://github.com/endigo/flutter_pdfview/issues/285),
-[#108](https://github.com/endigo/flutter_pdfview/issues/108)) — password unlock
-([#274](https://github.com/endigo/flutter_pdfview/issues/274)), luminance-preserving
-`PdfColorMode` dark theming ([#215](https://github.com/endigo/flutter_pdfview/issues/215),
-[#138](https://github.com/endigo/flutter_pdfview/issues/138)), animated page navigation and
-configurable page spacing. It is a new major version: pages now follow the app's theme by
-default (pass `colorMode: PdfColorMode.light` for the `1.4.5` look), iOS now applies settings
-changed on rebuild, and Android needs Android 9 unless you add the PDFium engine — see
-[Android engines](#android-engines). See the [CHANGELOG](CHANGELOG.md) for the full list. Pre-releases are not
-picked up by a `^` constraint, so pin it explicitly:
+## Installation
 
 ```yaml
 dependencies:
   flutter_pdfview: 2.0.0-beta.1
 ```
 
-Feedback is welcome in [#351](https://github.com/endigo/flutter_pdfview/issues/351).
+`2.0.0-beta.1` is a pre-release, so pin it exactly: a `^` constraint does not pick
+up pre-releases. The current stable release is `1.4.5`; see
+[Migrating from 1.x](#migrating-from-1x) for what changes. Feedback on the beta is
+welcome in [#351](https://github.com/endigo/flutter_pdfview/issues/351).
 
-### Android engines
+### Platform setup
 
-Since 2.0, Android renders PDFs with **Android's own PDF engine** through
-Jetpack [`androidx.pdf`](https://developer.android.com/jetpack/androidx/releases/pdf),
-so your app no longer ships PDFium. It also brings the
-[text layer](#text-layer) — search, selection and copy control — to Android.
-
-It needs **Android 9 (API 28)** and an app that compiles against SDK extension
-19. Set both in `android/app/build.gradle`; without them the build fails with a
-`minSdkVersion` / `compileSdkExtension` error that names `androidx.pdf`:
+**Android.** The default engine needs Android 9 (API 28) and an app that compiles
+against SDK extension 19. Set both in `android/app/build.gradle`:
 
 ```groovy
 android {
@@ -61,6 +53,125 @@ android {
     }
 }
 ```
+
+Need Android 5.0–8.1 or horizontal paging? Add the PDFium engine instead of
+raising the minimum: see [Android engines](#android-engines).
+
+**iOS.** iOS 13 or later. With CocoaPods, make sure `ios/Podfile` has
+`platform :ios, '13.0'` (or higher). Swift Package Manager is supported too.
+
+No permissions are needed to open files your app owns, its assets, or documents
+the user picks with the system file picker.
+
+## Quick start
+
+```dart
+import 'package:flutter/material.dart';
+import 'package:flutter_pdfview/flutter_pdfview.dart';
+
+class ManualScreen extends StatelessWidget {
+  const ManualScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Manual')),
+      body: PDFView(
+        source: const PdfSource.asset('assets/manual.pdf'),
+        onError: (error) => debugPrint('PDF error: $error'),
+      ),
+    );
+  }
+}
+```
+
+List the file under `flutter: assets:` in your app's `pubspec.yaml`, as with any
+asset.
+
+## Loading documents
+
+Pass a `PdfSource` as `source`:
+
+| Source | Use it for | How it loads |
+|:-------|:-----------|:-------------|
+| `PdfSource.asset('assets/a.pdf')` | PDFs shipped with the app | Natively from the app bundle; the bytes never pass through Dart |
+| `PdfSource.file(path)` | Files your app downloaded or saved | Natively from disk |
+| `PdfSource.uri(uri)` | `file:` URIs, and `content:` URIs on Android (file pickers, other apps) | Natively |
+| `PdfSource.network(url, headers: ...)` | Documents on a server | Downloaded to a temporary file, then opened |
+| `PdfSource.bytes(data)` | Documents you already hold in memory | Copied across the platform channel |
+
+```dart
+// A URL, with an auth header and a spinner while it downloads.
+PDFView(
+  source: PdfSource.network(
+    Uri.parse('https://example.com/statement.pdf'),
+    headers: {'Authorization': 'Bearer $token'},
+  ),
+  placeholder: const Center(child: CircularProgressIndicator()),
+  onError: (error) => showError(error), // network errors and non-2xx statuses too
+)
+
+// A document the user picked (a content:// URI on Android).
+PDFView(source: PdfSource.uri(pickedUri))
+```
+
+Tips:
+
+- **Prefer asset, file and URI sources over bytes.** `PdfSource.bytes` copies the
+  whole document across the platform channel, and Android then writes it to a file
+  anyway, because the renderer needs one.
+- **Changing `source` loads the new document** in the same `PDFView`. Sources
+  compare by value, so rebuilding with an equal source keeps the document open.
+- **Network downloads are not cached.** For offline use or a progress bar,
+  download the file yourself (for example with `package:http` and
+  `path_provider`) and pass `PdfSource.file`.
+- **Plain `http://` URLs are blocked by default** on Android 9+ and iOS. Use
+  `https://`.
+- **`filePath` and `pdfData` still work**: they are the same as
+  `PdfSource.file` and `PdfSource.bytes`.
+- PDF is the only document format: both native renderers are PDF viewers.
+
+## Navigating and zooming
+
+`onViewCreated` hands you a `PDFViewController`. It, together with
+`onPageChanged`, is all you need for your own page slider, "go to page" field or
+zoom buttons:
+
+```dart
+PDFViewController? _controller;
+int _page = 0, _pages = 0;
+
+PDFView(
+  source: source,
+  onViewCreated: (controller) => _controller = controller,
+  onRender: (pages) => setState(() => _pages = pages ?? 0),
+  onPageChanged: (page, total) => setState(() => _page = page ?? 0),
+)
+
+// A page slider:
+Slider(
+  value: _page.toDouble(),
+  max: _pages > 1 ? (_pages - 1).toDouble() : 1,
+  onChanged: (value) => _controller?.setPage(value.round()),
+)
+
+// Zoom in by 50%:
+final scale = await _controller!.getScale();
+await _controller!.setScale(scale * 1.5);
+```
+
+Scale is relative to the fitted page (`1.0` = fitted per `fitPolicy`) on every
+platform and engine, and stays between `minZoom` and `maxZoom`.
+
+## Android engines
+
+Since 2.0, Android renders PDFs with **Android's own PDF engine** through
+Jetpack [`androidx.pdf`](https://developer.android.com/jetpack/androidx/releases/pdf),
+so your app no longer ships PDFium. It also brings the
+[text layer](#text-layer) — search, selection and copy control — to Android.
+
+It needs Android 9 (API 28) and `compileSdkExtension 19`; see
+[Platform setup](#platform-setup).
 
 If your app needs **horizontal paging** (`swipeHorizontal`, `pageFling`,
 `pageSnap`) or must run on **Android 5.0–8.1**, add the opt-in PDFium engine,
@@ -84,27 +195,7 @@ Nothing else changes in your code; iOS is unaffected.
 | `thumbnailRatio`, `useBestQuality`, `enableAntialiasing`, `enableRenderDuringScale` | Ignored (managed by Android) | ✅ |
 | `setPage(withAnimation:)` | Ignored | ✅ |
 
-### 2. Install it
-
-You can install packages from the command line:
-
-with Flutter:
-
-```
-$ flutter packages get
-```
-
-Alternatively, your editor might support pub get or `flutter packages get`. Check the docs for your editor to learn more.
-
-### 3. Import it
-
-Now in your Dart code, you can use:
-
-```
-import 'package:flutter_pdfview/flutter_pdfview.dart';
-```
-
-## Options
+## All options
 
 | Name | Android (default) | Android ([PDFium](#android-engines)) | iOS | Default |
 |:-----|:-----:|:-----:|:-----:|:-----:|
@@ -124,8 +215,9 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 | onPasswordRequired | ✅¹ | ✅ | ✅ | `null` |
 | onLinkHandle | ✅ | ✅ | ✅ | `null` |
 | gestureRecognizers | ✅ | ✅ | ✅ | `null` |
-| filePath | ✅ | ✅ | ✅ |  |
-| pdfData | ✅ | ✅ | ✅ |  |
+| source | ✅ | ✅ | ✅ |  |
+| filePath / pdfData | ✅ | ✅ | ✅ |  |
+| placeholder | ✅ | ✅ | ✅ | empty box |
 | fitPolicy | ✅ | ✅ | ✅ | `FitPolicy.WIDTH` |
 | pageAlignment* | ✅ | ✅ | ✅ | `PageAlignment.center` |
 | enableSwipe | ✅ | ✅ | ✅ | `true` |
@@ -150,6 +242,7 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 ¹ Needs Android 15, or Android 11+ with the PDF system update (S extension 13). On older devices text queries throw `UnsupportedError` and a password-protected file reports `onError` instead; check `isTextLayerSupported()`.
 
 Notes:
+- Give exactly one of `source`, `filePath` and `pdfData` — see [Loading documents](#loading-documents). `placeholder` shows while a `PdfSource.network` document downloads.
 - `enableTextSelection` and `enableCopy` work on iOS and on Android's default engine. With `flutter_pdfview_android_pdfium` there is no text layer, so they have no effect — see [Text layer](#text-layer), and always check `isTextLayerSupported()` before offering that UI.
 - `swipeHorizontal`, `pageFling` and `pageSnap` need `flutter_pdfview_android_pdfium` on Android: the default engine scrolls vertically only. `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio` are PDFium-engine settings and are ignored by the default engine. See [Android engines](#android-engines).
 - `colorMode` themes page content and the gutter on both platforms. Values: `PdfColorMode.light`, `PdfColorMode.dark`, `PdfColorMode.system` (default). `system` follows the app `Theme` brightness (or platform brightness when no `Theme` is present) and is resolved in Dart before being sent to the native view. Dark mode uses a luminance-preserving inversion (hue kept; photos do not become pure negatives). Live updates apply without remounting the platform view.
@@ -164,98 +257,38 @@ Notes:
 
 ```dart
 PDFView(
-  filePath: path,
+  source: source,
   pageAlignment: PageAlignment.top,
   backgroundColor: Colors.grey.shade200,
 )
 ```
 
-### Render quality ([#158](https://github.com/endigo/flutter_pdfview/issues/158))
+## Controller methods
 
-**iOS (PDFKit)** draws PDF content as vectors at the screen scale. Text and line art
-should stay sharp when zooming. This plugin sets the platform view’s
-`contentScaleFactor` / layer `contentsScale` to the native display scale so
-Flutter embedding never leaves the layer at 1×.
+| Name               |                                         Description                                          |                    Parameters                    |      Return      |
+|:-------------------|:--------------------------------------------------------------------------------------------:|:------------------------------------------------:|:----------------:|
+| getPageCount       |                                     Get total page count                                     |                        -                         |  `Future<int>`   |
+| getCurrentPage     |                                       Get current page                                       |                        -                         |  `Future<int>`   |
+| setPage            |                                        Go to/Set page                                        | `int page`, `withAnimation` (optional; animates only on the PDFium engine) |  `Future<bool>`  |
+| getCurrentPageSize |                        Return the width and height of the loaded page                        |                        -                         |  `Future<Size>`  |
+| getScreenshot      |               Create a PNG of the contents of the PDFView and save to fileName               |                `String fileName`                 | `Future<String>` |
+| getPosition        | Get the position of the top left of the PDF with respect to the origin (top left of PDFView) |                        -                         | `Future<Offset>` |
+| getScale           |                             Get the PDF zoom value, for zooming                              |                        -                         | `Future<double>` |
+| setPosition        | Set the position of the top left of the PDF with respect to the origin (top left of PDFView) |                `Offset position`                 |  `Future<bool>`  |
+| setScale           |                             Set the PDF zoom value, for zooming                              |                  `double scale`                  |  `Future<bool>`  |
+| setZoomLimits      |                  Set the minimum, maximum and mid bounds of the zoom limits                  | `double minZoom, double midZoom, double maxZoom` |        -         |
+| unlock             |            Reopen the document with a password, for encrypted PDFs ([#274](https://github.com/endigo/flutter_pdfview/issues/274))            |                `String password`                 |  `Future<bool>`  |
+| reload             |                            Reload the PDF document in the PDFView                            |                        -                         |  `Future<bool>`  |
+| isTextLayerSupported | Whether this platform can search/select text — see [Text layer](#text-layer) | - | `Future<bool>` |
+| searchText         | Find every occurrence of a string; activates the first match | `String query, {bool caseSensitive}` | `Future<List<PdfTextMatch>>` |
+| nextMatch          | Activate the next match, wrapping at the end | - | `Future<PdfTextMatch?>` |
+| previousMatch      | Activate the previous match, wrapping at the start | - | `Future<PdfTextMatch?>` |
+| setCurrentMatch    | Activate a match by index | `int index` | `Future<PdfTextMatch?>` |
+| clearSearch        | Clear highlights and forget the last search | - | `Future<void>` |
+| getSelectedText    | The currently selected text, or null | - | `Future<String?>` |
+| clearSelection     | Clear the current text selection | - | `Future<void>` |
 
-**Android, default engine (`androidx.pdf`)**: rendering, tiling and caching are
-managed by Android's own renderer; the knobs below do not apply.
-
-**Android, `flutter_pdfview_android_pdfium` (AndroidPdfViewer + Pdfium)**
-rasterizes each page into bitmap tiles:
-
-| Knob | What it does | Cost |
-|:-----|:-------------|:-----|
-| `useBestQuality: true` (default) | ARGB_8888 tiles instead of RGB_565 | ~2× bitmap memory vs 565 |
-| `enableAntialiasing: true` (default) | `FILTER_BITMAP` / AA when drawing tiles | Negligible |
-| `enableRenderDuringScale: true` (default) | Re-render tiles during pinch zoom | More CPU while pinching |
-| `thumbnailRatio` (default `0.8`) | Resolution of the full-page preview shown before high-res tiles arrive | Memory ∝ ratio² |
-
-On high-DPI devices the plugin also raises AndroidPdfViewer’s page-part cache
-slightly (still capped) so fewer tiles fall out of cache after zoom — the common
-“only part of the page is clear” report.
-
-**Hard limits (not a bug in this plugin):**
-
-- Tile spatial resolution matches the **view size in pixels**, not print DPI.
-  Small text on a phone-sized view will never look like a desktop PDF reader
-  without a different engine (supersampling / MuPDF / Android `PdfRenderer` at
-  higher scale). That would multiply memory and is intentionally not enabled by
-  default.
-- AndroidPdfViewer’s tile size / cache are process-wide statics; `thumbnailRatio`
-  from the first (or latest) view construction wins for the process.
-
-For the sharpest Android preview without a huge memory hit:
-
-```dart
-PDFView(
-  filePath: path,
-  useBestQuality: true,          // default
-  enableAntialiasing: true,    // default
-  enableRenderDuringScale: true, // default
-  thumbnailRatio: 1.0,           // full-page preview at 1:1 (more RAM)
-)
-```
-
-### Detecting taps (`onTap`)
-
-For a reliable single-tap callback, use the first-class `onTap` parameter. It
-is delivered from the native PDF control on both platforms:
-
-```dart
-PDFView(
-  filePath: path,
-  onTap: () {
-    // e.g. toggle chrome / app bar
-  },
-)
-```
-
-Do **not** rely on `gestureRecognizers` with a `TapGestureRecognizer` for taps.
-Flutter’s platform-view gesture arena often never delivers `onTap` for embedded
-native views ([#133](https://github.com/endigo/flutter_pdfview/issues/133)).
-Keep `gestureRecognizers` for parent-scroll conflicts (below).
-
-### AcroForm / fillable form fields
-
-This plugin is a **viewer**, not a form editor. Platform behavior:
-
-| Platform | Engine | Annotation / form field painting |
-|:---------|:-------|:---------------------------------|
-| Android  | Android's PDF renderer (default, via `androidx.pdf`) or Pdfium (via [AndroidPdfViewer](https://github.com/barteksc/AndroidPdfViewer) in `flutter_pdfview_android_pdfium`) | Widget appearance streams (`/AP`) are painted. Neither regenerates appearances from `/V` + `/DA` the way Adobe Reader does. |
-| iOS      | PDFKit | Uses the system renderer; typically more tolerant of incomplete appearances. |
-
-**Implication:** if a PDF’s form field has a missing, empty, or **broken** `/AP` entry, Android can omit that field even when Adobe shows it. A common producer-side failure mode (seen with PDFBox + incremental saves / digital signing) is an object-number collision where the field’s `/AP` indirect reference is later reused for an XRef stream — the field value is still in the file, but the appearance object is no longer valid. See [#303](https://github.com/endigo/flutter_pdfview/issues/303).
-
-**Producer workarounds** (fix generators such as Apache PDFBox):
-
-1. After setting values, generate valid appearance streams (PDFBox: `setValue` / appearance generation; avoid leaving fields without a usable `/AP`).
-2. Prefer a full rewrite save when possible; after incremental updates (especially signing), re-check that each field’s `/AP` still resolves to a Form XObject, not an XRef or other object.
-3. Flatten fields when interactivity is not required (`PDAcroForm.flatten()`), so values become normal page content.
-4. Optionally set `/NeedAppearances true` on the AcroForm dictionary — some viewers honor it; **Pdfium generally still requires a real appearance stream** for reliable display.
-
-There is no plugin API that can repair malformed form appearances without embedding a full PDF rewrite stack (out of scope for this viewer).
-
-### Password-protected documents
+## Password-protected documents
 
 Pass the password up front with `password` when you already know it. When you do
 not, `onPasswordRequired` tells you that the document is encrypted — either
@@ -287,7 +320,7 @@ password can be retried as often as needed without rebuilding the viewer.
 `onError` still fires alongside `onPasswordRequired`, so viewers written before
 this callback existed keep working.
 
-### Text layer
+## Text layer
 
 Text selection ([#285](https://github.com/endigo/flutter_pdfview/issues/285)),
 find-in-document ([#137](https://github.com/endigo/flutter_pdfview/issues/137))
@@ -336,7 +369,7 @@ PDFView(
 )
 ```
 
-#### Stopping text from leaving the document (#108)
+### Stopping text from leaving the document (#108)
 
 ```dart
 PDFView(
@@ -353,7 +386,26 @@ smart actions from the selection menu. With `flutter_pdfview_android_pdfium`
 both settings have no effect. Note that neither prevents screenshots, nor a user
 extracting text from a copy of the file obtained elsewhere.
 
-### Using PDFView inside a scrollable widget
+## Detecting taps (`onTap`)
+
+For a reliable single-tap callback, use the first-class `onTap` parameter. It
+is delivered from the native PDF control on both platforms:
+
+```dart
+PDFView(
+  filePath: path,
+  onTap: () {
+    // e.g. toggle chrome / app bar
+  },
+)
+```
+
+Do **not** rely on `gestureRecognizers` with a `TapGestureRecognizer` for taps.
+Flutter’s platform-view gesture arena often never delivers `onTap` for embedded
+native views ([#133](https://github.com/endigo/flutter_pdfview/issues/133)).
+Keep `gestureRecognizers` for parent-scroll conflicts (below).
+
+## Using PDFView inside a scrollable widget
 
 When a `PDFView` is embedded in a scrollable parent (`SingleChildScrollView`,
 `ListView`, `PageView`, ...), the parent can claim drag gestures before they
@@ -373,7 +425,73 @@ PDFView(
 )
 ```
 
-### BackdropFilter / ColorFiltered over PDFView (iOS)
+## Render quality ([#158](https://github.com/endigo/flutter_pdfview/issues/158))
+
+**iOS (PDFKit)** draws PDF content as vectors at the screen scale. Text and line art
+should stay sharp when zooming. This plugin sets the platform view’s
+`contentScaleFactor` / layer `contentsScale` to the native display scale so
+Flutter embedding never leaves the layer at 1×.
+
+**Android, default engine (`androidx.pdf`)**: rendering, tiling and caching are
+managed by Android's own renderer; the knobs below do not apply.
+
+**Android, `flutter_pdfview_android_pdfium` (AndroidPdfViewer + Pdfium)**
+rasterizes each page into bitmap tiles:
+
+| Knob | What it does | Cost |
+|:-----|:-------------|:-----|
+| `useBestQuality: true` (default) | ARGB_8888 tiles instead of RGB_565 | ~2× bitmap memory vs 565 |
+| `enableAntialiasing: true` (default) | `FILTER_BITMAP` / AA when drawing tiles | Negligible |
+| `enableRenderDuringScale: true` (default) | Re-render tiles during pinch zoom | More CPU while pinching |
+| `thumbnailRatio` (default `0.8`) | Resolution of the full-page preview shown before high-res tiles arrive | Memory ∝ ratio² |
+
+On high-DPI devices the plugin also raises AndroidPdfViewer’s page-part cache
+slightly (still capped) so fewer tiles fall out of cache after zoom — the common
+“only part of the page is clear” report.
+
+**Hard limits (not a bug in this plugin):**
+
+- Tile spatial resolution matches the **view size in pixels**, not print DPI.
+  Small text on a phone-sized view will never look like a desktop PDF reader
+  without a different engine (supersampling / MuPDF / Android `PdfRenderer` at
+  higher scale). That would multiply memory and is intentionally not enabled by
+  default.
+- AndroidPdfViewer’s tile size / cache are process-wide statics; `thumbnailRatio`
+  from the first (or latest) view construction wins for the process.
+
+For the sharpest Android preview without a huge memory hit:
+
+```dart
+PDFView(
+  filePath: path,
+  useBestQuality: true,          // default
+  enableAntialiasing: true,    // default
+  enableRenderDuringScale: true, // default
+  thumbnailRatio: 1.0,           // full-page preview at 1:1 (more RAM)
+)
+```
+
+## AcroForm / fillable form fields
+
+This plugin is a **viewer**, not a form editor. Platform behavior:
+
+| Platform | Engine | Annotation / form field painting |
+|:---------|:-------|:---------------------------------|
+| Android  | Android's PDF renderer (default, via `androidx.pdf`) or Pdfium (via [AndroidPdfViewer](https://github.com/barteksc/AndroidPdfViewer) in `flutter_pdfview_android_pdfium`) | Widget appearance streams (`/AP`) are painted. Neither regenerates appearances from `/V` + `/DA` the way Adobe Reader does. |
+| iOS      | PDFKit | Uses the system renderer; typically more tolerant of incomplete appearances. |
+
+**Implication:** if a PDF’s form field has a missing, empty, or **broken** `/AP` entry, Android can omit that field even when Adobe shows it. A common producer-side failure mode (seen with PDFBox + incremental saves / digital signing) is an object-number collision where the field’s `/AP` indirect reference is later reused for an XRef stream — the field value is still in the file, but the appearance object is no longer valid. See [#303](https://github.com/endigo/flutter_pdfview/issues/303).
+
+**Producer workarounds** (fix generators such as Apache PDFBox):
+
+1. After setting values, generate valid appearance streams (PDFBox: `setValue` / appearance generation; avoid leaving fields without a usable `/AP`).
+2. Prefer a full rewrite save when possible; after incremental updates (especially signing), re-check that each field’s `/AP` still resolves to a Form XObject, not an XRef or other object.
+3. Flatten fields when interactivity is not required (`PDAcroForm.flatten()`), so values become normal page content.
+4. Optionally set `/NeedAppearances true` on the AcroForm dictionary — some viewers honor it; **Pdfium generally still requires a real appearance stream** for reliable display.
+
+There is no plugin API that can repair malformed form appearances without embedding a full PDF rewrite stack (out of scope for this viewer).
+
+## BackdropFilter / ColorFiltered over PDFView (iOS)
 
 `PDFView` is a **platform view** (`UiKitView` on iOS, hybrid composition on
 Android). Flutter composites native views outside the normal Flutter layer
@@ -421,32 +539,7 @@ Wrapping `PDFView` itself in `ColorFiltered` will keep painting a solid tint
 *under* the native view on iOS while leaving the PDF contents unchanged
 ([#213](https://github.com/endigo/flutter_pdfview/issues/213)).
 
-## Controller Options
-
-| Name               |                                         Description                                          |                    Parameters                    |      Return      |
-|:-------------------|:--------------------------------------------------------------------------------------------:|:------------------------------------------------:|:----------------:|
-| getPageCount       |                                     Get total page count                                     |                        -                         |  `Future<int>`   |
-| getCurrentPage     |                                       Get current page                                       |                        -                         |  `Future<int>`   |
-| setPage            |                                        Go to/Set page                                        | `int page`, `withAnimation` (optional, **Android only**, default `false`) |  `Future<bool>`  |
-| getCurrentPageSize |                        Return the width and height of the loaded page                        |                        -                         |  `Future<Size>`  |
-| getScreenshot      |               Create a PNG of the contents of the PDFView and save to fileName               |                `String fileName`                 | `Future<String>` |
-| getPosition        | Get the position of the top left of the PDF with respect to the origin (top left of PDFView) |                        -                         | `Future<Offset>` |
-| getScale           |                             Get the PDF zoom value, for zooming                              |                        -                         | `Future<double>` |
-| setPosition        | Set the position of the top left of the PDF with respect to the origin (top left of PDFView) |                `Offset position`                 |  `Future<bool>`  |
-| setScale           |                             Set the PDF zoom value, for zooming                              |                  `double scale`                  |  `Future<bool>`  |
-| setZoomLimits      |                  Set the minimum, maximum and mid bounds of the zoom limits                  | `double minZoom, double midZoom, double maxZoom` |        -         |
-| unlock             |            Reopen the document with a password, for encrypted PDFs ([#274](https://github.com/endigo/flutter_pdfview/issues/274))            |                `String password`                 |  `Future<bool>`  |
-| reload             |                            Reload the PDF document in the PDFView                            |                        -                         |  `Future<bool>`  |
-| isTextLayerSupported | Whether this platform can search/select text — see [Text layer](#text-layer) | - | `Future<bool>` |
-| searchText         | Find every occurrence of a string; activates the first match | `String query, {bool caseSensitive}` | `Future<List<PdfTextMatch>>` |
-| nextMatch          | Activate the next match, wrapping at the end | - | `Future<PdfTextMatch?>` |
-| previousMatch      | Activate the previous match, wrapping at the start | - | `Future<PdfTextMatch?>` |
-| setCurrentMatch    | Activate a match by index | `int index` | `Future<PdfTextMatch?>` |
-| clearSearch        | Clear highlights and forget the last search | - | `Future<void>` |
-| getSelectedText    | The currently selected text, or null | - | `Future<String?>` |
-| clearSelection     | Clear the current text selection | - | `Future<void>` |
-
-## Example
+## Full example
 
 Basic viewer (password, color mode, layout). For **search / selection / copy**, see
 [Text layer](#text-layer) and the example app’s `TextSearchScreen`
@@ -454,8 +547,9 @@ Basic viewer (password, color mode, layout). For **search / selection / copy**, 
 
 ```dart
 PDFView(
-  filePath: path,
+  source: const PdfSource.asset('assets/manual.pdf'),
   enableSwipe: true,
+  // Horizontal paging: iOS, and Android with flutter_pdfview_android_pdfium.
   swipeHorizontal: true,
   autoSpacing: false,
   pageFling: false,
@@ -474,11 +568,12 @@ PDFView(
     print(error.toString());
   },
   onPageError: (page, error) {
+    // Only the PDFium engine reports per-page errors.
     print('$page: ${error.toString()}');
   },
   onViewCreated: (PDFViewController pdfViewController) async {
     _controller.complete(pdfViewController);
-    // Android can animate; iOS ignores withAnimation.
+    // Only the PDFium engine animates; elsewhere withAnimation is ignored.
     // await pdfViewController.setPage(2, withAnimation: true);
   },
   onPageChanged: (int page, int total) {
@@ -504,32 +599,95 @@ onViewCreated: (PDFViewController c) async {
 onSearchResultChanged: (index, total) { /* highlight chrome */ },
 onTextSelectionChanged: (text) { /* selection chrome */ },
 enableTextSelection: true,
-enableCopy: false, // hide copy/share/look-up in the iOS edit menu
+enableCopy: false, // hide copy / share / look-up in the selection menu
 ```
 
-# Dependencies
+## Migrating from 1.x
 
-### Android (9.0+)
+The Dart API and import path are unchanged, so most apps only need the platform
+setup above. Check these:
 
-Jetpack [`androidx.pdf`](https://developer.android.com/jetpack/androidx/releases/pdf)
-(`pdf-viewer`, `pdf-document-service`) on Android's own PDF renderer. The opt-in
-`flutter_pdfview_android_pdfium` package uses
-[AndroidPdfViewer](https://github.com/barteksc/AndroidPdfViewer) (via
-`com.github.marain87:AndroidPdfViewer`) and supports Android 5.0+.
+1. **Android minimum and SDK extension.** Set `minSdkVersion 28` and
+   `compileSdkExtension 19` ([Platform setup](#platform-setup)), or add
+   `flutter_pdfview_android_pdfium` to keep the 1.x engine and Android 5.0+.
+2. **Pages follow your theme.** `colorMode` defaults to `PdfColorMode.system`, so a
+   dark app theme now shows dark pages. Pass `colorMode: PdfColorMode.light` for
+   the 1.x look. `nightMode` still works but is deprecated.
+3. **iOS applies settings changed on rebuild** (`enableSwipe`, `colorMode`,
+   `backgroundColor`, `password`, zoom limits, `pageAlignment`,
+   `preventLinkNavigation`). 1.x ignored them on iOS.
+4. **Android's default engine scrolls vertically only.** `swipeHorizontal`,
+   `pageFling` and `pageSnap` need the PDFium engine, as do the PDFium quality
+   settings and `onPageError`.
+5. **iOS 13** is the minimum.
+6. **Optional:** replace copy-the-asset-to-a-file code with
+   `PdfSource.asset(...)`, and hand-rolled downloads with `PdfSource.network(...)`.
 
-### iOS (13.0+)
+The [CHANGELOG](CHANGELOG.md) lists every change.
 
-[PDFKit](https://developer.apple.com/documentation/pdfkit)
+## Troubleshooting
 
-# Future plans
+**Nothing shows, or the view stays blank.** Add an `onError` callback first:
+every engine reports why a document did not open (file not found, asset not
+listed in `pubspec.yaml`, not a PDF, password needed, HTTP status).
+
+**Android build fails mentioning `androidx.pdf`, `minSdkVersion` or
+`compileSdkExtension`.** Apply the [Android setup](#platform-setup).
+
+**Swiping does not work inside a `ListView`, `PageView` or scroll view.** The
+parent claims the gesture first. See
+[Using PDFView inside a scrollable widget](#using-pdfview-inside-a-scrollable-widget).
+
+**`onTap` on a `GestureDetector` around the PDF never fires.** Use `PDFView.onTap`;
+see [Detecting taps](#detecting-taps-ontap).
+
+**A password-protected PDF does not open on an Android 9–10 device.** The default
+engine can only open protected files on Android 15, or Android 11+ with the PDF
+system update; elsewhere `onError` says so. Add the PDFium engine if you need them
+there.
+
+**`searchText` throws `UnsupportedError`.** That device or engine has no text
+layer. Check `isTextLayerSupported()` before showing search UI.
+
+**`ColorFiltered`, `ShaderMask` or `BackdropFilter` have no effect on iOS.** This
+is a Flutter platform-view limit; see
+[the workarounds](#backdropfilter--colorfiltered-over-pdfview-ios).
+
+**Form fields are missing on Android.** Usually a broken appearance stream in the
+PDF; see [AcroForm / fillable form fields](#acroform--fillable-form-fields).
+
+## Limitations
+
+- **Viewer only:** no annotation editing or form filling. Forms display, but
+  values cannot be entered or saved.
+- **No built-in navigation UI:** build page sliders and "go to page" with the
+  controller ([Navigating and zooming](#navigating-and-zooming)).
+- **PDF only.**
+- **Mobile only:** iOS and Android. The plugin is federated, so other platforms
+  can be added as separate packages.
+- **Platform view:** some Flutter effects do not apply to the native view on iOS
+  ([details](#backdropfilter--colorfiltered-over-pdfview-ios)).
+
+## How it is built
+
+- **iOS (13.0+):** [PDFKit](https://developer.apple.com/documentation/pdfkit), in Swift.
+- **Android (9.0+):** Jetpack [`androidx.pdf`](https://developer.android.com/jetpack/androidx/releases/pdf)
+  (`pdf-viewer`, `pdf-document-service`) on Android's own PDF renderer, in Kotlin.
+  The opt-in `flutter_pdfview_android_pdfium` package uses
+  [AndroidPdfViewer](https://github.com/barteksc/AndroidPdfViewer) (via
+  `com.github.marain87:AndroidPdfViewer`) and supports Android 5.0+.
+- **Federated:** both talk to Dart through `flutter_pdfview_platform_interface`, which
+  other platform implementations can build on.
+
+## Future plans
 
 - Horizontal paging on the default Android engine, once `androidx.pdf` supports it
 - Text layer for `flutter_pdfview_android_pdfium` (JNI shim over Pdfium `FPDFText_*`)
-- Support other platforms (macOS, Windows, Linux, Web) via the federated interface
-- Improve performance on zooming and page changes
+- Other platforms (macOS, Windows, Linux, Web) through the federated interface
+- Smoother zooming and page changes
 - More integration tests and device coverage
 
-# Support
+## Support
 
 <p align="center">
 <a  href="https://www.buymeacoffee.com/endigo" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/lato-blue.png" alt="Buy Me A Coffee" height=60 ></a>
@@ -551,6 +709,6 @@ Jetpack [`androidx.pdf`](https://developer.android.com/jetpack/androidx/releases
  </picture>
 </a>
 
-### Developer
+## Developer
 
 - [endigo](https://github.com/endigo)
