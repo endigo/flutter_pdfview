@@ -1,4 +1,4 @@
-package io.endigo.plugins.pdfviewflutter
+package io.endigo.plugins.pdfviewflutter.pdfium
 
 import android.content.Context
 import android.content.Intent

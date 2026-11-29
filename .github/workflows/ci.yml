@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+# Runs on the same ref queue rather than cancel each other, so a long
+# emulator run still reports its logs when a newer commit lands.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dart:
+    name: Dart analyze + test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Resolve workspace
+        run: flutter pub get
+      - name: Analyze
+        # Infos are not fatal: newer Flutter releases add deprecations (e.g. the
+        # material.dart move) that the package's minimum Flutter cannot adopt.
+        run: |
+          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example packages/flutter_pdfview_android_pdfium; do
+            (cd "$pkg" && flutter analyze --no-pub --no-fatal-infos .)
+          done
+      - name: Test
+        run: |
+          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example; do
+            (cd "$pkg" && flutter test)
+          done
+
+  android:
+    name: Android (${{ matrix.engine }} engine)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The engine bundled with flutter_pdfview.
+          - engine: bundled
+            module: packages/flutter_pdfview/android
+            plugin_class: io.endigo.plugins.pdfviewflutter.PDFViewFlutterPlugin
+          # The opt-in flutter_pdfview_android_pdfium package, which must
+          # replace the bundled engine when an app depends on it directly.
+          - engine: pdfium
+            module: packages/flutter_pdfview_android_pdfium/android
+            plugin_class: io.endigo.plugins.pdfviewflutter.pdfium.PDFViewFlutterPlugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Opt the example into the PDFium engine
+        if: matrix.engine == 'pdfium'
+        working-directory: packages/flutter_pdfview/example
+        run: dart pub add 'flutter_pdfview_android_pdfium:{"path":"../../flutter_pdfview_android_pdfium"}'
+      - name: Resolve workspace
+        run: flutter pub get
+      - name: Build example APK
+        working-directory: packages/flutter_pdfview/example
+        run: flutter build apk --debug
+      - name: Check which engine was registered
+        working-directory: packages/flutter_pdfview/example
+        run: |
+          registrant=android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+          grep -n 'PDFViewFlutterPlugin' "$registrant"
+          grep -q "new ${{ matrix.plugin_class }}()" "$registrant"
+          test "$(grep -c 'PDFViewFlutterPlugin()' "$registrant")" -eq 1
+      - name: Report bundled native libraries
+        # Lists the .so files the example APK ships, so engine changes can be
+        # checked for added or removed native binaries.
+        working-directory: packages/flutter_pdfview/example
+        run: |
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          ls -l "$apk"
+          unzip -l "$apk" | grep '\.so$' || true
+      - name: Android unit tests
+        env:
+          ANDROID_MODULE: ${{ matrix.module }}
+        run: ./scripts/run_android_unit_tests.sh
+
+  emulator:
+    # Drives example/integration_test against the real native viewer.
+    name: Emulator (${{ matrix.engine }} engine, API ${{ matrix.api }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # androidx.pdf's floor: Android 9, where it runs without the
+          # S Extensions 13 system update.
+          # text_layer / password_open: what the device should support.
+          # androidx.pdf renders on Android 9, but only searches and opens
+          # password-protected files from Android 15 (or 11+ with the PDF
+          # system update). The PDFium engine opens them, but never searches.
+          - engine: androidx
+            api: 28
+            target: google_apis
+            text_layer: false
+            password_open: false
+          - engine: androidx
+            api: 35
+            target: google_apis
+            text_layer: true
+            password_open: true
+          - engine: pdfium
+            api: 35
+            target: google_apis
+            text_layer: false
+            password_open: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Opt the example into the PDFium engine
+        if: matrix.engine == 'pdfium'
+        working-directory: packages/flutter_pdfview/example
+        run: dart pub add 'flutter_pdfview_android_pdfium:{"path":"../../flutter_pdfview_android_pdfium"}'
+      - name: Resolve workspace
+        run: flutter pub get
+      - name: Pre-build the test APK
+        # Building outside the emulator step keeps the emulator's lifetime short.
+        working-directory: packages/flutter_pdfview/example
+        run: flutter build apk --debug
+      - name: Run integration tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          working-directory: packages/flutter_pdfview/example
+          # One `flutter test` per file: running several integration files in a
+          # single invocation fails the second with "Failed to start Dart
+          # Development Service". That error also hits a first file now and
+          # then, before any test runs, so a file that fails to load for that
+          # reason is retried once; real test failures are not. Each attempt
+          # gets 15 minutes, so a hang shows up as that file's failure instead
+          # of stalling the job. When a file fails, its own engine log (and any
+          # crash) is printed right after.
+          script: fail=0; for f in integration_test/*_test.dart; do for attempt in 1 2; do echo "=== $f (attempt $attempt)"; adb logcat -c; timeout 900 flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }} --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }} -r expanded > /tmp/test.log 2>&1; rc=$?; cat /tmp/test.log; [ "$rc" -eq 0 ] && break; if [ "$attempt" -eq 1 ] && grep -q 'Failed to start Dart Development Service' /tmp/test.log; then echo "--- $f failed to load; retrying"; continue; fi; fail=1; echo "--- engine log for $f"; adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E | tail -n 250; break; done; done; exit $fail

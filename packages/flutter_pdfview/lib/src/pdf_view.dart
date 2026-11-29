@@ -26,6 +26,8 @@ class PDFView extends StatefulWidget {
     this.onLoadComplete,
     this.onDraw,
     this.onTap,
+    this.onTextSelectionChanged,
+    this.onSearchResultChanged,
     this.gestureRecognizers,
     this.enableSwipe = true,
     this.swipeHorizontal = false,
@@ -53,6 +55,8 @@ class PDFView extends StatefulWidget {
     this.backgroundColor,
     this.maxZoom = 4.0,
     this.minZoom = 1.0,
+    this.enableTextSelection = true,
+    this.enableCopy = true,
   }) : assert(filePath != null || pdfData != null),
        assert(maxZoom > 0, 'maxZoom must be greater than 0'),
        assert(minZoom > 0, 'minZoom must be greater than 0'),
@@ -105,6 +109,20 @@ class PDFView extends StatefulWidget {
   /// single tap without consuming the event for those features.
   final TapCallback? onTap;
 
+  /// Invoked when the user changes the text selection, with the selected string
+  /// or `null` when the selection is cleared.
+  ///
+  /// Only delivered while [enableTextSelection] is `true`, and only on platforms
+  /// with a text layer — see [PDFViewController.isTextLayerSupported].
+  final TextSelectionChangedCallback? onTextSelectionChanged;
+
+  /// Invoked when the active search match changes, after
+  /// [PDFViewController.searchText], [PDFViewController.nextMatch],
+  /// [PDFViewController.previousMatch] or [PDFViewController.setCurrentMatch].
+  ///
+  /// The index is `-1` and the total `0` when the search is cleared.
+  final SearchResultChangedCallback? onSearchResultChanged;
+
   /// Which gestures should be consumed by the pdf view.
   ///
   /// It is possible for other gesture recognizers to be competing with the pdf view on pointer
@@ -133,6 +151,10 @@ class PDFView extends StatefulWidget {
 
   /// Indicates whether or not the user can swipe horizontally to change pages in the PDF document.
   /// If set to true, horizontal swiping is enabled.
+  ///
+  /// On Android this needs `flutter_pdfview_android_pdfium`; the default
+  /// `androidx.pdf` engine scrolls vertically only and ignores it, as it does
+  /// [pageFling] and [pageSnap].
   final bool swipeHorizontal;
 
   /// Indicates whether or not the PDF viewer should show scroll indicators - scroll handles on
@@ -271,6 +293,32 @@ class PDFView extends StatefulWidget {
 
   /// Minimum zoom level. Defaults to 1.0 (fit to page).
   final double minZoom;
+
+  /// Whether the user may long-press to select text in the document.
+  ///
+  /// Defaults to `true`.
+  ///
+  /// - **iOS**: maps to PDFKit's built-in selection
+  ///   ([#285](https://github.com/endigo/flutter_pdfview/issues/285)). Setting it
+  ///   to `false` disables the long-press recognizers and clears any selection,
+  ///   which is the supported way to stop users copying text out of a document
+  ///   ([#108](https://github.com/endigo/flutter_pdfview/issues/108)).
+  /// - **Android** (default `androidx.pdf` engine): `false` clears any selection
+  ///   and drops new ones as they appear, at runtime.
+  /// - **Android with `flutter_pdfview_android_pdfium`**: no selection UI, so
+  ///   `false` only suppresses the long-press callback, applied on the next
+  ///   document load.
+  final bool enableTextSelection;
+
+  /// Whether the system edit menu offers copy / share / look-up for a selection.
+  ///
+  /// Defaults to `true`. Set both this and [enableTextSelection] to `false` to
+  /// stop text leaving the document entirely.
+  ///
+  /// Supported on iOS and on Android's default `androidx.pdf` engine, where it
+  /// removes Copy, Copy link and smart actions from the selection menu. No
+  /// effect with `flutter_pdfview_android_pdfium`, which has no selection.
+  final bool enableCopy;
 
   @override
   State<PDFView> createState() => _PDFViewState();

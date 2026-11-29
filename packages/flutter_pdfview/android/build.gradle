@@ -35,7 +35,6 @@ rootProject.allprojects {
     repositories {
         google()
         mavenCentral()
-        maven { url 'https://jitpack.io' }
     }
 }
 
@@ -43,21 +42,34 @@ apply plugin: 'com.android.library'
 
 // Built-in Kotlin migration (Flutter 3.44+ / AGP 9+).
 //
-// AGP 9 compiles Kotlin itself, and Flutter fails the build of any app whose
-// plugins also apply the Kotlin Gradle Plugin. Applying it unconditionally
-// would therefore break future Flutter releases; removing it unconditionally
-// would break every user still on AGP 8, which this plugin supports because
-// pubspec.yaml only requires Flutter >= 3.32. So it is applied only where it is
-// still the thing that provides Kotlin compilation.
+// With AGP 9 and `android.builtInKotlin` on (AGP 9's default), AGP compiles
+// Kotlin itself and Flutter warns about — and will later reject — plugins that
+// also apply the Kotlin Gradle Plugin. Everywhere else something still has to
+// apply KGP: below AGP 9 (this plugin supports Flutter >= 3.32), and on AGP 9
+// with `android.builtInKotlin=false`, which Flutter 3.50's app template sets.
+// This mirrors Flutter's own isBuiltInKotlinEnabled check.
+//
+// It goes through pluginManager rather than an `apply plugin:` line on
+// purpose: Flutter detects a plugin's KGP usage by matching that line in the
+// build file, anywhere, conditional or not, and then skips applying KGP
+// itself. A conditional `apply plugin:` therefore left AGP 9 builds without
+// Kotlin compilation at all ("Could not find method kotlin()"). Applying it a
+// second time when Flutter has already done so is a no-op.
 //
 // https://docs.flutter.dev/release/breaking-changes/migrate-to-built-in-kotlin/for-plugin-authors
 def agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0] as int
-if (agpMajor < 9) {
-    apply plugin: 'kotlin-android'
+def builtInKotlinProperty = providers.gradleProperty('android.builtInKotlin').getOrNull()
+def builtInKotlinEnabled = agpMajor >= 9 &&
+        (builtInKotlinProperty == null || builtInKotlinProperty.toBoolean())
+if (!builtInKotlinEnabled) {
+    pluginManager.apply('kotlin-android')
 }
 
 android {
     compileSdk 36
+    // androidx.pdf is built against SDK extension 19 and requires its
+    // consumers — this module and the app — to compile against it too.
+    compileSdkExtension 19
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -65,7 +77,9 @@ android {
     }
 
     defaultConfig {
-        minSdk = 21
+        // androidx.pdf's floor: Android 9. Apps that support older devices
+        // opt into flutter_pdfview_android_pdfium instead.
+        minSdk = 28
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         consumerProguardFiles 'proguard-rules.pro'
     }
@@ -89,14 +103,6 @@ android {
         }
     }
     if (project.android.hasProperty("namespace")) { namespace 'io.endigo.plugins.pdfviewflutter' }
-
-    // #287: pdfium-android ships libc++_shared.so; apps that also pull another
-    // native lib (ffmpeg-kit, etc.) hit mergeDebugNativeLibs conflicts.
-    packaging {
-        jniLibs {
-            pickFirsts += ['**/libc++_shared.so']
-        }
-    }
 }
 
 // Replaces the `kotlinOptions` block, which Built-in Kotlin removes. This form
@@ -112,7 +118,10 @@ dependencies {
         compileOnly files(flutterJar)
         testImplementation files(flutterJar)
     }
-    implementation 'com.github.marain87:AndroidPdfViewer:3.2.8'
+    // Android's own PDF renderer behind Jetpack's PdfView; no bundled PDFium.
+    implementation 'androidx.pdf:pdf-viewer:1.0.0-beta01'
+    implementation 'androidx.pdf:pdf-document-service:1.0.0-beta01'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
     implementation 'androidx.annotation:annotation-jvm:1.9.1'
 
     testImplementation 'junit:junit:4.13.2'

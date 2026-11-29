@@ -1,4 +1,4 @@
-package io.endigo.plugins.pdfviewflutter;
+package io.endigo.plugins.pdfviewflutter.pdfium;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
