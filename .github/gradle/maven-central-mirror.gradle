@@ -1,17 +1,28 @@
-// CI only: resolve Maven Central artifacts from Google's mirror first.
-// GitHub runners share IP ranges, and Maven Central rate-limits them
-// (HTTP 429), most often on Robolectric's large native-runtime jar.
-// Repositories added here come before the ones each build declares, and
-// anything the mirror lacks still falls through to those.
+// CI only (the Android unit-test step passes it with --init-script):
+// fetch Maven Central artifacts from Google's mirror of it. GitHub runners
+// share IP ranges, and Maven Central rate-limits them (HTTP 429), most often
+// on Robolectric's 159 MB native-runtime jar.
+//
+// This only rewrites the URL of repositories that already point at Maven
+// Central; it adds none, so it stays within Flutter's settings-repository
+// rules and leaves every other repository as the build declared it.
+def central = 'https://repo.maven.apache.org/maven2'
 def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
 
-allprojects {
-    buildscript {
-        repositories {
-            maven { url mirror }
+def useMirror = { RepositoryHandler repos ->
+    repos.withType(MavenArtifactRepository).configureEach { repo ->
+        if (repo.url.toString().startsWith(central)) {
+            repo.url = mirror
         }
     }
-    repositories {
-        maven { url mirror }
-    }
+}
+
+beforeSettings { settings ->
+    useMirror(settings.pluginManagement.repositories)
+    useMirror(settings.dependencyResolutionManagement.repositories)
+}
+
+allprojects {
+    useMirror(buildscript.repositories)
+    useMirror(repositories)
 }

@@ -65,8 +65,6 @@ jobs:
           java-version: '17'
           # Caches ~/.gradle so dependencies are not downloaded on every run.
           cache: gradle
-      - name: Resolve Maven Central from Google's mirror
-        run: mkdir -p ~/.gradle/init.d && cp .github/gradle/maven-central-mirror.gradle ~/.gradle/init.d/
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -98,7 +96,9 @@ jobs:
       - name: Android unit tests
         env:
           ANDROID_MODULE: ${{ matrix.module }}
-        run: ./scripts/run_android_unit_tests.sh
+        # The mirror applies to this standalone module build only: the
+        # example app's Flutter settings reject repositories added this way.
+        run: ./scripts/run_android_unit_tests.sh --init-script "$GITHUB_WORKSPACE/.github/gradle/maven-central-mirror.gradle"
 
   emulator:
     # Drives example/integration_test against the real native viewer.
@@ -143,8 +143,6 @@ jobs:
           java-version: '17'
           # Caches ~/.gradle so dependencies are not downloaded on every run.
           cache: gradle
-      - name: Resolve Maven Central from Google's mirror
-        run: mkdir -p ~/.gradle/init.d && cp .github/gradle/maven-central-mirror.gradle ~/.gradle/init.d/
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
