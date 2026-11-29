@@ -106,46 +106,48 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 
 ## Options
 
-| Name                  | Android | iOS |      Default      |
-|:----------------------| :-----: | :-: |:-----------------:|
-| defaultPage           |   ✅    | ✅  |        `0`        |
-| onViewCreated         |   ✅    | ✅  |      `null`       |
-| onRender              |   ✅    | ✅  |      `null`       |
-| onPageChanged         |   ✅    | ✅  |      `null`       |
-| onLoadComplete        |   ✅    | ✅  |      `null`       |
-| onDraw                |   ✅    | ✅  |      `null`       |
-| onTap                 |   ✅    | ✅  |      `null`       |
-| onTextSelectionChanged |   ❌    | ✅  |      `null`       |
-| onSearchResultChanged |   ❌    | ✅  |      `null`       |
-| enableTextSelection   |   ⚠️    | ✅  |      `true`       |
-| enableCopy            |   ❌    | ✅  |      `true`       |
-| onError               |   ✅    | ✅  |      `null`       |
-| onPageError           |   ✅    | ❌  |      `null`       |
-| onPasswordRequired    |   ✅    | ✅  |      `null`       |
-| onLinkHandle          |   ✅    | ✅  |      `null`       |
-| gestureRecognizers    |   ✅    | ✅  |      `null`       |
-| filePath              |   ✅    | ✅  |                   |
-| pdfData               |   ✅    | ✅  |                   |
-| fitPolicy             |   ✅    | ✅  | `FitPolicy.WIDTH` |
-| pageAlignment*        |   ✅    | ✅  | `PageAlignment.center` |
-| enableSwipe           |   ✅    | ✅  |      `true`       |
-| swipeHorizontal       |   ✅    | ✅  |      `false`      |
-| password              |   ✅    | ✅  |      `null`       |
-| colorMode             |   ✅    | ✅  | `PdfColorMode.system` |
-| nightMode*            |   ✅    | ✅  |      `false`      |
-| autoSpacing*          |   ✅    | ✅  |      `true`       |
-| spacing*              |   ✅    | ✅  |      `null`       |
-| pageFling             |   ✅    | ✅  |      `true`       |
-| pageSnap              |   ✅    | ❌  |      `true`       |
-| preventLinkNavigation |   ✅    | ✅  |      `false`      |
-| backgroundColor       |   ✅    | ✅  |      `null`       |
-| minZoom               |   ✅    | ✅  |        1.0        |
-| maxZoom               |   ✅    | ✅  |        4.0        |
-| showScrollIndicators* |   ✅    | ✅  |      `false`      |
-| enableAntialiasing   |   ✅    | ❌  |      `true`       |
-| useBestQuality        |   ✅    | ❌  |      `true`       |
-| enableRenderDuringScale | ✅    | ❌  |      `true`       |
-| thumbnailRatio*       |   ✅    | ❌  |        0.8        |
+| Name | Android (default) | Android ([PDFium](#android-engines)) | iOS | Default |
+|:-----|:-----:|:-----:|:-----:|:-----:|
+| defaultPage | ✅ | ✅ | ✅ | `0` |
+| onViewCreated | ✅ | ✅ | ✅ | `null` |
+| onRender | ✅ | ✅ | ✅ | `null` |
+| onPageChanged | ✅ | ✅ | ✅ | `null` |
+| onLoadComplete | ✅ | ✅ | ✅ | `null` |
+| onDraw | ✅ | ✅ | ✅ | `null` |
+| onTap | ✅ | ✅ | ✅ | `null` |
+| onTextSelectionChanged | ✅¹ | ❌ | ✅ | `null` |
+| onSearchResultChanged | ✅¹ | ❌ | ✅ | `null` |
+| enableTextSelection | ✅¹ | ❌ | ✅ | `true` |
+| enableCopy | ✅¹ | ❌ | ✅ | `true` |
+| onError | ✅ | ✅ | ✅ | `null` |
+| onPageError | ❌ | ✅ | ❌ | `null` |
+| onPasswordRequired | ✅¹ | ✅ | ✅ | `null` |
+| onLinkHandle | ✅ | ✅ | ✅ | `null` |
+| gestureRecognizers | ✅ | ✅ | ✅ | `null` |
+| filePath | ✅ | ✅ | ✅ |  |
+| pdfData | ✅ | ✅ | ✅ |  |
+| fitPolicy | ✅ | ✅ | ✅ | `FitPolicy.WIDTH` |
+| pageAlignment* | ✅ | ✅ | ✅ | `PageAlignment.center` |
+| enableSwipe | ✅ | ✅ | ✅ | `true` |
+| swipeHorizontal | ❌ | ✅ | ✅ | `false` |
+| password | ✅¹ | ✅ | ✅ | `null` |
+| colorMode | ✅ | ✅ | ✅ | `PdfColorMode.system` |
+| nightMode* | ✅ | ✅ | ✅ | `false` |
+| autoSpacing* | ✅ | ✅ | ✅ | `true` |
+| spacing* | ✅ | ✅ | ✅ | `null` |
+| pageFling | ❌ | ✅ | ✅ | `true` |
+| pageSnap | ❌ | ✅ | ❌ | `true` |
+| preventLinkNavigation | ✅ | ✅ | ✅ | `false` |
+| backgroundColor | ✅ | ✅ | ✅ | `null` |
+| minZoom | ✅ | ✅ | ✅ | 1.0 |
+| maxZoom | ✅ | ✅ | ✅ | 4.0 |
+| showScrollIndicators* | ✅ | ✅ | ✅ | `false` |
+| enableAntialiasing | ❌ | ✅ | ❌ | `true` |
+| useBestQuality | ❌ | ✅ | ❌ | `true` |
+| enableRenderDuringScale | ❌ | ✅ | ❌ | `true` |
+| thumbnailRatio* | ❌ | ✅ | ❌ | 0.8 |
+
+¹ Needs Android 15, or Android 11+ with the PDF system update (S extension 13). On older devices text queries throw `UnsupportedError` and a password-protected file reports `onError` instead; check `isTextLayerSupported()`.
 
 Notes:
 - `enableTextSelection` and `enableCopy` work on iOS and on Android's default engine. With `flutter_pdfview_android_pdfium` there is no text layer, so they have no effect — see [Text layer](#text-layer), and always check `isTextLayerSupported()` before offering that UI.
