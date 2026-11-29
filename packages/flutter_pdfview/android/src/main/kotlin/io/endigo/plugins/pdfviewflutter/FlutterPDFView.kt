@@ -1294,8 +1294,6 @@ class FlutterPDFView(
                 else -> FitPolicy.BOTH
             }
 
-        @JvmStatic
-        @VisibleForTesting
         /** Where Flutter packs the asset [asset] inside the APK. */
         @JvmStatic
         fun assetLookupKey(asset: String): String =
@@ -1305,6 +1303,8 @@ class FlutterPDFView(
         fun assetNotFoundMessage(asset: String): String =
             "cannot create document: Asset not found: $asset. Is it listed under flutter/assets in pubspec.yaml?"
 
+        @JvmStatic
+        @VisibleForTesting
         fun getURI(uri: String?): Uri {
             if (uri == null || uri.isEmpty()) return Uri.EMPTY
             // Absolute filesystem paths without a scheme (path_provider / temp
