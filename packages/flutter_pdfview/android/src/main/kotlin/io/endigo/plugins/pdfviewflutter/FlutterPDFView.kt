@@ -104,7 +104,11 @@ class FlutterPDFView(
     private var maxPageWidth = 0f
     private var maxPageHeight = 0f
 
-    /** Copy of `pdfData` on disk; `PdfRenderer` needs a seekable file descriptor. */
+    /**
+     * Copy of `pdfData` or of an asset on disk: `PdfRenderer` needs a seekable
+     * file descriptor, which neither bytes nor a (possibly compressed) APK
+     * asset can provide.
+     */
     private var dataFile: File? = null
 
     /** Pending `unlock`, settled once its reopen succeeds or fails. */
@@ -196,20 +200,38 @@ class FlutterPDFView(
 
     private fun passwordParam(): String? = (params["password"] as? String)?.takeIf { it.isNotEmpty() }
 
-    /** URI of the document to open, writing `pdfData` to a private file first. */
+    /**
+     * URI of the document to open. `pdfData` and Flutter assets are written to
+     * a private file first (once per view; deleted on dispose).
+     */
     private suspend fun documentUri(): Uri? {
         val filePath = params["filePath"] as? String
         if (filePath != null) {
             return getURI(filePath)
         }
-        val data = params["pdfData"] as? ByteArray ?: return null
         val existing = dataFile
         if (existing != null && existing.exists()) {
             return Uri.fromFile(existing)
         }
+        val assetPath = params["assetPath"] as? String
+        val data = params["pdfData"] as? ByteArray
+        if (assetPath == null && data == null) return null
         val file = withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, DATA_DIR).apply { mkdirs() }
-            File.createTempFile("pdfview_${viewId}_", ".pdf", dir).also { it.writeBytes(data) }
+            val file = File.createTempFile("pdfview_${viewId}_", ".pdf", dir)
+            if (assetPath != null) {
+                try {
+                    context.assets.open(assetLookupKey(assetPath)).use { input ->
+                        FileOutputStream(file).use { output -> input.copyTo(output) }
+                    }
+                } catch (e: java.io.FileNotFoundException) {
+                    file.delete()
+                    throw java.io.FileNotFoundException(assetNotFoundMessage(assetPath))
+                }
+            } else {
+                file.writeBytes(data!!)
+            }
+            file
         }
         dataFile = file
         return Uri.fromFile(file)
@@ -228,7 +250,7 @@ class FlutterPDFView(
             try {
                 val uri = documentUri()
                 if (uri == null) {
-                    reportError("cannot create document: No filePath or pdfData provided.")
+                    reportError("cannot create document: No filePath, assetPath or pdfData provided.")
                     completeUnlock(false)
                     return@launch
                 }
@@ -261,6 +283,12 @@ class FlutterPDFView(
                         notifyPasswordRequired(passwordSupplied = !password.isNullOrEmpty())
                         reportError(e.toString())
                     }
+                }
+                completeUnlock(false)
+            } catch (e: java.io.FileNotFoundException) {
+                Log.w(TAG, "openDocument", e)
+                if (!disposed) {
+                    reportError(e.message ?: e.toString())
                 }
                 completeUnlock(false)
             } catch (e: Exception) {
@@ -1268,6 +1296,15 @@ class FlutterPDFView(
 
         @JvmStatic
         @VisibleForTesting
+        /** Where Flutter packs the asset [asset] inside the APK. */
+        @JvmStatic
+        fun assetLookupKey(asset: String): String =
+            io.flutter.FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(asset)
+
+        @JvmStatic
+        fun assetNotFoundMessage(asset: String): String =
+            "cannot create document: Asset not found: $asset. Is it listed under flutter/assets in pubspec.yaml?"
+
         fun getURI(uri: String?): Uri {
             if (uri == null || uri.isEmpty()) return Uri.EMPTY
             // Absolute filesystem paths without a scheme (path_provider / temp

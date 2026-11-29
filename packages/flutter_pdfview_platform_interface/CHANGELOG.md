@@ -11,6 +11,10 @@
   found nothing" and never "not supported here"
 - Document the text-layer contract in the package README (unsupported must throw,
   not return empty)
+- Add `PdfViewCreationParams.assetPath`, sent as `assetPath`: a Flutter asset key
+  the implementation resolves in the app bundle itself, so asset bytes never
+  pass through Dart. `filePath` is now documented as a path or URI (`file:`
+  everywhere, `content:` on Android)
 - Non-breaking for existing implementations that extend `FlutterPdfViewPlatform`
 
 ## 1.0.1

@@ -84,9 +84,15 @@ private extension Dictionary where Key == String, Value == Any {
 @objc(FLTPDFViewFactory)
 final class PDFViewFactory: NSObject, FlutterPlatformViewFactory {
     private let messenger: FlutterBinaryMessenger
+    /// Maps a Flutter asset key (`assets/a.pdf`) to its path in the app bundle.
+    private let assetKeyLookup: (String) -> String
 
-    init(messenger: FlutterBinaryMessenger) {
+    init(
+        messenger: FlutterBinaryMessenger,
+        assetKeyLookup: @escaping (String) -> String
+    ) {
         self.messenger = messenger
+        self.assetKeyLookup = assetKeyLookup
         super.init()
     }
 
@@ -103,7 +109,8 @@ final class PDFViewFactory: NSObject, FlutterPlatformViewFactory {
             frame: frame,
             viewIdentifier: viewId,
             arguments: args,
-            binaryMessenger: messenger
+            binaryMessenger: messenger,
+            assetKeyLookup: assetKeyLookup
         )
     }
 }
@@ -115,14 +122,17 @@ final class PDFViewController: NSObject, FlutterPlatformView, PDFViewDelegate {
     private var pdfView: FlutterPDFView!
     private let viewId: Int64
     private let channel: FlutterMethodChannel
+    private let assetKeyLookup: (String) -> String
 
     init(
         frame: CGRect,
         viewIdentifier viewId: Int64,
         arguments args: Any?,
-        binaryMessenger messenger: FlutterBinaryMessenger
+        binaryMessenger messenger: FlutterBinaryMessenger,
+        assetKeyLookup: @escaping (String) -> String
     ) {
         self.viewId = viewId
+        self.assetKeyLookup = assetKeyLookup
         channel = FlutterMethodChannel(
             name: "plugins.endigo.io/pdfview_\(viewId)",
             binaryMessenger: messenger
@@ -195,6 +205,12 @@ final class PDFViewController: NSObject, FlutterPlatformView, PDFViewDelegate {
 
     func invokeChannelMethod(_ name: String, arguments args: Any?) {
         channel.invokeMethod(name, arguments: args)
+    }
+
+    /// The bundle path of the Flutter asset [asset], or nil when the app does
+    /// not bundle it.
+    func bundlePath(forAsset asset: String) -> String? {
+        Bundle.main.path(forResource: assetKeyLookup(asset), ofType: nil)
     }
 
     func view() -> UIView {
@@ -490,7 +506,20 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
 
         defaultPageIndex = args?.integer("defaultPage") ?? 0
 
-        if let filePath = args?["filePath"] as? String {
+        // A Flutter asset is opened in place from the app bundle: no copy, and
+        // the bytes never pass through Dart.
+        var assetFilePath: String?
+        if args?["filePath"] as? String == nil, let asset = args?["assetPath"] as? String {
+            guard let path = controller?.bundlePath(forAsset: asset) else {
+                reportError(
+                    "cannot create document: Asset not found: \(asset). Is it listed under flutter/assets in pubspec.yaml?"
+                )
+                return
+            }
+            assetFilePath = path
+        }
+
+        if let filePath = (args?["filePath"] as? String) ?? assetFilePath {
             // Support plain paths and file:// URIs (#266 parity with Android).
             // URL(string:) returns nil for unescaped characters (spaces, etc.);
             // never fall back to fileURLWithPath on a full "file://..." string.
@@ -537,7 +566,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
 
         guard let document else {
             reportError(
-                "cannot create document: No filePath or pdfData provided."
+                "cannot create document: No filePath, assetPath or pdfData provided."
             )
             return
         }

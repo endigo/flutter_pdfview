@@ -270,6 +270,23 @@ class FlutterPDFView(
             } else {
                 view.fromUri(uri)
             }
+        } else if (params["assetPath"] != null) {
+            val asset = params["assetPath"] as String
+            val key = assetLookupKey(asset)
+            val exists = try {
+                context.assets.open(key).close()
+                true
+            } catch (e: java.io.IOException) {
+                false
+            }
+            if (exists) {
+                config = view.fromAsset(key)
+            } else {
+                methodChannel.invokeMethod(
+                    "onError",
+                    mapOf("error" to assetNotFoundMessage(asset)),
+                )
+            }
         } else if (params["pdfData"] != null) {
             val data = params["pdfData"] as ByteArray
             config = view.fromBytes(data)
@@ -409,7 +426,7 @@ class FlutterPDFView(
             view.maxZoom = effectiveMax
             view.minZoom = effectiveMin
         } else {
-            // No filePath / pdfData — reveal so the host is not stuck hidden.
+            // No usable source — reveal so the host is not stuck hidden.
             revealContent()
             // No load callback will ever settle an unlock queued before this.
             completeUnlock(false)
@@ -1431,6 +1448,15 @@ class FlutterPDFView(
                 else -> FitPolicy.BOTH
             }
         }
+
+        /** Where Flutter packs the asset [asset] inside the APK. */
+        @JvmStatic
+        fun assetLookupKey(asset: String): String =
+            io.flutter.FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(asset)
+
+        @JvmStatic
+        fun assetNotFoundMessage(asset: String): String =
+            "cannot create document: Asset not found: $asset. Is it listed under flutter/assets in pubspec.yaml?"
 
         @JvmStatic
         @VisibleForTesting

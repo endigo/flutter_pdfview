@@ -5,3 +5,5 @@
   horizontal paging (`swipeHorizontal`, `pageFling`, `pageSnap`) or Android
   5.0–8.1. Behaviour is unchanged from `flutter_pdfview` 2.0.0-beta.1's Android
   engine.
+- Opens `PdfSource.asset` documents straight from the APK (`assetPath`), and
+  reports a missing asset through `onError`.

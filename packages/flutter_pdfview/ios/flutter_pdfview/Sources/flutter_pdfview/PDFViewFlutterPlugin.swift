@@ -9,7 +9,10 @@ import UIKit
 @objc(FLTPDFViewFlutterPlugin)
 public final class PDFViewFlutterPlugin: NSObject, FlutterPlugin {
     public static func register(with registrar: FlutterPluginRegistrar) {
-        let pdfViewFactory = PDFViewFactory(messenger: registrar.messenger())
+        let pdfViewFactory = PDFViewFactory(
+            messenger: registrar.messenger(),
+            assetKeyLookup: { registrar.lookupKey(forAsset: $0) }
+        )
         registrar.register(pdfViewFactory, withId: "plugins.endigo.io/pdfview")
     }
 }

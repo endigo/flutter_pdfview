@@ -31,6 +31,22 @@ Pre-releases are not picked up by a `^` constraint; pin `flutter_pdfview: 2.0.0-
   JVM 17) and the iOS plugin in Swift 5.9. Public Dart API, import path and the registered
   native class names are unchanged
 
+### Document sources
+
+- New `PDFView.source` takes a `PdfSource`, so the common cases need no copying:
+  - `PdfSource.asset('assets/manual.pdf')` opens a Flutter asset natively, from the app bundle on
+    iOS (no copy) and the APK on Android, without its bytes passing through Dart
+  - `PdfSource.network(url, headers: ...)` downloads to a temporary file first, shows the new
+    `PDFView.placeholder` meanwhile, reports failures (including non-2xx statuses) through
+    `onError`, and deletes the file when the view goes away
+  - `PdfSource.uri(uri)` opens `file:` URIs everywhere and `content:` URIs on Android (the
+    system file picker, other apps' providers)
+  - `PdfSource.file(path)` and `PdfSource.bytes(data)` match the existing `filePath` / `pdfData`
+- `filePath` and `pdfData` keep working unchanged. Sources compare by value: rebuilding with an
+  equal source keeps the document open; a different one loads the new document
+- A missing asset reports `onError` with "Asset not found: …" on every engine
+- Adds `example/integration_test/sources_test.dart` and a "Document sources" example screen
+
 ### Text layer
 
 - Add the **text layer**: find-in-document

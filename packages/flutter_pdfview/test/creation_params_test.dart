@@ -7,6 +7,7 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 /// Every key `_CreationParams.toMap()` is expected to produce.
 const Set<String> _expectedKeys = <String>{
   'filePath',
+  'assetPath',
   'pdfData',
   'enableSwipe',
   'swipeHorizontal',

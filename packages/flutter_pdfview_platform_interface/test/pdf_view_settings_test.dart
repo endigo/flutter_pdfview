@@ -128,8 +128,19 @@ void main() {
       final Map<String, dynamic> map = params.toMap();
       expect(map['filePath'], '/tmp/demo.pdf');
       expect(map['pdfData'], isNull);
+      expect(map['assetPath'], isNull);
       expect(map['defaultPage'], 2);
       expect(map['colorMode'], 'light');
+    });
+
+    test('sends an asset as its key, for the implementation to resolve', () {
+      final Map<String, dynamic> map = PdfViewCreationParams(
+        assetPath: 'assets/manual.pdf',
+        settings: PdfViewSettings(),
+      ).toMap();
+      expect(map['assetPath'], 'assets/manual.pdf');
+      expect(map['filePath'], isNull);
+      expect(map['pdfData'], isNull);
     });
   });
 }

@@ -108,6 +108,8 @@ is `publish_to: none`. The `Publish to pub.dev` GitHub workflow already sets
 2. **Core Dart API** (`lib/flutter_pdfview.dart`):
    - A single library; everything under `lib/src/` is a `part` of it, not an importable library.
      Adding a file there means adding a matching `part` directive to `lib/flutter_pdfview.dart`.
+     The one exception is `lib/src/download/`, a small internal library imported conditionally
+     (`dart:io` vs. a stub) because a `part` cannot carry its own imports.
    - Re-exports the shared value types from the platform interface, so the public import path
      for users is unchanged.
    - `lib/src/pdf_view.dart` — the `PDFView` widget; delegates view construction to
@@ -116,6 +118,9 @@ is `publish_to: none`. The `Publish to pub.dev` GitHub workflow already sets
      `PdfViewPlatformController`
    - `lib/src/pdf_view_settings.dart` — builds `PdfViewSettings` / `PdfViewCallbacks` from the
      widget, and resolves `PdfColorMode.system` before it reaches the interface
+   - `lib/src/pdf_source.dart` — `PdfSource` (`file`, `asset`, `bytes`, `uri`, `network`).
+     Assets are sent as `assetPath` and resolved natively; network sources are downloaded in Dart
+     (`lib/src/download/`) and sent as `filePath`; URIs are sent as `filePath` strings
    - `lib/src/types.dart` — only `PDFViewCreatedCallback`; the rest live in the interface
 
 3. **Android Implementation** (`android/src/main/kotlin/io/endigo/plugins/pdfviewflutter/`):
@@ -144,7 +149,8 @@ is `publish_to: none`. The `Publish to pub.dev` GitHub workflow already sets
 
 ### Key Features
 
-- **File Loading**: From file path or binary data (Uint8List)
+- **Document sources** (`PDFView.source` / `PdfSource`): asset, file, `file:`/`content:` URI,
+  bytes, network URL. `filePath` / `pdfData` still work
 - **Navigation**: Page navigation (optional Android `setPage(withAnimation:)`), swipe,
   horizontal/vertical scrolling, page alignment, optional inter-page `spacing`
 - **Rendering Options**: Color mode (light/dark/system), auto-spacing, page snap, fit policies

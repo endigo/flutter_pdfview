@@ -197,6 +197,15 @@ class _MyAppState extends State<MyApp> {
                     ),
                   ),
                   TextButton(
+                    child: const Text('Document sources (asset, URL, bytes)'),
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (context) => const SourcesScreen()),
+                      );
+                    },
+                  ),
+                  TextButton(
                     child: const Text('Open PDF'),
                     onPressed: () {
                       if (pathPDF.isNotEmpty) {
@@ -288,6 +297,84 @@ class _MyAppState extends State<MyApp> {
             },
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Opens one document through each [PdfSource]: no copying to a file first.
+class SourcesScreen extends StatefulWidget {
+  /// Creates the document-sources demo.
+  const SourcesScreen({super.key});
+
+  @override
+  State<SourcesScreen> createState() => _SourcesScreenState();
+}
+
+class _SourcesScreenState extends State<SourcesScreen> {
+  static final Map<String, PdfSource> _sources = <String, PdfSource>{
+    'Asset': const PdfSource.asset('assets/demo-text.pdf'),
+    'URL': PdfSource.network(
+      Uri.parse('https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf'),
+    ),
+  };
+
+  String _selected = 'Asset';
+  PdfSource? _bytes;
+  String? _status;
+
+  Future<void> _selectBytes() async {
+    // Bytes from anywhere: a database, an encrypted store, an API response.
+    final ByteData data = await rootBundle.load('assets/demo-text.pdf');
+    setState(() {
+      _bytes = PdfSource.bytes(data.buffer.asUint8List());
+      _selected = 'Bytes';
+      _status = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final PdfSource? source = _selected == 'Bytes' ? _bytes : _sources[_selected];
+    return Scaffold(
+      appBar: AppBar(title: const Text('Document sources')),
+      body: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Wrap(
+              spacing: 8,
+              children: <Widget>[
+                for (final String name in _sources.keys)
+                  ChoiceChip(
+                    label: Text(name),
+                    selected: _selected == name,
+                    onSelected: (_) => setState(() {
+                      _selected = name;
+                      _status = null;
+                    }),
+                  ),
+                ChoiceChip(
+                  label: const Text('Bytes'),
+                  selected: _selected == 'Bytes',
+                  onSelected: (_) => _selectBytes(),
+                ),
+              ],
+            ),
+          ),
+          if (_status != null) Padding(padding: const EdgeInsets.all(8), child: Text(_status!)),
+          Expanded(
+            child: source == null
+                ? const SizedBox.shrink()
+                : PDFView(
+                    // Changing the source loads the new document in place.
+                    source: source,
+                    placeholder: const Center(child: CircularProgressIndicator()),
+                    onRender: (int? pages) => setState(() => _status = '$_selected: $pages pages'),
+                    onError: (dynamic error) => setState(() => _status = 'Error: $error'),
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -685,10 +772,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
       ),
       actions: <Widget>[
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        TextButton(
-          onPressed: () => Navigator.pop(context, _field.text),
-          child: const Text('Open'),
-        ),
+        TextButton(onPressed: () => Navigator.pop(context, _field.text), child: const Text('Open')),
       ],
     );
   }

@@ -1,20 +1,20 @@
 /// A Flutter plugin that renders PDF documents with the platform's native
-/// viewer: PDFKit on iOS and AndroidPdfViewer on Android.
+/// viewer: PDFKit on iOS and Android's own PDF renderer (`androidx.pdf`) on
+/// Android.
 ///
-/// Add a [PDFView] to the widget tree with either a [PDFView.filePath] pointing
-/// at a file on disk or the raw bytes in [PDFView.pdfData], then drive the
-/// document from Dart through the [PDFViewController] handed to
-/// [PDFView.onViewCreated]:
+/// Add a [PDFView] to the widget tree with a [PdfSource] (an asset, a file, a
+/// URI, bytes or a URL), then drive the document from Dart through the
+/// [PDFViewController] handed to [PDFView.onViewCreated]:
 ///
 /// ```dart
 /// PDFView(
-///   filePath: path,
+///   source: PdfSource.asset('assets/manual.pdf'),
 ///   fitPolicy: FitPolicy.BOTH,
 ///   pageAlignment: PageAlignment.top, // optional; default centers short docs
 ///   onViewCreated: (PDFViewController controller) async {
 ///     final int? pages = await controller.getPageCount();
 ///     await controller.setPage(0);
-///     // Text search is iOS-only today — always check first.
+///     // Not every device has a text layer — always check first.
 ///     if (await controller.isTextLayerSupported()) {
 ///       await controller.searchText('invoice');
 ///     }
@@ -39,6 +39,8 @@ import 'package:flutter/material.dart' show Theme;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
+import 'src/download/download.dart';
+
 // The public value types live in the platform interface so that every
 // implementation shares them, but they stay part of this package's public API.
 export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
@@ -60,6 +62,7 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         TapCallback,
         TextSelectionChangedCallback;
 
+part 'src/pdf_source.dart';
 part 'src/pdf_view.dart';
 part 'src/pdf_view_controller.dart';
 part 'src/pdf_view_settings.dart';

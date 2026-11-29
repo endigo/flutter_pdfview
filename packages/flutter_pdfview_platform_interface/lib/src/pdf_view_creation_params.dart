@@ -4,14 +4,28 @@ import 'pdf_view_settings.dart';
 
 /// The parameters handed to a native PDF view when it is first created.
 ///
-/// Exactly one document source is expected: [filePath], pointing at a file on
-/// disk, or [pdfData], holding the raw bytes of the document.
+/// Exactly one document source is expected:
+///
+/// * [filePath]: a file on disk, as a plain path or a URI. Every
+///   implementation accepts `file:` URIs; Android also opens `content:` URIs.
+/// * [assetPath]: a Flutter asset key such as `assets/manual.pdf`, which the
+///   implementation resolves in the app bundle itself.
+/// * [pdfData]: the raw bytes of the document.
+///
+/// Sources that need work in Dart first (a download, for example) are
+/// resolved by `flutter_pdfview` before the view is created and arrive here as
+/// a [filePath].
 class PdfViewCreationParams {
   /// Creates the creation parameters for a native PDF view.
-  PdfViewCreationParams({this.filePath, this.pdfData, required this.settings});
+  PdfViewCreationParams({this.filePath, this.assetPath, this.pdfData, required this.settings});
 
-  /// The path of the document to load from disk.
+  /// The path or URI of the document to load from disk.
   final String? filePath;
+
+  /// The key of a Flutter asset holding the document, as listed in
+  /// `pubspec.yaml` (for example `assets/manual.pdf`, or
+  /// `packages/<package>/assets/manual.pdf` for a package's asset).
+  final String? assetPath;
 
   /// The binary data of a PDF document.
   final Uint8List? pdfData;
@@ -22,6 +36,11 @@ class PdfViewCreationParams {
   /// Serializes the document source and every setting into the wire format
   /// expected by the native view factories.
   Map<String, dynamic> toMap() {
-    return <String, dynamic>{'filePath': filePath, 'pdfData': pdfData, ...settings.toMap()};
+    return <String, dynamic>{
+      'filePath': filePath,
+      'assetPath': assetPath,
+      'pdfData': pdfData,
+      ...settings.toMap(),
+    };
   }
 }

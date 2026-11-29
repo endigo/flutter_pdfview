@@ -2,20 +2,27 @@ part of '../flutter_pdfview.dart';
 
 /// A widget that renders a PDF document using the platform's native viewer.
 ///
-/// Exactly one document source must be supplied: either [filePath], pointing at
-/// a file on disk, or [pdfData], holding the raw bytes of the document.
+/// Give it exactly one document: a [source] (an asset, a file, a URI, bytes or
+/// a URL — see [PdfSource]), or the older [filePath] / [pdfData] parameters,
+/// which keep working.
 ///
-/// Changing [filePath] or [pdfData] recreates the underlying platform view so
-/// that the new document is loaded. Changing any other setting is forwarded to
-/// the native view over the method channel without recreating it.
+/// ```dart
+/// PDFView(source: PdfSource.asset('assets/manual.pdf'))
+/// ```
+///
+/// Changing the document recreates the underlying platform view so that the
+/// new document is loaded. Changing any other setting is forwarded to the
+/// native view over the method channel without recreating it.
 class PDFView extends StatefulWidget {
   /// Creates a widget that displays a PDF document.
   ///
-  /// Either [filePath] or [pdfData] must be non-null.
+  /// Exactly one of [source], [filePath] and [pdfData] must be non-null.
   const PDFView({
     super.key,
+    this.source,
     this.filePath,
     this.pdfData,
+    this.placeholder,
     this.onViewCreated,
     this.onRender,
     this.onPageChanged,
@@ -57,7 +64,10 @@ class PDFView extends StatefulWidget {
     this.minZoom = 1.0,
     this.enableTextSelection = true,
     this.enableCopy = true,
-  }) : assert(filePath != null || pdfData != null),
+  }) : assert(
+         (source != null ? 1 : 0) + (filePath != null ? 1 : 0) + (pdfData != null ? 1 : 0) == 1,
+         'Give PDFView exactly one of source, filePath and pdfData.',
+       ),
        assert(maxZoom > 0, 'maxZoom must be greater than 0'),
        assert(minZoom > 0, 'minZoom must be greater than 0'),
        assert(maxZoom >= minZoom, 'maxZoom must be >= minZoom'),
@@ -139,11 +149,26 @@ class PDFView extends StatefulWidget {
   /// this set for parent-scroll conflicts (e.g. [EagerGestureRecognizer]).
   final Set<Factory<OneSequenceGestureRecognizer>>? gestureRecognizers;
 
+  /// Where to load the document from: an asset, a file, a URI, bytes or a
+  /// URL. See [PdfSource].
+  final PdfSource? source;
+
   /// The path of the document to load from disk.
+  ///
+  /// Equivalent to `source: PdfSource.file(filePath)`.
   final String? filePath;
 
   /// The binary data of a PDF document.
+  ///
+  /// Equivalent to `source: PdfSource.bytes(pdfData)`.
   final Uint8List? pdfData;
+
+  /// Shown while the document source is being prepared, which today means
+  /// while a [PdfSource.network] document downloads. Defaults to an empty box.
+  ///
+  /// Once the native view exists, loading and rendering are reported through
+  /// [onLoadComplete] and [onRender] instead.
+  final Widget? placeholder;
 
   /// Indicates whether or not the user can swipe to change pages in the PDF document. If set to
   /// true, swiping is enabled.
@@ -346,27 +371,73 @@ class _PDFViewState extends State<PDFView> {
   /// no controller yet, and creation params already carry the resolved mode).
   bool _dependenciesReady = false;
 
-  bool _documentChanged(PDFView oldWidget) {
-    if (widget.filePath != oldWidget.filePath) {
-      return true;
+  /// The document source [widget] asks for, whichever parameter it used.
+  static PdfSource _sourceOf(PDFView widget) {
+    return widget.source ??
+        (widget.filePath != null
+            ? PdfSource.file(widget.filePath!)
+            : PdfSource.bytes(widget.pdfData!));
+  }
+
+  /// The temporary file a [NetworkPdfSource] was downloaded to. Owned by this
+  /// state and deleted when the source changes or the view is disposed.
+  String? _downloadedPath;
+
+  /// The network source [_downloadedPath] holds, or is being downloaded for.
+  NetworkPdfSource? _downloadSource;
+
+  /// Bumped to orphan an in-flight download.
+  int _downloadToken = 0;
+
+  /// Starts the download a network source needs, or drops a previous one when
+  /// the source is no longer from the network.
+  void _prepareSource() {
+    final PdfSource source = _sourceOf(widget);
+    if (source is! NetworkPdfSource) {
+      _discardDownload();
+      return;
     }
-    final Uint8List? a = widget.pdfData;
-    final Uint8List? b = oldWidget.pdfData;
-    if (identical(a, b)) {
-      return false;
+    if (_downloadSource == source) {
+      return;
     }
-    if (a == null || b == null || a.length != b.length) {
-      return true;
+    _discardDownload();
+    _downloadSource = source;
+    final int token = _downloadToken;
+    downloadToTemporaryFile(source.url, headers: source.headers).then(
+      (String path) {
+        if (!mounted || token != _downloadToken) {
+          deleteDownloadedFile(path);
+          return;
+        }
+        setState(() {
+          _downloadedPath = path;
+        });
+      },
+      onError: (Object error) {
+        if (!mounted || token != _downloadToken) {
+          return;
+        }
+        widget.onError?.call(error);
+      },
+    );
+  }
+
+  void _discardDownload() {
+    _downloadToken++;
+    _downloadSource = null;
+    final String? path = _downloadedPath;
+    _downloadedPath = null;
+    if (path != null) {
+      // An open native view keeps reading an unlinked file, so this is safe
+      // even before the old view is torn down.
+      deleteDownloadedFile(path);
     }
-    // Same length, different instances: compare bytes. A single pass that stops
-    // at the first difference — exact, unlike a digest, and never slower than
-    // hashing the new list would be.
-    for (int i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) {
-        return true;
-      }
-    }
-    return false;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _prepareSource();
   }
 
   /// Resolves [PDFView.colorMode] to [PdfColorMode.light] or [PdfColorMode.dark].
@@ -447,6 +518,27 @@ class _PDFViewState extends State<PDFView> {
     // _dependencies before build().
     final PdfColorMode resolvedColorMode = _resolveColorMode(context);
 
+    String? filePath;
+    String? assetPath;
+    Uint8List? pdfData;
+    switch (_sourceOf(widget)) {
+      case FilePdfSource(:final String path):
+        filePath = path;
+      case UriPdfSource(:final Uri uri):
+        filePath = uri.toString();
+      case AssetPdfSource(:final String name):
+        assetPath = name;
+      case BytesPdfSource(:final Uint8List data):
+        pdfData = data;
+      case NetworkPdfSource():
+        final String? downloaded = _downloadedPath;
+        if (downloaded == null) {
+          // No native view yet: nothing to create until the file exists.
+          return widget.placeholder ?? const SizedBox.expand();
+        }
+        filePath = downloaded;
+    }
+
     // Capture generation at build time so platform-view creation callbacks
     // from a previous mount cannot complete the current Completer.
     final int generation = _viewGeneration;
@@ -461,8 +553,9 @@ class _PDFViewState extends State<PDFView> {
     return FlutterPdfViewPlatform.instance.buildView(
       key: ValueKey<int>(generation),
       creationParams: PdfViewCreationParams(
-        filePath: widget.filePath,
-        pdfData: widget.pdfData,
+        filePath: filePath,
+        assetPath: assetPath,
+        pdfData: pdfData,
         settings: settings,
       ),
       callbacks: _callbacksFromWidget(widget),
@@ -510,11 +603,12 @@ class _PDFViewState extends State<PDFView> {
   @override
   void didUpdateWidget(PDFView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // #181: filePath / pdfData changes must load a new document. Settings-only
+    // #181: a new document source must load a new document. Settings-only
     // updates go through the method channel; document changes remount the view.
-    final bool documentChanged = _documentChanged(oldWidget);
+    final bool documentChanged = _sourceOf(widget) != _sourceOf(oldWidget);
     if (documentChanged) {
       _remountPlatformView();
+      _prepareSource();
       return;
     }
     _scheduleSettingsUpdate();
@@ -522,6 +616,7 @@ class _PDFViewState extends State<PDFView> {
 
   @override
   void dispose() {
+    _discardDownload();
     // Invalidate in-flight creation callbacks before tearing down the controller.
     _viewGeneration++;
     if (_controller.isCompleted) {
