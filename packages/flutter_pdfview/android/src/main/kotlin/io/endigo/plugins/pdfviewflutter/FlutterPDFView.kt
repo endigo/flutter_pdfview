@@ -314,11 +314,15 @@ class FlutterPDFView(
     }
 
     /**
-     * Seen on the emulators: a document set while the view was detached or
-     * not yet laid out sometimes never reports its first content. Once the
-     * view is attached and has a size, a load that has still not shown
-     * anything after [STALL_CHECK_MS] is restarted by setting the document
-     * again, at most [MAX_STALL_RESTARTS] times.
+     * Seen on the emulators: PdfView sometimes never reports first content
+     * for a document, even while attached and laid out, and setting the
+     * document again does not always help. Once the view is attached and has
+     * a size, a load that has reported nothing after [STALL_CHECK_MS] is
+     * restarted once by setting the document again; if that also reports
+     * nothing, the first render is completed here. The document is open and
+     * measured by then, which is what `onRender` has always meant (1.x fired
+     * it after the initial layout), and search and navigation work on the
+     * document either way.
      */
     private fun scheduleStallCheck() {
         mainHandler.removeCallbacks(stallCheck)
@@ -335,7 +339,8 @@ class FlutterPDFView(
             return
         }
         if (stallRestarts >= MAX_STALL_RESTARTS) {
-            Log.w(TAG, "First content still not loaded after $stallRestarts restarts")
+            Log.w(TAG, "No first content after $stallRestarts restart(s); completing the first render")
+            onFirstContentLoad()
             return
         }
         stallRestarts++
@@ -343,13 +348,17 @@ class FlutterPDFView(
         view.pdfDocument = null
         view.pdfDocument = doc
         applyFitZoom(view)
+        view.invalidate()
         scheduleStallCheck()
     }
 
     private fun onFirstContentLoad() {
-        Log.i(TAG, "First content loaded")
         val view = pdfView ?: return
         if (disposed || document == null) return
+        // Once per document: a late PdfView event after the fallback in
+        // [restartStalledLoad] must not report a second render.
+        if (firstContentLoaded) return
+        Log.i(TAG, "First content loaded")
         firstContentLoaded = true
         mainHandler.removeCallbacks(stallCheck)
         applyFitZoom(view)
@@ -1135,7 +1144,7 @@ class FlutterPDFView(
         private const val DEFAULT_MIN_ZOOM = 1.0f
         private const val DRAW_THROTTLE_MS = 16L
         private const val STALL_CHECK_MS = 1500L
-        private const val MAX_STALL_RESTARTS = 3
+        private const val MAX_STALL_RESTARTS = 1
         private const val DATA_DIR = "flutter_pdfview"
 
         /** Matches Dart [PDFView.enableTextSelection] default. */

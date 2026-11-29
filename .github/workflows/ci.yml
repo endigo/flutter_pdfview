@@ -1,9 +1,14 @@
 name: CI
 
+# Pushes to main, and pull requests. Other branches run on demand
+# (workflow_dispatch). Running on every push as well as on the pull request
+# doubled each commit's jobs and their Maven Central downloads, which got
+# the runners rate-limited (HTTP 429).
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # Runs on the same ref queue rather than cancel each other, so a long
 # emulator run still reports its logs when a newer commit lands.
@@ -58,6 +63,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          # Caches ~/.gradle so dependencies are not downloaded on every run.
+          cache: gradle
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -132,6 +139,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          # Caches ~/.gradle so dependencies are not downloaded on every run.
+          cache: gradle
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
