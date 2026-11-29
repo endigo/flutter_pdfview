@@ -65,6 +65,8 @@ jobs:
           java-version: '17'
           # Caches ~/.gradle so dependencies are not downloaded on every run.
           cache: gradle
+      - name: Resolve Maven Central from Google's mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/gradle/maven-central-mirror.gradle ~/.gradle/init.d/
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -141,6 +143,8 @@ jobs:
           java-version: '17'
           # Caches ~/.gradle so dependencies are not downloaded on every run.
           cache: gradle
+      - name: Resolve Maven Central from Google's mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/gradle/maven-central-mirror.gradle ~/.gradle/init.d/
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

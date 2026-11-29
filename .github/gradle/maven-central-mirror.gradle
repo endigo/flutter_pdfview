@@ -1,0 +1,17 @@
+// CI only: resolve Maven Central artifacts from Google's mirror first.
+// GitHub runners share IP ranges, and Maven Central rate-limits them
+// (HTTP 429), most often on Robolectric's large native-runtime jar.
+// Repositories added here come before the ones each build declares, and
+// anything the mirror lacks still falls through to those.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+allprojects {
+    buildscript {
+        repositories {
+            maven { url mirror }
+        }
+    }
+    repositories {
+        maven { url mirror }
+    }
+}
