@@ -350,6 +350,9 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
     private var searchSelections: [PDFSelection] = []
     /// Index into [searchSelections] of the active match, or -1 when none.
     private var currentSearchIndex = -1
+    /// The match `activateSearchMatch` made the current selection, so ending
+    /// the search can clear it without touching a selection the user made.
+    private var searchOwnedSelection: PDFSelection?
     /// Last text reported through `onTextSelectionChanged`, to suppress repeats.
     private var lastReportedSelectionText: String?
 
@@ -1408,6 +1411,28 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
             return
         }
 
+        // The initial open waits for a usable size (#190). Until it starts there
+        // is no document to unlock or re-render, and the open reads
+        // `pendingLoadArguments`, so fold the update in there instead; the
+        // creation args and updates share one key set. A null password clears
+        // the pending one; any other null keeps the pending value, as the
+        // runtime paths below do.
+        if !documentLoadStarted {
+            var pending = pendingLoadArguments ?? [:]
+            for (key, value) in settings {
+                if value is NSNull {
+                    if key == "password" {
+                        pending.removeValue(forKey: key)
+                    }
+                    continue
+                }
+                pending[key] = value
+            }
+            pendingLoadArguments = pending
+            result(nil)
+            return
+        }
+
         // A rebuild with a new password reopens the document; a null one
         // arrives as NSNull and is ignored here. PDFKit cannot re-lock an
         // unlocked PDFDocument, so unlike Android a cleared password keeps the
@@ -1586,6 +1611,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         let selection = searchSelections[index]
         // Highlight every match; currentSelection marks the active one.
         pdfView.highlightedSelections = searchSelections
+        searchOwnedSelection = selection
         pdfView.setCurrentSelection(selection, animate: animate)
         pdfView.go(to: selection)
         let map = matchMap(at: index)
@@ -1604,10 +1630,33 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         searchSelections = []
         currentSearchIndex = -1
         pdfView.highlightedSelections = nil
-        // Deliberately leaves any user text selection alone.
+        clearSearchOwnedSelection()
         if notify {
             reportSearchResultChanged(currentIndex: -1, total: 0)
         }
+    }
+
+    /// Clears the current selection if the search installed it, so a finished
+    /// search does not leave its last match selected (and copyable or returned
+    /// by `getSelectedText`). A selection the user made is left alone.
+    private func clearSearchOwnedSelection() {
+        guard let owned = searchOwnedSelection else { return }
+        searchOwnedSelection = nil
+        guard let current = pdfView.currentSelection, isSameSelection(current, owned) else {
+            return
+        }
+        clearActiveSelection(notify: true)
+    }
+
+    /// PDFKit may hand back a copy rather than the instance it was given, so
+    /// selections are compared by text, page and bounds as well as identity.
+    private func isSameSelection(_ lhs: PDFSelection, _ rhs: PDFSelection) -> Bool {
+        if lhs === rhs { return true }
+        guard lhs.string == rhs.string,
+              let page = lhs.pages.first,
+              rhs.pages.first == page
+        else { return false }
+        return lhs.bounds(for: page) == rhs.bounds(for: page)
     }
 
     func searchText(_ call: FlutterMethodCall, result: FlutterResult) {
@@ -1628,9 +1677,8 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         searchSelections = document.findString(query, withOptions: options)
 
         guard !searchSelections.isEmpty else {
-            currentSearchIndex = -1
-            pdfView.highlightedSelections = nil
-            reportSearchResultChanged(currentIndex: -1, total: 0)
+            // Also drops the previous search's active match.
+            clearSearchState(notify: true)
             result([])
             return
         }

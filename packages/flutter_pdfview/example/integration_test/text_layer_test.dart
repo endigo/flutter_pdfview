@@ -163,6 +163,21 @@ void main() {
       expect(await controller.nextMatch(), isNull, reason: 'the session should be gone');
     });
 
+    testWidgets('ending a search does not leave its match selected', (WidgetTester tester) async {
+      final PDFViewController controller = await pumpViewer(tester);
+      if (!await controller.isTextLayerSupported()) return;
+
+      // iOS makes the active match the current selection; once the search
+      // ends, that match must not stay selected (and copyable).
+      await controller.searchText(searchTerm);
+      await controller.clearSearch();
+      expect(await controller.getSelectedText(), isNull, reason: 'after clearSearch');
+
+      await controller.searchText(searchTerm);
+      await controller.searchText('Zeta-not-present');
+      expect(await controller.getSelectedText(), isNull, reason: 'after a search with no hits');
+    });
+
     testWidgets('navigation wraps in both directions', (WidgetTester tester) async {
       final PDFViewController controller = await pumpViewer(tester);
       if (!await controller.isTextLayerSupported()) return;
