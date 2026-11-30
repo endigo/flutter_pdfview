@@ -14,8 +14,28 @@ platform's own renderer: PDFKit on iOS, and Android's PDF renderer (Jetpack
 - **Dark mode** that follows your app's theme, without turning photos into negatives
 - **Paging, zoom, fit and alignment** controls, driven from Dart through `PDFViewController`
 
+## Screenshots
+
+### iOS (PDFKit)
+
+<table>
+<tr><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/home.png" width="200" alt="iOS: Showcase"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/reader.png" width="200" alt="iOS: Reader"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/search.png" width="200" alt="iOS: Find in document"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/reader-dark.png" width="200" alt="iOS: Dark pages"></td></tr>
+<tr><td align="center">Showcase</td><td align="center">Reader</td><td align="center">Find in document</td><td align="center">Dark pages</td></tr>
+</table>
+
+### Android (androidx.pdf)
+
+<table>
+<tr><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/android/home.png" width="200" alt="Android: Showcase"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/android/reader.png" width="200" alt="Android: Reader"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/android/search.png" width="200" alt="Android: Find in document"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/android/reader-dark.png" width="200" alt="Android: Dark pages"></td></tr>
+<tr><td align="center">Showcase</td><td align="center">Reader</td><td align="center">Find in document</td><td align="center">Dark pages</td></tr>
+</table>
+
+From the [example app](example/). Run it with `flutter run` in `example/` to try every
+feature; its **Playground** screen shows the `PDFView(...)` code for whatever options you set.
+
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Loading documents](#loading-documents)
@@ -541,9 +561,10 @@ Wrapping `PDFView` itself in `ColorFiltered` will keep painting a solid tint
 
 ## Full example
 
-Basic viewer (password, color mode, layout). For **search / selection / copy**, see
-[Text layer](#text-layer) and the example app’s `TextSearchScreen`
-(`packages/flutter_pdfview/example` → **Search Text in PDF**).
+Basic viewer (password, color mode, layout). For a complete reader (page slider,
+zoom, search, password prompt), see the example app's
+[`ReaderScreen`](example/lib/src/reader_screen.dart); its **Playground** shows every
+option live, with the code for the current settings.
 
 ```dart
 PDFView(

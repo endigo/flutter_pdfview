@@ -210,13 +210,15 @@ unsupported-path codes). Keep both green.
 `example/integration_test/` drives the real native viewers end to end (`password_test.dart`,
 `text_layer_test.dart`). Text fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`.
 
-The example app (`example/lib/main.dart`) provides comprehensive testing scenarios:
-- Loading from assets and from URL
-- Text search / selection / copy toggles (`TextSearchScreen` + `demo-text.pdf`)
-- Corrupted PDF handling
-- Landscape PDF rendering
-- PDF with links
-- Password-protected documents
+The example app is a showcase, one screen per file under `example/lib/src/`:
+- `reader_screen.dart`: the full reader (slider, go to page, zoom, page colors, fit,
+  search, password prompt, screenshots, error state). The feature demos open it with
+  different `demo_documents.dart` entries (text, protected, links, landscape, corrupted)
+- `sources_screen.dart`: every `PdfSource`, each with copyable code
+- `playground_screen.dart`: every option live (runtime vs creation-time), an event log
+  of every callback, and generated `PDFView(...)` code
+- `test/widget_test.dart` drives these screens with the native view mocked; keep it
+  green when a screen changes, and add a demo here when adding a feature
 
 ## Common Development Tasks
 
