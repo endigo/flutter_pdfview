@@ -35,10 +35,23 @@ class _SourcesScreenState extends State<SourcesScreen> {
     );
   }
 
+  /// The save in progress or done, shared by every caller so that opening
+  /// File and URI in quick succession copies the guide once.
+  Future<File>? _saving;
+
   /// Copies the guide into the app's documents folder, as a downloaded or
-  /// saved file would be. Writes to a temporary file and renames it, so an
-  /// interrupted copy never leaves a partial PDF that later calls would reuse.
-  Future<File> _savedFile() async {
+  /// saved file would be. Concurrent calls share one copy; a failed copy is
+  /// forgotten, so the next call tries again.
+  Future<File> _savedFile() {
+    return _saving ??= _saveGuide().catchError((Object error, StackTrace stack) {
+      _saving = null;
+      Error.throwWithStackTrace(error, stack);
+    });
+  }
+
+  /// Writes to a temporary file and renames it, so an interrupted copy never
+  /// leaves a partial PDF that later calls would reuse.
+  Future<File> _saveGuide() async {
     final Directory dir = await getApplicationDocumentsDirectory();
     final File file = File('${dir.path}/saved-guide.pdf');
     if (await file.exists()) {
