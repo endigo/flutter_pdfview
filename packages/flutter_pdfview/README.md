@@ -51,10 +51,10 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: 2.0.0-beta.1
+  flutter_pdfview: 2.0.0-beta.2
 ```
 
-`2.0.0-beta.1` is a pre-release, so pin it exactly: a `^` constraint does not pick
+`2.0.0-beta.2` is a pre-release, so pin it exactly: a `^` constraint does not pick
 up pre-releases. The current stable release is `1.4.5`; see
 [Migrating from 1.x](#migrating-from-1x) for what changes. Feedback on the beta is
 welcome in [#351](https://github.com/endigo/flutter_pdfview/issues/351).
@@ -199,7 +199,7 @@ which is the engine `flutter_pdfview` 1.x used, next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: 2.0.0-beta.1
+  flutter_pdfview: 2.0.0-beta.2
   flutter_pdfview_android_pdfium: 1.0.0-beta.1
 ```
 
