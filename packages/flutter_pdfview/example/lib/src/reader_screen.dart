@@ -1,0 +1,611 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_pdfview/flutter_pdfview.dart';
+
+/// A complete reader built from `PDFView` and `PDFViewController`: page slider
+/// and go-to-page, zoom, light/dark pages, fit modes, find in document,
+/// password prompting and screenshots. Tap the page to hide the controls.
+class ReaderScreen extends StatefulWidget {
+  const ReaderScreen({
+    super.key,
+    required this.title,
+    required this.source,
+    this.searchHint,
+    this.passwordHint,
+  });
+
+  final String title;
+  final PdfSource source;
+
+  /// Prefills the search field.
+  final String? searchHint;
+
+  /// Shown in the unlock dialog, so the demo can be unlocked.
+  final String? passwordHint;
+
+  @override
+  State<ReaderScreen> createState() => _ReaderScreenState();
+}
+
+class _ReaderScreenState extends State<ReaderScreen> {
+  static const double _minZoom = 1;
+  static const double _maxZoom = 4;
+
+  PDFViewController? _controller;
+  int _pages = 0;
+  int _page = 0;
+  double? _dragPage;
+  bool _rendered = false;
+  String? _error;
+  bool _locked = false;
+  bool _askingPassword = false;
+  bool _controlsVisible = true;
+  bool? _textLayer;
+
+  PdfColorMode _colorMode = PdfColorMode.system;
+  FitPolicy _fitPolicy = FitPolicy.WIDTH;
+
+  bool _searching = false;
+  late final TextEditingController _query = TextEditingController(text: widget.searchHint);
+  int _matchIndex = -1;
+  int _matchTotal = 0;
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  // ------------------------------------------------------------------ events
+
+  Future<void> _onViewCreated(PDFViewController controller) async {
+    _controller = controller;
+    final bool supported = await controller.isTextLayerSupported();
+    if (mounted) {
+      setState(() => _textLayer = supported);
+    }
+  }
+
+  void _onRender(int? pages) {
+    setState(() {
+      _rendered = true;
+      _locked = false;
+      _error = null;
+      _pages = pages ?? 0;
+    });
+  }
+
+  void _onError(dynamic error) {
+    // A locked document also reports onError; the unlock prompt covers it.
+    if (_locked) {
+      return;
+    }
+    setState(() => _error = '$error');
+  }
+
+  Future<void> _onPasswordRequired(PDFPasswordFailure failure) async {
+    setState(() => _locked = true);
+    if (_askingPassword) {
+      return;
+    }
+    _askingPassword = true;
+    final String? password = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext context) =>
+          _UnlockDialog(retry: failure == PDFPasswordFailure.incorrect, hint: widget.passwordHint),
+    );
+    _askingPassword = false;
+    if (password != null && mounted) {
+      // Reopens the document inside the same view; a wrong password calls
+      // onPasswordRequired again with PDFPasswordFailure.incorrect.
+      await _controller?.unlock(password);
+    }
+  }
+
+  // ----------------------------------------------------------------- actions
+
+  Future<void> _goToPage(int page) async {
+    if (_pages == 0) {
+      return;
+    }
+    await _controller?.setPage(page.clamp(0, _pages - 1), withAnimation: true);
+  }
+
+  Future<void> _askForPage() async {
+    final int? page = await showDialog<int>(
+      context: context,
+      builder: (BuildContext context) => _GoToPageDialog(pages: _pages, current: _page),
+    );
+    if (page != null) {
+      await _goToPage(page);
+    }
+  }
+
+  Future<void> _zoomBy(double factor) async {
+    final PDFViewController? controller = _controller;
+    if (controller == null) {
+      return;
+    }
+    final double scale = await controller.getScale();
+    await controller.setScale((scale * factor).clamp(_minZoom, _maxZoom));
+  }
+
+  Future<void> _screenshot() async {
+    final String path = await _controller?.getScreenshot('page-${_page + 1}.png') ?? '';
+    if (!mounted) {
+      return;
+    }
+    if (path.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Could not capture the page.')));
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: Text('Page ${_page + 1}'),
+        content: Image.file(File(path)),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  void _setFitPolicy(FitPolicy policy) {
+    // fitPolicy is applied when the native view is created: the ValueKey on
+    // PDFView changes with it, so the document reopens with the new fit.
+    setState(() {
+      _fitPolicy = policy;
+      _rendered = false;
+      _pages = 0;
+      _page = 0;
+    });
+  }
+
+  Future<void> _search() async {
+    final String query = _query.text.trim();
+    final List<PdfTextMatch> matches = await _controller?.searchText(query) ?? <PdfTextMatch>[];
+    if (mounted && query.isNotEmpty && matches.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('No matches for “$query”.')));
+    }
+  }
+
+  Future<void> _closeSearch() async {
+    setState(() => _searching = false);
+    await _controller?.clearSearch();
+  }
+
+  // ------------------------------------------------------------------ layout
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: _searching ? _searchBar() : _titleBar(),
+      body: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: PDFView(
+              key: ValueKey<FitPolicy>(_fitPolicy),
+              source: widget.source,
+              fitPolicy: _fitPolicy,
+              colorMode: _colorMode,
+              backgroundColor: colors.surfaceContainerHighest,
+              minZoom: _minZoom,
+              maxZoom: _maxZoom,
+              placeholder: const Center(child: CircularProgressIndicator()),
+              onViewCreated: _onViewCreated,
+              onRender: _onRender,
+              onError: _onError,
+              onPasswordRequired: _onPasswordRequired,
+              onPageChanged: (int? page, int? total) => setState(() {
+                _page = page ?? 0;
+                _pages = total ?? _pages;
+              }),
+              onTap: () => setState(() => _controlsVisible = !_controlsVisible),
+              onSearchResultChanged: (int index, int total) => setState(() {
+                _matchIndex = index;
+                _matchTotal = total;
+              }),
+            ),
+          ),
+          if (!_rendered && _error == null && !_locked)
+            const Center(child: CircularProgressIndicator()),
+          if (_error != null) _ErrorPanel(message: _error!),
+          if (_locked && !_rendered)
+            _LockedPanel(onUnlock: () => _onPasswordRequired(PDFPasswordFailure.missing)),
+          if (_rendered) ..._controls(colors),
+        ],
+      ),
+    );
+  }
+
+  PreferredSizeWidget _titleBar() {
+    return AppBar(
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(widget.title, overflow: TextOverflow.ellipsis),
+          if (_rendered && _pages > 0)
+            Text('Page ${_page + 1} of $_pages', style: Theme.of(context).textTheme.labelMedium),
+        ],
+      ),
+      actions: <Widget>[
+        IconButton(
+          tooltip: _textLayer == false
+              ? 'No text layer on this device or engine'
+              : 'Find in document',
+          icon: const Icon(Icons.search),
+          onPressed: _textLayer == true && _rendered
+              ? () => setState(() => _searching = true)
+              : null,
+        ),
+        PopupMenuButton<PdfColorMode>(
+          tooltip: 'Page colors',
+          icon: const Icon(Icons.contrast),
+          initialValue: _colorMode,
+          onSelected: (PdfColorMode mode) => setState(() => _colorMode = mode),
+          itemBuilder: (BuildContext context) => const <PopupMenuEntry<PdfColorMode>>[
+            PopupMenuItem<PdfColorMode>(
+              value: PdfColorMode.system,
+              child: Text('Follow app theme'),
+            ),
+            PopupMenuItem<PdfColorMode>(value: PdfColorMode.light, child: Text('Light pages')),
+            PopupMenuItem<PdfColorMode>(value: PdfColorMode.dark, child: Text('Dark pages')),
+          ],
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'More',
+          onSelected: (String action) {
+            switch (action) {
+              case 'page':
+                _askForPage();
+              case 'shot':
+                _screenshot();
+              case 'width':
+                _setFitPolicy(FitPolicy.WIDTH);
+              case 'height':
+                _setFitPolicy(FitPolicy.HEIGHT);
+              case 'both':
+                _setFitPolicy(FitPolicy.BOTH);
+            }
+          },
+          itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+            PopupMenuItem<String>(
+              value: 'page',
+              enabled: _rendered,
+              child: const Text('Go to page…'),
+            ),
+            PopupMenuItem<String>(
+              value: 'shot',
+              enabled: _rendered,
+              child: const Text('Screenshot'),
+            ),
+            const PopupMenuDivider(),
+            CheckedPopupMenuItem<String>(
+              value: 'width',
+              checked: _fitPolicy == FitPolicy.WIDTH,
+              child: const Text('Fit width'),
+            ),
+            CheckedPopupMenuItem<String>(
+              value: 'height',
+              checked: _fitPolicy == FitPolicy.HEIGHT,
+              child: const Text('Fit height'),
+            ),
+            CheckedPopupMenuItem<String>(
+              value: 'both',
+              checked: _fitPolicy == FitPolicy.BOTH,
+              child: const Text('Fit page'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  PreferredSizeWidget _searchBar() {
+    final String count = _matchTotal == 0
+        ? ''
+        : '${_matchIndex < 0 ? 0 : _matchIndex + 1} / $_matchTotal';
+    return AppBar(
+      leading: IconButton(
+        tooltip: 'Close search',
+        icon: const Icon(Icons.close),
+        onPressed: _closeSearch,
+      ),
+      title: TextField(
+        controller: _query,
+        autofocus: true,
+        textInputAction: TextInputAction.search,
+        decoration: const InputDecoration(hintText: 'Find in document', border: InputBorder.none),
+        onSubmitted: (_) => _search(),
+      ),
+      actions: <Widget>[
+        if (count.isNotEmpty)
+          Center(child: Text(count, style: Theme.of(context).textTheme.labelLarge)),
+        IconButton(
+          tooltip: 'Previous match',
+          icon: const Icon(Icons.keyboard_arrow_up),
+          onPressed: _matchTotal > 0 ? () => _controller?.previousMatch() : null,
+        ),
+        IconButton(
+          tooltip: 'Next match',
+          icon: const Icon(Icons.keyboard_arrow_down),
+          onPressed: _matchTotal > 0 ? () => _controller?.nextMatch() : _search,
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _controls(ColorScheme colors) {
+    final bool showSlider = _pages > 1;
+    return <Widget>[
+      Positioned(
+        right: 16,
+        bottom: showSlider ? 96 : 24,
+        child: _Fade(
+          visible: _controlsVisible,
+          child: Column(
+            children: <Widget>[
+              FloatingActionButton.small(
+                heroTag: 'zoom-in',
+                tooltip: 'Zoom in',
+                onPressed: () => _zoomBy(1.5),
+                child: const Icon(Icons.zoom_in),
+              ),
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'zoom-out',
+                tooltip: 'Zoom out',
+                onPressed: () => _zoomBy(1 / 1.5),
+                child: const Icon(Icons.zoom_out),
+              ),
+            ],
+          ),
+        ),
+      ),
+      if (showSlider)
+        Positioned(
+          left: 12,
+          right: 12,
+          bottom: 16,
+          child: _Fade(
+            visible: _controlsVisible,
+            child: Material(
+              elevation: 3,
+              color: colors.surfaceContainer,
+              borderRadius: BorderRadius.circular(28),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Row(
+                  children: <Widget>[
+                    IconButton(
+                      tooltip: 'Previous page',
+                      icon: const Icon(Icons.chevron_left),
+                      onPressed: _page > 0 ? () => _goToPage(_page - 1) : null,
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: (_dragPage ?? _page.toDouble()).clamp(0, _pages - 1).toDouble(),
+                        max: (_pages - 1).toDouble(),
+                        divisions: _pages - 1,
+                        label: 'Page ${(_dragPage ?? _page).round() + 1}',
+                        onChanged: (double value) => setState(() => _dragPage = value),
+                        onChangeEnd: (double value) {
+                          setState(() => _dragPage = null);
+                          _goToPage(value.round());
+                        },
+                      ),
+                    ),
+                    TextButton(onPressed: _askForPage, child: Text('${_page + 1} / $_pages')),
+                    IconButton(
+                      tooltip: 'Next page',
+                      icon: const Icon(Icons.chevron_right),
+                      onPressed: _page < _pages - 1 ? () => _goToPage(_page + 1) : null,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+    ];
+  }
+}
+
+/// Fades controls in and out without changing the PDF view's size.
+class _Fade extends StatelessWidget {
+  const _Fade({required this.visible, required this.child});
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration: const Duration(milliseconds: 200),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _ErrorPanel extends StatelessWidget {
+  const _ErrorPanel({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return ColoredBox(
+      color: theme.colorScheme.surface,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
+              const SizedBox(height: 16),
+              Text('This document could not be opened', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Text(message, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+              const SizedBox(height: 24),
+              FilledButton.tonal(
+                onPressed: () => Navigator.maybePop(context),
+                child: const Text('Back'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LockedPanel extends StatelessWidget {
+  const _LockedPanel({required this.onUnlock});
+
+  final VoidCallback onUnlock;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return ColoredBox(
+      color: theme.colorScheme.surface,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.lock_outline, size: 48, color: theme.colorScheme.primary),
+            const SizedBox(height: 16),
+            Text('This document is password-protected', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 24),
+            FilledButton(onPressed: onUnlock, child: const Text('Unlock')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _UnlockDialog extends StatefulWidget {
+  const _UnlockDialog({required this.retry, this.hint});
+
+  final bool retry;
+  final String? hint;
+
+  @override
+  State<_UnlockDialog> createState() => _UnlockDialogState();
+}
+
+class _UnlockDialogState extends State<_UnlockDialog> {
+  final TextEditingController _password = TextEditingController();
+  bool _obscure = true;
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      icon: const Icon(Icons.lock_outline),
+      title: Text(widget.retry ? 'Wrong password' : 'Password required'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          TextField(
+            controller: _password,
+            autofocus: true,
+            obscureText: _obscure,
+            onSubmitted: (String value) => Navigator.pop(context, value),
+            decoration: InputDecoration(
+              labelText: 'Password',
+              errorText: widget.retry ? 'That password did not open the document.' : null,
+              suffixIcon: IconButton(
+                tooltip: _obscure ? 'Show password' : 'Hide password',
+                icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
+                onPressed: () => setState(() => _obscure = !_obscure),
+              ),
+            ),
+          ),
+          if (widget.hint != null) ...<Widget>[
+            const SizedBox(height: 12),
+            Text('Demo password: ${widget.hint}', style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _password.text),
+          child: const Text('Unlock'),
+        ),
+      ],
+    );
+  }
+}
+
+class _GoToPageDialog extends StatefulWidget {
+  const _GoToPageDialog({required this.pages, required this.current});
+
+  final int pages;
+  final int current;
+
+  @override
+  State<_GoToPageDialog> createState() => _GoToPageDialogState();
+}
+
+class _GoToPageDialogState extends State<_GoToPageDialog> {
+  late final TextEditingController _page = TextEditingController(text: '${widget.current + 1}');
+  String? _error;
+
+  @override
+  void dispose() {
+    _page.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final int? page = int.tryParse(_page.text);
+    if (page == null || page < 1 || page > widget.pages) {
+      setState(() => _error = 'Enter a page from 1 to ${widget.pages}');
+      return;
+    }
+    Navigator.pop(context, page - 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Go to page'),
+      content: TextField(
+        controller: _page,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        inputFormatters: <TextInputFormatter>[FilteringTextInputFormatter.digitsOnly],
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(labelText: 'Page (1–${widget.pages})', errorText: _error),
+      ),
+      actions: <Widget>[
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _submit, child: const Text('Go')),
+      ],
+    );
+  }
+}

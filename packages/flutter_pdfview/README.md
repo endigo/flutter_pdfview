@@ -541,9 +541,10 @@ Wrapping `PDFView` itself in `ColorFiltered` will keep painting a solid tint
 
 ## Full example
 
-Basic viewer (password, color mode, layout). For **search / selection / copy**, see
-[Text layer](#text-layer) and the example app’s `TextSearchScreen`
-(`packages/flutter_pdfview/example` → **Search Text in PDF**).
+Basic viewer (password, color mode, layout). For a complete reader (page slider,
+zoom, search, password prompt), see the example app's
+[`ReaderScreen`](example/lib/src/reader_screen.dart); its **Playground** shows every
+option live, with the code for the current settings.
 
 ```dart
 PDFView(
