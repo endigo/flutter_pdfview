@@ -5,34 +5,72 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project Overview
 
 This is a Flutter plugin that provides native PDF viewing capabilities for iOS and Android platforms. The plugin wraps platform-specific PDF rendering libraries:
-- **iOS**: Uses native PDFKit (iOS 11.0+)
-- **Android**: Uses AndroidPdfViewer library (com.github.marain87:AndroidPdfViewer:3.2.8)
+- **iOS**: Uses native PDFKit (iOS 13.0+), implemented in Swift
+- **Android**: Uses Jetpack androidx.pdf (Android's own renderer, `PdfView` + `SandboxedPdfLoader`), implemented in Kotlin. The 1.x AndroidPdfViewer/PDFium engine lives on as the opt-in `packages/flutter_pdfview_android_pdfium` package (federated override: an app that depends on it directly gets it instead)
+
+## Repository Layout
+
+This is a **Dart pub workspace monorepo** driven by [Melos](https://melos.invertase.dev). The
+repository root is not a publishable package — it only declares the workspace.
+
+```
+melos.yaml is inlined into the root pubspec.yaml (`melos:` key)
+pubspec.yaml              workspace root: `workspace:` members + melos scripts
+pubspec.lock              the single lockfile; member packages must not have one
+scripts/                  repo-wide helper scripts
+packages/
+  flutter_pdfview/        THE APP-FACING PACKAGE — all paths below are relative to here
+    lib/
+    android/
+    ios/
+    test/
+    example/
+  flutter_pdfview_platform_interface/   the shared interface (published separately)
+    lib/
+    test/
+```
+
+Paths in the rest of this file are relative to `packages/flutter_pdfview/` unless they start
+with `packages/`. Run `melos bootstrap` (or `flutter pub get` at the root) after changing any
+`pubspec.yaml`; do not run `flutter pub get` inside a member package expecting an isolated
+resolve.
+
+The plugin is **federated**. `flutter_pdfview` depends on
+`flutter_pdfview_platform_interface: ^1.0.0`, which resolves to the local package inside this
+workspace and to the published one on pub.dev — so the interface must be **published first**.
+The Android and iOS implementations still live inside the app-facing package; a new platform
+(web, macOS, Windows) is added as its own package that extends `FlutterPdfViewPlatform`, with no
+change to the app-facing package.
 
 ## Key Commands
 
 ### Development & Testing
+
+Prefer the melos scripts from the repository root — they run across every package:
+
 ```bash
-# Install dependencies
-flutter pub get
+melos bootstrap        # resolve the workspace (needed after any pubspec change)
+melos run analyze
+melos run test         # Dart unit tests
+melos run test:android # Robolectric/JUnit suite for the Android module
+melos run format
+melos run format-check
+```
 
-# Run tests
+Working inside the package directly:
+
+```bash
+cd packages/flutter_pdfview
+
 flutter test
-
-# Run tests for a specific file
-flutter test test/flutter_pdfview_test.dart
-
-# Analyze code
+flutter test test/flutter_pdfview_test.dart   # a single file
 flutter analyze
-
-# Format code
 dart format .
 ```
 
 ### Example App
 ```bash
-# Run the example app
-cd example
-flutter pub get
+cd packages/flutter_pdfview/example
 flutter run
 
 # Build example for specific platform
@@ -42,96 +80,153 @@ flutter build apk
 
 ### Publishing
 ```bash
-# Dry run before publishing
+cd packages/flutter_pdfview
 flutter pub publish --dry-run
-
-# Publish to pub.dev
 flutter pub publish
 ```
+
+`flutter pub publish` must be run from the package directory, not the workspace root — the root
+is `publish_to: none`. The `Publish to pub.dev` GitHub workflow already sets
+`working-directory: packages/flutter_pdfview`.
 
 ## Architecture
 
 ### Plugin Structure
 
-The plugin follows Flutter's federated plugin architecture with platform-specific implementations:
+1. **Platform interface** (`packages/flutter_pdfview_platform_interface/`):
+   - `FlutterPdfViewPlatform` — what an implementation extends; `buildView` returns the widget
+     hosting the native view. Implementations **extend**, never implement (token check).
+   - `PdfViewPlatformController` — per-view operations (paging, zoom, scroll, screenshot, unlock)
+   - `PdfViewSettings` / `PdfViewCreationParams` — the wire format shared by all implementations,
+     including the runtime diff (`updatesMap`) that avoids remounting
+   - `PdfViewCallbacks` — the viewer events an implementation reports back
+   - `MethodChannelFlutterPdfView` — the default implementation: `UiKitView` (iOS),
+     `PlatformViewLink` + `initExpensiveAndroidView` (Android hybrid composition), and an
+     explanatory `Text` on unsupported platforms
+   - Adding a setting means touching `PdfViewSettings` here, then the widget field and the natives.
 
-1. **Core Dart Interface** (`lib/flutter_pdfview.dart`):
-   - `PDFView` widget - Main widget that creates platform views
-   - `PDFViewController` - Controller for interacting with the PDF (page navigation, etc.)
-   - Platform view creation using `UiKitView` (iOS) and `PlatformViewLink` (Android)
+2. **Core Dart API** (`lib/flutter_pdfview.dart`):
+   - A single library; everything under `lib/src/` is a `part` of it, not an importable library.
+     Adding a file there means adding a matching `part` directive to `lib/flutter_pdfview.dart`.
+     The one exception is `lib/src/download/`, a small internal library imported conditionally
+     (`dart:io` vs. a stub) because a `part` cannot carry its own imports.
+   - Re-exports the shared value types from the platform interface, so the public import path
+     for users is unchanged.
+   - `lib/src/pdf_view.dart` — the `PDFView` widget; delegates view construction to
+     `FlutterPdfViewPlatform.instance.buildView` and owns remount/generation logic
+   - `lib/src/pdf_view_controller.dart` — `PDFViewController`, a thin wrapper over a
+     `PdfViewPlatformController`
+   - `lib/src/pdf_view_settings.dart` — builds `PdfViewSettings` / `PdfViewCallbacks` from the
+     widget, and resolves `PdfColorMode.system` before it reaches the interface
+   - `lib/src/pdf_source.dart` — `PdfSource` (`file`, `asset`, `bytes`, `uri`, `network`).
+     Assets are sent as `assetPath` and resolved natively; network sources are downloaded in Dart
+     (`lib/src/download/`) and sent as `filePath`; URIs are sent as `filePath` strings
+   - `lib/src/types.dart` — only `PDFViewCreatedCallback`; the rest live in the interface
 
-2. **Android Implementation** (`android/src/main/java/io/endigo/plugins/pdfviewflutter/`):
-   - `PDFViewFlutterPlugin.java` - Plugin registration
-   - `FlutterPDFView.java` - Android view implementation wrapping AndroidPdfViewer
-   - `PDFViewFactory.java` - Factory for creating platform views
-   - `PDFLinkHandler.java` - Handles PDF link navigation
+3. **Android Implementation** (`android/src/main/kotlin/io/endigo/plugins/pdfviewflutter/`):
+   - `PDFViewFlutterPlugin.kt` - Plugin registration
+   - `FlutterPDFView.kt` - Android view implementation on androidx.pdf `PdfView` (loading,
+     zoom/position, links, password, screenshot, text layer)
+   - `ViewportMath.kt` - Pure fit/scale/page/search math (relative scale ↔ PdfView's absolute zoom)
+   - `TouchInterceptLayout.kt` - Container that sees touches first (onTap, enableSwipe: false)
+   - `PDFViewFactory.kt` - Factory for creating platform views
+   - `PdfColorMatrix.kt` - Luminance-preserving inversion for dark mode
+   - The PDFium engine (`packages/flutter_pdfview_android_pdfium/android/`, Kotlin package
+     `io.endigo.plugins.pdfviewflutter.pdfium`) keeps `PDFLinkHandler.kt` and the 1.x behaviour
 
-3. **iOS Implementation** (`ios/flutter_pdfview/Sources/flutter_pdfview/`):
-   - `PDFViewFlutterPlugin.m` - Plugin registration
-   - `FlutterPDFView.m` - iOS view implementation using PDFKit
-   - Uses PDFView from PDFKit framework for rendering
+4. **iOS Implementation** (`ios/flutter_pdfview/Sources/flutter_pdfview/`):
+   - `FlutterPDFView.swift` - iOS view implementation using PDFKit
+   - Plugin registration keeps the `FLTPDFViewFlutterPlugin` class name for compatibility
+   - A small Objective-C shim target retains `NSException` guards around PDFKit
 
 ### Communication Flow
 
 1. Flutter app creates `PDFView` widget with configuration
 2. Platform view is created via `plugins.endigo.io/pdfview` channel
 3. Native implementation renders PDF and sends callbacks via method channel
-4. Events flow back to Flutter: `onRender`, `onPageChanged`, `onError`, etc.
+4. Events flow back to Flutter: `onRender`, `onPageChanged`, `onError`, `onTap`,
+   `onPasswordRequired`, `onTextSelectionChanged`, `onSearchResultChanged`, etc.
 
 ### Key Features
 
-- **File Loading**: From file path or binary data (Uint8List)
-- **Navigation**: Page navigation, swipe gestures, horizontal/vertical scrolling
-- **Rendering Options**: Night mode, auto-spacing, page snap, fit policies
-- **Security**: Password-protected PDF support
-- **Callbacks**: Page change, render complete, error handling, link handling
-- **Controller Methods**: `getPageCount()`, `getCurrentPage()`, `setPage()`
+- **Document sources** (`PDFView.source` / `PdfSource`): asset, file, `file:`/`content:` URI,
+  bytes, network URL. `filePath` / `pdfData` still work
+- **Navigation**: Page navigation (optional Android `setPage(withAnimation:)`), swipe,
+  horizontal/vertical scrolling, page alignment, optional inter-page `spacing`
+- **Rendering Options**: Color mode (light/dark/system), auto-spacing, page snap, fit policies
+- **Security**: Password-protected PDF support with `onPasswordRequired` / `unlock()`
+- **Text layer (iOS + Android default engine)**: find-in-document (`searchText` /
+  next/previous match), selection, and `enableCopy` to suppress the copy path (#137 #285 #108).
+  The PDFium package has no text layer — `isTextLayerSupported()` is `false` and query methods
+  throw `UnsupportedError` (check first; never treat empty results as “unsupported”)
+- **Callbacks**: Page change, render complete, error handling, link handling, tap, search /
+  selection (iOS)
+- **Controller Methods**: `getPageCount()`, `getCurrentPage()`, `setPage()`, `setZoomLimits()`,
+  `getScreenshot()`, `unlock()`, plus text-layer methods when supported
 
 ## Platform-Specific Considerations
 
 ### iOS
 - Minimum iOS version: 13.0 (as of v1.4.5)
-- Uses Swift Package Manager for dependency management
-- Background color handling uses deprecated `.value` method (as of v1.4.1+1)
+- Swift 5.9; verified against both Swift Package Manager and CocoaPods
+- PDFKit text layer: search highlights, selection, copy control
+- Platform-view compositing limits apply: `ColorFiltered` / `ShaderMask` / `BackdropFilter`
+  ancestors do not affect the native view (see #213)
 
 ### Android
-- Minimum SDK: 21
-- Compile SDK: 36
-- Uses AndroidX libraries
-- ProGuard rules included for release builds
-- Gradle 8.1.0 build tools
+- Default engine: minimum SDK 28, compile SDK 36 with `compileSdkExtension 19` (required by
+  androidx.pdf in the plugin *and* the app). Vertical scrolling only
+- PDFium package: minimum SDK 21; horizontal paging; no text layer
+- Kotlin, JVM target 17. KGP is applied whenever AGP's built-in Kotlin is off — via
+  `pluginManager.apply`, never an `apply plugin:` line, which Flutter text-matches
+- True hybrid composition (`initExpensiveAndroidView`)
+- CI (`.github/workflows/ci.yml`) builds the example with each engine and runs both suites
 
 ## Testing Approach
 
-Tests are located in `test/flutter_pdfview_test.dart` and include:
-- Widget creation and configuration tests
-- Settings validation tests
-- Error handling tests
-- Mock method channel for platform communication
+Dart tests live in `test/` and cover creation params, settings diffing, fit/scale math, page
+alignment, password handling, and the controller. The platform interface has its own suite under
+`packages/flutter_pdfview_platform_interface/test/` covering the wire format, the token check,
+the method-channel controller, and text-layer method-channel decoding
+(`test/text_layer_test.dart`). `melos run test` runs both.
+
+Android has a Robolectric/JUnit suite run via `melos run test:android` (wraps
+`scripts/run_android_unit_tests.sh`; set `ANDROID_MODULE=packages/flutter_pdfview_android_pdfium/android`
+for the PDFium package, whose suite includes `FlutterPDFViewTextLayerTest` for the
+unsupported-path codes). Keep both green.
+
+`example/integration_test/` drives the real native viewers end to end (`password_test.dart`,
+`text_layer_test.dart`). Text fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`.
 
 The example app (`example/lib/main.dart`) provides comprehensive testing scenarios:
-- Loading from assets
-- Loading from URL
+- Loading from assets and from URL
+- Text search / selection / copy toggles (`TextSearchScreen` + `demo-text.pdf`)
 - Corrupted PDF handling
 - Landscape PDF rendering
 - PDF with links
+- Password-protected documents
 
 ## Common Development Tasks
 
 ### Adding a New Feature
-1. Define the feature in the Dart interface (`lib/flutter_pdfview.dart`)
-2. Implement in Android (`android/src/main/java/`)
-3. Implement in iOS (`ios/flutter_pdfview/Sources/`)
-4. Add tests in `test/flutter_pdfview_test.dart`
-5. Update example app to demonstrate the feature
-6. Update README.md with feature documentation
+1. If it crosses the platform boundary (a new setting, controller method, or callback), add it to
+   `packages/flutter_pdfview_platform_interface/` first — `PdfViewSettings`, `PdfViewCallbacks`, or
+   `PdfViewPlatformController` plus its `MethodChannel*` implementation. New interface members need
+   a default implementation so existing implementations do not break.
+2. Surface it in the Dart API under `lib/src/` (add a `part` directive if you add a file)
+3. Implement in Android (`android/src/main/kotlin/`)
+4. Implement in iOS (`ios/flutter_pdfview/Sources/`)
+5. Add tests in both packages' `test/` directories, and Android unit tests alongside the existing
+   suite
+6. Update example app to demonstrate the feature
+7. Update `packages/flutter_pdfview/README.md` and both `CHANGELOG.md` files
 
 ### Debugging Platform Code
-- **Android**: Open `android/` in Android Studio, attach debugger
-- **iOS**: Open `example/ios/Runner.xcworkspace` in Xcode, use breakpoints
+- **Android**: Open `packages/flutter_pdfview/android/` in Android Studio, attach debugger
+- **iOS**: Open `packages/flutter_pdfview/example/ios/Runner.xcworkspace` in Xcode, use breakpoints
 
 ### Version Updates
-1. Update version in `pubspec.yaml`
-2. Update CHANGELOG.md with changes
+1. Update version in `packages/flutter_pdfview/pubspec.yaml`
+2. Update `packages/flutter_pdfview/CHANGELOG.md` with changes
 3. Run tests and example app
-4. Publish using `flutter pub publish`
+4. Publish from the package directory
