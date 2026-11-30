@@ -16,3 +16,6 @@ linter:
     - public_member_api_docs
     - prefer_single_quotes
     - unawaited_futures
+analyzer:
+  exclude:
+    - build/**

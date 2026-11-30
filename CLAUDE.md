@@ -79,15 +79,27 @@ flutter build apk
 ```
 
 ### Publishing
+
+Publish by pushing a tag; `.github/workflows/publish.yml` publishes one package per tag, after
+checking that the tag's version matches the package's `pubspec.yaml`:
+
+| Tag | Package |
+|---|---|
+| `v<version>` (e.g. `v2.0.0`) | `packages/flutter_pdfview` |
+| `flutter_pdfview_platform_interface-v<version>` | `packages/flutter_pdfview_platform_interface` |
+| `flutter_pdfview_android_pdfium-v<version>` | `packages/flutter_pdfview_android_pdfium` |
+
+Push the interface's tag first when a release needs a new interface version. Each package needs
+automated publishing enabled on pub.dev with the matching tag pattern (`v{{version}}`, etc.).
+
+To publish by hand instead, run from the package directory, never the workspace root (the root
+is `publish_to: none`):
+
 ```bash
 cd packages/flutter_pdfview
 flutter pub publish --dry-run
 flutter pub publish
 ```
-
-`flutter pub publish` must be run from the package directory, not the workspace root — the root
-is `publish_to: none`. The `Publish to pub.dev` GitHub workflow already sets
-`working-directory: packages/flutter_pdfview`.
 
 ## Architecture
 
