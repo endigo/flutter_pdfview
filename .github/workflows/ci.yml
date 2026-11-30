@@ -210,12 +210,13 @@ jobs:
         # One flutter test per file, as on Android. PDFKit always has a text
         # layer and opens protected documents.
         #
-        # A file that produces no result in 10 minutes is stopped (SIGTERM,
-        # then SIGKILL 30 seconds later): the simulator sometimes launches the
-        # app and never lets flutter test attach, which otherwise holds the
-        # job until its 60-minute timeout. A stopped run never counts as a
-        # pass, whatever its exit code; it is retried once on a rebooted
-        # simulator. A test failure is not retried.
+        # The first launch after the simulator boots sometimes cannot attach:
+        # flutter test either reports "Connecting to the VM Service timed out"
+        # or waits forever. So a file that produces no result in 10 minutes
+        # is stopped (SIGTERM, then SIGKILL 30 seconds later), and a stopped
+        # run never counts as a pass, whatever its exit code. Either kind of
+        # launch failure is retried once on a rebooted simulator; a failing
+        # test is not retried.
         run: |
           fail=0
           for f in integration_test/*_test.dart; do
@@ -240,8 +241,11 @@ jobs:
               kill "$watchdog" 2>/dev/null || true
               cat /tmp/test.log
               [ "$rc" -eq 0 ] && [ ! -f /tmp/stalled ] && break
-              if [ -f /tmp/stalled ] && [ "$attempt" -eq 1 ]; then
-                echo "--- $f stalled for 10 minutes; rebooting the simulator and retrying"
+              launch_failed=0
+              [ -f /tmp/stalled ] && launch_failed=1
+              grep -qE 'Connecting to the VM Service timed out|Failed to start Dart Development Service' /tmp/test.log && launch_failed=1
+              if [ "$launch_failed" -eq 1 ] && [ "$attempt" -eq 1 ]; then
+                echo "--- $f did not start; rebooting the simulator and retrying"
                 xcrun simctl shutdown "$SIMULATOR" || true
                 xcrun simctl boot "$SIMULATOR"
                 xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
