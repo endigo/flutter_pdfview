@@ -1,15 +1,75 @@
 name: Publish to pub.dev
 
+# Publishes one package per tag. The tag names the package and its version:
+#
+#   v2.0.0                                   -> packages/flutter_pdfview
+#   flutter_pdfview_platform_interface-v1.2.0 -> packages/flutter_pdfview_platform_interface
+#   flutter_pdfview_android_pdfium-v1.0.0     -> packages/flutter_pdfview_android_pdfium
+#
+# pub.dev must have automated publishing enabled for each package, for this
+# repository, with the matching tag pattern: `v{{version}}`,
+# `flutter_pdfview_platform_interface-v{{version}}` and
+# `flutter_pdfview_android_pdfium-v{{version}}`.
+#
+# Push the interface's tag first when a release needs a new interface version:
+# the app-facing package cannot be published until its dependency exists.
+
 on:
   push:
     tags:
-      - '[0-9]+.[0-9]+.[0-9]+*'
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+      - 'flutter_pdfview_platform_interface-v[0-9]+.[0-9]+.[0-9]+*'
+      - 'flutter_pdfview_android_pdfium-v[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
   publish:
+    runs-on: ubuntu-latest
     permissions:
-      id-token: write # Required for authentication using OIDC
-    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
-    with:
-      # The published package lives under packages/ since the monorepo split.
-      working-directory: packages/flutter_pdfview
+      contents: read
+      id-token: write # pub.dev authenticates the workflow with an OIDC token
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the package and check its version
+        id: package
+        run: |
+          tag="$GITHUB_REF_NAME"
+          case "$tag" in
+            flutter_pdfview_platform_interface-v*)
+              package=flutter_pdfview_platform_interface
+              version="${tag#flutter_pdfview_platform_interface-v}" ;;
+            flutter_pdfview_android_pdfium-v*)
+              package=flutter_pdfview_android_pdfium
+              version="${tag#flutter_pdfview_android_pdfium-v}" ;;
+            v*)
+              package=flutter_pdfview
+              version="${tag#v}" ;;
+            *)
+              echo "::error::Tag $tag does not name a package"
+              exit 1 ;;
+          esac
+          pubspec="packages/$package/pubspec.yaml"
+          declared="$(sed -n 's/^version: *//p' "$pubspec" | tr -d '"'"'"' ')"
+          if [ "$declared" != "$version" ]; then
+            echo "::error::Tag $tag is for version $version, but $pubspec declares $declared"
+            exit 1
+          fi
+          echo "Publishing $package $version"
+          echo "dir=packages/$package" >> "$GITHUB_OUTPUT"
+
+      # Sets up the pub.dev credentials from the OIDC token. The packages need
+      # the Flutter SDK to resolve, so Flutter does the publishing itself.
+      - uses: dart-lang/setup-dart@v1
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve workspace
+        run: flutter pub get
+
+      - name: Publish
+        working-directory: ${{ steps.package.outputs.dir }}
+        # --force publishes without the interactive prompt; validation errors
+        # still fail the job.
+        run: flutter pub publish --force
