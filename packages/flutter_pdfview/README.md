@@ -16,16 +16,22 @@ platform's own renderer: PDFKit on iOS, and Android's PDF renderer (Jetpack
 
 ## Screenshots
 
+### iOS (PDFKit)
+
 <table>
-<tr><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/home.png" width="200" alt="Showcase home"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/reader.png" width="200" alt="Reader with page slider and zoom"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/search.png" width="200" alt="Find in document with highlighted matches"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/reader-dark.png" width="200" alt="Dark pages"></td></tr>
+<tr><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/home.png" width="200" alt="iOS: Showcase"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/reader.png" width="200" alt="iOS: Reader"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/search.png" width="200" alt="iOS: Find in document"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/reader-dark.png" width="200" alt="iOS: Dark pages"></td></tr>
 <tr><td align="center">Showcase</td><td align="center">Reader</td><td align="center">Find in document</td><td align="center">Dark pages</td></tr>
-<tr><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/password.png" width="200" alt="Password prompt"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/sources.png" width="200" alt="Every document source"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/playground.png" width="200" alt="Playground options"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/playground-code.png" width="200" alt="Playground generated code"></td></tr>
-<tr><td align="center">Passwords</td><td align="center">Document sources</td><td align="center">Playground</td><td align="center">Generated code</td></tr>
 </table>
 
-From the [example app](example/) on iOS (PDFKit). Run it with `flutter run` in
-`example/` to try every feature; the **Playground** screen shows the `PDFView(...)` code
-for whatever options you set.
+### Android (androidx.pdf)
+
+<table>
+<tr><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/android/home.png" width="200" alt="Android: Showcase"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/android/reader.png" width="200" alt="Android: Reader"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/android/search.png" width="200" alt="Android: Find in document"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/android/reader-dark.png" width="200" alt="Android: Dark pages"></td></tr>
+<tr><td align="center">Showcase</td><td align="center">Reader</td><td align="center">Find in document</td><td align="center">Dark pages</td></tr>
+</table>
+
+From the [example app](example/). Run it with `flutter run` in `example/` to try every
+feature; its **Playground** screen shows the `PDFView(...)` code for whatever options you set.
 
 ## Contents
 
