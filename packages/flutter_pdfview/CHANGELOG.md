@@ -1,3 +1,15 @@
+## 2.0.0-beta.2
+
+No API or native changes since `2.0.0-beta.1`; this release refreshes what pub.dev shows.
+
+- The example app is now a feature showcase: a complete reader (page slider, go to page, zoom,
+  page colors, fit modes, find in document, password prompt, error screen), every `PdfSource`
+  with copyable code, and a playground with every option, a log of every callback and the
+  generated `PDFView(...)` code
+- README: iOS and Android screenshots, and a guide to the example app
+- CI now builds the plugin for the iOS simulator and runs the integration tests against PDFKit,
+  alongside the Android emulator runs for both engines
+
 ## 2.0.0-beta.1
 
 First 2.0.0 pre-release. It ships the whole `1.5.0-beta.1` → `1.5.0-beta.12` line, plus the new
