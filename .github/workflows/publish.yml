@@ -57,9 +57,8 @@ jobs:
           echo "Publishing $package $version"
           echo "dir=packages/$package" >> "$GITHUB_OUTPUT"
 
-      # Sets up the pub.dev credentials from the OIDC token. The packages need
-      # the Flutter SDK to resolve, so Flutter does the publishing itself.
-      - uses: dart-lang/setup-dart@v1
+      # The packages need the Flutter SDK to resolve, so Flutter does the
+      # publishing itself.
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -67,6 +66,11 @@ jobs:
 
       - name: Resolve workspace
         run: flutter pub get
+
+      # Only for pub.dev's credentials: it requests the short-lived OIDC token
+      # and registers it with pub, so it runs right before publishing. Flutter
+      # keeps using its own Dart, and both actions share ~/.pub-cache.
+      - uses: dart-lang/setup-dart@v1
 
       - name: Publish
         working-directory: ${{ steps.package.outputs.dir }}
