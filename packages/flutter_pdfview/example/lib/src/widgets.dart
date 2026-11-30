@@ -16,30 +16,31 @@ class CodeBlock extends StatelessWidget {
         color: colors.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Stack(
+      // The button sits beside the code, not over it: a line wider than the
+      // card scrolls, and would otherwise run under the button.
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 10, 44, 10),
-            child: SelectableText(
-              code,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, height: 1.4),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+              child: SelectableText(
+                code,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, height: 1.4),
+              ),
             ),
           ),
-          Positioned(
-            top: 0,
-            right: 0,
-            child: IconButton(
-              tooltip: 'Copy code',
-              iconSize: 18,
-              icon: const Icon(Icons.copy),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: code));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Copied'), duration: Duration(seconds: 1)),
-                );
-              },
-            ),
+          IconButton(
+            tooltip: 'Copy code',
+            iconSize: 18,
+            icon: const Icon(Icons.copy),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: code));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Copied'), duration: Duration(seconds: 1)),
+              );
+            },
           ),
         ],
       ),
