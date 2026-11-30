@@ -205,19 +205,29 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+      - name: Warm up the simulator
+        # The first app launch after a boot often never lets flutter test
+        # attach (it times out or waits forever), while every later launch
+        # works. Launch the example once here, so no test file is first.
+        working-directory: packages/flutter_pdfview/example
+        run: |
+          xcrun simctl install "$SIMULATOR" build/ios/iphonesimulator/Runner.app
+          xcrun simctl launch "$SIMULATOR" io.endigo.flutter.pdfview.example || true
+          sleep 30
+          xcrun simctl terminate "$SIMULATOR" io.endigo.flutter.pdfview.example || true
       - name: Run integration tests
         working-directory: packages/flutter_pdfview/example
         # One flutter test per file, as on Android. PDFKit always has a text
         # layer and opens protected documents.
         #
-        # The first launch after the simulator boots sometimes cannot attach:
-        # flutter test either fails to load the file ("Connecting to the VM
-        # Service timed out", "Service connection disposed", ...) or waits
-        # forever. So a file that produces no result in 10 minutes
-        # is stopped (SIGTERM, then SIGKILL 30 seconds later), and a stopped
-        # run never counts as a pass, whatever its exit code. Either kind of
-        # launch failure is retried once on a rebooted simulator; a failing
-        # test is not retried.
+        # A launch can still fail to attach: flutter test either fails to
+        # load the file ("Connecting to the VM Service timed out", "Service
+        # connection disposed", ...) or waits forever. So a file that produces
+        # no result in 10 minutes is stopped (SIGTERM, then SIGKILL 30 seconds
+        # later), and a stopped run never counts as a pass, whatever its exit
+        # code. Either kind of launch failure is retried once on the same,
+        # already-warm simulator (rebooting would make the next launch a
+        # first launch again); a failing test is not retried.
         run: |
           fail=0
           for f in integration_test/*_test.dart; do
@@ -246,10 +256,8 @@ jobs:
               [ -f /tmp/stalled ] && launch_failed=1
               grep -qE 'Failed to load "|Failed to start Dart Development Service' /tmp/test.log && launch_failed=1
               if [ "$launch_failed" -eq 1 ] && [ "$attempt" -eq 1 ]; then
-                echo "--- $f did not start; rebooting the simulator and retrying"
-                xcrun simctl shutdown "$SIMULATOR" || true
-                xcrun simctl boot "$SIMULATOR"
-                xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
+                echo "--- $f did not start; retrying"
+                xcrun simctl terminate "$SIMULATOR" io.endigo.flutter.pdfview.example || true
                 continue
               fi
               [ -f /tmp/stalled ] && echo "--- $f stalled again"
