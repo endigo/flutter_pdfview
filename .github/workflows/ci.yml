@@ -174,7 +174,7 @@ jobs:
           # gets 15 minutes, so a hang shows up as that file's failure instead
           # of stalling the job. When a file fails, its own engine log (and any
           # crash) is printed right after.
-          script: fail=0; for f in integration_test/*_test.dart; do for attempt in 1 2; do echo "=== $f (attempt $attempt)"; adb logcat -c; timeout 900 flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }} --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }} -r expanded > /tmp/test.log 2>&1; rc=$?; cat /tmp/test.log; [ "$rc" -eq 0 ] && break; if [ "$attempt" -eq 1 ] && grep -q 'Failed to start Dart Development Service' /tmp/test.log; then echo "--- $f failed to load; retrying"; continue; fi; fail=1; echo "--- engine log for $f"; adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E | tail -n 250; break; done; done; exit $fail
+          script: fail=0; for f in integration_test/*_test.dart; do for attempt in 1 2; do echo "=== $f (attempt $attempt)"; adb logcat -c; timeout 900 flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }} --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }} -r expanded > /tmp/test.log 2>&1; rc=$?; cat /tmp/test.log; [ "$rc" -eq 0 ] && break; if [ "$attempt" -eq 1 ] && grep -qE 'Failed to load "|Failed to start Dart Development Service' /tmp/test.log; then echo "--- $f did not start; retrying"; continue; fi; fail=1; echo "--- engine log for $f"; adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E | tail -n 250; break; done; done; exit $fail
 
   ios:
     # Builds the example for the iOS simulator, which compiles the Swift
@@ -211,8 +211,9 @@ jobs:
         # layer and opens protected documents.
         #
         # The first launch after the simulator boots sometimes cannot attach:
-        # flutter test either reports "Connecting to the VM Service timed out"
-        # or waits forever. So a file that produces no result in 10 minutes
+        # flutter test either fails to load the file ("Connecting to the VM
+        # Service timed out", "Service connection disposed", ...) or waits
+        # forever. So a file that produces no result in 10 minutes
         # is stopped (SIGTERM, then SIGKILL 30 seconds later), and a stopped
         # run never counts as a pass, whatever its exit code. Either kind of
         # launch failure is retried once on a rebooted simulator; a failing
@@ -243,7 +244,7 @@ jobs:
               [ "$rc" -eq 0 ] && [ ! -f /tmp/stalled ] && break
               launch_failed=0
               [ -f /tmp/stalled ] && launch_failed=1
-              grep -qE 'Connecting to the VM Service timed out|Failed to start Dart Development Service' /tmp/test.log && launch_failed=1
+              grep -qE 'Failed to load "|Failed to start Dart Development Service' /tmp/test.log && launch_failed=1
               if [ "$launch_failed" -eq 1 ] && [ "$attempt" -eq 1 ]; then
                 echo "--- $f did not start; rebooting the simulator and retrying"
                 xcrun simctl shutdown "$SIMULATOR" || true
