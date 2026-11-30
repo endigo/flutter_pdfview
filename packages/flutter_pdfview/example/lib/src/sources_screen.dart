@@ -36,15 +36,44 @@ class _SourcesScreenState extends State<SourcesScreen> {
   }
 
   /// Copies the guide into the app's documents folder, as a downloaded or
-  /// saved file would be.
+  /// saved file would be. Writes to a temporary file and renames it, so an
+  /// interrupted copy never leaves a partial PDF that later calls would reuse.
   Future<File> _savedFile() async {
     final Directory dir = await getApplicationDocumentsDirectory();
     final File file = File('${dir.path}/saved-guide.pdf');
-    if (!await file.exists()) {
-      final ByteData data = await rootBundle.load(DemoDocuments.guide.asset);
-      await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
+    if (await file.exists()) {
+      return file;
     }
-    return file;
+    final File partial = File('${file.path}.part');
+    try {
+      final ByteData data = await rootBundle.load(DemoDocuments.guide.asset);
+      await partial.writeAsBytes(data.buffer.asUint8List(), flush: true);
+      return await partial.rename(file.path);
+    } catch (_) {
+      if (await partial.exists()) {
+        await partial.delete();
+      }
+      rethrow;
+    }
+  }
+
+  /// Prepares a source, then opens it, unless the screen has gone away
+  /// meanwhile. A failure shows a message instead of being lost.
+  Future<void> _prepareAndOpen(String title, Future<PdfSource> Function() prepare) async {
+    final PdfSource source;
+    try {
+      source = await prepare();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not prepare the document: $error')));
+      }
+      return;
+    }
+    if (mounted) {
+      _open(title, source);
+    }
   }
 
   @override
@@ -104,10 +133,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
             title: 'File',
             description: 'A file your app downloaded or saved, by its path.',
             code: 'PDFView(source: PdfSource.file(file.path))',
-            onOpen: () async {
-              final File file = await _savedFile();
-              _open('File', PdfSource.file(file.path));
-            },
+            onOpen: () =>
+                _prepareAndOpen('File', () async => PdfSource.file((await _savedFile()).path)),
           ),
           SourceCard(
             icon: Icons.insert_link,
@@ -116,10 +143,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 'file: URIs everywhere, and content: URIs on Android: what the system '
                 'file picker and other apps hand you.',
             code: 'PDFView(source: PdfSource.uri(pickedUri))',
-            onOpen: () async {
-              final File file = await _savedFile();
-              _open('URI', PdfSource.uri(file.uri));
-            },
+            onOpen: () =>
+                _prepareAndOpen('URI', () async => PdfSource.uri((await _savedFile()).uri)),
           ),
           SourceCard(
             icon: Icons.memory,
@@ -128,10 +153,10 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 'A document already in memory: from a database, an API or decryption. '
                 'Prefer the sources above for large files.',
             code: 'PDFView(source: PdfSource.bytes(bytes))',
-            onOpen: () async {
+            onOpen: () => _prepareAndOpen('Bytes', () async {
               final ByteData data = await rootBundle.load(DemoDocuments.guide.asset);
-              _open('Bytes', PdfSource.bytes(data.buffer.asUint8List()));
-            },
+              return PdfSource.bytes(data.buffer.asUint8List());
+            }),
           ),
         ],
       ),

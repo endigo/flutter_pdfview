@@ -183,6 +183,23 @@ void main() {
       expect(find.text('File not in PDF format or corrupted.'), findsOneWidget);
     }, variant: iOS);
 
+    testWidgets('choosing the current fit keeps the document and its controls', (
+      WidgetTester tester,
+    ) async {
+      await pumpReader(tester);
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fit width'));
+      await tester.pumpAndSettle();
+
+      expect(viewIds, hasLength(1), reason: 'the same fit must not recreate the view');
+      expect(find.byType(Slider), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    }, variant: iOS);
+
     testWidgets('go to page rejects pages out of range', (WidgetTester tester) async {
       await pumpReader(tester);
       await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
@@ -218,6 +235,28 @@ void main() {
 
       expect(find.textContaining('colorMode: PdfColorMode.dark'), findsOneWidget);
       expect(find.text('Native view created 1×'), findsOneWidget);
+    }, variant: iOS);
+
+    testWidgets('going back to the default background recreates the view', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(const MaterialApp(home: PlaygroundScreen()));
+      await tester.pump();
+
+      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Black'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Black'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Native view created 1×'), findsOneWidget, reason: 'a color is live');
+
+      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Default'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Default'));
+      await tester.pump();
+      await tester.pump();
+      // Clearing backgroundColor at runtime would keep black on screen.
+      expect(find.text('Native view created 2×'), findsOneWidget);
     }, variant: iOS);
 
     testWidgets('creation-time options recreate the view', (WidgetTester tester) async {

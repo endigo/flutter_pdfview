@@ -36,6 +36,11 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
   PageAlignment _pageAlignment = PageAlignment.center;
   RangeValues _zoom = const RangeValues(1, 4);
   String _background = 'Default';
+
+  /// Bumped when the background goes back to the default. Clearing
+  /// backgroundColor at runtime keeps the previous color (by design), so the
+  /// view is recreated instead.
+  int _backgroundResets = 0;
   bool _preventLinkNavigation = false;
   bool _enableTextSelection = true;
   bool _enableCopy = true;
@@ -63,6 +68,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       _spacing,
       _swipeHorizontal,
       _showScrollIndicators,
+      _backgroundResets,
     ].join('|'),
   );
 
@@ -225,7 +231,12 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
           value: _background,
           values: _backgrounds.keys.toList(),
           name: (String name) => name,
-          onChanged: (String name) => setState(() => _background = name),
+          onChanged: (String name) => setState(() {
+            if (_backgrounds[name] == null && _backgrounds[_background] != null) {
+              _backgroundResets++;
+            }
+            _background = name;
+          }),
         ),
         ListTile(
           dense: true,

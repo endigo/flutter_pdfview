@@ -157,6 +157,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _setFitPolicy(FitPolicy policy) {
+    // Same policy: the key below would not change, so nothing reopens.
+    if (policy == _fitPolicy) {
+      return;
+    }
     // fitPolicy is applied when the native view is created: the ValueKey on
     // PDFView changes with it, so the document reopens with the new fit.
     setState(() {
