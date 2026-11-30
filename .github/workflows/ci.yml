@@ -175,3 +175,47 @@ jobs:
           # of stalling the job. When a file fails, its own engine log (and any
           # crash) is printed right after.
           script: fail=0; for f in integration_test/*_test.dart; do for attempt in 1 2; do echo "=== $f (attempt $attempt)"; adb logcat -c; timeout 900 flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }} --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }} -r expanded > /tmp/test.log 2>&1; rc=$?; cat /tmp/test.log; [ "$rc" -eq 0 ] && break; if [ "$attempt" -eq 1 ] && grep -q 'Failed to start Dart Development Service' /tmp/test.log; then echo "--- $f failed to load; retrying"; continue; fi; fail=1; echo "--- engine log for $f"; adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E | tail -n 250; break; done; done; exit $fail
+
+  ios:
+    # Builds the example for the iOS simulator, which compiles the Swift
+    # plugin, then drives example/integration_test against real PDFKit.
+    name: iOS simulator
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Resolve workspace
+        run: flutter pub get
+      - name: Build the example for the simulator
+        working-directory: packages/flutter_pdfview/example
+        run: flutter build ios --simulator --debug
+      - name: Boot an iPhone simulator
+        run: |
+          udid="$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          runtimes = sorted((r for r in devices if "iOS" in r), reverse=True)
+          print(next(d["udid"] for r in runtimes for d in devices[r] if d["name"].startswith("iPhone")))
+          ')"
+          echo "Booting $udid"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+      - name: Run integration tests
+        working-directory: packages/flutter_pdfview/example
+        # One flutter test per file, as on Android. PDFKit always has a text
+        # layer and opens protected documents.
+        run: |
+          fail=0
+          for f in integration_test/*_test.dart; do
+            echo "=== $f"
+            flutter test "$f" -d "$SIMULATOR" \
+              --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true \
+              --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true \
+              -r expanded || fail=1
+          done
+          exit $fail
