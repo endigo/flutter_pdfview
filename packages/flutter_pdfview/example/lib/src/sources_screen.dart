@@ -50,14 +50,16 @@ class _SourcesScreenState extends State<SourcesScreen> {
   }
 
   /// Writes to a temporary file and renames it, so an interrupted copy never
-  /// leaves a partial PDF that later calls would reuse.
+  /// leaves a partial PDF that later calls would reuse. Each save stages its
+  /// own file: a save started by an earlier visit to this screen may still be
+  /// running, and the atomic rename lets either one finish last.
   Future<File> _saveGuide() async {
     final Directory dir = await getApplicationDocumentsDirectory();
     final File file = File('${dir.path}/saved-guide.pdf');
     if (await file.exists()) {
       return file;
     }
-    final File partial = File('${file.path}.part');
+    final File partial = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.part');
     try {
       final ByteData data = await rootBundle.load(DemoDocuments.guide.asset);
       await partial.writeAsBytes(data.buffer.asUint8List(), flush: true);
