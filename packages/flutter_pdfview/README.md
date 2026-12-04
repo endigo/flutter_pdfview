@@ -51,10 +51,10 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: 2.0.0-beta.2
+  flutter_pdfview: 2.0.0-beta.3
 ```
 
-`2.0.0-beta.2` is a pre-release, so pin it exactly: a `^` constraint does not pick
+`2.0.0-beta.3` is a pre-release, so pin it exactly: a `^` constraint does not pick
 up pre-releases. The current stable release is `1.4.5`; see
 [Migrating from 1.x](#migrating-from-1x) for what changes. Feedback on the beta is
 welcome in [#351](https://github.com/endigo/flutter_pdfview/issues/351).
@@ -199,7 +199,7 @@ which is the engine `flutter_pdfview` 1.x used, next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: 2.0.0-beta.2
+  flutter_pdfview: 2.0.0-beta.3
   flutter_pdfview_android_pdfium: 1.0.0-beta.1
 ```
 
@@ -265,7 +265,7 @@ Notes:
 - Give exactly one of `source`, `filePath` and `pdfData` — see [Loading documents](#loading-documents). `placeholder` shows while a `PdfSource.network` document downloads.
 - `enableTextSelection` and `enableCopy` work on iOS and on Android's default engine. With `flutter_pdfview_android_pdfium` there is no text layer, so they have no effect — see [Text layer](#text-layer), and always check `isTextLayerSupported()` before offering that UI.
 - `swipeHorizontal`, `pageFling` and `pageSnap` need `flutter_pdfview_android_pdfium` on Android: the default engine scrolls vertically only. `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio` are PDFium-engine settings and are ignored by the default engine. See [Android engines](#android-engines).
-- `colorMode` themes page content and the gutter on both platforms. Values: `PdfColorMode.light`, `PdfColorMode.dark`, `PdfColorMode.system` (default). `system` follows the app `Theme` brightness (or platform brightness when no `Theme` is present) and is resolved in Dart before being sent to the native view. Dark mode uses a luminance-preserving inversion (hue kept; photos do not become pure negatives). Live updates apply without remounting the platform view.
+- `colorMode` themes page content and the gutter on both platforms. Values: `PdfColorMode.light`, `PdfColorMode.dark`, `PdfColorMode.system` (default). `system` follows the app `Theme` brightness (or platform brightness when no `Theme` is present) and is resolved in Dart before being sent to the native view. That is the `Theme` from `package:material_ui`; an app still on the deprecated `package:flutter/material.dart` has a different `Theme` type, so `system` follows the platform brightness there — pass `light` or `dark` explicitly to follow such an app's theme. Dark mode uses a luminance-preserving inversion (hue kept; photos do not become pure negatives). Live updates apply without remounting the platform view.
 - `nightMode` is **deprecated**. Prefer `colorMode`. When `colorMode` is left at `system` and `nightMode: true`, the resolved mode is `dark`. An explicit `colorMode` always wins.
 - `backgroundColor` can be updated at runtime together with `colorMode`. Setting it back to `null` after a non-null value leaves the previous color on screen.
 - `password` can be changed after the first build: the document is reopened in place, so the platform view is not recreated. See [Password-protected documents](#password-protected-documents).

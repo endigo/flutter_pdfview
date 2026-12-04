@@ -214,6 +214,9 @@ class PDFView extends StatefulWidget {
   ///
   /// Defaults to [PdfColorMode.system], which follows the app [Theme] brightness
   /// (or [MediaQuery] platform brightness when no [Theme] ancestor exists).
+  /// [Theme] is `package:material_ui`'s; a `Theme` from the deprecated
+  /// `package:flutter/material.dart` is a different type and is not seen, so an
+  /// app that has not migrated gets the platform brightness.
   /// Resolved in Dart to `light` or `dark` before being sent to the native view.
   final PdfColorMode colorMode;
 

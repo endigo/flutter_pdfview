@@ -1,6 +1,6 @@
 // The Dart half of the password contract: what reaches the platform when a
 // password changes, and what `onPasswordRequired` turns into.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
