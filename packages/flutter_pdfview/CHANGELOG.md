@@ -1,3 +1,20 @@
+## 2.0.0-beta.3
+
+Resolves the pub.dev static-analysis finding: `package:flutter/material.dart` is deprecated in
+Flutter 3.50.
+
+- **BREAKING (build)**: minimum Flutter 3.44.0 / Dart 3.12.0. The plugin now depends on
+  [`material_ui`](https://pub.dev/packages/material_ui) instead of `package:flutter/material.dart`,
+  which Flutter 3.50 deprecates
+- `PdfColorMode.system` follows the `Theme` from `package:material_ui`. In an app that still builds
+  its `MaterialApp` from `package:flutter/material.dart`, that `Theme` is a different type, so
+  `system` follows the platform brightness instead of the app's `themeMode`; pass
+  `PdfColorMode.light` / `PdfColorMode.dark` explicitly, or migrate the app to `material_ui`. On
+  Dart 3.13 or later, `dart fix --apply --code=migrate_design_widgets` does it; on Dart 3.12, add
+  the `material_ui` dependency and replace `package:flutter/material.dart` imports with
+  `package:material_ui/material_ui.dart` by hand
+- The example app and tests import `package:material_ui`
+
 ## 2.0.0-beta.2
 
 No API or native changes since `2.0.0-beta.1`; this release refreshes what pub.dev shows.

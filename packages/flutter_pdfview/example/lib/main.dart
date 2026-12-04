@@ -3,7 +3,7 @@
 //
 // Each screen lives in lib/src/ and is written to be copied into an app.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'src/home_screen.dart';
 

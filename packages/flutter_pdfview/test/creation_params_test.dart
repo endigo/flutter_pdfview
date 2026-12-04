@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
@@ -245,19 +245,15 @@ void main() {
       expect(params['pdfData'], bytes);
     }, variant: _iOS);
 
-    testWidgets(
-      'android uses the same creation params',
-      (WidgetTester tester) async {
-        final Map<Object?, Object?> params = await pumpAndCapture(
-          tester,
-          const PDFView(filePath: 'android.pdf', colorMode: PdfColorMode.dark),
-        );
-        expect(params.keys.cast<String>().toSet(), _expectedKeys);
-        expect(params['filePath'], 'android.pdf');
-        expect(params['colorMode'], 'dark');
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.android),
-    );
+    testWidgets('android uses the same creation params', (WidgetTester tester) async {
+      final Map<Object?, Object?> params = await pumpAndCapture(
+        tester,
+        const PDFView(filePath: 'android.pdf', colorMode: PdfColorMode.dark),
+      );
+      expect(params.keys.cast<String>().toSet(), _expectedKeys);
+      expect(params['filePath'], 'android.pdf');
+      expect(params['colorMode'], 'dark');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
     testWidgets('serializes colorMode light and dark by name', (WidgetTester tester) async {
       final Map<Object?, Object?> lightParams = await pumpAndCapture(
@@ -513,27 +509,25 @@ void main() {
       }),
     );
 
-    testWidgets(
-      'onViewCreated is never called on an unsupported platform',
-      (WidgetTester tester) async {
-        PDFViewController? controller;
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: PDFView(
-                filePath: 'a.pdf',
-                onViewCreated: (PDFViewController c) => controller = c,
-              ),
+    testWidgets('onViewCreated is never called on an unsupported platform', (
+      WidgetTester tester,
+    ) async {
+      PDFViewController? controller;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PDFView(
+              filePath: 'a.pdf',
+              onViewCreated: (PDFViewController c) => controller = c,
             ),
           ),
-        );
-        await tester.pump();
+        ),
+      );
+      await tester.pump();
 
-        expect(controller, isNull);
-        expect(find.textContaining('is not yet supported'), findsOneWidget);
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.windows),
-    );
+      expect(controller, isNull);
+      expect(find.textContaining('is not yet supported'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   });
 
   group('onViewCreated', () {
