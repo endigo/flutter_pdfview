@@ -54,8 +54,9 @@ dependencies:
   flutter_pdfview: 2.0.0-beta.3
 ```
 
-`2.0.0-beta.3` is a pre-release, so pin it exactly: a `^` constraint does not pick
-up pre-releases. The current stable release is `1.4.5`; see
+`2.0.0-beta.3` is a pre-release, so a 1.x constraint such as `^1.4.5` does not pick it
+up. Pin it exactly as above, or use `^2.0.0-beta.3` to also accept later betas and the
+2.x releases. The current stable release is `1.4.5`; see
 [Migrating from 1.x](#migrating-from-1x) for what changes. Feedback on the beta is
 welcome in [#351](https://github.com/endigo/flutter_pdfview/issues/351).
 

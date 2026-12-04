@@ -9,8 +9,10 @@ Flutter 3.50.
 - `PdfColorMode.system` follows the `Theme` from `package:material_ui`. In an app that still builds
   its `MaterialApp` from `package:flutter/material.dart`, that `Theme` is a different type, so
   `system` follows the platform brightness instead of the app's `themeMode`; pass
-  `PdfColorMode.light` / `PdfColorMode.dark` explicitly, or migrate the app with
-  `dart fix --apply --code=migrate_design_widgets`
+  `PdfColorMode.light` / `PdfColorMode.dark` explicitly, or migrate the app to `material_ui`. On
+  Dart 3.13 or later, `dart fix --apply --code=migrate_design_widgets` does it; on Dart 3.12, add
+  the `material_ui` dependency and replace `package:flutter/material.dart` imports with
+  `package:material_ui/material_ui.dart` by hand
 - The example app and tests import `package:material_ui`
 
 ## 2.0.0-beta.2
