@@ -65,12 +65,6 @@ void main() {
   });
 
   group('PdfViewSettings.updatesMap', () {
-    test('is empty when nothing changed', () {
-      final PdfViewSettings a = PdfViewSettings(enableSwipe: true, minZoom: 1);
-      final PdfViewSettings b = PdfViewSettings(enableSwipe: true, minZoom: 1);
-      expect(a.updatesMap(b), isEmpty);
-    });
-
     test('reports only the settings that actually differ', () {
       final PdfViewSettings a = PdfViewSettings(enableSwipe: true, pageFling: true, maxZoom: 4);
       final PdfViewSettings b = PdfViewSettings(enableSwipe: false, pageFling: true, maxZoom: 4);

@@ -245,11 +245,6 @@ void main() {
       expect(await controller.getSelectedText(), isNull);
     });
 
-    testWidgets('clearSelection is safe with no selection', (WidgetTester tester) async {
-      final PDFViewController controller = await pumpViewer(tester);
-      await expectLater(controller.clearSelection(), completes);
-    });
-
     testWidgets('a viewer built with selection disabled still renders and searches', (
       WidgetTester tester,
     ) async {

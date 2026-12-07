@@ -1,3 +1,18 @@
+## 2.0.0-beta.4
+
+No API or behavior changes since `2.0.0-beta.3`; this release removes dead code.
+
+- Android and iOS: removed native code that could never run, including the fallback that read
+  the deprecated `nightMode` key when `colorMode` was missing. `PDFView` has always sent
+  `colorMode`, so `nightMode:` keeps working as before
+- Android and iOS: merged duplicated viewport-restore, fit-scale and color-filter code into
+  shared helpers
+- Android: removed a comment-only `proguard-rules.pro`, an unused instrumentation runner and an
+  old-AGP `namespace` guard from `build.gradle`
+- iOS: the podspec no longer lists `armv7`, which iOS 13 does not support
+- The example app no longer depends on `cupertino_icons`
+- Trimmed the test suites to tests that each catch a specific bug
+
 ## 2.0.0-beta.3
 
 Resolves the pub.dev static-analysis finding: `package:flutter/material.dart` is deprecated in

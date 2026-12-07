@@ -25,7 +25,6 @@ import androidx.annotation.VisibleForTesting
 
 import com.github.barteksc.pdfviewer.PDFView
 import com.github.barteksc.pdfviewer.PDFView.Configurator
-import com.github.barteksc.pdfviewer.link.LinkHandler
 import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
 import com.github.barteksc.pdfviewer.util.Constants
 import com.github.barteksc.pdfviewer.util.FitPolicy
@@ -51,7 +50,7 @@ class FlutterPDFView(
     private var pdfView: PDFView?
     private var configurator: Configurator? = null
     private val methodChannel: MethodChannel
-    private val linkHandler: LinkHandler
+    private val linkHandler: PDFLinkHandler
     private val onDrawArgs: MutableMap<String, Any> = HashMap()
     private var lastDrawTime: Long = 0
     private val displayDensity: Float
@@ -213,8 +212,7 @@ class FlutterPDFView(
             if (current.pageCount <= 0) {
                 return@OnLayoutChangeListener
             }
-            val atDefaultZoom = kotlin.math.abs(current.zoom - 1f) < 0.02f
-            if (!atDefaultZoom) {
+            if (!isAtDefaultZoom(current)) {
                 // User has zoomed; stop watching for settle re-fit.
                 sizeSettleListener?.let { current.removeOnLayoutChangeListener(it) }
                 sizeSettleListener = null
@@ -380,7 +378,7 @@ class FlutterPDFView(
                     view.post {
                         if (disposed || pdfView == null) return@post
                         try {
-                            if (kotlin.math.abs(view.zoom - 1f) < 0.02f &&
+                            if (isAtDefaultZoom(view) &&
                                 (view.width != loadWidth || view.height != loadHeight) &&
                                 view.width > 0 && view.height > 0
                             ) {
@@ -724,10 +722,7 @@ class FlutterPDFView(
             // screenshots would silently stay light-mode while dark is on screen.
             val matrix = colorMatrix
             if (matrix != null) {
-                val paint = Paint().apply {
-                    colorFilter = ColorMatrixColorFilter(ColorMatrix(matrix.copyOf()))
-                }
-                canvas.saveLayer(null, paint)
+                canvas.saveLayer(null, colorFilterPaint(matrix))
                 view.draw(canvas)
                 canvas.restore()
             } else {
@@ -851,12 +846,10 @@ class FlutterPDFView(
             result.success(false)
             return
         }
-        if (call.argument<Any>("page") == null) {
+        val page = call.argument<Int>("page") ?: run {
             result.success(false)
             return
         }
-        val pageObj = call.argument<Int>("page")
-        val page = pageObj ?: 0
         // #251: optional animated scroll; default false matches historical jumpTo(page).
         val withAnimation = call.argument<Boolean>("withAnimation") ?: false
         // #182: After an AlertDialog the Hybrid Composition surface may still
@@ -915,14 +908,11 @@ class FlutterPDFView(
             val secondary = centeredSecondaryOffset(view)
             if (view.isSwipeVertical) {
                 view.moveTo(secondary, view.currentYOffset)
-                if (pageAlignment == PageAlignment.TOP) {
-                    forcePrimaryOffsetIfShort(view, isVertical = true)
-                }
             } else {
                 view.moveTo(view.currentXOffset, secondary)
-                if (pageAlignment == PageAlignment.TOP) {
-                    forcePrimaryOffsetIfShort(view, isVertical = false)
-                }
+            }
+            if (pageAlignment == PageAlignment.TOP) {
+                forcePrimaryOffsetIfShort(view, isVertical = view.isSwipeVertical)
             }
         } catch (e: Exception) {
             Log.w(TAG, "applyPagePlacement", e)
@@ -934,12 +924,8 @@ class FlutterPDFView(
      * swiping vertically, Y when swiping horizontally).
      */
     private fun centeredSecondaryOffset(view: PDFView): Float {
-        val pageCount = view.pageCount
-        if (pageCount <= 0) {
-            return 0f
-        }
         var maxSecondary = 0f
-        for (i in 0 until pageCount) {
+        for (i in 0 until view.pageCount) {
             val size = view.getPageSize(i) ?: continue
             val dim = if (view.isSwipeVertical) size.width else size.height
             if (dim > maxSecondary) {
@@ -978,9 +964,6 @@ class FlutterPDFView(
     /** True when the tight document length is smaller than the viewport. */
     private fun documentFitsAlongPrimary(view: PDFView, isVertical: Boolean): Boolean {
         val pageCount = view.pageCount
-        if (pageCount <= 0) {
-            return true
-        }
         var length = 0f
         val spacingPx = view.spacingPx.toFloat() * view.zoom
         for (i in 0 until pageCount) {
@@ -1039,8 +1022,7 @@ class FlutterPDFView(
                 "pageFling" -> view.setPageFling(getBoolean(settings, key))
                 "pageSnap" -> view.setPageSnap(getBoolean(settings, key))
                 "preventLinkNavigation" -> {
-                    val plh = this.linkHandler as PDFLinkHandler
-                    plh.setPreventLinkNavigation(getBoolean(settings, key))
+                    linkHandler.setPreventLinkNavigation(getBoolean(settings, key))
                 }
                 "pageAlignment" -> {
                     pageAlignment = getPageAlignment(settings)
@@ -1080,6 +1062,14 @@ class FlutterPDFView(
         }
     }
 
+    /** Paint that applies [matrix] as a color filter, for layers and saveLayer. */
+    private fun colorFilterPaint(matrix: FloatArray) = Paint().apply {
+        colorFilter = ColorMatrixColorFilter(ColorMatrix(matrix.copyOf()))
+    }
+
+    /** True while the user is still at the fitted zoom (1f), within rounding. */
+    private fun isAtDefaultZoom(view: PDFView) = kotlin.math.abs(view.zoom - 1f) < 0.02f
+
     /**
      * Apply [colorMatrix] as a hardware-layer [ColorMatrixColorFilter] and set
      * the gutter background.
@@ -1097,24 +1087,17 @@ class FlutterPDFView(
         }
         val matrix = colorMatrix
         if (matrix != null) {
-            val paint = Paint().apply {
-                colorFilter = ColorMatrixColorFilter(ColorMatrix(matrix.copyOf()))
-            }
-            view.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
-            val bg = requestedBackgroundColor
-            if (bg != null) {
-                view.setBackgroundColor(PdfColorMatrix.transformColor(bg, matrix))
-            } else {
-                view.background = null
-            }
+            view.setLayerType(View.LAYER_TYPE_HARDWARE, colorFilterPaint(matrix))
         } else {
             view.setLayerType(View.LAYER_TYPE_NONE, null)
-            val bg = requestedBackgroundColor
-            if (bg != null) {
-                view.setBackgroundColor(bg)
-            } else {
-                view.background = null
-            }
+        }
+        val bg = requestedBackgroundColor?.let {
+            if (matrix != null) PdfColorMatrix.transformColor(it, matrix) else it
+        }
+        if (bg != null) {
+            view.setBackgroundColor(bg)
+        } else {
+            view.background = null
         }
         if (reloadPages && view.pageCount > 0) {
             // Cached page bitmaps must be flushed; invalidate alone is not enough.
@@ -1324,11 +1307,7 @@ class FlutterPDFView(
                 if (cause.javaClass.simpleName == "PdfPasswordException") {
                     return true
                 }
-                val next = cause.cause
-                if (next === cause) {
-                    return false
-                }
-                cause = next
+                cause = cause.cause
                 depth++
             }
             return false
@@ -1347,11 +1326,7 @@ class FlutterPDFView(
         @JvmStatic
         @VisibleForTesting
         fun getBoolean(params: Map<String, Any?>, key: String, defaultValue: Boolean): Boolean {
-            if (!params.containsKey(key)) {
-                return defaultValue
-            }
-            val keyObj = params[key] as Boolean?
-            return keyObj ?: defaultValue
+            return params[key] as Boolean? ?: defaultValue
         }
 
         @JvmStatic
@@ -1382,9 +1357,7 @@ class FlutterPDFView(
         @JvmStatic
         @VisibleForTesting
         fun getInt(params: Map<String, Any?>, key: String): Int {
-            val keyObj = params[key] as Int?
-            val intKey: Int = keyObj ?: 0
-            return if (params.containsKey(key)) intKey else 0
+            return params[key] as Int? ?: 0
         }
 
         /**
@@ -1394,15 +1367,7 @@ class FlutterPDFView(
         @JvmStatic
         @VisibleForTesting
         fun getIntOrNull(params: Map<String, Any?>, key: String): Int? {
-            if (!params.containsKey(key)) {
-                return null
-            }
-            val value = params[key] ?: return null
-            return when (value) {
-                is Int -> value
-                is Number -> value.toInt()
-                else -> null
-            }
+            return (params[key] as? Number)?.toInt()
         }
 
         /**

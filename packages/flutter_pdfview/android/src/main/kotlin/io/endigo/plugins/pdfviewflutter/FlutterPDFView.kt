@@ -187,7 +187,7 @@ class FlutterPDFView(
         }
 
         requestedBackgroundColor = (params["backgroundColor"] as? Number)?.toInt()
-        colorMatrix = resolveColorMatrix(params)
+        colorMatrix = matrixForColorMode(params["colorMode"] as? String)
         applyColorTheme()
 
         installListeners(view)
@@ -601,10 +601,7 @@ class FlutterPDFView(
         val view = pdfView ?: return
         val matrix = colorMatrix
         if (matrix != null) {
-            val paint = Paint().apply {
-                colorFilter = ColorMatrixColorFilter(ColorMatrix(matrix.copyOf()))
-            }
-            view.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+            view.setLayerType(View.LAYER_TYPE_HARDWARE, colorFilterPaint(matrix))
             view.setBackgroundColor(
                 requestedBackgroundColor?.let { PdfColorMatrix.transformColor(it, matrix) }
                     ?: Color.TRANSPARENT,
@@ -616,11 +613,9 @@ class FlutterPDFView(
         view.invalidate()
     }
 
-    private fun resolveColorMatrix(settings: Map<String, Any?>): FloatArray? {
-        if (settings.containsKey("colorMode")) {
-            return matrixForColorMode(settings["colorMode"] as? String)
-        }
-        return if (getBoolean(settings, "nightMode")) PdfColorMatrix.LUMINANCE_INVERT else null
+    /** Paint that applies [matrix] as a color filter, for layers and saveLayer. */
+    private fun colorFilterPaint(matrix: FloatArray) = Paint().apply {
+        colorFilter = ColorMatrixColorFilter(ColorMatrix(matrix.copyOf()))
     }
 
     private fun matrixForColorMode(mode: String?): FloatArray? =
@@ -679,7 +674,7 @@ class FlutterPDFView(
             }
             "getSelectedText" -> result.success(selectedText())
             "clearSelection" -> {
-                clearSelection(notify = true)
+                clearSelection()
                 result.success(null)
             }
             else -> result.notImplemented()
@@ -799,14 +794,6 @@ class FlutterPDFView(
                     colorMatrix = matrixForColorMode(value as? String)
                     colorThemeDirty = true
                 }
-                "nightMode" -> {
-                    colorMatrix = if (getBoolean(settings, key)) {
-                        PdfColorMatrix.LUMINANCE_INVERT
-                    } else {
-                        null
-                    }
-                    colorThemeDirty = true
-                }
                 "backgroundColor" -> {
                     requestedBackgroundColor = (value as? Number)?.toInt()
                     colorThemeDirty = true
@@ -826,7 +813,7 @@ class FlutterPDFView(
                     enableTextSelection =
                         getBoolean(settings, key, DEFAULT_ENABLE_TEXT_SELECTION)
                     if (!enableTextSelection) {
-                        clearSelection(notify = true)
+                        clearSelection()
                     }
                 }
                 "enableCopy" -> enableCopy = getBoolean(settings, key, DEFAULT_ENABLE_COPY)
@@ -1016,11 +1003,11 @@ class FlutterPDFView(
         methodChannel.invokeMethod("onTextSelectionChanged", mapOf("text" to text))
     }
 
-    private fun clearSelection(notify: Boolean) {
+    private fun clearSelection() {
         pdfView?.clearCurrentSelection()
         val hadSelection = lastReportedSelectionText != null
         lastReportedSelectionText = null
-        if (notify && hadSelection) {
+        if (hadSelection) {
             methodChannel.invokeMethod("onTextSelectionChanged", mapOf("text" to null))
         }
     }
@@ -1048,9 +1035,7 @@ class FlutterPDFView(
         // Prefer PixelCopy of the real window pixels under hybrid composition
         // (#175); fall back to a software draw.
         val window = findWindow(context)
-        if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            target.isAttachedToWindow
-        ) {
+        if (window != null && target.isAttachedToWindow) {
             val location = IntArray(2)
             target.getLocationInWindow(location)
             val srcRect = Rect(location[0], location[1], location[0] + width, location[1] + height)
@@ -1080,12 +1065,8 @@ class FlutterPDFView(
                 Log.w(TAG, "PixelCopy unavailable, using software capture", e)
             }
         }
-        val bitmap = drawToBitmap(target)
-        if (bitmap == null) {
-            result.error("FAIL", "PDFView is not laid out yet", null)
-        } else {
-            writeScreenshot(outputFile, bitmap, result)
-        }
+        // Width and height were checked above, so this cannot return null.
+        writeScreenshot(outputFile, drawToBitmap(target)!!, result)
     }
 
     private fun drawToBitmap(target: View): Bitmap? {
@@ -1098,10 +1079,7 @@ class FlutterPDFView(
         val matrix = colorMatrix
         if (matrix != null) {
             // View.draw bypasses the hardware layer paint, so apply the theme here.
-            val paint = Paint().apply {
-                colorFilter = ColorMatrixColorFilter(ColorMatrix(matrix.copyOf()))
-            }
-            canvas.saveLayer(null, paint)
+            canvas.saveLayer(null, colorFilterPaint(matrix))
             target.draw(canvas)
             canvas.restore()
         } else {
@@ -1241,9 +1219,7 @@ class FlutterPDFView(
         @JvmStatic
         @VisibleForTesting
         fun getBoolean(params: Map<String, Any?>, key: String, defaultValue: Boolean): Boolean {
-            if (!params.containsKey(key)) return defaultValue
-            val value = params[key] as Boolean?
-            return value ?: defaultValue
+            return params[key] as Boolean? ?: defaultValue
         }
 
         @JvmStatic
@@ -1261,10 +1237,7 @@ class FlutterPDFView(
 
         @JvmStatic
         @VisibleForTesting
-        fun getInt(params: Map<String, Any?>, key: String): Int {
-            val value = params[key] as Int?
-            return if (params.containsKey(key)) value ?: 0 else 0
-        }
+        fun getInt(params: Map<String, Any?>, key: String): Int = params[key] as Int? ?: 0
 
         /** Optional int param: missing / null → null (#335 spacing). */
         @JvmStatic

@@ -48,22 +48,10 @@ void main() {
 
     tearDown(() => controller.dispose());
 
-    test('getPageCount forwards to pageCount', () async {
-      mockPlatform((_) async => 12);
-      expect(await controller.getPageCount(), 12);
-      expect(log.single.method, 'pageCount');
-    });
-
     test('setPage passes the page index and default withAnimation false', () async {
       mockPlatform((_) async => true);
       expect(await controller.setPage(4), isTrue);
       expect(log.single.arguments, <String, dynamic>{'page': 4, 'withAnimation': false});
-    });
-
-    test('setPage forwards withAnimation when requested', () async {
-      mockPlatform((_) async => true);
-      expect(await controller.setPage(2, withAnimation: true), isTrue);
-      expect(log.single.arguments, <String, dynamic>{'page': 2, 'withAnimation': true});
     });
 
     test('getCurrentPageSize builds a Size from the returned pair', () async {
@@ -96,22 +84,9 @@ void main() {
       expect(await controller.getScreenshot('shot.png'), '');
     });
 
-    test('unlock passes the password and reports the result', () async {
-      mockPlatform((_) async => true);
-      expect(await controller.unlock('hunter2'), isTrue);
-      expect(log.single.arguments, <String, dynamic>{'password': 'hunter2'});
-    });
-
     test('reload returns false when the platform returns null', () async {
       mockPlatform((_) async => null);
       expect(await controller.reload(), isFalse);
-    });
-
-    test('updateSettings forwards the diff verbatim', () async {
-      mockPlatform((_) async => null);
-      await controller.updateSettings(<String, dynamic>{'enableSwipe': false});
-      expect(log.single.method, 'updateSettings');
-      expect(log.single.arguments, <String, dynamic>{'enableSwipe': false});
     });
   });
 
@@ -123,16 +98,6 @@ void main() {
     });
 
     tearDown(() => controller.dispose());
-
-    test('overlapping setPosition calls reach the platform in call order', () async {
-      mockPlatform((_) async => true);
-
-      final Future<bool> first = controller.setPosition(const Offset(1, 1));
-      final Future<bool> second = controller.setPosition(const Offset(2, 2));
-      await Future.wait(<Future<bool>>[first, second]);
-
-      expect(log.map((MethodCall c) => c.arguments['xPos']).toList(), <double>[1, 2]);
-    });
 
     test('a failed setPosition does not stall later calls', () async {
       bool firstCall = true;

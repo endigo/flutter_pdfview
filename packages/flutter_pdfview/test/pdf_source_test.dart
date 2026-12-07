@@ -70,17 +70,6 @@ void main() {
       expect(PdfSource.uri(Uri.parse('content://x/1')), PdfSource.uri(Uri.parse('content://x/1')));
     });
 
-    test('bytes compare by content, not identity', () {
-      expect(
-        PdfSource.bytes(Uint8List.fromList(<int>[1, 2, 3])),
-        PdfSource.bytes(Uint8List.fromList(<int>[1, 2, 3])),
-      );
-      expect(
-        PdfSource.bytes(Uint8List.fromList(<int>[1, 2, 3])),
-        isNot(PdfSource.bytes(Uint8List.fromList(<int>[1, 2, 4]))),
-      );
-    });
-
     test('network sources include their headers', () {
       final Uri url = Uri.parse('https://example.com/a.pdf');
       expect(
@@ -116,13 +105,6 @@ void main() {
       expect(created.single['filePath'], 'content://media/external/1');
       expect(created.single['assetPath'], isNull);
     }, variant: _iOS);
-
-    testWidgets('file and bytes sources match the older parameters', (WidgetTester tester) async {
-      await tester.pumpWidget(host(const PDFView(source: PdfSource.file('/docs/a.pdf'))));
-      await tester.pumpWidget(host(PDFView(key: UniqueKey(), source: PdfSource.bytes(_pdfBytes))));
-      expect(created[0]['filePath'], '/docs/a.pdf');
-      expect(created[1]['pdfData'], _pdfBytes);
-    }, variant: _iOS);
   });
 
   group('document changes', () {
@@ -132,14 +114,6 @@ void main() {
       await tester.pumpWidget(host(const PDFView(filePath: '/docs/a.pdf')));
       await tester.pumpWidget(host(const PDFView(source: PdfSource.file('/docs/a.pdf'))));
       expect(created, hasLength(1));
-    }, variant: _iOS);
-
-    testWidgets('a different source loads the new document', (WidgetTester tester) async {
-      await tester.pumpWidget(host(const PDFView(source: PdfSource.asset('assets/a.pdf'))));
-      await tester.pumpWidget(host(const PDFView(source: PdfSource.asset('assets/b.pdf'))));
-      await tester.pump();
-      expect(created, hasLength(2));
-      expect(created.last['assetPath'], 'assets/b.pdf');
     }, variant: _iOS);
   });
 

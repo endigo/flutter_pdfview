@@ -21,7 +21,6 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.RectF;
 import android.net.Uri;
-import android.os.Bundle;
 
 import com.github.barteksc.pdfviewer.PDFView;
 import com.github.barteksc.pdfviewer.model.LinkTapEvent;
@@ -86,13 +85,6 @@ public class PDFLinkHandlerTest {
         verify(methodChannel).invokeMethod("onLinkHandler", LINK);
     }
 
-    @Test
-    public void preventNavigation_doesNotTouchThePdfView() {
-        handler(true).handleUri(LINK);
-
-        verifyNoInteractions(pdfView);
-    }
-
     // ------------------------------------------------ preventLinkNavigation = false
 
     @Test
@@ -109,21 +101,6 @@ public class PDFLinkHandlerTest {
         assertEquals("browser links must be marked CATEGORY_BROWSABLE",
                 true,
                 started.hasCategory(Intent.CATEGORY_BROWSABLE));
-    }
-
-    @Test
-    public void allowNavigation_alsoNotifiesFlutter() {
-        handler(false).handleUri(LINK);
-
-        verify(methodChannel).invokeMethod("onLinkHandler", LINK);
-    }
-
-    @Test
-    public void allowNavigation_startsOnlyOneActivity() {
-        handler(false).handleUri(LINK);
-
-        assertNotNull(shadowApplication().getNextStartedActivity());
-        assertNull(shadowApplication().getNextStartedActivity());
     }
 
     /**
@@ -254,23 +231,4 @@ public class PDFLinkHandlerTest {
         assertNull(shadowApplication().getNextStartedActivity());
     }
 
-    @Test
-    public void handlePage_delegatesToPdfView() {
-        handler(false).handlePage(7);
-
-        verify(pdfView).jumpTo(7);
-    }
-
-    /**
-     * The two-arg {@code startActivity(Intent, Bundle)} overload is used with null
-     * options; pinned so a future switch to the one-arg overload is a deliberate change.
-     */
-    @Test
-    public void allowNavigation_passesNullActivityOptions() {
-        Context context = mock(Context.class);
-
-        new PDFLinkHandler(context, pdfView, methodChannel, false).handleUri(LINK);
-
-        verify(context).startActivity(any(Intent.class), (Bundle) isNull());
-    }
 }

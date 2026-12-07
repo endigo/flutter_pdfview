@@ -15,6 +15,12 @@ melos_*.iml
 # member packages must not carry their own.
 packages/**/pubspec.lock
 
+# IDE and build metadata that tools regenerate.
+.classpath
+.project
+.settings/
+**/ios/Flutter/.last_build_id
+
 build/
 
 # Paths below moved under packages/ with the monorepo layout, so they are
