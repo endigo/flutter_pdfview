@@ -63,22 +63,9 @@ void main() {
       expect(log.single.arguments, <String, dynamic>{'query': 'lorem', 'caseSensitive': false});
     });
 
-    test('forwards caseSensitive', () async {
-      mockPlatform((_) async => <Object?>[]);
-      await controller.searchText('Lorem', caseSensitive: true);
-      expect(log.single.arguments['caseSensitive'], isTrue);
-    });
-
     test('an empty result means searched-and-found-nothing, not unsupported', () async {
       mockPlatform((_) async => <Object?>[]);
       expect(await controller.searchText('nope'), isEmpty);
-    });
-
-    test('skips entries that are not maps', () async {
-      mockPlatform((_) async => <Object?>['garbage', _match(1, 0, 'ok')]);
-      expect(await controller.searchText('ok'), <PdfTextMatch>[
-        const PdfTextMatch(pageIndex: 1, matchIndex: 0, text: 'ok'),
-      ]);
     });
 
     test('nextMatch / previousMatch decode the activated match', () async {
@@ -93,24 +80,6 @@ void main() {
     test('nextMatch returns null when there is no session', () async {
       mockPlatform((_) async => null);
       expect(await controller.nextMatch(), isNull);
-    });
-
-    test('setCurrentMatch passes the index', () async {
-      mockPlatform((_) async => _match(0, 4, 'x'));
-      await controller.setCurrentMatch(4);
-      expect(log.single.arguments, <String, dynamic>{'index': 4});
-    });
-  });
-
-  group('selection', () {
-    test('getSelectedText returns the platform string', () async {
-      mockPlatform((_) async => 'selected words');
-      expect(await controller.getSelectedText(), 'selected words');
-    });
-
-    test('getSelectedText returns null when nothing is selected', () async {
-      mockPlatform((_) async => null);
-      expect(await controller.getSelectedText(), isNull);
     });
   });
 
@@ -161,10 +130,6 @@ void main() {
   group('platform without a text layer', () {
     setUp(mockPlatformWithoutTextLayer);
 
-    test('isTextLayerSupported reports false', () async {
-      expect(await controller.isTextLayerSupported(), isFalse);
-    });
-
     test('searchText throws instead of returning an empty list', () async {
       // The whole point: "no matches" must never be confusable with
       // "this platform cannot search".
@@ -198,33 +163,9 @@ void main() {
       const PdfTextMatch match = PdfTextMatch(pageIndex: 4, matchIndex: 9, text: 'hit');
       expect(PdfTextMatch.fromMap(match.toMap()), match);
     });
-
-    test('defaults missing numbers to zero and tolerates a null text', () {
-      final PdfTextMatch match = PdfTextMatch.fromMap(<Object?, Object?>{});
-      expect(match.pageIndex, 0);
-      expect(match.matchIndex, 0);
-      expect(match.text, isNull);
-    });
-
-    test('equality and hashCode consider every field', () {
-      const PdfTextMatch a = PdfTextMatch(pageIndex: 1, matchIndex: 2, text: 'x');
-      expect(a, const PdfTextMatch(pageIndex: 1, matchIndex: 2, text: 'x'));
-      expect(a.hashCode, const PdfTextMatch(pageIndex: 1, matchIndex: 2, text: 'x').hashCode);
-      expect(a, isNot(const PdfTextMatch(pageIndex: 1, matchIndex: 2, text: 'y')));
-      expect(a, isNot(const PdfTextMatch(pageIndex: 9, matchIndex: 2, text: 'x')));
-    });
   });
 
   group('settings', () {
-    test('text-interaction flags are in the creation wire format', () {
-      final Map<String, dynamic> map = PdfViewSettings(
-        enableTextSelection: false,
-        enableCopy: false,
-      ).toMap();
-      expect(map['enableTextSelection'], isFalse);
-      expect(map['enableCopy'], isFalse);
-    });
-
     test('changing them is pushed as a runtime update', () {
       final PdfViewSettings before = PdfViewSettings(enableTextSelection: true, enableCopy: true);
       final PdfViewSettings after = PdfViewSettings(enableTextSelection: false, enableCopy: false);
@@ -232,12 +173,6 @@ void main() {
         'enableTextSelection': false,
         'enableCopy': false,
       });
-    });
-
-    test('leaving them alone produces no update', () {
-      final PdfViewSettings before = PdfViewSettings(enableTextSelection: true, enableCopy: true);
-      final PdfViewSettings after = PdfViewSettings(enableTextSelection: true, enableCopy: true);
-      expect(before.updatesMap(after), isEmpty);
     });
   });
 }

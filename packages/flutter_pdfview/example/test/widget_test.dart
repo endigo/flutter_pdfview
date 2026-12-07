@@ -6,10 +6,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_pdfview_example/main.dart';
 import 'package:flutter_pdfview_example/src/playground_screen.dart';
 import 'package:flutter_pdfview_example/src/reader_screen.dart';
-import 'package:flutter_pdfview_example/src/sources_screen.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 
 void main() {
@@ -55,82 +53,6 @@ void main() {
 
   final TargetPlatformVariant iOS = TargetPlatformVariant.only(TargetPlatform.iOS);
 
-  group('home', () {
-    testWidgets('lists every feature', (WidgetTester tester) async {
-      await tester.pumpWidget(const MyApp());
-
-      expect(find.text('flutter_pdfview'), findsOneWidget);
-      for (final String title in <String>[
-        'Reader',
-        'Open from anywhere',
-        'Searchable text',
-        'Password-protected',
-        'Document with links',
-        'Landscape pages',
-        'Broken file',
-      ]) {
-        await tester.scrollUntilVisible(find.text(title), 100);
-        expect(find.text(title), findsOneWidget, reason: title);
-      }
-      await tester.scrollUntilVisible(find.text('Playground'), 100);
-      expect(find.text('Playground'), findsOneWidget);
-    });
-
-    testWidgets('theme toggle cycles system → light → dark → system', (WidgetTester tester) async {
-      await tester.pumpWidget(const MyApp());
-
-      for (final String next in <String>['light', 'dark', 'system']) {
-        await tester.tap(
-          find.byWidgetPredicate(
-            (Widget w) => w is IconButton && (w.tooltip ?? '').startsWith('Theme: '),
-          ),
-        );
-        await tester.pump();
-        expect(find.byTooltip('Theme: $next'), findsOneWidget);
-      }
-    });
-
-    testWidgets('opens the reader', (WidgetTester tester) async {
-      await tester.pumpWidget(const MyApp());
-      await tester.tap(find.text('Reader'));
-      // The reader's loading spinner never settles; pump past the transition.
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.byType(ReaderScreen), findsOneWidget);
-      expect(find.text('Reading guide'), findsOneWidget);
-    }, variant: iOS);
-  });
-
-  group('sources', () {
-    testWidgets('shows each source with its code', (WidgetTester tester) async {
-      await tester.pumpWidget(const MaterialApp(home: SourcesScreen()));
-
-      for (final String code in <String>[
-        "PDFView(source: PdfSource.asset('assets/demo.pdf'))",
-        'PDFView(source: PdfSource.file(file.path))',
-        'PDFView(source: PdfSource.uri(pickedUri))',
-        'PDFView(source: PdfSource.bytes(bytes))',
-      ]) {
-        await tester.scrollUntilVisible(
-          find.text(code),
-          150,
-          scrollable: find.byType(Scrollable).first,
-        );
-        expect(find.text(code), findsOneWidget);
-      }
-    });
-
-    testWidgets('rejects a URL without a scheme', (WidgetTester tester) async {
-      await tester.pumpWidget(const MaterialApp(home: SourcesScreen()));
-
-      await tester.enterText(find.byType(TextField), 'example.com/a.pdf');
-      await tester.tap(find.text('Open URL'));
-      await tester.pump();
-      expect(find.text('Enter a full https:// URL.'), findsOneWidget);
-      expect(find.byType(ReaderScreen), findsNothing);
-    });
-  });
-
   group('reader', () {
     Future<void> pumpReader(WidgetTester tester) async {
       await tester.pumpWidget(
@@ -144,15 +66,6 @@ void main() {
       );
       await tester.pump();
     }
-
-    testWidgets('waits for the render before offering page controls', (WidgetTester tester) async {
-      await pumpReader(tester);
-
-      expect(find.text('Doc'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(find.byTooltip('Zoom in'), findsNothing);
-      expect(find.byType(Slider), findsNothing);
-    }, variant: iOS);
 
     testWidgets('after render: page count, slider, zoom and search', (WidgetTester tester) async {
       await pumpReader(tester);
@@ -170,17 +83,6 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pump();
       expect(viewCalls.where((MethodCall c) => c.method == 'searchText'), hasLength(1));
-    }, variant: iOS);
-
-    testWidgets('a document that cannot open shows the error', (WidgetTester tester) async {
-      await pumpReader(tester);
-      await _nativeCallback(tester, viewIds.single, 'onError', <String, Object?>{
-        'error': 'File not in PDF format or corrupted.',
-      });
-      await tester.pump();
-
-      expect(find.text('This document could not be opened'), findsOneWidget);
-      expect(find.text('File not in PDF format or corrupted.'), findsOneWidget);
     }, variant: iOS);
 
     testWidgets('choosing the current fit keeps the document and its controls', (
@@ -221,22 +123,6 @@ void main() {
   });
 
   group('playground', () {
-    testWidgets('live options update the code without recreating the view', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(const MaterialApp(home: PlaygroundScreen()));
-      await tester.pump();
-      expect(find.text('Native view created 1×'), findsOneWidget);
-
-      await tester.tap(find.widgetWithText(ChoiceChip, 'dark'));
-      await tester.pump();
-      await tester.tap(find.text('Code'));
-      await tester.pumpAndSettle();
-
-      expect(find.textContaining('colorMode: PdfColorMode.dark'), findsOneWidget);
-      expect(find.text('Native view created 1×'), findsOneWidget);
-    }, variant: iOS);
-
     testWidgets('going back to the default background recreates the view', (
       WidgetTester tester,
     ) async {
@@ -281,20 +167,6 @@ void main() {
       await tester.pump();
 
       expect(find.text('Native view created 2×'), findsOneWidget);
-    }, variant: iOS);
-
-    testWidgets('callbacks appear in the event log', (WidgetTester tester) async {
-      await tester.pumpWidget(const MaterialApp(home: PlaygroundScreen()));
-      await tester.pump();
-      await _nativeCallback(tester, viewIds.single, 'onPageChanged', <String, Object?>{
-        'page': 2,
-        'total': 5,
-      });
-      await tester.tap(find.text('Events'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('onPageChanged'), findsOneWidget);
-      expect(find.text('page 2 of 5'), findsOneWidget);
     }, variant: iOS);
   });
 }

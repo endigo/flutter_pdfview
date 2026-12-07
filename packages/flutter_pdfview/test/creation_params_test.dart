@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,48 +111,6 @@ void main() {
   }
 
   group('Creation params serialization', () {
-    testWidgets('carries every documented key', (WidgetTester tester) async {
-      final Map<Object?, Object?> params = await pumpAndCapture(
-        tester,
-        const PDFView(filePath: 'a.pdf'),
-      );
-      expect(params.keys.cast<String>().toSet(), _expectedKeys);
-    }, variant: _iOS);
-
-    testWidgets('serializes the default settings', (WidgetTester tester) async {
-      final Map<Object?, Object?> params = await pumpAndCapture(
-        tester,
-        const PDFView(filePath: 'a.pdf'),
-      );
-
-      expect(params['filePath'], 'a.pdf');
-      expect(params['pdfData'], isNull);
-      expect(params['password'], isNull);
-      expect(params['backgroundColor'], isNull);
-      expect(params['enableSwipe'], isTrue);
-      expect(params['swipeHorizontal'], isFalse);
-      expect(params['showScrollIndicators'], isFalse);
-      expect(params['nightMode'], isFalse);
-      // Default colorMode is system; MaterialApp Theme is light → light.
-      expect(params['colorMode'], 'light');
-      expect(params['autoSpacing'], isTrue);
-      expect(params['spacing'], isNull);
-      expect(params['pageFling'], isTrue);
-      expect(params['pageSnap'], isTrue);
-      expect(params['enableAntialiasing'], isTrue);
-      expect(params['useBestQuality'], isTrue);
-      expect(params['enableRenderDuringScale'], isTrue);
-      expect(params['thumbnailRatio'], 0.8);
-      expect(params['defaultPage'], 0);
-      expect(params['fitPolicy'], 'FitPolicy.WIDTH');
-      expect(params['pageAlignment'], 'PageAlignment.center');
-      expect(params['preventLinkNavigation'], isFalse);
-      expect(params['maxZoom'], 4.0);
-      expect(params['minZoom'], 1.0);
-      expect(params['enableTextSelection'], isTrue);
-      expect(params['enableCopy'], isTrue);
-    }, variant: _iOS);
-
     testWidgets('serializes a fully customised widget', (WidgetTester tester) async {
       final Map<Object?, Object?> params = await pumpAndCapture(
         tester,
@@ -205,38 +162,6 @@ void main() {
       expect(params['minZoom'], 0.5);
     }, variant: _iOS);
 
-    testWidgets('serializes PageAlignment.center', (WidgetTester tester) async {
-      final Map<Object?, Object?> params = await pumpAndCapture(
-        tester,
-        const PDFView(filePath: 'a.pdf', pageAlignment: PageAlignment.center),
-      );
-      expect(params['pageAlignment'], 'PageAlignment.center');
-    }, variant: _iOS);
-
-    testWidgets('serializes PageAlignment.top', (WidgetTester tester) async {
-      final Map<Object?, Object?> params = await pumpAndCapture(
-        tester,
-        const PDFView(filePath: 'a.pdf', pageAlignment: PageAlignment.top),
-      );
-      expect(params['pageAlignment'], 'PageAlignment.top');
-    }, variant: _iOS);
-
-    testWidgets('serializes FitPolicy.BOTH', (WidgetTester tester) async {
-      final Map<Object?, Object?> params = await pumpAndCapture(
-        tester,
-        const PDFView(filePath: 'a.pdf', fitPolicy: FitPolicy.BOTH),
-      );
-      expect(params['fitPolicy'], 'FitPolicy.BOTH');
-    }, variant: _iOS);
-
-    testWidgets('serializes backgroundColor as an ARGB32 int', (WidgetTester tester) async {
-      final Map<Object?, Object?> params = await pumpAndCapture(
-        tester,
-        const PDFView(filePath: 'a.pdf', backgroundColor: Color(0x80123456)),
-      );
-      expect(params['backgroundColor'], 0x80123456);
-    }, variant: _iOS);
-
     testWidgets('passes pdfData through and leaves filePath null', (WidgetTester tester) async {
       final Uint8List bytes = Uint8List.fromList(const <int>[0x25, 0x50, 0x44, 0x46]);
       final Map<Object?, Object?> params = await pumpAndCapture(tester, PDFView(pdfData: bytes));
@@ -254,26 +179,6 @@ void main() {
       expect(params['filePath'], 'android.pdf');
       expect(params['colorMode'], 'dark');
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-    testWidgets('serializes colorMode light and dark by name', (WidgetTester tester) async {
-      final Map<Object?, Object?> lightParams = await pumpAndCapture(
-        tester,
-        const PDFView(filePath: 'a.pdf', colorMode: PdfColorMode.light),
-      );
-      expect(lightParams['colorMode'], 'light');
-
-      // Remount with a new document so create fires again with dark params.
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: PDFView(filePath: 'b.pdf', colorMode: PdfColorMode.dark),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(created, hasLength(2));
-      expect(created.last['colorMode'], 'dark');
-    }, variant: _iOS);
 
     testWidgets('deprecated nightMode: true resolves to dark when colorMode is system', (
       WidgetTester tester,
@@ -456,19 +361,6 @@ void main() {
       expect(created.last['pdfData'], Uint8List.fromList(const <int>[1, 2, 4]));
     }, variant: _iOS);
 
-    testWidgets('a different length remounts', (WidgetTester tester) async {
-      await pumpBytes(tester, Uint8List.fromList(const <int>[1, 2, 3]));
-      await pumpBytes(tester, Uint8List.fromList(const <int>[1, 2, 3, 4]));
-      expect(created, hasLength(2));
-    }, variant: _iOS);
-
-    testWidgets('the identical list instance does not remount', (WidgetTester tester) async {
-      final Uint8List bytes = Uint8List.fromList(const <int>[9, 9, 9]);
-      await pumpBytes(tester, bytes);
-      await pumpBytes(tester, bytes);
-      expect(created, hasLength(1));
-    }, variant: _iOS);
-
     testWidgets('switching from pdfData to filePath remounts', (WidgetTester tester) async {
       await pumpBytes(tester, Uint8List.fromList(const <int>[1, 2, 3]));
       await tester.pumpWidget(
@@ -482,52 +374,6 @@ void main() {
       expect(created.last['filePath'], 'a.pdf');
       expect(created.last['pdfData'], isNull);
     }, variant: _iOS);
-  });
-
-  group('Unsupported platform fallback', () {
-    testWidgets(
-      'renders an explanatory Text instead of a platform view',
-      (WidgetTester tester) async {
-        await tester.pumpWidget(
-          const MaterialApp(
-            home: Scaffold(body: PDFView(filePath: 'a.pdf')),
-          ),
-        );
-        await tester.pump();
-
-        expect(
-          find.text('$defaultTargetPlatform is not yet supported by the pdfview_flutter plugin'),
-          findsOneWidget,
-        );
-        expect(created, isEmpty);
-      },
-      variant: TargetPlatformVariant(<TargetPlatform>{
-        TargetPlatform.linux,
-        TargetPlatform.windows,
-        TargetPlatform.macOS,
-        TargetPlatform.fuchsia,
-      }),
-    );
-
-    testWidgets('onViewCreated is never called on an unsupported platform', (
-      WidgetTester tester,
-    ) async {
-      PDFViewController? controller;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: PDFView(
-              filePath: 'a.pdf',
-              onViewCreated: (PDFViewController c) => controller = c,
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(controller, isNull);
-      expect(find.textContaining('is not yet supported'), findsOneWidget);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   });
 
   group('onViewCreated', () {

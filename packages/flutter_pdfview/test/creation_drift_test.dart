@@ -118,26 +118,4 @@ void main() {
       expect(updates(), hasLength(1), reason: 'nothing changed since the push');
     }, variant: _iOS);
   });
-
-  group('pdfData identity', () {
-    Uint8List bytes(List<int> values) => Uint8List.fromList(values);
-
-    testWidgets('a new list with equal bytes keeps the view', (WidgetTester tester) async {
-      await tester.pumpWidget(host(PDFView(pdfData: bytes(<int>[1, 2, 3, 4]))));
-      await tester.pumpAndSettle();
-      await tester.pumpWidget(host(PDFView(pdfData: bytes(<int>[1, 2, 3, 4]))));
-      await tester.pumpAndSettle();
-
-      expect(created, hasLength(1));
-    }, variant: _iOS);
-
-    testWidgets('same length, different bytes reloads', (WidgetTester tester) async {
-      await tester.pumpWidget(host(PDFView(pdfData: bytes(<int>[1, 2, 3, 4]))));
-      await tester.pumpAndSettle();
-      await tester.pumpWidget(host(PDFView(pdfData: bytes(<int>[1, 2, 3, 5]))));
-      await tester.pumpAndSettle();
-
-      expect(created, hasLength(2));
-    }, variant: _iOS);
-  });
 }

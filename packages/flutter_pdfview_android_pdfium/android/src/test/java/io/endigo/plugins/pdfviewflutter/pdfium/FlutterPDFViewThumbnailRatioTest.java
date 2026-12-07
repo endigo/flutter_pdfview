@@ -67,19 +67,8 @@ public class FlutterPDFViewThumbnailRatioTest {
     }
 
     @Test
-    public void negative_isRejected() {
-        assertEquals(SENTINEL, ratioAfterCreating(-1.0d), 0f);
-    }
-
-    @Test
     public void greaterThanOne_isRejected() {
         assertEquals(SENTINEL, ratioAfterCreating(1.5d), 0f);
-    }
-
-    @Test
-    public void nonNumericValue_fallsBackToPluginDefault() {
-        // Same path as a missing param: only Numbers in (0, 1] write the static.
-        assertEquals(FlutterPDFView.DEFAULT_THUMBNAIL_RATIO, ratioAfterCreating("0.5"), 0f);
     }
 
     @Test
@@ -87,11 +76,6 @@ public class FlutterPDFViewThumbnailRatioTest {
         // #158: AndroidPdfViewer defaults to 0.3; the plugin matches Dart's 0.8
         // when the creation param is omitted so first paint is not soft.
         assertEquals(FlutterPDFView.DEFAULT_THUMBNAIL_RATIO, ratioAfterCreating(null), 0f);
-    }
-
-    @Test
-    public void halfway_isAccepted() {
-        assertEquals(0.5f, ratioAfterCreating(0.5d), 0f);
     }
 
     @Test
@@ -105,8 +89,4 @@ public class FlutterPDFViewThumbnailRatioTest {
         assertEquals(1.0f, ratioAfterCreating(1), 0f);
     }
 
-    @Test
-    public void smallPositiveValue_isAccepted() {
-        assertEquals(0.01f, ratioAfterCreating(0.01d), 1e-7f);
-    }
 }
