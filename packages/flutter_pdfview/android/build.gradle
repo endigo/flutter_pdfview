@@ -80,14 +80,11 @@ android {
         // androidx.pdf's floor: Android 9. Apps that support older devices
         // opt into flutter_pdfview_android_pdfium instead.
         minSdk = 28
-        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        consumerProguardFiles 'proguard-rules.pro'
     }
 
     lint {
         disable 'InvalidPackage'
     }
-
 
     testOptions {
         // Robolectric needs the merged android resources/manifest on the unit test classpath.
@@ -102,7 +99,7 @@ android {
             }
         }
     }
-    if (project.android.hasProperty("namespace")) { namespace 'io.endigo.plugins.pdfviewflutter' }
+    namespace 'io.endigo.plugins.pdfviewflutter'
 }
 
 // Replaces the `kotlinOptions` block, which Built-in Kotlin removes. This form

@@ -45,8 +45,7 @@ object PdfColorMatrix {
      * Result channels are clamped to [0, 255].
      */
     @JvmStatic
-    @JvmOverloads
-    fun transformColor(argb: Int, matrix: FloatArray = LUMINANCE_INVERT): Int {
+    fun transformColor(argb: Int, matrix: FloatArray): Int {
         val a = ((argb ushr 24) and 0xFF).toFloat()
         val r = ((argb ushr 16) and 0xFF).toFloat()
         val g = ((argb ushr 8) and 0xFF).toFloat()

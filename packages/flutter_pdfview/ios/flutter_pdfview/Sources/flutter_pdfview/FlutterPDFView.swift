@@ -118,9 +118,8 @@ final class PDFViewFactory: NSObject, FlutterPlatformViewFactory {
 // MARK: - Platform view / method channel
 
 @objc(FLTPDFViewController)
-final class PDFViewController: NSObject, FlutterPlatformView, PDFViewDelegate {
+final class PDFViewController: NSObject, FlutterPlatformView {
     private var pdfView: FlutterPDFView!
-    private let viewId: Int64
     private let channel: FlutterMethodChannel
     private let assetKeyLookup: (String) -> String
 
@@ -131,7 +130,6 @@ final class PDFViewController: NSObject, FlutterPlatformView, PDFViewDelegate {
         binaryMessenger messenger: FlutterBinaryMessenger,
         assetKeyLookup: @escaping (String) -> String
     ) {
-        self.viewId = viewId
         self.assetKeyLookup = assetKeyLookup
         channel = FlutterMethodChannel(
             name: "plugins.endigo.io/pdfview_\(viewId)",
@@ -255,7 +253,7 @@ final class FPVPDFView: PDFView {
 // MARK: - The view itself
 
 @objc(FLTPDFView)
-final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDocumentDelegate,
+final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
     UIGestureRecognizerDelegate, UIScrollViewDelegate
 {
     /// How pages are scaled to the viewport (mirrors Dart [FitPolicy]).
@@ -277,15 +275,12 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
     private var document: PDFDocument?
     private var scrollView: UIScrollView?
     private var pageCount: NSNumber?
-    private var currentPageIndex: NSNumber?
     private var preventLinkNavigation = false
     private var autoSpacing = false
     /// User-supplied inter-page gap in points (#335). `nil` keeps historical
     /// platform defaults (4 top+bottom, or 8 bottom-only with top alignment).
     private var spacing: CGFloat?
     private var defaultPage: PDFPage?
-    private var currentPage: PDFPage?
-    private var pageNo: Int32 = 0
     private var defaultPageSet = false
     private var isIPad = false
     private var isScrolling = false
@@ -388,13 +383,11 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
 
         // Detect if device is iPad
         isIPad = UIDevice.current.userInterfaceIdiom == .pad
-        isScrolling = false
 
         pdfView.delegate = self
         // Keep blank until first real-size fit to avoid flash / wrong initial
         // scale when the platform view is still 0×0 or a placeholder (#40, #127).
         pdfView.isHidden = true
-        isHidden = false
         backgroundColor = .clear
         // PDFKit is vector, but ensure the host layer is not stuck at 1× when the
         // Flutter platform view attaches before a window is available (#158).
@@ -787,9 +780,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         // PDFKit does not re-render a document that was locked when it was
         // handed over, so assign it again.
         pdfView.document = document
-        hasAppliedInitialFit = false
-        lastFitScale = 0
-        lastLayoutSize = .zero
+        resetFitState()
         defaultPageSet = false
         if hasFinishedSetup {
             // Already open, so this was a plain reload — report it like Android,
@@ -828,7 +819,6 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         document = nil
         scrollView = nil
         defaultPage = nil
-        currentPage = nil
     }
 
     private func findScrollView(_ view: UIView) -> UIScrollView? {
@@ -962,14 +952,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         // cached-state update below.
         guard shouldUpdateCachedState else { return }
 
-        currentPage = pdfView.currentPage
         pageCount = NSNumber(value: pdfView.document?.pageCount ?? 0)
-        if let document = pdfView.document, let currentPage {
-            let pageIndex = document.index(for: currentPage)
-            if pageIndex != NSNotFound {
-                pageNo = Int32(truncatingIfNeeded: pageIndex + 1)
-            }
-        }
     }
 
     /// Parses Dart's `FitPolicy.WIDTH|HEIGHT|BOTH` creation argument.
@@ -1090,17 +1073,15 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
             lastLayoutSize = boundsSize
             hasAppliedInitialFit = true
             // First correct fit at a real size — safe to show content (#40).
-            if hasUsableSize(boundsSize) {
-                revealContentIfNeeded()
-            }
+            // Both callers only get here with a usable size.
+            revealContentIfNeeded()
         } else {
             // Still track size so a later change is detected; keep fit baseline.
             lastLayoutSize = boundsSize
             lastFitScale = fitScale
-            // If we already fit earlier, keep content visible after resizes.
-            if hasAppliedInitialFit {
-                revealContentIfNeeded()
-            }
+            // Reached only once an earlier pass has fit (hasAppliedInitialFit),
+            // so keep content visible after resizes.
+            revealContentIfNeeded()
         }
 
         if !hasSentInitialPage, defaultPageSet,
@@ -1148,8 +1129,8 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         let topRect = CGRect(
             x: 0,
             y: max(pageBounds.maxY - 1, pageBounds.minY),
-            width: max(1, min(1, pageBounds.width)),
-            height: max(1, min(1, pageBounds.height))
+            width: 1,
+            height: 1
         )
         pdfView.go(to: topRect, on: page)
 
@@ -1312,8 +1293,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
             result(nil)
             return
         }
-        currentPageIndex = NSNumber(value: pageIndex)
-        result(currentPageIndex)
+        result(NSNumber(value: pageIndex))
     }
 
     func unlock(_ call: FlutterMethodCall, result: FlutterResult) {
@@ -1341,9 +1321,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         }
 
         pdfView.document = document
-        hasAppliedInitialFit = false
-        lastFitScale = 0
-        lastLayoutSize = .zero
+        resetFitState()
         isContentRevealed = false
         pdfView.isHidden = true
         if let document, document.pageCount > 0, let firstPage = document.page(at: 0) {
@@ -1475,7 +1453,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         // re-render runs once at the end.
         var needsRerender = false
 
-        if settings.keys.contains("colorMode") || settings.keys.contains("nightMode"),
+        if settings.keys.contains("colorMode"),
            let mode = Self.colorMode(fromSettings: settings)
         {
             needsRerender = setColorMode(mode)
@@ -1782,16 +1760,42 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
 
     /// Stores the zoom multipliers and derives PDFKit's absolute limits from the
     /// current fit scale. Callers are responsible for validating the pair.
+    /// The fit scale for the current policy, or PDFKit's size-to-fit when that
+    /// is not usable yet. Can still be 0/NaN before the document lays out.
+    private func resolvedFitScale() -> CGFloat {
+        let fitScale = fitScaleForCurrentPolicy()
+        return fitScale.isFinite && fitScale > 0 ? fitScale : pdfView.scaleFactorForSizeToFit
+    }
+
+    /// Forgets the #150 fit baseline so the next layout pass fits again.
+    private func resetFitState() {
+        hasAppliedInitialFit = false
+        lastFitScale = 0
+        lastLayoutSize = .zero
+    }
+
+    /// Restores the reader's place after PDFKit reset its scale factors: the
+    /// zoom limits first (or the restore is clamped away), then the scale and
+    /// the destination, falling back to the page.
+    private func restoreViewport(scale: CGFloat, destination: PDFDestination?, page: PDFPage?) {
+        applyZoomLimits(minZoom: minScaleFactor, maxZoom: maxScaleFactor)
+        if scale.isFinite, scale > 0 {
+            pdfView.scaleFactor = scale
+        }
+        if let destination {
+            pdfView.go(to: destination)
+        } else if let page {
+            pdfView.go(to: page)
+        }
+    }
+
     private func applyZoomLimits(minZoom: CGFloat, maxZoom: CGFloat) {
         // Persist the multipliers — applyLayoutUpdates re-derives PDFKit's
         // min/max from these on every layout pass, so writing only the PDFKit
         // values would be reverted by the next rotation/resize.
         minScaleFactor = minZoom
         maxScaleFactor = maxZoom
-        var fitScale = fitScaleForCurrentPolicy()
-        if !fitScale.isFinite || fitScale <= 0 {
-            fitScale = pdfView.scaleFactorForSizeToFit
-        }
+        let fitScale = resolvedFitScale()
         // Before the document lays out, fitScale can still be 0/NaN — skip the
         // immediate application and let the next layout pass apply the stored
         // multipliers instead of feeding NaN into PDFKit (#268).
@@ -1857,15 +1861,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
 
             // A rebuild resets PDFKit's own scale factors, so re-derive them
             // before restoring the scale or the restore is clamped away.
-            applyZoomLimits(minZoom: minScaleFactor, maxZoom: maxScaleFactor)
-            if savedScale.isFinite, savedScale > 0 {
-                pdfView.scaleFactor = savedScale
-            }
-            if let savedDestination {
-                pdfView.go(to: savedDestination)
-            } else if let savedPage {
-                pdfView.go(to: savedPage)
-            }
+            restoreViewport(scale: savedScale, destination: savedDestination, page: savedPage)
         } onException: { error in
             NSLog(
                 "Warning: Failed to apply swipe display mode: %@",
@@ -1883,8 +1879,9 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
 
     // MARK: - Color mode
 
-    /// Parses `colorMode` (`"PdfColorMode.dark"`, `"dark"`, …), falling back to
-    /// the deprecated `nightMode` boolean. `nil` when neither key is usable.
+    /// Parses `colorMode` (`"PdfColorMode.dark"`, `"dark"`, …). `nil` when the
+    /// key is missing or unrecognised. Dart always sends `colorMode`, so the
+    /// deprecated `nightMode` key is never consulted.
     private static func colorMode(fromSettings settings: [String: Any]?) -> FPVColorMode? {
         if let raw = settings?["colorMode"] as? String {
             // Accepts both `enum.toString()` and `enum.name` spellings.
@@ -1899,9 +1896,6 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
             default:
                 break
             }
-        }
-        if let nightMode = settings?.number("nightMode")?.boolValue {
-            return nightMode ? .dark : .light
         }
         return nil
     }
@@ -1950,16 +1944,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
             // Reassigning the document resets PDFKit's own min/max scale factors,
             // so re-derive them before restoring the scale — otherwise the restore
             // is clamped to PDFKit's defaults.
-            applyZoomLimits(minZoom: minScaleFactor, maxZoom: maxScaleFactor)
-
-            if savedScale.isFinite, savedScale > 0 {
-                pdfView.scaleFactor = savedScale
-            }
-            if let savedDestination {
-                pdfView.go(to: savedDestination)
-            } else if let savedPage {
-                pdfView.go(to: savedPage)
-            }
+            restoreViewport(scale: savedScale, destination: savedDestination, page: savedPage)
             // The destination restores the page and the point within it; the raw
             // offset pins the remaining sub-page scroll. PDFKit keeps the same
             // scroll view across a document swap, so the cached reference (and the
@@ -2017,7 +2002,6 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
             return
         }
 
-        let image: UIImage
         var captureError: NSError?
         var captured: UIImage?
         catchingNSException {
@@ -2047,9 +2031,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
             )
             return
         }
-        image = captured
-
-        guard let data = image.pngData() else {
+        guard let data = captured.pngData() else {
             result(
                 FlutterError(
                     code: "FAIL",
@@ -2247,7 +2229,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
             }
         }
         // If fewer than ~2% of samples have ink, treat as a blank capture.
-        return total == 0 || (Double(inkPixels) / Double(total)) < 0.02
+        return (Double(inkPixels) / Double(total)) < 0.02
     }
 
     // MARK: - Callbacks
@@ -2266,8 +2248,6 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
             return
         }
         hasSentInitialPage = true
-        self.currentPage = currentPage
-        pageNo = Int32(truncatingIfNeeded: pageIndex + 1)
         controller?.invokeChannelMethod(
             "onPageChanged",
             arguments: [
@@ -2357,10 +2337,7 @@ final class FlutterPDFView: UIView, FlutterPlatformView, PDFViewDelegate, PDFDoc
         }
 
         catchingNSException {
-            var fitScale = fitScaleForCurrentPolicy()
-            if !fitScale.isFinite || fitScale <= 0 {
-                fitScale = pdfView.scaleFactorForSizeToFit
-            }
+            let fitScale = resolvedFitScale()
             guard fitScale.isFinite, fitScale > 0 else {
                 return
             }

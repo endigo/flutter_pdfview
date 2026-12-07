@@ -1,5 +1,4 @@
 import Flutter
-import UIKit
 
 /// Entry point registered by Flutter's generated plugin registrant.
 ///
