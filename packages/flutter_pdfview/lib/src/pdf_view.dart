@@ -302,7 +302,7 @@ class PDFView extends StatefulWidget {
   final PageAlignment pageAlignment;
 
   /// Whether each page is fitted individually.
-  @Deprecated('will be removed next version')
+  @Deprecated('No longer has any effect.')
   final bool fitEachPage;
 
   /// Indicates whether or not clicking on links in the PDF document will open the link in a new
@@ -389,6 +389,9 @@ class _PDFViewState extends State<PDFView> {
   /// The network source [_downloadedPath] holds, or is being downloaded for.
   NetworkPdfSource? _downloadSource;
 
+  /// The in-flight download, cancelled when the source changes or the view disposes.
+  PdfDownload? _activeDownload;
+
   /// Bumped to orphan an in-flight download.
   int _downloadToken = 0;
 
@@ -406,8 +409,13 @@ class _PDFViewState extends State<PDFView> {
     _discardDownload();
     _downloadSource = source;
     final int token = _downloadToken;
-    downloadToTemporaryFile(source.url, headers: source.headers).then(
+    final PdfDownload download = startDownloadToTemporaryFile(source.url, headers: source.headers);
+    _activeDownload = download;
+    download.path.then(
       (String path) {
+        if (_activeDownload == download) {
+          _activeDownload = null;
+        }
         if (!mounted || token != _downloadToken) {
           deleteDownloadedFile(path);
           return;
@@ -417,6 +425,9 @@ class _PDFViewState extends State<PDFView> {
         });
       },
       onError: (Object error) {
+        if (_activeDownload == download) {
+          _activeDownload = null;
+        }
         if (!mounted || token != _downloadToken) {
           return;
         }
@@ -428,6 +439,8 @@ class _PDFViewState extends State<PDFView> {
   void _discardDownload() {
     _downloadToken++;
     _downloadSource = null;
+    _activeDownload?.cancel();
+    _activeDownload = null;
     final String? path = _downloadedPath;
     _downloadedPath = null;
     if (path != null) {

@@ -106,6 +106,9 @@ class FlutterPDFView(
      */
     private var enableTextSelection: Boolean =
         getBoolean(params, "enableTextSelection", DEFAULT_ENABLE_TEXT_SELECTION)
+    private var sizeSettleTimeout: Runnable? = null
+    private var assetTempFile: File? = null
+    private val viewId: Int = id
 
     init {
         val view = PDFView(context, null)
@@ -132,9 +135,8 @@ class FlutterPDFView(
         )
         applyDisplayQualityDefaults(displayDensity, params)
 
-        // Record creation-time theme; single applyColorTheme (no loadPages yet).
         requestedBackgroundColor = (params["backgroundColor"] as? Number)?.toInt()
-        colorMatrix = resolveColorMatrix(params)
+        colorMatrix = matrixForColorMode(params["colorMode"] as? String)
         applyColorTheme(reloadPages = false)
 
         // Defer load until the view has a non-zero size so Pdfium does not render
@@ -232,17 +234,17 @@ class FlutterPDFView(
         }
         sizeSettleListener = listener
         view.addOnLayoutChangeListener(listener)
-        // Drop the settle listener after a short window — only first-load
-        // wrong size is in scope (#127), not every later resize/rotation
-        // (library onSizeChanged already handles those).
-        mainHandler.postDelayed({
+        val timeout = Runnable {
             val current = pdfView
             val settle = sizeSettleListener
             if (current != null && settle != null) {
                 current.removeOnLayoutChangeListener(settle)
             }
             sizeSettleListener = null
-        }, SIZE_SETTLE_WINDOW_MS)
+            sizeSettleTimeout = null
+        }
+        sizeSettleTimeout = timeout
+        mainHandler.postDelayed(timeout, SIZE_SETTLE_WINDOW_MS)
     }
 
     private fun loadDocument() {
@@ -259,7 +261,7 @@ class FlutterPDFView(
             // Prefer fromFile for absolute filesystem paths (#266 No content provider).
             val uri = getURI(filePath)
             config = if ("file" == uri.scheme || uri.scheme == null) {
-                val file = File(if (filePath.startsWith("file:")) uri.path!! else filePath)
+                val file = File(if (filePath.startsWith("file:")) uri.path ?: filePath else filePath)
                 if (file.exists()) {
                     view.fromFile(file)
                 } else {
@@ -271,14 +273,10 @@ class FlutterPDFView(
         } else if (params["assetPath"] != null) {
             val asset = params["assetPath"] as String
             val key = assetLookupKey(asset)
-            val exists = try {
-                context.assets.open(key).close()
-                true
-            } catch (e: java.io.IOException) {
-                false
-            }
-            if (exists) {
-                config = view.fromAsset(key)
+            val temp = copyAssetToTempFile(key)
+            if (temp != null) {
+                assetTempFile = temp
+                config = view.fromFile(temp)
             } else {
                 methodChannel.invokeMethod(
                     "onError",
@@ -468,11 +466,10 @@ class FlutterPDFView(
         }
     }
 
-    /** Reports that this platform has no text layer at all (#137, #285). */
     private fun textLayerUnsupported(result: Result) {
         result.error(
             TEXT_LAYER_UNSUPPORTED_CODE,
-            "flutter_pdfview has no text layer on Android: AndroidPdfViewer " +
+            "flutter_pdfview_android_pdfium has no text layer: AndroidPdfViewer " +
                 "$ANDROID_PDF_VIEWER_VERSION does not bind Pdfium's FPDFText_* API in Java. " +
                 "Check PDFViewController.isTextLayerSupported() before offering search or " +
                 "selection UI. See https://github.com/endigo/flutter_pdfview/issues/137",
@@ -530,15 +527,13 @@ class FlutterPDFView(
 
     fun setPosition(call: MethodCall, result: Result) {
         val view = pdfView
-        if (disposed || view == null) {
+        if (disposed || view == null || view.pageCount <= 0) {
             result.success(false)
             return
         }
-        val xPosObj = call.argument<Double>("xPos")
-        val xOffset = xPosObj ?: 0.0
-        val yPosObj = call.argument<Double>("yPos")
-        val yOffset = yPosObj ?: 0.0
-        view.moveTo(xOffset.toFloat() * displayDensity, yOffset.toFloat() * displayDensity)
+        val xOffset = call.argument<Number>("xPos")?.toFloat() ?: 0f
+        val yOffset = call.argument<Number>("yPos")?.toFloat() ?: 0f
+        view.moveTo(xOffset * displayDensity, yOffset * displayDensity)
         view.loadPages()
         result.success(true)
     }
@@ -549,10 +544,9 @@ class FlutterPDFView(
             result.success(false)
             return
         }
-        val scaleObj = call.argument<Double>("scale")
-        val zoom = scaleObj ?: 1.0
+        val zoom = call.argument<Number>("scale")?.toFloat() ?: 1f
 
-        view.zoomTo(zoom.toFloat())
+        view.zoomTo(zoom)
         view.loadPages()
         result.success(true)
     }
@@ -992,14 +986,16 @@ class FlutterPDFView(
         if (disposed || view == null) {
             return
         }
-        // colorMode + backgroundColor arrive together; only record during the
-        // loop, then a single applyColorTheme() so gutter compensation sees the
-        // final mode and loadPages runs once.
         var colorThemeDirty = false
         var zoomLimitsDirty = false
         for (key in settings.keys) {
             when (key) {
-                "enableSwipe" -> view.setSwipeEnabled(getBoolean(settings, key))
+                "enableSwipe" -> {
+                    val enabled = getBoolean(settings, key, true)
+                    params[key] = enabled
+                    configurator?.enableSwipe(enabled)
+                    view.setSwipeEnabled(enabled)
+                }
                 "colorMode" -> {
                     colorMatrix = matrixForColorMode(settings[key] as? String)
                     colorThemeDirty = true
@@ -1009,24 +1005,23 @@ class FlutterPDFView(
                     requestedBackgroundColor = if (bg is Number) bg.toInt() else null
                     colorThemeDirty = true
                 }
-                // Legacy: map nightMode through the color-matrix path; never
-                // call setNightMode (would compose with the layer and double-invert).
-                "nightMode" -> {
-                    colorMatrix = if (getBoolean(settings, key)) {
-                        PdfColorMatrix.LUMINANCE_INVERT
-                    } else {
-                        null
-                    }
-                    colorThemeDirty = true
+                "pageFling" -> {
+                    val enabled = getBoolean(settings, key, true)
+                    params[key] = enabled
+                    configurator?.pageFling(enabled)
+                    view.setPageFling(enabled)
                 }
-                "pageFling" -> view.setPageFling(getBoolean(settings, key))
-                "pageSnap" -> view.setPageSnap(getBoolean(settings, key))
+                "pageSnap" -> {
+                    val enabled = getBoolean(settings, key, true)
+                    params[key] = enabled
+                    configurator?.pageSnap(enabled)
+                    view.setPageSnap(enabled)
+                }
                 "preventLinkNavigation" -> {
                     linkHandler.setPreventLinkNavigation(getBoolean(settings, key))
                 }
                 "pageAlignment" -> {
                     pageAlignment = getPageAlignment(settings)
-                    // Re-apply offsets; full autoSpacing flip needs a remount.
                     view.post {
                         if (!disposed && pdfView != null) {
                             applyPagePlacement(view)
@@ -1034,28 +1029,27 @@ class FlutterPDFView(
                     }
                 }
                 "maxZoom" -> {
-                    view.maxZoom = getFloat(settings, key, DEFAULT_MAX_ZOOM)
+                    val maxZoom = getFloat(settings, key, DEFAULT_MAX_ZOOM)
+                    params[key] = maxZoom
+                    view.maxZoom = maxZoom
                     zoomLimitsDirty = true
                 }
                 "minZoom" -> {
-                    view.minZoom = getFloat(settings, key, DEFAULT_MIN_ZOOM)
+                    val minZoom = getFloat(settings, key, DEFAULT_MIN_ZOOM)
+                    params[key] = minZoom
+                    view.minZoom = minZoom
                     zoomLimitsDirty = true
                 }
                 "password" -> applyPassword(settings[key] as? String, null)
-                // disableLongpress() is Configurator-only, so this takes effect
-                // on the next document load rather than immediately.
                 "enableTextSelection" ->
                     enableTextSelection =
                         getBoolean(settings, key, DEFAULT_ENABLE_TEXT_SELECTION)
-                // Accepted and ignored: without selection there is no copy menu.
-                "enableCopy" -> Unit
-                else -> throw IllegalArgumentException("Unknown PDFView setting: $key")
+                else -> Unit
             }
         }
         if (zoomLimitsDirty && view.minZoom > view.maxZoom) {
-            // Same rule as creation (loadDocument): an inverted pair clamps the
-            // minimum down to the maximum.
             view.minZoom = view.maxZoom
+            params["minZoom"] = view.minZoom
         }
         if (colorThemeDirty) {
             applyColorTheme(reloadPages = true)
@@ -1106,12 +1100,22 @@ class FlutterPDFView(
         }
     }
 
-    private fun resolveColorMatrix(params: Map<String, Any?>): FloatArray? {
-        if (params.containsKey("colorMode")) {
-            return matrixForColorMode(params["colorMode"] as? String)
+    private fun copyAssetToTempFile(assetKey: String): File? {
+        return try {
+            val dir = File(context.cacheDir, "flutter_pdfview").apply { mkdirs() }
+            val temp = File.createTempFile("pdfview_pdfium_${viewId}_", ".pdf", dir)
+            try {
+                context.assets.open(assetKey).use { input ->
+                    FileOutputStream(temp).use { output -> input.copyTo(output) }
+                }
+                temp
+            } catch (e: java.io.IOException) {
+                temp.delete()
+                null
+            }
+        } catch (e: java.io.IOException) {
+            null
         }
-        // Creation-time fallback while Dart still sends nightMode.
-        return if (getBoolean(params, "nightMode")) PdfColorMatrix.LUMINANCE_INVERT else null
     }
 
     private fun matrixForColorMode(mode: String?): FloatArray? {
@@ -1135,12 +1139,16 @@ class FlutterPDFView(
             pending.success(false)
         }
         methodChannel.setMethodCallHandler(null)
-        mainHandler.removeCallbacksAndMessages(null)
+        // Remove only our own timeout so in-flight PixelCopy callbacks still run and recycle their bitmaps.
+        sizeSettleTimeout?.let { mainHandler.removeCallbacks(it) }
+        sizeSettleTimeout = null
         val view = pdfView
         val settle = sizeSettleListener
         sizeSettleListener = null
         pdfView = null
         configurator = null
+        assetTempFile?.delete()
+        assetTempFile = null
         if (view != null) {
             if (settle != null) {
                 try {

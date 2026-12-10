@@ -51,19 +51,17 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: 2.0.0-beta.5
+  flutter_pdfview: ^2.0.0
 ```
 
-`2.0.0-beta.5` is a pre-release, so a 1.x constraint such as `^1.4.5` does not pick it
-up. Pin it exactly as above, or use `^2.0.0-beta.5` to also accept later betas and the
-2.x releases. The current stable release is `1.4.5`; see
-[Migrating from 1.x](#migrating-from-1x) for what changes. Feedback on the beta is
-welcome in [#351](https://github.com/endigo/flutter_pdfview/issues/351).
+Requires **Flutter >= 3.44.0** and **Dart >= 3.12.0**. Upgrading from 1.x? See
+[Migrating from 1.x](#migrating-from-1x) for what changes.
 
 ### Platform setup
 
-**Android.** The default engine needs Android 9 (API 28) and an app that compiles
-against SDK extension 19. Set both in `android/app/build.gradle`:
+**Android.** The default engine needs Android 9 (API 28), Android Gradle Plugin
+8.9.1 or later, and an app that compiles against SDK 36 and SDK extension 19.
+Set these in `android/app/build.gradle`:
 
 ```groovy
 android {
@@ -87,7 +85,7 @@ the user picks with the system file picker.
 ## Quick start
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 
 class ManualScreen extends StatelessWidget {
@@ -200,8 +198,8 @@ which is the engine `flutter_pdfview` 1.x used, next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: 2.0.0-beta.5
-  flutter_pdfview_android_pdfium: 1.0.0-beta.2
+  flutter_pdfview: ^2.0.0
+  flutter_pdfview_android_pdfium: ^1.0.0
 ```
 
 Nothing else changes in your code; iOS is unaffected.
@@ -232,9 +230,9 @@ Nothing else changes in your code; iOS is unaffected.
 | enableTextSelection | ✅¹ | ❌ | ✅ | `true` |
 | enableCopy | ✅¹ | ❌ | ✅ | `true` |
 | onError | ✅ | ✅ | ✅ | `null` |
-| onPageError | ❌ | ✅ | ❌ | `null` |
+| onPageError | ✅ | ✅ | ❌ | `null` |
 | onPasswordRequired | ✅¹ | ✅ | ✅ | `null` |
-| onLinkHandle | ✅ | ✅ | ✅ | `null` |
+| onLinkHandler | ✅ | ✅ | ✅ | `null` |
 | gestureRecognizers | ✅ | ✅ | ✅ | `null` |
 | source | ✅ | ✅ | ✅ |  |
 | filePath / pdfData | ✅ | ✅ | ✅ |  |
@@ -288,16 +286,16 @@ PDFView(
 
 | Name               |                                         Description                                          |                    Parameters                    |      Return      |
 |:-------------------|:--------------------------------------------------------------------------------------------:|:------------------------------------------------:|:----------------:|
-| getPageCount       |                                     Get total page count                                     |                        -                         |  `Future<int>`   |
-| getCurrentPage     |                                       Get current page                                       |                        -                         |  `Future<int>`   |
-| setPage            |                                        Go to/Set page                                        | `int page`, `withAnimation` (optional; animates only on the PDFium engine) |  `Future<bool>`  |
+| getPageCount       |                                     Get total page count                                     |                        -                         | `Future<int?>`   |
+| getCurrentPage     |                                       Get current page                                       |                        -                         | `Future<int?>`   |
+| setPage            |                                        Go to/Set page                                        | `int page`, `withAnimation` (optional; animates only on the PDFium engine) | `Future<bool?>`  |
 | getCurrentPageSize |                        Return the width and height of the loaded page                        |                        -                         |  `Future<Size>`  |
 | getScreenshot      |               Create a PNG of the contents of the PDFView and save to fileName               |                `String fileName`                 | `Future<String>` |
 | getPosition        | Get the position of the top left of the PDF with respect to the origin (top left of PDFView) |                        -                         | `Future<Offset>` |
 | getScale           |                             Get the PDF zoom value, for zooming                              |                        -                         | `Future<double>` |
 | setPosition        | Set the position of the top left of the PDF with respect to the origin (top left of PDFView) |                `Offset position`                 |  `Future<bool>`  |
 | setScale           |                             Set the PDF zoom value, for zooming                              |                  `double scale`                  |  `Future<bool>`  |
-| setZoomLimits      |                  Set the minimum, maximum and mid bounds of the zoom limits                  | `double minZoom, double midZoom, double maxZoom` |        -         |
+| setZoomLimits      |                  Set the minimum, maximum and mid bounds of the zoom limits                  | `double minZoom, double midZoom, double maxZoom` |  `Future<bool>`  |
 | unlock             |            Reopen the document with a password, for encrypted PDFs ([#274](https://github.com/endigo/flutter_pdfview/issues/274))            |                `String password`                 |  `Future<bool>`  |
 | reload             |                            Reload the PDF document in the PDFView                            |                        -                         |  `Future<bool>`  |
 | isTextLayerSupported | Whether this platform can search/select text — see [Text layer](#text-layer) | - | `Future<bool>` |
@@ -590,7 +588,6 @@ PDFView(
     print(error.toString());
   },
   onPageError: (page, error) {
-    // Only the PDFium engine reports per-page errors.
     print('$page: ${error.toString()}');
   },
   onViewCreated: (PDFViewController pdfViewController) async {
@@ -598,7 +595,7 @@ PDFView(
     // Only the PDFium engine animates; elsewhere withAnimation is ignored.
     // await pdfViewController.setPage(2, withAnimation: true);
   },
-  onPageChanged: (int page, int total) {
+  onPageChanged: (int? page, int? total) {
     print('page change: $page/$total');
   },
   onLoadComplete: (int? pages) {
@@ -629,18 +626,19 @@ enableCopy: false, // hide copy / share / look-up in the selection menu
 The Dart API and import path are unchanged, so most apps only need the platform
 setup above. Check these:
 
-1. **Android minimum and SDK extension.** Set `minSdkVersion 28` and
-   `compileSdkExtension 19` ([Platform setup](#platform-setup)), or add
+1. **Flutter, Dart and Android requirements.** Requires Flutter >= 3.44.0,
+   Dart >= 3.12.0, AGP >= 8.9.1, `compileSdk 36`, `compileSdkExtension 19`, and
+   `minSdkVersion 28` ([Platform setup](#platform-setup)), or add
    `flutter_pdfview_android_pdfium` to keep the 1.x engine and Android 5.0+.
 2. **Pages follow your theme.** `colorMode` defaults to `PdfColorMode.system`, so a
    dark app theme now shows dark pages. Pass `colorMode: PdfColorMode.light` for
    the 1.x look. `nightMode` still works but is deprecated.
-3. **iOS applies settings changed on rebuild** (`enableSwipe`, `colorMode`,
-   `backgroundColor`, `password`, zoom limits, `pageAlignment`,
+3. **iOS applies settings changed on rebuild** (`enableSwipe`, `pageFling`,
+   `colorMode`, `backgroundColor`, `password`, zoom limits, `pageAlignment`,
    `preventLinkNavigation`). 1.x ignored them on iOS.
 4. **Android's default engine scrolls vertically only.** `swipeHorizontal`,
    `pageFling` and `pageSnap` need the PDFium engine, as do the PDFium quality
-   settings and `onPageError`.
+   settings.
 5. **iOS 13** is the minimum.
 6. **Optional:** replace copy-the-asset-to-a-file code with
    `PdfSource.asset(...)`, and hand-rolled downloads with `PdfSource.network(...)`.

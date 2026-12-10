@@ -27,6 +27,7 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.FrameLayout
@@ -39,6 +40,9 @@ import androidx.pdf.PdfPoint
 import androidx.pdf.PdfRect
 import androidx.pdf.SandboxedPdfLoader
 import androidx.pdf.content.ExternalLink
+import androidx.pdf.event.PdfTrackingEvent
+import androidx.pdf.event.RequestFailureEvent
+import androidx.pdf.exceptions.RequestFailedException
 import androidx.pdf.selection.ContextMenuComponent
 import androidx.pdf.selection.PdfSelectionMenuKeys
 import androidx.pdf.selection.Selection
@@ -285,6 +289,7 @@ class FlutterPDFView(
             }
             dataFile = file
             pendingFile.set(null)
+            params.remove("pdfData")
             return Uri.fromFile(file)
         } finally {
             pendingFile.getAndSet(null)?.delete()
@@ -489,8 +494,8 @@ class FlutterPDFView(
         // Re-apply before flipping firstContentLoaded to override PdfView.setInitialZoomScroll().
         applyFitZoom(view)
         firstContentLoaded = true
-        if (defaultPage in 1 until pageCount) {
-            view.scrollToPage(defaultPage)
+        if (defaultPage > 0 && pageCount > 0) {
+            view.scrollToPage(defaultPage.coerceIn(0, pageCount - 1))
         }
         updateCurrentPage(view, force = true)
         methodChannel.invokeMethod("onRender", mapOf("pages" to pageCount))
@@ -528,6 +533,18 @@ class FlutterPDFView(
             }
         })
 
+        view.requestFailedListener = object : PdfView.EventListener {
+            override fun onEvent(event: PdfTrackingEvent) {
+                if (disposed || pdfView !== view) return
+                val failure = event as? RequestFailureEvent ?: return
+                val requestError = failure.exception as? RequestFailedException
+                val page = requestError?.requestMetadata?.pageRange?.first
+                    ?: currentPage.coerceAtLeast(0)
+                val error = (requestError?.throwable ?: failure.exception).toString()
+                methodChannel.invokeMethod("onPageError", mapOf("page" to page, "error" to error))
+            }
+        }
+
         view.setLinkClickListener(object : PdfView.LinkClickListener {
             override fun onLinkClicked(externalLink: ExternalLink): Boolean {
                 handleExternalLink(externalLink.uri.toString())
@@ -564,11 +581,56 @@ class FlutterPDFView(
                 }
             },
         )
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        var swipeDownX = 0f
+        var swipeDownY = 0f
+        var blockingSwipe = false
         container.interceptor = { event ->
             tapDetector.onTouchEvent(event)
-            // enableSwipe: false keeps the reader on the current position by
-            // withholding one-finger drags; pinch-zoom and taps still work.
-            !enableSwipe && event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_MOVE
+            if (enableSwipe) {
+                blockingSwipe = false
+                false
+            } else {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        swipeDownX = event.x
+                        swipeDownY = event.y
+                        blockingSwipe = false
+                        false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (event.pointerCount > 1) {
+                            blockingSwipe = false
+                            false
+                        } else if (blockingSwipe) {
+                            true
+                        } else if (pdfView?.currentSelection == null &&
+                            (kotlin.math.abs(event.x - swipeDownX) > touchSlop ||
+                                kotlin.math.abs(event.y - swipeDownY) > touchSlop)
+                        ) {
+                            blockingSwipe = true
+                            // Cancel the in-flight DOWN on PdfView so a blocked drag never triggers a tap.
+                            val cancel = MotionEvent.obtain(event).apply {
+                                action = MotionEvent.ACTION_CANCEL
+                            }
+                            try {
+                                pdfView?.dispatchTouchEvent(cancel)
+                            } finally {
+                                cancel.recycle()
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val wasBlocking = blockingSwipe
+                        blockingSwipe = false
+                        wasBlocking
+                    }
+                    else -> false
+                }
+            }
         }
 
         container.addOnAttachStateChangeListener(containerAttachListener)
@@ -855,7 +917,9 @@ class FlutterPDFView(
         val min = call.argument<Number>("minZoom")?.toFloat() ?: 1f
         val mid = call.argument<Number>("midZoom")?.toFloat() ?: 1f
         val max = call.argument<Number>("maxZoom")?.toFloat() ?: 1f
-        if (min <= 0f || mid <= 0f || max <= 0f || min > mid || mid > max) {
+        if (!min.isFinite() || !mid.isFinite() || !max.isFinite() ||
+            min <= 0f || mid <= 0f || max <= 0f || min > mid || mid > max
+        ) {
             result.error("INVALID_ARGS", "Expected 0 < minZoom ≤ midZoom ≤ maxZoom", null)
             return
         }
@@ -1195,8 +1259,8 @@ class FlutterPDFView(
         if (width <= 0 || height <= 0) return null
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(requestedBackgroundColor ?: Color.WHITE)
         val matrix = colorMatrix
+        canvas.drawColor(requestedBackgroundColor ?: if (matrix != null) Color.BLACK else Color.WHITE)
         if (matrix != null) {
             // View.draw bypasses the hardware layer paint, so apply the theme here.
             canvas.saveLayer(null, colorFilterPaint(matrix))
@@ -1209,14 +1273,24 @@ class FlutterPDFView(
     }
 
     private fun writeScreenshot(outputFile: File, bitmap: Bitmap, result: Result) {
-        try {
-            outputFile.parentFile?.takeIf { !it.exists() }?.mkdirs()
-            FileOutputStream(outputFile, false).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            result.success(outputFile.absolutePath)
-        } catch (e: Exception) {
-            result.error("FAIL", "Failed to generate image", e.message)
-        } finally {
-            bitmap.recycle()
+        scope.launch {
+            try {
+                val path = withContext(Dispatchers.IO) {
+                    outputFile.parentFile?.takeIf { !it.exists() }?.mkdirs()
+                    FileOutputStream(outputFile, false).use {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    outputFile.absolutePath
+                }
+                result.success(path)
+            } catch (e: CancellationException) {
+                result.error("FAIL", "PDFView disposed", null)
+                throw e
+            } catch (e: Exception) {
+                result.error("FAIL", "Failed to generate image", e.message)
+            } finally {
+                bitmap.recycle()
+            }
         }
     }
 

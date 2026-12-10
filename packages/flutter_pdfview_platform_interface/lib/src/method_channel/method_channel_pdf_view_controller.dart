@@ -76,9 +76,9 @@ class MethodChannelPdfViewController implements PdfViewPlatformController {
         return null;
       case 'onDraw':
         callbacks.onDraw?.call(
-          call.arguments['pdfXOffset'],
-          call.arguments['pdfYOffset'],
-          call.arguments['pdfScale'],
+          (call.arguments['pdfXOffset'] as num).toDouble(),
+          (call.arguments['pdfYOffset'] as num).toDouble(),
+          (call.arguments['pdfScale'] as num).toDouble(),
         );
         return null;
       case 'onTap':
@@ -105,23 +105,34 @@ class MethodChannelPdfViewController implements PdfViewPlatformController {
 
   @override
   Future<Size> getCurrentPageSize() async {
-    return _channel
-        .invokeMethod('currentPageSize')
-        .then((pageSize) => Size(pageSize[0] ?? 0, pageSize[1] ?? 0));
+    final Object? pageSize = await _channel.invokeMethod<Object?>('currentPageSize');
+    if (pageSize is List && pageSize.length >= 2) {
+      return Size(
+        (pageSize[0] as num?)?.toDouble() ?? 0.0,
+        (pageSize[1] as num?)?.toDouble() ?? 0.0,
+      );
+    }
+    return Size.zero;
   }
 
   @override
   Future<Offset> getPosition() async {
     await _setPositionQueue;
-    final position = await _channel.invokeMethod('getPosition');
-    return Offset(position[0] ?? 0, position[1] ?? 0);
+    final Object? position = await _channel.invokeMethod<Object?>('getPosition');
+    if (position is List && position.length >= 2) {
+      return Offset(
+        (position[0] as num?)?.toDouble() ?? 0.0,
+        (position[1] as num?)?.toDouble() ?? 0.0,
+      );
+    }
+    return Offset.zero;
   }
 
   @override
   Future<double> getScale() async {
     await _setScaleQueue;
-    final scale = await _channel.invokeMethod('getScale');
-    return scale ?? 1;
+    final Object? scale = await _channel.invokeMethod<Object?>('getScale');
+    return (scale as num?)?.toDouble() ?? 1.0;
   }
 
   @override
