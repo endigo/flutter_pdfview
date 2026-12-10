@@ -1,3 +1,12 @@
+## 1.0.0
+
+Stable 1.0.0 release of the opt-in PDFium Android engine for `flutter_pdfview ^2.0.0`.
+
+- Copy `PdfSource.asset` to a per-view temporary file cleaned up on `dispose()` to avoid shared cache leaks and concurrent truncation races
+- Cancel only the plugin's own size-settle callback on `dispose()` so pending `PixelCopy` screenshot callbacks are not dropped
+- Sync runtime `updateSettings` updates (`enableSwipe`, `pageFling`, `pageSnap`, `minZoom`, `maxZoom`) cleanly, ignore unknown future setting keys, and remove dead `nightMode` / `libc++_shared.so` / `enableJetifier` configuration
+- Guard `setPosition` on unloaded views, accept any `Number` in `setPosition`/`setScale`, and fix `uri.path` nullability
+
 ## 1.0.0-beta.2
 
 - Fix consumer ProGuard/R8 rules for release builds: keep `com.shockwave.**` members called from JNI (`PdfPasswordException`, `Size`) and `PDFView`'s `currentXOffset`/`currentYOffset` fields accessed reflectively for `PageAlignment.top`.

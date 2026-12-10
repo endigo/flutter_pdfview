@@ -1,3 +1,8 @@
+## 1.1.1
+
+- Safely decode numeric/nullable values in `MethodChannelPdfViewController` (`getCurrentPageSize`, `getPosition`, `getScale`, `onDraw`)
+- Fix unsupported-platform message typo (`pdfview_flutter` → `flutter_pdfview`)
+
 ## 1.1.0
 
 - Add the text layer to the interface: `PdfTextMatch`, the
