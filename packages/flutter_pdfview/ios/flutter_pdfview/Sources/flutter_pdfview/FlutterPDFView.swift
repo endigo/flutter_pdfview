@@ -362,10 +362,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     /// The swipe state currently in force: the update wins over creation.
     private var isSwipeEnabled: Bool { swipeEnabledOverride ?? swipeEnabledAtCreation }
 
-    /// Whether the user may long-press to select text (#285).
     private var enableTextSelection = true
-    /// Whether the system edit menu offers copy / share for a selection (#108).
     private var enableCopy = true
+    private let disabledDragInteractions = NSHashTable<UIDragInteraction>.weakObjects()
 
     /// Results of the active `findString` session (#137), in document order.
     private var searchSelections: [PDFSelection] = []
@@ -700,13 +699,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
         defaultPage = document.page(at: defaultPageIndex)
 
-        // PDFKit installs its long-press recognizers as the document attaches, so
-        // re-apply the selection / copy policy afterwards (#108, #285). A second
-        // pass after the run loop catches nested page views.
-        applyTextInteractionSettings()
-        DispatchQueue.main.async { [weak self] in
-            self?.applyTextInteractionSettings()
-        }
+        scheduleTextInteractionSettings()
 
         // Configure scroll view with defensive handling for iPad.
         // PDFKit may not expose its scroll view immediately; retry a few
@@ -804,8 +797,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         resetFitState()
         defaultPageSet = false
         if hasFinishedSetup {
-            // Already open, so this was a plain reload — report it like Android,
-            // which re-runs the configurator and fires the render callbacks.
+            scheduleTextInteractionSettings()
             handleRenderCompleted(NSNumber(value: document.pageCount))
         } else {
             finishDocumentSetup()
@@ -1021,8 +1013,14 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         case .height:
             scale = scaleHeight
         case .both:
-            // scaleFactorForSizeToFit is fit-width in continuous modes (PDFView.h).
-            scale = min(scaleWidth, scaleHeight)
+            // scaleFactorForSizeToFit is fit-width in continuous modes (PDFView.h),
+            // but best-fit (including margins/insets) in non-continuous modes.
+            let isContinuous = pdfView.displayMode == .singlePageContinuous
+                || pdfView.displayMode == .twoUpContinuous
+            let pdfKitFit = pdfView.scaleFactorForSizeToFit
+            scale = (!isContinuous && pdfKitFit.isFinite && pdfKitFit > 0)
+                ? pdfKitFit
+                : min(scaleWidth, scaleHeight)
         case .width:
             scale = scaleWidth
         }
@@ -1342,6 +1340,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         resetFitState()
         isContentRevealed = false
         pdfView.isHidden = true
+        scheduleTextInteractionSettings()
         if let document, document.pageCount > 0, let firstPage = document.page(at: 0) {
             pdfView.go(to: firstPage)
 
@@ -1554,13 +1553,32 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
     // MARK: - Text layer (#285 selection, #137 search, #108 copy)
 
+    private func scheduleTextInteractionSettings() {
+        applyTextInteractionSettings()
+        DispatchQueue.main.async { [weak self] in
+            self?.applyTextInteractionSettings()
+        }
+    }
+
     private func applyTextInteractionSettings() {
         let allowCopy = enableCopy && enableTextSelection
         pdfView.enableCopy = allowCopy
         document?.allowCopyingOverride = allowCopy
+        if allowCopy {
+            // Restore only drag interactions we disabled; PDFKit leaves some off on iPhone.
+            for drag in disabledDragInteractions.allObjects {
+                drag.isEnabled = true
+            }
+            disabledDragInteractions.removeAllObjects()
+        }
         walkViewHierarchy(pdfView) { view in
-            for interaction in view.interactions {
-                (interaction as? UIDragInteraction)?.isEnabled = allowCopy
+            if !allowCopy {
+                for interaction in view.interactions {
+                    if let drag = interaction as? UIDragInteraction, drag.isEnabled {
+                        drag.isEnabled = false
+                        disabledDragInteractions.add(drag)
+                    }
+                }
             }
             for recognizer in view.gestureRecognizers ?? []
                 where recognizer is UILongPressGestureRecognizer
@@ -1887,6 +1905,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         isRerendering = false
 
         applySwipeEnabled()
+        scheduleTextInteractionSettings()
         if pageAlignment == .top {
             pinContentToTop(animated: false)
         }
@@ -1973,6 +1992,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             NSLog("Warning: Failed to re-render after settings update: %@", error.pdfExceptionReason)
         }
         isRerendering = false
+        scheduleTextInteractionSettings()
     }
 
     /// Captures the currently visible PDF contents and writes a PNG to `fileName`.
@@ -2255,6 +2275,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // state; the page the user is on has not actually changed.
         if isRerendering {
             return
+        }
+        if !enableTextSelection || !enableCopy {
+            applyTextInteractionSettings()
         }
         guard let document = pdfView.document, let currentPage = pdfView.currentPage else {
             return

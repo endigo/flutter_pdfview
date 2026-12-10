@@ -38,23 +38,33 @@ import io.flutter.plugin.common.MethodChannel;
 public class FlutterPDFViewLifecycleTest {
 
     @Test
-    public void themedPdfContext_wrapsNonAppCompatContextWithMaterial3() {
+    public void themedPdfContext_wrapsNonAppCompatContextMatchingColorMode() {
         Context plain = new ContextThemeWrapper(
                 RuntimeEnvironment.getApplication(),
                 android.R.style.Theme_Light_NoTitleBar);
 
-        Context wrapped = FlutterPDFView.themedPdfContext(plain);
+        Context light = FlutterPDFView.themedPdfContext(plain, false);
+        Context dark = FlutterPDFView.themedPdfContext(plain, true);
 
-        assertNotSame(plain, wrapped);
-        TypedArray attrs = wrapped.obtainStyledAttributes(new int[] {
+        assertNotSame(plain, light);
+        assertNotSame(plain, dark);
+        int[] attrs = new int[] {
             androidx.appcompat.R.attr.colorPrimary,
             com.google.android.material.R.attr.colorSurfaceContainerHigh,
-        });
+            androidx.appcompat.R.attr.isLightTheme,
+        };
+        TypedArray lightTyped = light.obtainStyledAttributes(attrs);
+        TypedArray darkTyped = dark.obtainStyledAttributes(attrs);
         try {
-            assertTrue("expected AppCompat colorPrimary", attrs.hasValue(0));
-            assertTrue("expected Material3 colorSurfaceContainerHigh", attrs.hasValue(1));
+            assertTrue(lightTyped.hasValue(0));
+            assertTrue(lightTyped.hasValue(1));
+            assertTrue(lightTyped.getBoolean(2, false));
+            assertTrue(darkTyped.hasValue(0));
+            assertTrue(darkTyped.hasValue(1));
+            assertTrue(!darkTyped.getBoolean(2, true));
         } finally {
-            attrs.recycle();
+            lightTyped.recycle();
+            darkTyped.recycle();
         }
     }
 

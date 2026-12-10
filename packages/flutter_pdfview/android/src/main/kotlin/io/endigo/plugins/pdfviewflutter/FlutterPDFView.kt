@@ -47,6 +47,7 @@ import androidx.pdf.view.PdfView
 
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicReference
 
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -59,6 +60,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -89,7 +91,7 @@ class FlutterPDFView(
     private val loader = SandboxedPdfLoader(context, Dispatchers.IO)
     private val displayDensity = context.resources.displayMetrics.density
     private val viewId = id
-    private val pdfContext = themedPdfContext(context)
+    private var pdfContext = themedPdfContext(context, isDarkMode = params["colorMode"] == "dark")
 
     private val container = TouchInterceptLayout(context)
     private var pdfView: PdfView? = null
@@ -232,6 +234,11 @@ class FlutterPDFView(
         return view
     }
 
+    private fun replacePdfView(): PdfView {
+        container.removeAllViews()
+        return createPdfView().also { pdfView = it }
+    }
+
     override fun getView(): View = container
 
     // ================================================================ loading
@@ -254,25 +261,34 @@ class FlutterPDFView(
         val assetPath = params["assetPath"] as? String
         val data = params["pdfData"] as? ByteArray
         if (assetPath == null && data == null) return null
-        val file = withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, DATA_DIR).apply { mkdirs() }
-            val file = File.createTempFile("pdfview_${viewId}_", ".pdf", dir)
-            if (assetPath != null) {
-                try {
-                    context.assets.open(assetLookupKey(assetPath)).use { input ->
-                        FileOutputStream(file).use { output -> input.copyTo(output) }
+        val pendingFile = AtomicReference<File?>()
+        try {
+            val file = withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir, DATA_DIR).apply { mkdirs() }
+                val temp = File.createTempFile("pdfview_${viewId}_", ".pdf", dir)
+                pendingFile.set(temp)
+                if (assetPath != null) {
+                    try {
+                        context.assets.open(assetLookupKey(assetPath)).use { input ->
+                            FileOutputStream(temp).use { output -> input.copyTo(output) }
+                        }
+                    } catch (e: java.io.FileNotFoundException) {
+                        throw java.io.FileNotFoundException(assetNotFoundMessage(assetPath))
                     }
-                } catch (e: java.io.FileNotFoundException) {
-                    file.delete()
-                    throw java.io.FileNotFoundException(assetNotFoundMessage(assetPath))
+                } else {
+                    temp.writeBytes(data!!)
                 }
-            } else {
-                file.writeBytes(data!!)
+                temp
             }
-            file
+            if (disposed) {
+                return null
+            }
+            dataFile = file
+            pendingFile.set(null)
+            return Uri.fromFile(file)
+        } finally {
+            pendingFile.getAndSet(null)?.delete()
         }
-        dataFile = file
-        return Uri.fromFile(file)
     }
 
     private fun isActiveOpen(generation: Long): Boolean = !disposed && generation == openGeneration
@@ -326,8 +342,10 @@ class FlutterPDFView(
                     TAG,
                     "Opening $uri (password: ${password != null}, used: ${effectivePassword != null})",
                 )
-                val doc = loader.openDocument(uri, effectivePassword)
-                opened = doc
+                // NonCancellable ensures a doc returned right at cancellation is recorded and closed.
+                val doc = withContext(NonCancellable) {
+                    loader.openDocument(uri, effectivePassword).also { opened = it }
+                }
                 Log.i(TAG, "Opened document: ${doc.pageCount} pages")
                 if (!isActiveOpen(generation)) {
                     settle(false)
@@ -374,8 +392,8 @@ class FlutterPDFView(
     }
 
     private fun onDocumentOpened(opened: PdfDocument, infos: List<PdfDocument.PageInfo>) {
-        val view = pdfView ?: run {
-            opened.close()
+        var view = pdfView ?: run {
+            closeQuietly(opened, "onDocumentOpened")
             return
         }
         val previous = document
@@ -395,13 +413,19 @@ class FlutterPDFView(
         firstContentLoaded = false
         stallRestarts = 0
         hasAppliedInitialFit = false
-        lastRelativeScale = 1f
+        if (previous != null) {
+            lastRelativeScale = 1f
+        }
         lastFitWidth = 0
         lastFitHeight = 0
         currentPage = -1
 
+        if (previous != null) {
+            // Detach the old PdfView before closing previous so onDetachedFromWindow() cancels its tile jobs first.
+            view = replacePdfView()
+            closeQuietly(previous, "onDocumentOpened")
+        }
         view.pdfDocument = opened
-        previous?.close()
         // After the document is attached: PdfView rejects highlight changes
         // while it has none.
         clearSearchState(notify = false)
@@ -449,9 +473,7 @@ class FlutterPDFView(
         stallRestarts++
         Log.i(TAG, "No first content yet; recreating PdfView (restart $stallRestarts)")
         // PdfView.setPdfDocument(null) is a no-op; recreate the view to restart rendering.
-        container.removeAllViews()
-        val replacement = createPdfView()
-        pdfView = replacement
+        val replacement = replacePdfView()
         hasAppliedInitialFit = false
         replacement.pdfDocument = doc
         applyFitZoom(replacement)
@@ -628,17 +650,19 @@ class FlutterPDFView(
         }
     }
 
+    private fun clampRelativeScale(scale: Float): Float =
+        scale.coerceIn(minZoomFactor.coerceAtMost(maxZoomFactor), maxZoomFactor)
+
     private fun applyFitZoom(view: PdfView) {
         val width = container.width
         val height = container.height
         val newFit = ViewportMath.fitZoom(fitPolicy, width, height, maxPageWidth, maxPageHeight)
         if (newFit <= 0f) return
-        val relative = if (lastRelativeScale.isFinite() && lastRelativeScale > 0f) {
-            lastRelativeScale
-        } else {
-            1f
-        }
+        val relative = clampRelativeScale(
+            if (lastRelativeScale.isFinite() && lastRelativeScale > 0f) lastRelativeScale else 1f,
+        )
         fitZoom = newFit
+        lastRelativeScale = relative
         lastFitWidth = width
         lastFitHeight = height
         withApplyingFitZoom {
@@ -649,15 +673,18 @@ class FlutterPDFView(
     }
 
     private fun applyZoomLimits(view: PdfView) {
+        lastRelativeScale = clampRelativeScale(lastRelativeScale)
         if (fitZoom <= 0f) return
-        var min = minZoomFactor
+        val min = minZoomFactor.coerceAtMost(maxZoomFactor)
         val max = maxZoomFactor
-        if (min > max) {
-            // Same rule as AndroidPdfViewer's creation path.
-            min = max
-        }
         view.minZoom = ViewportMath.toViewZoom(min, fitZoom)
         view.maxZoom = ViewportMath.toViewZoom(max, fitZoom)
+        val clampedZoom = view.zoom.coerceIn(view.minZoom, view.maxZoom)
+        if (clampedZoom != view.zoom) {
+            withApplyingFitZoom {
+                view.zoom = clampedZoom
+            }
+        }
     }
 
     private fun applyPagePlacement(view: PdfView) {
@@ -814,7 +841,7 @@ class FlutterPDFView(
             result.error("INVALID_ARGS", "scale must be > 0", null)
             return
         }
-        val clamped = scale.coerceIn(minZoomFactor.coerceAtMost(maxZoomFactor), maxZoomFactor)
+        val clamped = clampRelativeScale(scale)
         lastRelativeScale = clamped
         if (fitZoom > 0f) {
             withApplyingFitZoom {
@@ -884,6 +911,7 @@ class FlutterPDFView(
                 "enableSwipe" -> enableSwipe = getBoolean(settings, key, true)
                 "colorMode" -> {
                     colorMatrix = matrixForColorMode(value as? String)
+                    pdfContext = themedPdfContext(context, isDarkMode = colorMatrix != null)
                     colorThemeDirty = true
                 }
                 "backgroundColor" -> {
@@ -1281,8 +1309,9 @@ class FlutterPDFView(
 
         // PdfView's fast scroller and error Snackbar require Material3/AppCompat theme attrs.
         @JvmStatic
+        @JvmOverloads
         @VisibleForTesting
-        fun themedPdfContext(base: Context): Context {
+        fun themedPdfContext(base: Context, isDarkMode: Boolean = false): Context {
             val attrs = intArrayOf(
                 androidx.appcompat.R.attr.colorPrimary,
                 com.google.android.material.R.attr.colorSurfaceContainerHigh,
@@ -1293,14 +1322,13 @@ class FlutterPDFView(
             } finally {
                 typed.recycle()
             }
-            return if (hasMaterial3) {
-                base
+            if (hasMaterial3) return base
+            val themeRes = if (isDarkMode) {
+                com.google.android.material.R.style.Theme_Material3_Dark_NoActionBar
             } else {
-                ContextThemeWrapper(
-                    base,
-                    com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar,
-                )
+                com.google.android.material.R.style.Theme_Material3_Light_NoActionBar
             }
+            return ContextThemeWrapper(base, themeRes)
         }
 
         @JvmStatic
