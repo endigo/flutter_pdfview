@@ -47,6 +47,52 @@ enum FPVColorMatrix {
     static let luminanceInvertBias = CIVector(x: 1, y: 1, z: 1, w: 0)
 }
 
+/// Non-UIKit `PDFDocumentDelegate` so background render threads never retain `FlutterPDFView`.
+final class FPVDocumentThemeBridge: NSObject, PDFDocumentDelegate {
+    private let lock = NSLock()
+    private var storedIsDarkMode = false
+
+    var isDarkMode: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storedIsDarkMode
+        }
+        set {
+            lock.lock()
+            storedIsDarkMode = newValue
+            lock.unlock()
+        }
+    }
+
+    func classForPage() -> AnyClass {
+        FPVThemedPage.self
+    }
+}
+
+/// Enforces `enableCopy: false` inside PDFKit's iOS 16+ edit menu without disabling search.
+final class FPVPDFDocument: PDFDocument {
+    private let lock = NSLock()
+    private var storedAllowCopying = true
+
+    var allowCopyingOverride: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storedAllowCopying
+        }
+        set {
+            lock.lock()
+            storedAllowCopying = newValue
+            lock.unlock()
+        }
+    }
+
+    override var allowsCopying: Bool {
+        allowCopyingOverride && super.allowsCopying
+    }
+}
+
 // MARK: - Themed page
 
 /// A `PDFPage` that renders itself through ``FPVColorMatrix`` in dark mode.
@@ -83,7 +129,7 @@ final class FPVThemedPage: PDFPage {
     }()
 
     override func draw(with box: PDFDisplayBox, to context: CGContext) {
-        guard let owner = document?.delegate as? FlutterPDFView, owner.isDarkMode else {
+        guard let bridge = document?.delegate as? FPVDocumentThemeBridge, bridge.isDarkMode else {
             super.draw(with: box, to: context)
             return
         }
@@ -121,9 +167,18 @@ final class FPVThemedPage: PDFPage {
         guard (ctm.a * ctm.d - ctm.b * ctm.c) != 0 else { return false }
 
         let deviceRect = clipRect.applying(ctm).integral
+        guard deviceRect.width.isFinite,
+              deviceRect.height.isFinite,
+              deviceRect.width > 0,
+              deviceRect.height > 0,
+              deviceRect.width <= CGFloat(Self.maxOffscreenPixels),
+              deviceRect.height <= CGFloat(Self.maxOffscreenPixels)
+        else {
+            return false
+        }
         let width = Int(deviceRect.width)
         let height = Int(deviceRect.height)
-        guard width > 0, height > 0, width * height <= Self.maxOffscreenPixels else {
+        guard width > 0, height > 0, width <= Self.maxOffscreenPixels / height else {
             return false
         }
 

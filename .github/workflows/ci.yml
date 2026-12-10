@@ -184,6 +184,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Test timeout supervisor
+        run: python3 -B -m unittest discover -s scripts/tests -v
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -207,43 +209,39 @@ jobs:
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: Run integration tests
         working-directory: packages/flutter_pdfview/example
+        shell: bash
         # One flutter test per file, as on Android. PDFKit always has a text
         # layer and opens protected documents.
         #
         # The first launch after the simulator boots sometimes cannot attach:
         # flutter test either reports "Connecting to the VM Service timed out"
         # or waits forever. So a file that produces no result in 10 minutes
-        # is stopped (SIGTERM, then SIGKILL 30 seconds later), and a stopped
-        # run never counts as a pass, whatever its exit code. Either kind of
+        # is stopped as a process group (SIGTERM, then SIGKILL 30 seconds
+        # later), and never counts as a pass, whatever its exit code. Either kind of
         # launch failure is retried once on a rebooted simulator; a failing
         # test is not retried.
         run: |
+          test_log="$(mktemp)"
+          trap 'rm -f "$test_log"' EXIT
           fail=0
           for f in integration_test/*_test.dart; do
             for attempt in 1 2; do
               echo "=== $f (attempt $attempt)"
-              rm -f /tmp/stalled
-              flutter test "$f" -d "$SIMULATOR" \
+              rc=0
+              python3 "$GITHUB_WORKSPACE/scripts/run_with_timeout.py" \
+                --timeout 600 --kill-after 30 -- \
+                flutter test "$f" -d "$SIMULATOR" \
                 --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true \
                 --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true \
-                -r expanded > /tmp/test.log 2>&1 &
-              pid=$!
-              (
-                sleep 600
-                touch /tmp/stalled
-                kill "$pid" 2>/dev/null || exit 0
-                sleep 30
-                kill -9 "$pid" 2>/dev/null
-              ) &
-              watchdog=$!
-              rc=0
-              wait "$pid" || rc=$?
-              kill "$watchdog" 2>/dev/null || true
-              cat /tmp/test.log
-              [ "$rc" -eq 0 ] && [ ! -f /tmp/stalled ] && break
+                -r expanded 2>&1 | tee "$test_log" || rc=$?
+              [ "$rc" -eq 0 ] && break
+              # The supervisor reserves 124 for a timeout, even if Flutter
+              # exits successfully while handling SIGTERM.
+              stalled=0
+              [ "$rc" -eq 124 ] && stalled=1
               launch_failed=0
-              [ -f /tmp/stalled ] && launch_failed=1
-              grep -qE 'Connecting to the VM Service timed out|Failed to start Dart Development Service' /tmp/test.log && launch_failed=1
+              [ "$stalled" -eq 1 ] && launch_failed=1
+              grep -qE 'Connecting to the VM Service timed out|Failed to start Dart Development Service' "$test_log" && launch_failed=1
               if [ "$launch_failed" -eq 1 ] && [ "$attempt" -eq 1 ]; then
                 echo "--- $f did not start; rebooting the simulator and retrying"
                 xcrun simctl shutdown "$SIMULATOR" || true
@@ -251,7 +249,7 @@ jobs:
                 xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
                 continue
               fi
-              [ -f /tmp/stalled ] && echo "--- $f stalled again"
+              [ "$stalled" -eq 1 ] && echo "--- $f stalled again"
               fail=1
               break
             done

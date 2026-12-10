@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Run a POSIX command with live output and bounded process-group cleanup."""
+
+import argparse
+import os
+import signal
+import subprocess
+import sys
+import time
+
+
+def signal_group(process, signum):
+    try:
+        os.killpg(process.pid, signum)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        if sys.platform != "darwin":
+            raise
+        # XNU skips zombies when signalling a group and may return EPERM if
+        # none are alive. Confirm that state rather than hiding a real denial.
+        process.poll()
+        states = subprocess.check_output(
+            ["ps", "-axo", "pgid=,stat="], text=True, timeout=2,
+        )
+        for line in states.splitlines():
+            pgid, state = line.split()
+            if int(pgid) == process.pid and not state.startswith("Z"):
+                raise
+        return False
+
+
+def stop_group(process, grace):
+    if not signal_group(process, signal.SIGTERM):
+        return
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        process.poll()  # Reap the leader, but keep checking its surviving children.
+        if not signal_group(process, 0):
+            return
+        time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+    signal_group(process, signal.SIGKILL)
+
+
+def positive_seconds(value):
+    seconds = float(value)
+    if not 0 < seconds < float("inf"):
+        raise argparse.ArgumentTypeError("must be a finite positive number")
+    return seconds
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--timeout", type=positive_seconds, default=600)
+    parser.add_argument("--kill-after", type=positive_seconds, default=30)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.command
+    if command and command[0] == "--":
+        command = command[1:]
+    if not command:
+        parser.error("a command is required")
+
+    # Inherit stdout/stderr so neither streaming nor a silent child can block
+    # the supervisor. The new session keeps group signals away from CI's shell.
+    process = subprocess.Popen(command, start_new_session=True)
+
+    def interrupted(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous = {
+        signum: signal.signal(signum, interrupted)
+        for signum in (signal.SIGINT, signal.SIGTERM)
+    }
+    try:
+        try:
+            result = process.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            print(
+                f"--- command exceeded {args.timeout:g}s; stopping process group "
+                f"{process.pid} (SIGKILL after {args.kill_after:g}s)",
+                file=sys.stderr,
+                flush=True,
+            )
+            result = 124
+    finally:
+        # A second cancellation signal must accelerate cleanup, not interrupt it.
+        for signum in previous:
+            signal.signal(signum, lambda *_: signal_group(process, signal.SIGKILL))
+        stop_group(process, args.kill_after)
+        process.wait()
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+    return result if result >= 0 else 128 - result
+
+
+if __name__ == "__main__":
+    sys.exit(main())

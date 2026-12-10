@@ -1,3 +1,18 @@
+## 2.0.0-beta.5
+
+Fixes pre-2.0.0 stability, layout and copy-control issues on Android and iOS.
+
+- **Android (`androidx.pdf`)**:
+  - Wrap `PdfView` in a Material3 `ContextThemeWrapper` (light or dark matching the resolved `colorMode`) when the host `Activity` lacks AppCompat/Material3 attributes, preventing `Snackbar` crashes and broken fast-scroller drawables
+  - Fix double-scaling on rotation/resize, clamp zoom when `minZoom`/`maxZoom` or `setZoomLimits` change, preserve `setScale` called before the first load completes, and validate non-positive/non-finite scales
+  - Detach `PdfView` before closing `PdfDocument` on `dispose()` and reopen, and recreate `PdfView` when restarting a stalled load (`setPdfDocument(null)` is a no-op in `androidx.pdf`)
+  - Prevent `PdfDocument` and temporary-file leaks when an open is cancelled or fails, guard `unlock()` against superseded loads, and defer the initial open by one looper turn so early errors reach Dart
+- **iOS (`PDFKit`)**:
+  - Move `PDFDocumentDelegate` and dark-mode state into a non-UIKit bridge so PDFKit background tile threads never retain or deallocate `FlutterPDFView`
+  - Enforce `enableCopy: false` on iOS 16+ via `PDFDocument.allowsCopying`, `buildMenu(with:)`, `copy(_:)`, and `UIDragInteraction` (restoring only drag interactions disabled by the plugin), and reapply selection/copy settings after `reload()`, `unlock()`, dark-mode rerenders, paging changes, and page turns
+  - Fix `FitPolicy.BOTH` in continuous scroll mode to fit both axes instead of width-only, while keeping `scaleFactorForSizeToFit` in non-continuous paging modes
+  - Guard unlocking 0-page encrypted PDFs against an uncaught `NSRangeException` and avoid caching stale `pageCount` values
+
 ## 2.0.0-beta.4
 
 No API or behavior changes since `2.0.0-beta.3`; this release removes dead code.
