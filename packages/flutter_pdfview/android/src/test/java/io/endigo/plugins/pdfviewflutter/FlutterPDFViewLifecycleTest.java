@@ -33,11 +33,6 @@ import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
-/**
- * Regression coverage for Android {@link FlutterPDFView} lifecycle and theming
- * blockers (Material3 wrapper for PdfView, deferred startup open, view detach
- * on dispose, and scale validation).
- */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 public class FlutterPDFViewLifecycleTest {
@@ -84,22 +79,19 @@ public class FlutterPDFViewLifecycleTest {
         FlutterPDFView view = new FlutterPDFView(plain, messenger, 42, Collections.emptyMap());
         ViewGroup container = (ViewGroup) view.getView();
         assertEquals(1, container.getChildCount());
-        // No synchronous onError before PlatformViewFactory.create() returns.
         verify(messenger, never()).send(
                 eq("plugins.endigo.io/pdfview_42"),
                 any(ByteBuffer.class),
                 nullable(BinaryMessenger.BinaryReply.class));
 
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-        // Once the looper turns, missing source reports through onError.
         verify(messenger).send(
                 eq("plugins.endigo.io/pdfview_42"),
                 any(ByteBuffer.class),
                 nullable(BinaryMessenger.BinaryReply.class));
 
         view.dispose();
-        assertEquals("dispose must detach PdfView before closing PdfDocument",
-                0, container.getChildCount());
+        assertEquals(0, container.getChildCount());
     }
 
     @Test

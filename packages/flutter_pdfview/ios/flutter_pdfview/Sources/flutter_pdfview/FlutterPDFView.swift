@@ -228,7 +228,9 @@ final class PDFViewController: NSObject, FlutterPlatformView {
 /// Subclassing lets #108 refuse the copy-ish actions without tearing down the
 /// text layer, so selection can stay usable while copying is blocked.
 final class FPVPDFView: PDFView {
-    /// When false, copy / cut / share / look-up actions are refused (#108).
+    private static let blockedActionKeywords = ["share", "define", "lookup", "translate", "searchweb"]
+    private static let blockedMenuKeywords = ["copy", "cut"] + blockedActionKeywords
+
     var enableCopy = true
 
     override func copy(_ sender: Any?) {
@@ -240,18 +242,12 @@ final class FPVPDFView: PDFView {
         guard !enableCopy else {
             return super.canPerformAction(action, withSender: sender)
         }
-        if Self.isBlockedAction(action) {
-            return false
-        }
-        return super.canPerformAction(action, withSender: sender)
+        return !Self.isBlockedAction(action) && super.canPerformAction(action, withSender: sender)
     }
 
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)
         guard !enableCopy else { return }
-        // On iOS 16+, PDFKit's internal PDFDocumentView presents edit menus via
-        // UIEditMenuInteraction / UIMenuBuilder; strip lookup, share, services
-        // and standard-edit copy/cut commands along the responder chain.
         builder.remove(menu: .lookup)
         builder.remove(menu: .share)
         builder.remove(menu: .services)
@@ -261,20 +257,11 @@ final class FPVPDFView: PDFView {
     }
 
     private static func isBlockedAction(_ action: Selector) -> Bool {
-        // `copy:` and `cut:` are public selectors. The share / define / look-up
-        // entries are private and have been renamed across iOS releases, so they
-        // are matched by substring — a miss only means an extra menu entry, never
-        // a crash.
         if action == #selector(copy(_:)) || action == #selector(cut(_:)) {
             return true
         }
         let name = action.description.lowercased()
-        for blocked in ["share", "define", "lookup", "translate", "searchweb"]
-            where name.contains(blocked)
-        {
-            return true
-        }
-        return false
+        return blockedActionKeywords.contains { name.contains($0) }
     }
 
     private static func isBlockedMenuElement(_ element: UIMenuElement) -> Bool {
@@ -283,11 +270,7 @@ final class FPVPDFView: PDFView {
         }
         if let action = element as? UIAction {
             let id = action.identifier.rawValue.lowercased()
-            for blocked in ["copy", "cut", "share", "define", "lookup", "translate", "searchweb"]
-                where id.contains(blocked)
-            {
-                return true
-            }
+            return blockedMenuKeywords.contains { id.contains($0) }
         }
         return false
     }
@@ -316,8 +299,6 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
     private let pdfView: FPVPDFView
     private var document: FPVPDFDocument?
-    /// Non-UIKit `PDFDocumentDelegate` so background render threads never
-    /// retain or release `FlutterPDFView`.
     private let documentThemeBridge = FPVDocumentThemeBridge()
     private var scrollView: UIScrollView?
     private var pageCount: NSNumber?
@@ -368,8 +349,6 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     /// Hide until first successful fit so callers do not see a flash of wrong
     /// scale or an empty surface during transitions (#40).
     private var isContentRevealed = false
-    /// Resolved color mode, forwarded to `documentThemeBridge` for
-    /// `FPVThemedPage` to read safely off the main thread.
     private(set) var isDarkMode: Bool {
         get { documentThemeBridge.isDarkMode }
         set { documentThemeBridge.isDarkMode = newValue }
@@ -818,8 +797,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             return false
         }
 
-        // PDFKit can short-circuit `pdfView.document = document` when the
-        // pointer is unchanged, so clear it first to force a fresh attach.
+        // Clear first: PDFKit can short-circuit assigning the same document instance.
         pageCount = nil
         pdfView.document = nil
         pdfView.document = document
@@ -984,15 +962,12 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // app lifecycle event.
         beginDocumentLoadIfNeeded()
 
-        // Wrap layout updates in try-catch for safety
         var shouldUpdateCachedState = false
         catchingNSException {
             shouldUpdateCachedState = applyLayoutUpdates()
         } onException: { error in
             NSLog("Warning: Layout update failed: %@", error.pdfExceptionReason)
         }
-        // Only cache pageCount after a successful layout on an unlocked
-        // document so a locked document or caught exception cannot pin 0.
         guard shouldUpdateCachedState else { return }
         if let doc = pdfView.document, !doc.isLocked {
             pageCount = NSNumber(value: doc.pageCount)
@@ -1046,9 +1021,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         case .height:
             scale = scaleHeight
         case .both:
-            // `pdfView.scaleFactorForSizeToFit` is "fit width" in continuous
-            // display modes (per PDFView.h), so compute best-fit directly to
-            // fit the full page in both axes (matching Android FitPolicy.BOTH).
+            // scaleFactorForSizeToFit is fit-width in continuous modes (PDFView.h).
             scale = min(scaleWidth, scaleHeight)
         case .width:
             scale = scaleWidth
@@ -1581,51 +1554,30 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
     // MARK: - Text layer (#285 selection, #137 search, #108 copy)
 
-    /// Pushes the selection / copy policy onto the PDFKit view.
     private func applyTextInteractionSettings() {
-        // Copy needs something selected, so disabling selection disables copy too.
         let allowCopy = enableCopy && enableTextSelection
         pdfView.enableCopy = allowCopy
         document?.allowCopyingOverride = allowCopy
-        setDragInteractionsEnabled(allowCopy)
-        setLongPressGesturesEnabled(enableTextSelection)
+        walkViewHierarchy(pdfView) { view in
+            for interaction in view.interactions {
+                (interaction as? UIDragInteraction)?.isEnabled = allowCopy
+            }
+            for recognizer in view.gestureRecognizers ?? []
+                where recognizer is UILongPressGestureRecognizer
+            {
+                recognizer.isEnabled = enableTextSelection
+            }
+        }
         if !enableTextSelection {
             clearActiveSelection(notify: true)
         }
     }
 
-    /// Enables or disables drag interactions across PDFKit's view hierarchy so
-    /// selected text cannot be dragged out when copying is disabled (#108).
-    private func setDragInteractionsEnabled(_ enabled: Bool) {
-        func apply(to view: UIView) {
-            for interaction in view.interactions {
-                if let drag = interaction as? UIDragInteraction {
-                    drag.isEnabled = enabled
-                }
-            }
-            for subview in view.subviews {
-                apply(to: subview)
-            }
+    private func walkViewHierarchy(_ root: UIView, apply: (UIView) -> Void) {
+        apply(root)
+        for subview in root.subviews {
+            walkViewHierarchy(subview, apply: apply)
         }
-        apply(to: pdfView)
-    }
-
-    /// Enables or disables the long-press recognizers that start text selection.
-    ///
-    /// PDFKit spreads them across nested page views, so the whole subtree is
-    /// walked rather than just `pdfView` itself.
-    private func setLongPressGesturesEnabled(_ enabled: Bool) {
-        func apply(to view: UIView) {
-            for recognizer in view.gestureRecognizers ?? []
-                where recognizer is UILongPressGestureRecognizer
-            {
-                recognizer.isEnabled = enabled
-            }
-            for subview in view.subviews {
-                apply(to: subview)
-            }
-        }
-        apply(to: pdfView)
     }
 
     @objc private func handleSelectionChanged(_: Notification) {

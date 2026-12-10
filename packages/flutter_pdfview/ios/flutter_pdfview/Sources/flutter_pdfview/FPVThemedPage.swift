@@ -47,14 +47,7 @@ enum FPVColorMatrix {
     static let luminanceInvertBias = CIVector(x: 1, y: 1, z: 1, w: 0)
 }
 
-// MARK: - Document delegate & copy-permission bridge
-
-/// Thread-safe, non-UIKit `PDFDocumentDelegate` shared between `FlutterPDFView`
-/// (main thread) and `FPVThemedPage` (PDFKit background render threads).
-///
-/// Keeping `PDFDocument.delegate` off the `UIView` subclass ensures background
-/// tile-rendering threads never retain or release `FlutterPDFView`, avoiding
-/// off-main-thread UIKit deallocation.
+/// Non-UIKit `PDFDocumentDelegate` so background render threads never retain `FlutterPDFView`.
 final class FPVDocumentThemeBridge: NSObject, PDFDocumentDelegate {
     private let lock = NSLock()
     private var storedIsDarkMode = false
@@ -77,9 +70,7 @@ final class FPVDocumentThemeBridge: NSObject, PDFDocumentDelegate {
     }
 }
 
-/// `PDFDocument` subclass that lets `enableCopy: false` (#108) enforce
-/// copy-permission restrictions inside PDFKit's own iOS 16+ `PDFDocumentView`
-/// edit menu and copy handler without disabling text search or selection.
+/// Enforces `enableCopy: false` inside PDFKit's iOS 16+ edit menu without disabling search.
 final class FPVPDFDocument: PDFDocument {
     private let lock = NSLock()
     private var storedAllowCopying = true

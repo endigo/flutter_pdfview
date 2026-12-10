@@ -118,8 +118,7 @@ dependencies {
     // Android's own PDF renderer behind Jetpack's PdfView; no bundled PDFium.
     implementation 'androidx.pdf:pdf-viewer:1.0.0-beta01'
     implementation 'androidx.pdf:pdf-document-service:1.0.0-beta01'
-    // Already a runtime dependency of pdf-viewer; declared here so FlutterPDFView
-    // can wrap Flutter's non-AppCompat Activity context in a Material3 theme.
+    // Compile-time access to Material3 theme attrs already pulled in at runtime by pdf-viewer.
     implementation 'com.google.android.material:material:1.13.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
     implementation 'androidx.annotation:annotation-jvm:1.9.1'
