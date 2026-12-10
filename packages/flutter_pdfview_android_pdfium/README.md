@@ -21,8 +21,8 @@ app to replace the default Android engine:
 
 ```yaml
 dependencies:
-  flutter_pdfview: 2.0.0-beta.2
-  flutter_pdfview_android_pdfium: 1.0.0-beta.1
+  flutter_pdfview: 2.0.0-beta.5
+  flutter_pdfview_android_pdfium: 1.0.0-beta.2
 ```
 
 Keep importing `package:flutter_pdfview/flutter_pdfview.dart`; this package

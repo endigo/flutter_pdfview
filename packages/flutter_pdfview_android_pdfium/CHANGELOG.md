@@ -1,3 +1,7 @@
+## 1.0.0-beta.2
+
+- Fix consumer ProGuard/R8 rules for release builds: keep `com.shockwave.**` members called from JNI (`PdfPasswordException`, `Size`) and `PDFView`'s `currentXOffset`/`currentYOffset` fields accessed reflectively for `PageAlignment.top`.
+
 ## 1.0.0-beta.1
 
 - Initial release: the AndroidPdfViewer / PDFium engine that `flutter_pdfview`
