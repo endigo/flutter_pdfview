@@ -158,9 +158,11 @@ class TimeoutTest(unittest.TestCase):
             child_code = (
                 "import os, signal, time; "
                 "from pathlib import Path; "
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                f"Path({str(pid_file)!r}).write_text(str(os.getpid())); "
-                "print('ready', flush=True); time.sleep(60)"
+                "signal.signal(signal.SIGTERM, lambda *_: print('cleanup', flush=True)); "
+                f"pid_file = Path({str(pid_file)!r}); "
+                "pending = pid_file.with_suffix('.tmp'); "
+                "pending.write_text(str(os.getpid())); pending.rename(pid_file); "
+                "time.sleep(60)"
             )
             process = subprocess.Popen(
                 [
@@ -168,8 +170,10 @@ class TimeoutTest(unittest.TestCase):
                     "--timeout", "5", "--kill-after", "5", "--",
                     sys.executable, "-u", "-c",
                     "import subprocess, sys, time; "
+                    "from pathlib import Path; "
                     f"subprocess.Popen([sys.executable, '-u', '-c', {child_code!r}]); "
-                    "time.sleep(0.2)",
+                    f"\nwhile not Path({str(pid_file)!r}).exists():\n"
+                    "    time.sleep(0.01)\n",
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -177,19 +181,15 @@ class TimeoutTest(unittest.TestCase):
             )
             self.addCleanup(process.stdout.close)
             self.addCleanup(self.stop, process)
-            child_pid = None
             try:
-                self.assertEqual(self.read_live_line(process), "ready\n")
-                child_pid = int(pid_file.read_text())
-                # Wait briefly so the leader has exited 0 and stop_group is waiting on the child.
-                time.sleep(0.3)
+                self.assertEqual(self.read_live_line(process), "cleanup\n")
                 process.send_signal(signal.SIGTERM)
                 process.communicate(timeout=4)
                 self.assertEqual(process.returncode, 143)
             finally:
-                if child_pid is not None:
+                if pid_file.exists():
                     try:
-                        os.kill(child_pid, signal.SIGKILL)
+                        os.kill(int(pid_file.read_text()), signal.SIGKILL)
                     except ProcessLookupError:
                         pass
 

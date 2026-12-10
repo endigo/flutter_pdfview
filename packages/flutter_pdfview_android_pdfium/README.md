@@ -31,12 +31,20 @@ has no Dart API of its own. iOS is unaffected. With this package the default
 engine is left out of your build entirely, so its `minSdk 28` and
 `compileSdkExtension 19` requirements do not apply.
 
-If your Android project sets `RepositoriesMode.FAIL_ON_PROJECT_REPOS` in
-`android/settings.gradle`, add JitPack to its `dependencyResolutionManagement`
-repositories:
+If your Android project configures `dependencyResolutionManagement` in
+`android/settings.gradle`, use `RepositoriesMode.PREFER_SETTINGS` (this plugin's
+Gradle file also declares project repositories for standard Flutter apps) and
+add JitPack:
 
 ```groovy
-maven { url 'https://jitpack.io' }
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositories {
+        google()
+        mavenCentral()
+        maven { url 'https://jitpack.io' }
+    }
+}
 ```
 
 ## Limitations

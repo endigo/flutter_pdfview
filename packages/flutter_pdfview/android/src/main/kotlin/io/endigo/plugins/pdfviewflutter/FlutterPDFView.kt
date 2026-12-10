@@ -60,6 +60,8 @@ import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 import io.flutter.plugin.platform.PlatformView
 
+import kotlin.math.roundToInt
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -268,16 +270,17 @@ class FlutterPDFView(
         val pendingFile = AtomicReference<File?>()
         try {
             val file = withContext(Dispatchers.IO) {
-                val dir = File(context.cacheDir, DATA_DIR).apply { mkdirs() }
+                val dir = File(context.noBackupFilesDir, DATA_DIR).apply { mkdirs() }
                 val temp = File.createTempFile("pdfview_${viewId}_", ".pdf", dir)
                 pendingFile.set(temp)
                 if (assetPath != null) {
-                    try {
-                        context.assets.open(assetLookupKey(assetPath)).use { input ->
-                            FileOutputStream(temp).use { output -> input.copyTo(output) }
-                        }
+                    val input = try {
+                        context.assets.open(assetLookupKey(assetPath))
                     } catch (e: java.io.FileNotFoundException) {
                         throw java.io.FileNotFoundException(assetNotFoundMessage(assetPath))
+                    }
+                    input.use {
+                        FileOutputStream(temp).use { output -> it.copyTo(output) }
                     }
                 } else {
                     temp.writeBytes(data!!)
@@ -569,6 +572,22 @@ class FlutterPDFView(
         })
     }
 
+    private fun isNearSelectionHandle(x: Float, y: Float): Boolean {
+        val view = pdfView ?: return false
+        val selection = view.currentSelection as? TextSelection ?: return false
+        val first = selection.bounds.firstOrNull() ?: return false
+        val last = selection.bounds.last()
+        val touch = view.viewToPdfPoint(x - view.left, y - view.top) ?: return false
+        // Match the handle targets in androidx.pdf's SelectionStateManager.
+        val size = (48 * view.resources.displayMetrics.density).roundToInt() / view.zoom
+        return (touch.pageNum == first.pageNum &&
+            touch.x >= first.left - size && touch.x < first.left &&
+            touch.y >= first.bottom && touch.y < first.bottom + size) ||
+            (touch.pageNum == last.pageNum &&
+                touch.x >= last.right && touch.x < last.right + size &&
+                touch.y >= last.bottom && touch.y < last.bottom + size)
+    }
+
     private fun installContainerListeners() {
         val tapDetector = GestureDetector(
             context,
@@ -585,10 +604,12 @@ class FlutterPDFView(
         var swipeDownX = 0f
         var swipeDownY = 0f
         var blockingSwipe = false
+        var draggingSelectionHandle = false
         container.interceptor = { event ->
             tapDetector.onTouchEvent(event)
             if (enableSwipe) {
                 blockingSwipe = false
+                draggingSelectionHandle = false
                 false
             } else {
                 when (event.actionMasked) {
@@ -596,20 +617,18 @@ class FlutterPDFView(
                         swipeDownX = event.x
                         swipeDownY = event.y
                         blockingSwipe = false
+                        draggingSelectionHandle = isNearSelectionHandle(event.x, event.y)
                         false
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        if (event.pointerCount > 1) {
-                            blockingSwipe = false
-                            false
-                        } else if (blockingSwipe) {
+                        if (blockingSwipe) {
                             true
-                        } else if (pdfView?.currentSelection == null &&
-                            (kotlin.math.abs(event.x - swipeDownX) > touchSlop ||
-                                kotlin.math.abs(event.y - swipeDownY) > touchSlop)
+                        } else if (event.pointerCount > 1 || draggingSelectionHandle) {
+                            false
+                        } else if (kotlin.math.abs(event.x - swipeDownX) > touchSlop ||
+                            kotlin.math.abs(event.y - swipeDownY) > touchSlop
                         ) {
                             blockingSwipe = true
-                            // Cancel the in-flight DOWN on PdfView so a blocked drag never triggers a tap.
                             val cancel = MotionEvent.obtain(event).apply {
                                 action = MotionEvent.ACTION_CANCEL
                             }
@@ -626,9 +645,10 @@ class FlutterPDFView(
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         val wasBlocking = blockingSwipe
                         blockingSwipe = false
+                        draggingSelectionHandle = false
                         wasBlocking
                     }
-                    else -> false
+                    else -> blockingSwipe
                 }
             }
         }

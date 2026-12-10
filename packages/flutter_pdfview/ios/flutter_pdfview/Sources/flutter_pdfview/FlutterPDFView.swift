@@ -1973,6 +1973,15 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let savedDestination = pdfView.currentDestination
         let savedOffset = scrollView?.contentOffset
         let savedPage = pdfView.currentPage
+        let selectionToRestore: PDFSelection?
+        if let current = pdfView.currentSelection,
+           let owned = searchOwnedSelection,
+           isSameSelection(current, owned)
+        {
+            selectionToRestore = owned
+        } else {
+            selectionToRestore = nil
+        }
 
         isRerendering = true
         catchingNSException {
@@ -1986,11 +1995,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             }
             if !searchSelections.isEmpty {
                 pdfView.highlightedSelections = searchSelections
-                if currentSearchIndex >= 0, currentSearchIndex < searchSelections.count {
-                    let active = searchSelections[currentSearchIndex]
-                    searchOwnedSelection = active
-                    pdfView.setCurrentSelection(active, animate: false)
-                }
+            }
+            if let selectionToRestore {
+                pdfView.setCurrentSelection(selectionToRestore, animate: false)
             }
             applySwipeEnabled()
         } onException: { error in

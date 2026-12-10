@@ -52,6 +52,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 ```yaml
 dependencies:
   flutter_pdfview: ^2.0.0
+  material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
 Requires **Flutter >= 3.44.0** and **Dart >= 3.12.0**. Upgrading from 1.x? See

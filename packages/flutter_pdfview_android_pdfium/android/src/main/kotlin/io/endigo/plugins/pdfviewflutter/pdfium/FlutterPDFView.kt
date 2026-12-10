@@ -26,12 +26,16 @@ import androidx.annotation.VisibleForTesting
 import com.github.barteksc.pdfviewer.PDFView
 import com.github.barteksc.pdfviewer.PDFView.Configurator
 import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
+import com.github.barteksc.pdfviewer.source.DocumentSource
+import com.github.barteksc.pdfviewer.source.FileSource
 import com.github.barteksc.pdfviewer.util.Constants
 import com.github.barteksc.pdfviewer.util.FitPolicy
 import com.shockwave.pdfium.PdfPasswordException
 
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.io.IOException
 
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -107,6 +111,7 @@ class FlutterPDFView(
     private var enableTextSelection: Boolean =
         getBoolean(params, "enableTextSelection", DEFAULT_ENABLE_TEXT_SELECTION)
     private var sizeSettleTimeout: Runnable? = null
+    private val assetTempLock = Any()
     private var assetTempFile: File? = null
     private val viewId: Int = id
 
@@ -273,16 +278,12 @@ class FlutterPDFView(
         } else if (params["assetPath"] != null) {
             val asset = params["assetPath"] as String
             val key = assetLookupKey(asset)
-            val temp = copyAssetToTempFile(key)
-            if (temp != null) {
-                assetTempFile = temp
-                config = view.fromFile(temp)
-            } else {
-                methodChannel.invokeMethod(
-                    "onError",
-                    mapOf("error" to assetNotFoundMessage(asset)),
-                )
-            }
+            config = view.fromSource(
+                DocumentSource { ctx, core, password ->
+                    val file = resolveAssetTempFile(ctx, key, asset)
+                    FileSource(file).createDocument(ctx, core, password)
+                },
+            )
         } else if (params["pdfData"] != null) {
             val data = params["pdfData"] as ByteArray
             config = view.fromBytes(data)
@@ -1100,21 +1101,32 @@ class FlutterPDFView(
         }
     }
 
-    private fun copyAssetToTempFile(assetKey: String): File? {
-        return try {
-            val dir = File(context.cacheDir, "flutter_pdfview").apply { mkdirs() }
-            val temp = File.createTempFile("pdfview_pdfium_${viewId}_", ".pdf", dir)
-            try {
-                context.assets.open(assetKey).use { input ->
-                    FileOutputStream(temp).use { output -> input.copyTo(output) }
-                }
-                temp
-            } catch (e: java.io.IOException) {
-                temp.delete()
-                null
+    private fun resolveAssetTempFile(ctx: Context, assetKey: String, asset: String): File {
+        synchronized(assetTempLock) {
+            if (disposed) throw IOException("View disposed")
+            assetTempFile?.takeIf { it.exists() }?.let { return it }
+        }
+        val dir = File(ctx.cacheDir, "flutter_pdfview").apply { mkdirs() }
+        val temp = File.createTempFile("pdfview_pdfium_${viewId}_", ".pdf", dir)
+        var published = false
+        try {
+            val input = try {
+                ctx.assets.open(assetKey)
+            } catch (error: FileNotFoundException) {
+                throw FileNotFoundException(assetNotFoundMessage(asset)).apply { initCause(error) }
             }
-        } catch (e: java.io.IOException) {
-            null
+            input.use {
+                FileOutputStream(temp).use { output -> it.copyTo(output) }
+            }
+            synchronized(assetTempLock) {
+                if (disposed) throw IOException("View disposed")
+                assetTempFile?.takeIf { it.exists() }?.let { return it }
+                assetTempFile = temp
+                published = true
+            }
+            return temp
+        } finally {
+            if (!published) temp.delete()
         }
     }
 
@@ -1147,8 +1159,10 @@ class FlutterPDFView(
         sizeSettleListener = null
         pdfView = null
         configurator = null
-        assetTempFile?.delete()
-        assetTempFile = null
+        synchronized(assetTempLock) {
+            assetTempFile?.delete()
+            assetTempFile = null
+        }
         if (view != null) {
             if (settle != null) {
                 try {
