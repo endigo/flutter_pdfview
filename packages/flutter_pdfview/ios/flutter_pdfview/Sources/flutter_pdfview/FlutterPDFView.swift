@@ -231,29 +231,72 @@ final class FPVPDFView: PDFView {
     /// When false, copy / cut / share / look-up actions are refused (#108).
     var enableCopy = true
 
+    override func copy(_ sender: Any?) {
+        guard enableCopy else { return }
+        super.copy(sender)
+    }
+
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         guard !enableCopy else {
             return super.canPerformAction(action, withSender: sender)
         }
+        if Self.isBlockedAction(action) {
+            return false
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard !enableCopy else { return }
+        // On iOS 16+, PDFKit's internal PDFDocumentView presents edit menus via
+        // UIEditMenuInteraction / UIMenuBuilder; strip lookup, share, services
+        // and standard-edit copy/cut commands along the responder chain.
+        builder.remove(menu: .lookup)
+        builder.remove(menu: .share)
+        builder.remove(menu: .services)
+        builder.replaceChildren(ofMenu: .standardEdit) { children in
+            children.filter { !Self.isBlockedMenuElement($0) }
+        }
+    }
+
+    private static func isBlockedAction(_ action: Selector) -> Bool {
         // `copy:` and `cut:` are public selectors. The share / define / look-up
         // entries are private and have been renamed across iOS releases, so they
         // are matched by substring — a miss only means an extra menu entry, never
         // a crash.
         if action == #selector(copy(_:)) || action == #selector(cut(_:)) {
-            return false
+            return true
         }
         let name = action.description.lowercased()
-        for blocked in ["share", "define", "lookup", "translate"] where name.contains(blocked) {
-            return false
+        for blocked in ["share", "define", "lookup", "translate", "searchweb"]
+            where name.contains(blocked)
+        {
+            return true
         }
-        return super.canPerformAction(action, withSender: sender)
+        return false
+    }
+
+    private static func isBlockedMenuElement(_ element: UIMenuElement) -> Bool {
+        if let command = element as? UICommand {
+            return isBlockedAction(command.action)
+        }
+        if let action = element as? UIAction {
+            let id = action.identifier.rawValue.lowercased()
+            for blocked in ["copy", "cut", "share", "define", "lookup", "translate", "searchweb"]
+                where id.contains(blocked)
+            {
+                return true
+            }
+        }
+        return false
     }
 }
 
 // MARK: - The view itself
 
 @objc(FLTPDFView)
-final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
+final class FlutterPDFView: UIView, PDFViewDelegate,
     UIGestureRecognizerDelegate, UIScrollViewDelegate
 {
     /// How pages are scaled to the viewport (mirrors Dart [FitPolicy]).
@@ -272,7 +315,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
     private weak var controller: PDFViewController?
 
     private let pdfView: FPVPDFView
-    private var document: PDFDocument?
+    private var document: FPVPDFDocument?
+    /// Non-UIKit `PDFDocumentDelegate` so background render threads never
+    /// retain or release `FlutterPDFView`.
+    private let documentThemeBridge = FPVDocumentThemeBridge()
     private var scrollView: UIScrollView?
     private var pageCount: NSNumber?
     private var preventLinkNavigation = false
@@ -322,27 +368,12 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
     /// Hide until first successful fit so callers do not see a flash of wrong
     /// scale or an empty surface during transitions (#40).
     private var isContentRevealed = false
-    /// Resolved color mode, read by `FPVThemedPage` on every page draw.
-    ///
-    /// Stored rather than derived on demand so the page never has to touch
-    /// `traitCollection` — PDFKit renders pages off the main thread.
-    ///
-    /// Written on the main thread by `setColorMode` and read from PDFKit's
-    /// render threads by `FPVThemedPage.draw`, so access goes through a lock.
+    /// Resolved color mode, forwarded to `documentThemeBridge` for
+    /// `FPVThemedPage` to read safely off the main thread.
     private(set) var isDarkMode: Bool {
-        get {
-            darkModeLock.lock()
-            defer { darkModeLock.unlock() }
-            return storedIsDarkMode
-        }
-        set {
-            darkModeLock.lock()
-            storedIsDarkMode = newValue
-            darkModeLock.unlock()
-        }
+        get { documentThemeBridge.isDarkMode }
+        set { documentThemeBridge.isDarkMode = newValue }
     }
-    private var storedIsDarkMode = false
-    private let darkModeLock = NSLock()
     /// Set while `rerenderPreservingPosition()` swaps the document out and back,
     /// so the page churn that causes is not reported to Dart as a page change.
     private var isRerendering = false
@@ -536,7 +567,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
                 )
                 return
             }
-            document = PDFDocument(url: url)
+            document = FPVPDFDocument(url: url)
             if document == nil {
                 reportError(
                     "cannot create document: File not in PDF format or corrupted."
@@ -548,7 +579,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
                 reportError("cannot create document: pdfData is empty.")
                 return
             }
-            document = PDFDocument(data: pdfData.data)
+            document = FPVPDFDocument(data: pdfData.data)
             if document == nil {
                 reportError(
                     "cannot create document: File not in PDF format or corrupted."
@@ -567,7 +598,8 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
         // Pages are instantiated lazily on first access, so the delegate that
         // supplies `FPVThemedPage` has to be in place before anything — including
         // `pdfView.document` below — touches a page.
-        document.delegate = self
+        document.delegate = documentThemeBridge
+        document.allowCopyingOverride = enableCopy && enableTextSelection
 
         pdfView.autoresizesSubviews = true
         pdfView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -676,6 +708,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
         hasFinishedSetup = true
 
         let pageCount = document.pageCount
+        guard pageCount > 0 else {
+            reportError("PDF has no pages.")
+            return
+        }
         // Objective-C compared an NSUInteger page count against an NSInteger
         // index, so a negative index wrapped around and also clamped to the
         // last page.
@@ -776,9 +812,16 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
             reportError("Password required or incorrect password.")
             return false
         }
+        if document.pageCount == 0 {
+            pageCount = nil
+            reportError("PDF has no pages.")
+            return false
+        }
 
-        // PDFKit does not re-render a document that was locked when it was
-        // handed over, so assign it again.
+        // PDFKit can short-circuit `pdfView.document = document` when the
+        // pointer is unchanged, so clear it first to force a fresh attach.
+        pageCount = nil
+        pdfView.document = nil
         pdfView.document = document
         resetFitState()
         defaultPageSet = false
@@ -816,6 +859,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
         pdfView.delegate = nil
         pdfView.document = nil
         pdfView.removeFromSuperview()
+        document?.delegate = nil
         document = nil
         scrollView = nil
         defaultPage = nil
@@ -941,18 +985,18 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
         beginDocumentLoadIfNeeded()
 
         // Wrap layout updates in try-catch for safety
-        var shouldUpdateCachedState = true
+        var shouldUpdateCachedState = false
         catchingNSException {
             shouldUpdateCachedState = applyLayoutUpdates()
         } onException: { error in
             NSLog("Warning: Layout update failed: %@", error.pdfExceptionReason)
         }
-        // An early return inside the old `@try` block returned from
-        // `layoutSubviews` outright; a caught exception fell through to the
-        // cached-state update below.
+        // Only cache pageCount after a successful layout on an unlocked
+        // document so a locked document or caught exception cannot pin 0.
         guard shouldUpdateCachedState else { return }
-
-        pageCount = NSNumber(value: pdfView.document?.pageCount ?? 0)
+        if let doc = pdfView.document, !doc.isLocked {
+            pageCount = NSNumber(value: doc.pageCount)
+        }
     }
 
     /// Parses Dart's `FitPolicy.WIDTH|HEIGHT|BOTH` creation argument.
@@ -1002,11 +1046,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
         case .height:
             scale = scaleHeight
         case .both:
-            // Prefer PDFKit's geometry (handles display mode / insets) when ready.
-            let pdfKitFit = pdfView.scaleFactorForSizeToFit
-            scale = (pdfKitFit.isFinite && pdfKitFit > 0)
-                ? pdfKitFit
-                : min(scaleWidth, scaleHeight)
+            // `pdfView.scaleFactorForSizeToFit` is "fit width" in continuous
+            // display modes (per PDFView.h), so compute best-fit directly to
+            // fit the full page in both axes (matching Android FitPolicy.BOTH).
+            scale = min(scaleWidth, scaleHeight)
         case .width:
             scale = scaleWidth
         }
@@ -1320,6 +1363,8 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
             return
         }
 
+        pageCount = nil
+        pdfView.document = nil
         pdfView.document = document
         resetFitState()
         isContentRevealed = false
@@ -1539,11 +1584,30 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
     /// Pushes the selection / copy policy onto the PDFKit view.
     private func applyTextInteractionSettings() {
         // Copy needs something selected, so disabling selection disables copy too.
-        pdfView.enableCopy = enableCopy && enableTextSelection
+        let allowCopy = enableCopy && enableTextSelection
+        pdfView.enableCopy = allowCopy
+        document?.allowCopyingOverride = allowCopy
+        setDragInteractionsEnabled(allowCopy)
         setLongPressGesturesEnabled(enableTextSelection)
         if !enableTextSelection {
             clearActiveSelection(notify: true)
         }
+    }
+
+    /// Enables or disables drag interactions across PDFKit's view hierarchy so
+    /// selected text cannot be dragged out when copying is disabled (#108).
+    private func setDragInteractionsEnabled(_ enabled: Bool) {
+        func apply(to view: UIView) {
+            for interaction in view.interactions {
+                if let drag = interaction as? UIDragInteraction {
+                    drag.isEnabled = enabled
+                }
+            }
+            for subview in view.subviews {
+                apply(to: subview)
+            }
+        }
+        apply(to: pdfView)
     }
 
     /// Enables or disables the long-press recognizers that start text selection.
@@ -2289,14 +2353,6 @@ final class FlutterPDFView: UIView, PDFViewDelegate, PDFDocumentDelegate,
                 "pdfScale": NSNumber(value: Float(pdfView.scaleFactor)),
             ]
         )
-    }
-
-    // MARK: - PDFDocumentDelegate
-
-    /// Installed unconditionally, in every color mode: `FPVThemedPage` reads the
-    /// mode at draw time, so a theme change never has to re-instantiate pages.
-    @objc func classForPage() -> AnyClass {
-        FPVThemedPage.self
     }
 
     // MARK: - PDFViewDelegate
