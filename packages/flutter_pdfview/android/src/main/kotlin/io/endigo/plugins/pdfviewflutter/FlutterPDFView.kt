@@ -20,6 +20,7 @@ import android.os.ext.SdkExtensions
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.system.Os
 import android.util.Log
 import android.util.SparseArray
 import android.view.ContextThemeWrapper
@@ -51,6 +52,7 @@ import androidx.pdf.view.PdfView
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 
 import io.flutter.plugin.common.BinaryMessenger
@@ -270,7 +272,7 @@ class FlutterPDFView(
         val pendingFile = AtomicReference<File?>()
         try {
             val file = withContext(Dispatchers.IO) {
-                val dir = File(context.noBackupFilesDir, DATA_DIR).apply { mkdirs() }
+                val dir = File(context.cacheDir, DATA_DIR).apply { mkdirs() }
                 val temp = File.createTempFile("pdfview_${viewId}_", ".pdf", dir)
                 pendingFile.set(temp)
                 if (assetPath != null) {
@@ -292,7 +294,6 @@ class FlutterPDFView(
             }
             dataFile = file
             pendingFile.set(null)
-            params.remove("pdfData")
             return Uri.fromFile(file)
         } finally {
             pendingFile.getAndSet(null)?.delete()
@@ -588,6 +589,28 @@ class FlutterPDFView(
                 touch.y >= last.bottom && touch.y < last.bottom + size)
     }
 
+    private fun restartPinch(event: MotionEvent) {
+        val view = pdfView ?: return
+        val remainingIndex = 1 - event.actionIndex
+        val properties = MotionEvent.PointerProperties()
+        val coords = MotionEvent.PointerCoords()
+        event.getPointerProperties(remainingIndex, properties)
+        event.getPointerCoords(remainingIndex, coords)
+        coords.x -= view.left
+        coords.y -= view.top
+        val down = MotionEvent.obtain(
+            event.downTime, event.eventTime, MotionEvent.ACTION_DOWN, 1,
+            arrayOf(properties), arrayOf(coords), event.metaState, event.buttonState,
+            event.xPrecision, event.yPrecision, event.deviceId, event.edgeFlags,
+            event.source, event.flags,
+        )
+        try {
+            view.dispatchTouchEvent(down)
+        } finally {
+            down.recycle()
+        }
+    }
+
     private fun installContainerListeners() {
         val tapDetector = GestureDetector(
             context,
@@ -619,6 +642,22 @@ class FlutterPDFView(
                         blockingSwipe = false
                         draggingSelectionHandle = isNearSelectionHandle(event.x, event.y)
                         false
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (blockingSwipe && event.pointerCount == 2) {
+                            // Restore the down cancelled when the one-finger swipe was blocked.
+                            restartPinch(event)
+                            blockingSwipe = false
+                        }
+                        blockingSwipe
+                    }
+                    MotionEvent.ACTION_POINTER_UP -> {
+                        if (event.pointerCount == 2) {
+                            val remainingIndex = 1 - event.actionIndex
+                            swipeDownX = event.getX(remainingIndex)
+                            swipeDownY = event.getY(remainingIndex)
+                        }
+                        blockingSwipe
                     }
                     MotionEvent.ACTION_MOVE -> {
                         if (blockingSwipe) {
@@ -1296,9 +1335,18 @@ class FlutterPDFView(
         scope.launch {
             try {
                 val path = withContext(Dispatchers.IO) {
-                    outputFile.parentFile?.takeIf { !it.exists() }?.mkdirs()
-                    FileOutputStream(outputFile, false).use {
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    val parent = outputFile.absoluteFile.parentFile!!
+                    parent.mkdirs()
+                    val temp = File.createTempFile("pdfview_", ".png", parent)
+                    try {
+                        FileOutputStream(temp).use {
+                            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) {
+                                throw IOException("PNG encoding failed")
+                            }
+                        }
+                        Os.rename(temp.absolutePath, outputFile.absolutePath)
+                    } finally {
+                        temp.delete()
                     }
                     outputFile.absolutePath
                 }

@@ -1050,7 +1050,6 @@ class FlutterPDFView(
         }
         if (zoomLimitsDirty && view.minZoom > view.maxZoom) {
             view.minZoom = view.maxZoom
-            params["minZoom"] = view.minZoom
         }
         if (colorThemeDirty) {
             applyColorTheme(reloadPages = true)
