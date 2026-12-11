@@ -8,20 +8,29 @@ for attempt in 1 2 3; do
   timeout 30 adb wait-for-device || exit 1
   timeout 30 adb logcat -c || true
   # All suites share one app launch and one DDS connection.
-  if timeout --kill-after=30 600 flutter test integration_test/android_suites.dart -r expanded "$@" 2>&1 |
-    tee "$test_log"; then
+  rc=0
+  timeout --kill-after=30 300 flutter test integration_test/android_suites.dart -r expanded "$@" 2>&1 |
+    tee "$test_log" || rc=$?
+  if [[ "$rc" -eq 0 ]]; then
     exit 0
   fi
 
   echo "--- engine log"
   timeout 30 adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E flutter:W | tail -n 250
 
-  if [[ "$attempt" -eq 3 ]] || grep -qF '(setUpAll)' "$test_log" ||
-    ! grep -qE 'Failed to start Dart Development Service|No tests ran\.|Connecting to the VM Service timed out|The VM Service is not available on the test device|Failed to load .*Service connection disposed' "$test_log"; then
+  retry=false
+  if ! grep -qF '(setUpAll)' "$test_log" &&
+    grep -qE 'Failed to start Dart Development Service|No tests ran\.|Connecting to the VM Service timed out|The VM Service is not available on the test device|Failed to load .*Service connection disposed' "$test_log"; then
+    retry=true
+  elif [[ "$rc" -eq 124 ]] &&
+    grep -qE '^([0-9]+:)+[0-9]+ \+0: password \(setUpAll\) - did not complete \[E\]$' "$test_log"; then
+    retry=true
+  fi
+  if [[ "$attempt" -eq 3 || "$retry" == false ]]; then
     exit 1
   fi
 
-  echo "--- Flutter failed to attach; resetting the app and adb forwards"
+  echo "--- Suite startup failed; resetting the app and adb forwards"
   timeout 30 adb wait-for-device || exit 1
   timeout 30 adb uninstall com.example.flutter_pdfview_example || true
   timeout 30 adb forward --remove-all || true
