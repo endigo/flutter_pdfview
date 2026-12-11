@@ -624,9 +624,6 @@ enableCopy: false, // hide copy / share / look-up in the selection menu
 
 ## Migrating from 1.x
 
-The Dart API and import path are unchanged, so most apps only need the platform
-setup above. Check these:
-
 1. **Flutter, Dart and Android requirements.** Requires Flutter >= 3.44.0,
    Dart >= 3.12.0, AGP >= 8.9.1, `compileSdk 36`, `compileSdkExtension 19`, and
    `minSdkVersion 28` ([Platform setup](#platform-setup)), or add
@@ -641,7 +638,9 @@ setup above. Check these:
    `pageFling` and `pageSnap` need the PDFium engine, as do the PDFium quality
    settings.
 5. **iOS 13** is the minimum.
-6. **Optional:** replace copy-the-asset-to-a-file code with
+6. **`fitEachPage` was removed.** Delete the argument from `PDFView` calls and
+   remove any reads of the property.
+7. **Optional:** replace copy-the-asset-to-a-file code with
    `PdfSource.asset(...)`, and hand-rolled downloads with `PdfSource.network(...)`.
 
 The [CHANGELOG](CHANGELOG.md) lists every change.

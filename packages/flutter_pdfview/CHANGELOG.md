@@ -3,6 +3,7 @@
 Stable 2.0.0 release, promoting the `2.0.0-beta.1` → `2.0.0-beta.5` series with final polish across Dart, Android, and iOS.
 
 - **Dart & network downloads**:
+  - **Breaking change.** Remove `PDFView.fitEachPage` and its constructor argument, deprecated since 1.2.9
   - Cancel in-flight `PdfSource.network` downloads on widget disposal or source change, apply a 30s connection timeout, and use monotonic temp-file IDs
   - Depend on `flutter_pdfview_platform_interface ^1.1.1`
 - **Android (`androidx.pdf`)**:

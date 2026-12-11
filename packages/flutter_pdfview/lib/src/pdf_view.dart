@@ -54,7 +54,6 @@ class PDFView extends StatefulWidget {
     this.useBestQuality = true,
     this.enableRenderDuringScale = true,
     this.thumbnailRatio = 0.8,
-    this.fitEachPage = true,
     this.defaultPage = 0,
     this.fitPolicy = FitPolicy.WIDTH,
     this.pageAlignment = PageAlignment.center,
@@ -300,10 +299,6 @@ class PDFView extends StatefulWidget {
   ///
   /// Supported on Android and iOS.
   final PageAlignment pageAlignment;
-
-  /// Whether each page is fitted individually.
-  @Deprecated('No longer has any effect.')
-  final bool fitEachPage;
 
   /// Indicates whether or not clicking on links in the PDF document will open the link in a new
   /// page. If set to true, link navigation is prevented and [onLinkHandler] is called instead.
