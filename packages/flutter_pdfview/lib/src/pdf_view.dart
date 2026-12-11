@@ -40,11 +40,6 @@ class PDFView extends StatefulWidget {
     this.swipeHorizontal = false,
     this.showScrollIndicators = false,
     this.password,
-    @Deprecated(
-      'Use colorMode instead. nightMode: true maps to PdfColorMode.dark when '
-      'colorMode is left at PdfColorMode.system.',
-    )
-    this.nightMode = false,
     this.colorMode = PdfColorMode.system,
     this.autoSpacing = true,
     this.spacing,
@@ -196,18 +191,6 @@ class PDFView extends StatefulWidget {
   /// reopens the document without a password (so an encrypted file asks
   /// again), while iOS ignores the change and keeps an unlocked document open.
   final String? password;
-
-  /// Indicates whether or not the PDF viewer is in night mode. If set to true, the viewer is in
-  /// night mode.
-  ///
-  /// Deprecated: use [colorMode] instead. When [colorMode] is [PdfColorMode.system] (the default)
-  /// and this is `true`, the resolved mode is [PdfColorMode.dark]. An explicit [colorMode] always
-  /// wins.
-  @Deprecated(
-    'Use colorMode instead. nightMode: true maps to PdfColorMode.dark when '
-    'colorMode is left at PdfColorMode.system.',
-  )
-  final bool nightMode;
 
   /// Color theme for page content and the gutter.
   ///
@@ -456,14 +439,8 @@ class _PDFViewState extends State<PDFView> {
   /// Called from [build] so [Theme]/[MediaQuery] dependencies stick. Also used
   /// when pushing settings updates after [didUpdateWidget]/[didChangeDependencies].
   PdfColorMode _resolveColorMode(BuildContext context) {
-    // Explicit colorMode always wins over the deprecated nightMode flag.
     if (widget.colorMode != PdfColorMode.system) {
       return widget.colorMode;
-    }
-    // Legacy: nightMode: true with the default colorMode ⇒ dark.
-    // ignore: deprecated_member_use_from_same_package
-    if (widget.nightMode) {
-      return PdfColorMode.dark;
     }
     // Prefer Theme when a Theme widget is actually an ancestor. Theme.of alone
     // returns ThemeData.fallback() (light) when none is present, which would

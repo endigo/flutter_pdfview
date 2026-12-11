@@ -4,6 +4,7 @@ Stable 2.0.0 release, promoting the `2.0.0-beta.1` → `2.0.0-beta.5` series wit
 
 - **Dart & network downloads**:
   - **Breaking change.** Remove `PDFView.fitEachPage` and its constructor argument, deprecated since 1.2.9
+  - **Breaking change.** Remove `PDFView.nightMode` and its constructor argument. Use `colorMode: PdfColorMode.dark` for dark pages
   - Cancel in-flight `PdfSource.network` downloads on widget disposal or source change, apply a 30s connection timeout, and use monotonic temp-file IDs
   - Depend on `flutter_pdfview_platform_interface ^1.1.1`
 - **Android (`androidx.pdf`)**:

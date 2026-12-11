@@ -12,7 +12,6 @@ const Set<String> _expectedKeys = <String>{
   'swipeHorizontal',
   'showScrollIndicators',
   'password',
-  'nightMode',
   'colorMode',
   'autoSpacing',
   'spacing',
@@ -180,25 +179,18 @@ void main() {
       expect(params['colorMode'], 'dark');
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-    testWidgets('deprecated nightMode: true resolves to dark when colorMode is system', (
-      WidgetTester tester,
-    ) async {
-      final Map<Object?, Object?> params = await pumpAndCapture(
-        tester,
-        // ignore: deprecated_member_use_from_same_package
-        const PDFView(filePath: 'a.pdf', nightMode: true),
+    testWidgets('explicit light colorMode overrides a dark theme', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(),
+          home: const Scaffold(
+            body: PDFView(filePath: 'a.pdf', colorMode: PdfColorMode.light),
+          ),
+        ),
       );
-      expect(params['colorMode'], 'dark');
-      expect(params['nightMode'], isTrue);
-    }, variant: _iOS);
-
-    testWidgets('explicit colorMode beats deprecated nightMode', (WidgetTester tester) async {
-      final Map<Object?, Object?> params = await pumpAndCapture(
-        tester,
-        // ignore: deprecated_member_use_from_same_package
-        const PDFView(filePath: 'a.pdf', colorMode: PdfColorMode.light, nightMode: true),
-      );
-      expect(params['colorMode'], 'light');
+      await tester.pumpAndSettle();
+      expect(created, hasLength(1));
+      expect(created.single['colorMode'], 'light');
     }, variant: _iOS);
 
     testWidgets('system colorMode resolves from ambient Theme brightness', (

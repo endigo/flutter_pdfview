@@ -244,7 +244,6 @@ Nothing else changes in your code; iOS is unaffected.
 | swipeHorizontal | ❌ | ✅ | ✅ | `false` |
 | password | ✅¹ | ✅ | ✅ | `null` |
 | colorMode | ✅ | ✅ | ✅ | `PdfColorMode.system` |
-| nightMode* | ✅ | ✅ | ✅ | `false` |
 | autoSpacing* | ✅ | ✅ | ✅ | `true` |
 | spacing* | ✅ | ✅ | ✅ | `null` |
 | pageFling | ❌ | ✅ | ✅ | `true` |
@@ -266,7 +265,6 @@ Notes:
 - `enableTextSelection` and `enableCopy` work on iOS and on Android's default engine. With `flutter_pdfview_android_pdfium` there is no text layer, so they have no effect — see [Text layer](#text-layer), and always check `isTextLayerSupported()` before offering that UI.
 - `swipeHorizontal`, `pageFling` and `pageSnap` need `flutter_pdfview_android_pdfium` on Android: the default engine scrolls vertically only. `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio` are PDFium-engine settings and are ignored by the default engine. See [Android engines](#android-engines).
 - `colorMode` themes page content and the gutter on both platforms. Values: `PdfColorMode.light`, `PdfColorMode.dark`, `PdfColorMode.system` (default). `system` follows the app `Theme` brightness (or platform brightness when no `Theme` is present) and is resolved in Dart before being sent to the native view. That is the `Theme` from `package:material_ui`; an app still on the deprecated `package:flutter/material.dart` has a different `Theme` type, so `system` follows the platform brightness there — pass `light` or `dark` explicitly to follow such an app's theme. Dark mode uses a luminance-preserving inversion (hue kept; photos do not become pure negatives). Live updates apply without remounting the platform view.
-- `nightMode` is **deprecated**. Prefer `colorMode`. When `colorMode` is left at `system` and `nightMode: true`, the resolved mode is `dark`. An explicit `colorMode` always wins.
 - `backgroundColor` can be updated at runtime together with `colorMode`. Setting it back to `null` after a non-null value leaves the previous color on screen.
 - `password` can be changed after the first build: the document is reopened in place, so the platform view is not recreated. See [Password-protected documents](#password-protected-documents).
 - `spacing` sets the gap between pages when `autoSpacing` is true (dp on Android, points on iOS). `null` keeps each platform's default (Android: the default engine's own gap, or 0 / 8 with top alignment on the PDFium engine; iOS 4 top+bottom / 8 bottom-only with top alignment). Creation-time only — remount the view to change it ([#335](https://github.com/endigo/flutter_pdfview/pull/335)).
@@ -535,8 +533,6 @@ within the constraints of the
    the view in `ColorFiltered`:
    - Both platforms: `colorMode: PdfColorMode.dark` (or `PdfColorMode.system` to
      follow the app `Theme`). Luminance-preserving invert keeps photos recognizable.
-   - Legacy: `nightMode: true` still maps to dark when `colorMode` is left at
-     `system` (deprecated).
 
 2. **Blur / glass under a sheet** — Place the `BackdropFilter` so it samples
    Flutter-drawn content (not only the hole where the native PDF sits), use a
@@ -630,7 +626,8 @@ enableCopy: false, // hide copy / share / look-up in the selection menu
    `flutter_pdfview_android_pdfium` to keep the 1.x engine and Android 5.0+.
 2. **Pages follow your theme.** `colorMode` defaults to `PdfColorMode.system`, so a
    dark app theme now shows dark pages. Pass `colorMode: PdfColorMode.light` for
-   the 1.x look. `nightMode` still works but is deprecated.
+   the 1.x look. Replace `nightMode: true` with `colorMode: PdfColorMode.dark`
+   and remove any `nightMode: false` arguments.
 3. **iOS applies settings changed on rebuild** (`enableSwipe`, `pageFling`,
    `colorMode`, `backgroundColor`, `password`, zoom limits, `pageAlignment`,
    `preventLinkNavigation`). 1.x ignored them on iOS.
