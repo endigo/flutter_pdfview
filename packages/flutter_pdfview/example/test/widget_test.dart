@@ -94,7 +94,7 @@ void main() {
 
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Fit width'));
+      await tester.tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Fit width'));
       await tester.pumpAndSettle();
 
       expect(viewIds, hasLength(1), reason: 'the same fit must not recreate the view');

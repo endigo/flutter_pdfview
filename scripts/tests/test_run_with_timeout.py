@@ -152,6 +152,47 @@ class TimeoutTest(unittest.TestCase):
     def test_normal_exit_does_not_leave_children_holding_log_pipe(self):
         self.assert_stubborn_child_stopped(parent_exits=True)
 
+    def test_cancellation_during_cleanup_returns_143(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "child.pid"
+            child_code = (
+                "import os, signal, time; "
+                "from pathlib import Path; "
+                "signal.signal(signal.SIGTERM, lambda *_: print('cleanup', flush=True)); "
+                f"pid_file = Path({str(pid_file)!r}); "
+                "pending = pid_file.with_suffix('.tmp'); "
+                "pending.write_text(str(os.getpid())); pending.rename(pid_file); "
+                "time.sleep(60)"
+            )
+            process = subprocess.Popen(
+                [
+                    sys.executable, str(SUPERVISOR),
+                    "--timeout", "5", "--kill-after", "5", "--",
+                    sys.executable, "-u", "-c",
+                    "import subprocess, sys, time; "
+                    "from pathlib import Path; "
+                    f"subprocess.Popen([sys.executable, '-u', '-c', {child_code!r}]); "
+                    f"\nwhile not Path({str(pid_file)!r}).exists():\n"
+                    "    time.sleep(0.01)\n",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            self.addCleanup(process.stdout.close)
+            self.addCleanup(self.stop, process)
+            try:
+                self.assertEqual(self.read_live_line(process), "cleanup\n")
+                process.send_signal(signal.SIGTERM)
+                process.communicate(timeout=4)
+                self.assertEqual(process.returncode, 143)
+            finally:
+                if pid_file.exists():
+                    try:
+                        os.kill(int(pid_file.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 # flutter_pdfview monorepo
 
-Native PDF viewing for Flutter — PDFKit on iOS, [AndroidPdfViewer][apv] on Android.
+Native PDF viewing for Flutter — PDFKit on iOS, Jetpack [`androidx.pdf`][androidx-pdf] (default) or opt-in [PDFium][apv] on Android.
 
 **Using the plugin? You want [`packages/flutter_pdfview`](packages/flutter_pdfview) —
 its README is the user-facing documentation, and it is what is published to
@@ -10,7 +10,8 @@ its README is the user-facing documentation, and it is what is published to
 
 | Package | Published as | Purpose |
 | --- | --- | --- |
-| [`packages/flutter_pdfview`](packages/flutter_pdfview) | [`flutter_pdfview`][pub] | The app-facing plugin, plus the Android (Kotlin) and iOS (Swift) implementations. |
+| [`packages/flutter_pdfview`](packages/flutter_pdfview) | [`flutter_pdfview`][pub] | The app-facing plugin, plus the default Android (`androidx.pdf`, Kotlin) and iOS (PDFKit, Swift) implementations. |
+| [`packages/flutter_pdfview_android_pdfium`](packages/flutter_pdfview_android_pdfium) | [`flutter_pdfview_android_pdfium`][pub-pdfium] | Opt-in PDFium Android engine for Android 5.0–8.1, horizontal paging, or password-protected PDFs on Android 9–10. |
 | [`packages/flutter_pdfview_platform_interface`](packages/flutter_pdfview_platform_interface) | [`flutter_pdfview_platform_interface`][pub-pi] | The interface every platform implementation implements, plus the shared value types and the default method-channel implementation. |
 
 The repository is a [Dart pub workspace][workspace] driven by [Melos][melos].
@@ -49,8 +50,10 @@ packages do not carry their own. Run `melos bootstrap` after changing any
 Issues and pull requests: <https://github.com/endigo/flutter_pdfview/issues>.
 The project is [looking for maintainers][maintainers].
 
+[androidx-pdf]: https://developer.android.com/jetpack/androidx/releases/pdf
 [apv]: https://github.com/marain87/AndroidPdfViewer
 [pub]: https://pub.dev/packages/flutter_pdfview
+[pub-pdfium]: https://pub.dev/packages/flutter_pdfview_android_pdfium
 [pub-pi]: https://pub.dev/packages/flutter_pdfview_platform_interface
 [federated]: https://docs.flutter.dev/packages-and-plugins/developing-packages#federated-plugins
 [workspace]: https://dart.dev/tools/pub/workspaces

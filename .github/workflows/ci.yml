@@ -166,19 +166,14 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: packages/flutter_pdfview/example
-          # One `flutter test` per file: running several integration files in a
-          # single invocation fails the second with "Failed to start Dart
-          # Development Service". That error also hits a first file now and
-          # then, before any test runs, so a file that fails to load for that
-          # reason is retried once; real test failures are not. Each attempt
-          # gets 15 minutes, so a hang shows up as that file's failure instead
-          # of stalling the job. When a file fails, its own engine log (and any
-          # crash) is printed right after.
-          script: fail=0; for f in integration_test/*_test.dart; do for attempt in 1 2; do echo "=== $f (attempt $attempt)"; adb logcat -c; timeout 900 flutter test "$f" --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }} --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }} --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }} -r expanded > /tmp/test.log 2>&1; rc=$?; cat /tmp/test.log; [ "$rc" -eq 0 ] && break; if [ "$attempt" -eq 1 ] && grep -q 'Failed to start Dart Development Service' /tmp/test.log; then echo "--- $f failed to load; retrying"; continue; fi; fail=1; echo "--- engine log for $f"; adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E | tail -n 250; break; done; done; exit $fail
+          script: >-
+            bash "$GITHUB_WORKSPACE/scripts/run_android_integration_tests.sh"
+            --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }}
+            --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }}
+            --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }}
 
   ios:
-    # Builds the example for the iOS simulator, which compiles the Swift
-    # plugin, then drives example/integration_test against real PDFKit.
+    # Builds the Swift plugin and exercises PDFKit on the simulator.
     name: iOS simulator
     runs-on: macos-latest
     timeout-minutes: 60
@@ -192,9 +187,6 @@ jobs:
           cache: true
       - name: Resolve workspace
         run: flutter pub get
-      - name: Build the example for the simulator
-        working-directory: packages/flutter_pdfview/example
-        run: flutter build ios --simulator --debug
       - name: Boot an iPhone simulator
         run: |
           udid="$(xcrun simctl list devices available --json | python3 -c '
@@ -210,48 +202,31 @@ jobs:
       - name: Run integration tests
         working-directory: packages/flutter_pdfview/example
         shell: bash
-        # One flutter test per file, as on Android. PDFKit always has a text
-        # layer and opens protected documents.
-        #
-        # The first launch after the simulator boots sometimes cannot attach:
-        # flutter test either reports "Connecting to the VM Service timed out"
-        # or waits forever. So a file that produces no result in 10 minutes
-        # is stopped as a process group (SIGTERM, then SIGKILL 30 seconds
-        # later), and never counts as a pass, whatever its exit code. Either kind of
-        # launch failure is retried once on a rebooted simulator; a failing
-        # test is not retried.
+        # Retry a failed VM Service attachment once on a rebooted simulator.
         run: |
           test_log="$(mktemp)"
           trap 'rm -f "$test_log"' EXIT
-          fail=0
-          for f in integration_test/*_test.dart; do
-            for attempt in 1 2; do
-              echo "=== $f (attempt $attempt)"
-              rc=0
-              python3 "$GITHUB_WORKSPACE/scripts/run_with_timeout.py" \
-                --timeout 600 --kill-after 30 -- \
-                flutter test "$f" -d "$SIMULATOR" \
-                --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true \
-                --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true \
-                -r expanded 2>&1 | tee "$test_log" || rc=$?
-              [ "$rc" -eq 0 ] && break
-              # The supervisor reserves 124 for a timeout, even if Flutter
-              # exits successfully while handling SIGTERM.
-              stalled=0
-              [ "$rc" -eq 124 ] && stalled=1
-              launch_failed=0
-              [ "$stalled" -eq 1 ] && launch_failed=1
-              grep -qE 'Connecting to the VM Service timed out|Failed to start Dart Development Service' "$test_log" && launch_failed=1
-              if [ "$launch_failed" -eq 1 ] && [ "$attempt" -eq 1 ]; then
-                echo "--- $f did not start; rebooting the simulator and retrying"
-                xcrun simctl shutdown "$SIMULATOR" || true
-                xcrun simctl boot "$SIMULATOR"
-                xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
-                continue
-              fi
-              [ "$stalled" -eq 1 ] && echo "--- $f stalled again"
-              fail=1
-              break
-            done
+          for attempt in 1 2; do
+            echo "=== iOS integration tests (attempt $attempt)"
+            rc=0
+            python3 "$GITHUB_WORKSPACE/scripts/run_with_timeout.py" \
+              --timeout 480 --kill-after 30 -- \
+              flutter test integration_test/all_suites.dart -d "$SIMULATOR" \
+              --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true \
+              --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true \
+              -r expanded 2>&1 | tee "$test_log" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 2 ] || grep -qF '(setUpAll)' "$test_log"; then
+              exit "$rc"
+            fi
+            if [ "$rc" -ne 124 ] &&
+              ! grep -qE 'No tests ran\.|Connecting to the VM Service timed out|Failed to start Dart Development Service' "$test_log"; then
+              exit "$rc"
+            fi
+            echo "--- Suite startup failed; rebooting the simulator"
+            xcrun simctl shutdown "$SIMULATOR" || true
+            xcrun simctl boot "$SIMULATOR"
+            xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
           done
-          exit $fail

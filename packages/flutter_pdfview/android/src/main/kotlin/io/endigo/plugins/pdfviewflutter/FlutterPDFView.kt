@@ -20,6 +20,7 @@ import android.os.ext.SdkExtensions
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.system.Os
 import android.util.Log
 import android.util.SparseArray
 import android.view.ContextThemeWrapper
@@ -27,6 +28,7 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.FrameLayout
@@ -39,6 +41,9 @@ import androidx.pdf.PdfPoint
 import androidx.pdf.PdfRect
 import androidx.pdf.SandboxedPdfLoader
 import androidx.pdf.content.ExternalLink
+import androidx.pdf.event.PdfTrackingEvent
+import androidx.pdf.event.RequestFailureEvent
+import androidx.pdf.exceptions.RequestFailedException
 import androidx.pdf.selection.ContextMenuComponent
 import androidx.pdf.selection.PdfSelectionMenuKeys
 import androidx.pdf.selection.Selection
@@ -47,6 +52,7 @@ import androidx.pdf.view.PdfView
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 
 import io.flutter.plugin.common.BinaryMessenger
@@ -55,6 +61,8 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 import io.flutter.plugin.platform.PlatformView
+
+import kotlin.math.roundToInt
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -268,12 +276,13 @@ class FlutterPDFView(
                 val temp = File.createTempFile("pdfview_${viewId}_", ".pdf", dir)
                 pendingFile.set(temp)
                 if (assetPath != null) {
-                    try {
-                        context.assets.open(assetLookupKey(assetPath)).use { input ->
-                            FileOutputStream(temp).use { output -> input.copyTo(output) }
-                        }
+                    val input = try {
+                        context.assets.open(assetLookupKey(assetPath))
                     } catch (e: java.io.FileNotFoundException) {
                         throw java.io.FileNotFoundException(assetNotFoundMessage(assetPath))
+                    }
+                    input.use {
+                        FileOutputStream(temp).use { output -> it.copyTo(output) }
                     }
                 } else {
                     temp.writeBytes(data!!)
@@ -489,8 +498,8 @@ class FlutterPDFView(
         // Re-apply before flipping firstContentLoaded to override PdfView.setInitialZoomScroll().
         applyFitZoom(view)
         firstContentLoaded = true
-        if (defaultPage in 1 until pageCount) {
-            view.scrollToPage(defaultPage)
+        if (defaultPage > 0 && pageCount > 0) {
+            view.scrollToPage(defaultPage.coerceIn(0, pageCount - 1))
         }
         updateCurrentPage(view, force = true)
         methodChannel.invokeMethod("onRender", mapOf("pages" to pageCount))
@@ -528,6 +537,18 @@ class FlutterPDFView(
             }
         })
 
+        view.requestFailedListener = object : PdfView.EventListener {
+            override fun onEvent(event: PdfTrackingEvent) {
+                if (disposed || pdfView !== view) return
+                val failure = event as? RequestFailureEvent ?: return
+                val requestError = failure.exception as? RequestFailedException
+                val page = requestError?.requestMetadata?.pageRange?.first
+                    ?: currentPage.coerceAtLeast(0)
+                val error = (requestError?.throwable ?: failure.exception).toString()
+                methodChannel.invokeMethod("onPageError", mapOf("page" to page, "error" to error))
+            }
+        }
+
         view.setLinkClickListener(object : PdfView.LinkClickListener {
             override fun onLinkClicked(externalLink: ExternalLink): Boolean {
                 handleExternalLink(externalLink.uri.toString())
@@ -552,6 +573,44 @@ class FlutterPDFView(
         })
     }
 
+    private fun isNearSelectionHandle(x: Float, y: Float): Boolean {
+        val view = pdfView ?: return false
+        val selection = view.currentSelection as? TextSelection ?: return false
+        val first = selection.bounds.firstOrNull() ?: return false
+        val last = selection.bounds.last()
+        val touch = view.viewToPdfPoint(x - view.left, y - view.top) ?: return false
+        // Match the handle targets in androidx.pdf's SelectionStateManager.
+        val size = (48 * view.resources.displayMetrics.density).roundToInt() / view.zoom
+        return (touch.pageNum == first.pageNum &&
+            touch.x >= first.left - size && touch.x < first.left &&
+            touch.y >= first.bottom && touch.y < first.bottom + size) ||
+            (touch.pageNum == last.pageNum &&
+                touch.x >= last.right && touch.x < last.right + size &&
+                touch.y >= last.bottom && touch.y < last.bottom + size)
+    }
+
+    private fun restartPinch(event: MotionEvent) {
+        val view = pdfView ?: return
+        val remainingIndex = 1 - event.actionIndex
+        val properties = MotionEvent.PointerProperties()
+        val coords = MotionEvent.PointerCoords()
+        event.getPointerProperties(remainingIndex, properties)
+        event.getPointerCoords(remainingIndex, coords)
+        coords.x -= view.left
+        coords.y -= view.top
+        val down = MotionEvent.obtain(
+            event.downTime, event.eventTime, MotionEvent.ACTION_DOWN, 1,
+            arrayOf(properties), arrayOf(coords), event.metaState, event.buttonState,
+            event.xPrecision, event.yPrecision, event.deviceId, event.edgeFlags,
+            event.source, event.flags,
+        )
+        try {
+            view.dispatchTouchEvent(down)
+        } finally {
+            down.recycle()
+        }
+    }
+
     private fun installContainerListeners() {
         val tapDetector = GestureDetector(
             context,
@@ -564,11 +623,73 @@ class FlutterPDFView(
                 }
             },
         )
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        var swipeDownX = 0f
+        var swipeDownY = 0f
+        var blockingSwipe = false
+        var draggingSelectionHandle = false
         container.interceptor = { event ->
             tapDetector.onTouchEvent(event)
-            // enableSwipe: false keeps the reader on the current position by
-            // withholding one-finger drags; pinch-zoom and taps still work.
-            !enableSwipe && event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_MOVE
+            if (enableSwipe) {
+                blockingSwipe = false
+                draggingSelectionHandle = false
+                false
+            } else {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        swipeDownX = event.x
+                        swipeDownY = event.y
+                        blockingSwipe = false
+                        draggingSelectionHandle = isNearSelectionHandle(event.x, event.y)
+                        false
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (blockingSwipe && event.pointerCount == 2) {
+                            // Restore the down cancelled when the one-finger swipe was blocked.
+                            restartPinch(event)
+                            blockingSwipe = false
+                        }
+                        blockingSwipe
+                    }
+                    MotionEvent.ACTION_POINTER_UP -> {
+                        if (event.pointerCount == 2) {
+                            val remainingIndex = 1 - event.actionIndex
+                            swipeDownX = event.getX(remainingIndex)
+                            swipeDownY = event.getY(remainingIndex)
+                        }
+                        blockingSwipe
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (blockingSwipe) {
+                            true
+                        } else if (event.pointerCount > 1 || draggingSelectionHandle) {
+                            false
+                        } else if (kotlin.math.abs(event.x - swipeDownX) > touchSlop ||
+                            kotlin.math.abs(event.y - swipeDownY) > touchSlop
+                        ) {
+                            blockingSwipe = true
+                            val cancel = MotionEvent.obtain(event).apply {
+                                action = MotionEvent.ACTION_CANCEL
+                            }
+                            try {
+                                pdfView?.dispatchTouchEvent(cancel)
+                            } finally {
+                                cancel.recycle()
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val wasBlocking = blockingSwipe
+                        blockingSwipe = false
+                        draggingSelectionHandle = false
+                        wasBlocking
+                    }
+                    else -> blockingSwipe
+                }
+            }
         }
 
         container.addOnAttachStateChangeListener(containerAttachListener)
@@ -855,7 +976,9 @@ class FlutterPDFView(
         val min = call.argument<Number>("minZoom")?.toFloat() ?: 1f
         val mid = call.argument<Number>("midZoom")?.toFloat() ?: 1f
         val max = call.argument<Number>("maxZoom")?.toFloat() ?: 1f
-        if (min <= 0f || mid <= 0f || max <= 0f || min > mid || mid > max) {
+        if (!min.isFinite() || !mid.isFinite() || !max.isFinite() ||
+            min <= 0f || mid <= 0f || max <= 0f || min > mid || mid > max
+        ) {
             result.error("INVALID_ARGS", "Expected 0 < minZoom ≤ midZoom ≤ maxZoom", null)
             return
         }
@@ -1195,8 +1318,8 @@ class FlutterPDFView(
         if (width <= 0 || height <= 0) return null
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(requestedBackgroundColor ?: Color.WHITE)
         val matrix = colorMatrix
+        canvas.drawColor(requestedBackgroundColor ?: if (matrix != null) Color.BLACK else Color.WHITE)
         if (matrix != null) {
             // View.draw bypasses the hardware layer paint, so apply the theme here.
             canvas.saveLayer(null, colorFilterPaint(matrix))
@@ -1209,14 +1332,33 @@ class FlutterPDFView(
     }
 
     private fun writeScreenshot(outputFile: File, bitmap: Bitmap, result: Result) {
-        try {
-            outputFile.parentFile?.takeIf { !it.exists() }?.mkdirs()
-            FileOutputStream(outputFile, false).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            result.success(outputFile.absolutePath)
-        } catch (e: Exception) {
-            result.error("FAIL", "Failed to generate image", e.message)
-        } finally {
-            bitmap.recycle()
+        scope.launch {
+            try {
+                val path = withContext(Dispatchers.IO) {
+                    val parent = outputFile.absoluteFile.parentFile!!
+                    parent.mkdirs()
+                    val temp = File.createTempFile("pdfview_", ".png", parent)
+                    try {
+                        FileOutputStream(temp).use {
+                            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) {
+                                throw IOException("PNG encoding failed")
+                            }
+                        }
+                        Os.rename(temp.absolutePath, outputFile.absolutePath)
+                    } finally {
+                        temp.delete()
+                    }
+                    outputFile.absolutePath
+                }
+                result.success(path)
+            } catch (e: CancellationException) {
+                result.error("FAIL", "PDFView disposed", null)
+                throw e
+            } catch (e: Exception) {
+                result.error("FAIL", "Failed to generate image", e.message)
+            } finally {
+                bitmap.recycle()
+            }
         }
     }
 

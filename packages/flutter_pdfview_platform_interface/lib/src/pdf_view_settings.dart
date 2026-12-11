@@ -117,7 +117,7 @@ class PdfViewSettings {
   /// Whether the copy / share actions are offered for selected text.
   final bool? enableCopy;
 
-  /// Serializes every setting into the creation-parameter wire format.
+  /// Serializes settings into the creation-parameter wire format.
   Map<String, dynamic> toMap() {
     return <String, dynamic>{
       'enableSwipe': enableSwipe,
@@ -125,7 +125,7 @@ class PdfViewSettings {
       'showScrollIndicators': showScrollIndicators,
       'password': password,
       // Kept for older native builds that only understand nightMode.
-      'nightMode': nightMode,
+      if (nightMode != null) 'nightMode': nightMode,
       'colorMode': colorMode.name,
       'autoSpacing': autoSpacing,
       'spacing': spacing,

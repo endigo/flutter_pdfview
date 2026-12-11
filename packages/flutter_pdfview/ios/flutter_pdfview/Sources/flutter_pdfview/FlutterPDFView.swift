@@ -597,19 +597,17 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // incorrectly tied to autoSpacing.
         pdfView.autoScales = false
 
-        let paging = derivedPagingConfiguration()
-        useHorizontalPaging = paging.usePageViewController
-        pdfView.usePageViewController(useHorizontalPaging, withViewOptions: nil)
-        pdfView.displayMode = paging.displayMode
-        // autoSpacing only controls gaps between pages — never zoom/fit (#150).
-        // Optional Dart `spacing` (#335) overrides historical defaults; with
-        // PageAlignment.top the break sits only after each page (#272).
         if let spacingNumber = args?.number("spacing") {
             let value = CGFloat(spacingNumber.doubleValue)
-            spacing = value >= 0 ? value : 0
+            spacing = value.isFinite && value >= 0 ? value : 0
         } else {
             spacing = nil
         }
+
+        let paging = derivedPagingConfiguration()
+        useHorizontalPaging = paging.usePageViewController
+        pdfView.usePageViewController(useHorizontalPaging, withViewOptions: pageViewControllerOptions())
+        pdfView.displayMode = paging.displayMode
         applyPageBreakMargins()
         pdfView.document = document
 
@@ -1078,6 +1076,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             }
         }
 
+        let isInitialFit = !hasAppliedInitialFit
         if shouldSetScale {
             let clampedScale = min(max(targetScale, pdfView.minScaleFactor), pdfView.maxScaleFactor)
             if clampedScale.isFinite, clampedScale > 0 {
@@ -1086,15 +1085,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             lastFitScale = fitScale
             lastLayoutSize = boundsSize
             hasAppliedInitialFit = true
-            // First correct fit at a real size — safe to show content (#40).
-            // Both callers only get here with a usable size.
             revealContentIfNeeded()
         } else {
-            // Still track size so a later change is detected; keep fit baseline.
             lastLayoutSize = boundsSize
             lastFitScale = fitScale
-            // Reached only once an earlier pass has fit (hasAppliedInitialFit),
-            // so keep content visible after resizes.
             revealContentIfNeeded()
         }
 
@@ -1103,68 +1097,61 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         {
             hasSentInitialPage = true
             let currentPageIndex = document.index(for: currentPage)
-            let pageCount = document.pageCount
-            controller?.invokeChannelMethod(
-                "onPageChanged",
-                arguments: [
-                    "page": NSNumber(value: currentPageIndex),
-                    "total": NSNumber(value: pageCount),
-                ]
-            )
+            let totalPages = document.pageCount
+            DispatchQueue.main.async { [weak self] in
+                self?.controller?.invokeChannelMethod(
+                    "onPageChanged",
+                    arguments: [
+                        "page": NSNumber(value: currentPageIndex),
+                        "total": NSNumber(value: totalPages),
+                    ]
+                )
+            }
         }
 
-        // After scale/layout, pin short documents to the top when requested
-        // (#250, #272). PDFKit centers by default.
         if pageAlignment == .top {
-            pinContentToTop(animated: false)
+            pinContentToTop(animated: false, forceScrollToTop: isInitialFit)
         }
         return true
     }
 
-    /// Parses Dart's `PageAlignment.center|top` creation argument.
     private static func pageAlignment(fromArguments args: [String: Any]?) -> PageAlignment {
         guard let raw = args?["pageAlignment"] as? String else { return .center }
-        switch raw {
-        case "PageAlignment.top":
-            return .top
+        return raw == "PageAlignment.top" ? .top : .center
+    }
+
+    private static func topEdgeRect(for page: PDFPage, box: PDFDisplayBox) -> CGRect {
+        let bounds = page.bounds(for: box)
+        let rotation = ((page.rotation % 360) + 360) % 360
+        let maxX = max(bounds.minX, bounds.maxX - 1)
+        let maxY = max(bounds.minY, bounds.maxY - 1)
+        switch rotation {
+        case 90:
+            return CGRect(x: bounds.minX, y: bounds.minY, width: 1, height: 1)
+        case 180:
+            return CGRect(x: maxX, y: bounds.minY, width: 1, height: 1)
+        case 270:
+            return CGRect(x: maxX, y: maxY, width: 1, height: 1)
         default:
-            return .center
+            return CGRect(x: bounds.minX, y: maxY, width: 1, height: 1)
         }
     }
 
-    /// Pins the visible page to the top of the viewport and removes the
-    /// vertical centering inset PDFKit applies when content is shorter than
-    /// the view (#250, #272).
-    private func pinContentToTop(animated: Bool) {
+    private func pinContentToTop(animated: Bool, forceScrollToTop: Bool) {
         guard let page = pdfView.currentPage ?? defaultPage else { return }
 
-        // Navigate to the top edge of the page (PDF coords: origin bottom-left).
-        let pageBounds = page.bounds(for: pdfView.displayBox)
-        let topRect = CGRect(
-            x: 0,
-            y: max(pageBounds.maxY - 1, pageBounds.minY),
-            width: 1,
-            height: 1
-        )
-        pdfView.go(to: topRect, on: page)
+        if forceScrollToTop {
+            pdfView.go(to: Self.topEdgeRect(for: page, box: pdfView.displayBox), on: page)
+        }
 
         guard let scrollView else { return }
 
-        // Everything in the bottom inset except the free space added on the last
-        // pass. Recomputing from this base instead of growing the inset lets it
-        // shrink again after a rotation or a zoom past the viewport height, and
-        // leaves the iPad's automatic adjustment (safe area) untouched — that
-        // lands in `adjustedContentInset`, not here.
         let baseBottom = max(0, scrollView.contentInset.bottom - topAlignmentBottomInset)
-
-        // If the document is shorter than the viewport, PDFKit centers it via
-        // content offset / insets. Force free space below the page.
         let contentHeight = scrollView.contentSize.height
         let viewHeight = scrollView.bounds.height
         var inset = scrollView.contentInset
         if contentHeight > 0, contentHeight < viewHeight - 0.5 {
             let extra = viewHeight - contentHeight
-            // Keep horizontal insets untouched; put leftover height at the bottom.
             inset.top = 0
             inset.bottom = baseBottom + extra
             topAlignmentBottomInset = extra
@@ -1172,11 +1159,11 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 scrollView.contentInset = inset
             }
             let topY = -scrollView.adjustedContentInset.top
-            let offset = CGPoint(x: scrollView.contentOffset.x, y: topY)
-            scrollView.setContentOffset(offset, animated: animated)
+            scrollView.setContentOffset(
+                CGPoint(x: scrollView.contentOffset.x, y: topY),
+                animated: animated
+            )
         } else {
-            // Tall document: drop the free space a previous short-content pass
-            // added, otherwise a blank scroll region stays below the content.
             if topAlignmentBottomInset != 0 {
                 inset.bottom = baseBottom
                 topAlignmentBottomInset = 0
@@ -1184,8 +1171,6 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                     scrollView.contentInset = inset
                 }
             }
-            // Still ensure we are at the top of the current page destination
-            // (go(to:) above), without rewriting the remaining insets.
             let topY = -scrollView.adjustedContentInset.top
             if scrollView.contentOffset.y < topY - 0.5 {
                 scrollView.setContentOffset(
@@ -1260,14 +1245,23 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
 
         let arguments = call.arguments as? [String: Any]
-
-        let targetX = -(arguments?.float("xPos") ?? 0)
-        let targetY = -(arguments?.float("yPos") ?? 0)
+        let targetX = -(arguments?.double("xPos") ?? 0)
+        let targetY = -(arguments?.double("yPos") ?? 0)
+        guard targetX.isFinite, targetY.isFinite else {
+            result(FlutterError(code: "INVALID_ARGS", message: "position must be finite", details: nil))
+            return
+        }
 
         var targetOffset = CGPoint(x: CGFloat(targetX), y: CGFloat(targetY))
-
         targetOffset.x -= scrollView.adjustedContentInset.left
         targetOffset.y -= scrollView.adjustedContentInset.top
+
+        let minOffsetX = -scrollView.adjustedContentInset.left
+        let maxOffsetX = max(
+            minOffsetX,
+            scrollView.contentSize.width - scrollView.bounds.size.width
+                + scrollView.adjustedContentInset.right
+        )
         let minOffsetY = -scrollView.adjustedContentInset.top
         let maxOffsetY = max(
             minOffsetY,
@@ -1275,25 +1269,21 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 + scrollView.adjustedContentInset.bottom
         )
 
-        if targetOffset.y < minOffsetY {
-            targetOffset.y = minOffsetY
-        } else if targetOffset.y > maxOffsetY {
-            targetOffset.y = maxOffsetY
-        }
+        targetOffset.x = min(max(targetOffset.x, minOffsetX), maxOffsetX)
+        targetOffset.y = min(max(targetOffset.y, minOffsetY), maxOffsetY)
 
         scrollView.setContentOffset(targetOffset, animated: false)
-
         result(NSNumber(value: true))
     }
 
     func setScale(_ call: FlutterMethodCall, result: FlutterResult) {
-        guard let scale = (call.arguments as? [String: Any])?.number("scale"),
-              scale.doubleValue > 0.0
+        guard let scale = (call.arguments as? [String: Any])?.number("scale")?.doubleValue,
+              scale.isFinite, scale > 0.0
         else {
             result(FlutterError(code: "INVALID_ARGS", message: "scale must be > 0", details: nil))
             return
         }
-        pdfView.scaleFactor = CGFloat(scale.doubleValue)
+        pdfView.scaleFactor = CGFloat(scale)
         result(NSNumber(value: true))
     }
 
@@ -1399,25 +1389,31 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
         pdfView.go(to: page)
         if pageAlignment == .top {
-            pinContentToTop(animated: false)
+            pinContentToTop(animated: false, forceScrollToTop: true)
         }
         result(NSNumber(value: true))
     }
 
-    /// Applies `displaysPageBreaks` + `pageBreakMargins` from [autoSpacing],
-    /// [pageAlignment], and optional user [spacing] (#335 / #272 / #150).
+    private func pageViewControllerOptions() -> [AnyHashable: Any]? {
+        guard useHorizontalPaging, autoSpacing else { return nil }
+        return [UIPageViewController.OptionsKey.interPageSpacing: spacing ?? 8]
+    }
+
     private func applyPageBreakMargins() {
         pdfView.displaysPageBreaks = autoSpacing
         guard autoSpacing else {
             pdfView.pageBreakMargins = .zero
             return
         }
-        if pageAlignment == .top {
+        if swipeHorizontal {
+            let half = (spacing ?? 8) / 2
+            pdfView.pageBreakMargins = UIEdgeInsets(top: 0, left: half, bottom: 0, right: half)
+        } else if pageAlignment == .top {
             let gap = spacing ?? 8
             pdfView.pageBreakMargins = UIEdgeInsets(top: 0, left: 0, bottom: gap, right: 0)
         } else {
-            let gap = spacing ?? 4
-            pdfView.pageBreakMargins = UIEdgeInsets(top: gap, left: 0, bottom: gap, right: 0)
+            let half = (spacing ?? 8) / 2
+            pdfView.pageBreakMargins = UIEdgeInsets(top: half, left: 0, bottom: half, right: 0)
         }
     }
 
@@ -1484,46 +1480,44 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             backgroundColor = color
         }
 
-        if settings.keys.contains("preventLinkNavigation") {
-            preventLinkNavigation = settings.bool("preventLinkNavigation")
+        if let value = settings.number("preventLinkNavigation")?.boolValue {
+            preventLinkNavigation = value
         }
 
-        if settings.keys.contains("enableSwipe") {
-            swipeEnabledOverride = settings.bool("enableSwipe")
+        var pagingChanged = false
+        if let value = settings.number("enableSwipe")?.boolValue {
+            swipeEnabledOverride = value
             applySwipeEnabled()
-            // Scrolling alone is not swiping: a view created with
-            // `enableSwipe: false` sits in `.singlePage`, so the layout has to
-            // be re-derived too or the update cannot move between pages.
+            pagingChanged = true
+        }
+        if let value = settings.number("pageFling")?.boolValue {
+            pageFling = value
+            pagingChanged = true
+        }
+        if pagingChanged {
             applyPagingConfiguration()
         }
 
         if settings.keys.contains("minZoom") || settings.keys.contains("maxZoom") {
-            // Either key can arrive on its own; keep the other multiplier.
             var minZoom = minScaleFactor
             var maxZoom = maxScaleFactor
-            if let requested = settings.number("minZoom")?.doubleValue, requested > 0 {
+            if let requested = settings.number("minZoom")?.doubleValue, requested.isFinite, requested > 0 {
                 minZoom = CGFloat(requested)
             }
-            if let requested = settings.number("maxZoom")?.doubleValue, requested > 0 {
+            if let requested = settings.number("maxZoom")?.doubleValue, requested.isFinite, requested > 0 {
                 maxZoom = CGFloat(requested)
             }
-            // Unlike setZoomLimits this cannot report INVALID_ARGS, so an
-            // inverted pair is dropped rather than applied.
-            if minZoom > 0, maxZoom >= minZoom {
+            if minZoom.isFinite, maxZoom.isFinite, minZoom > 0, maxZoom >= minZoom {
                 applyZoomLimits(minZoom: minZoom, maxZoom: maxZoom)
             }
         }
 
-
         if settings.keys.contains("pageAlignment") {
             pageAlignment = Self.pageAlignment(fromArguments: settings)
-            // Update page-break margins to match top vs center (#272 / #335).
             applyPageBreakMargins()
             if pageAlignment == .top {
-                pinContentToTop(animated: false)
+                pinContentToTop(animated: false, forceScrollToTop: true)
             } else if let scrollView {
-                // Give back only what top alignment added; an inset the system
-                // owns is not ours to clear.
                 var inset = scrollView.contentInset
                 inset.bottom = max(0, inset.bottom - topAlignmentBottomInset)
                 topAlignmentBottomInset = 0
@@ -1533,12 +1527,12 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
 
         var textInteractionChanged = false
-        if settings.keys.contains("enableTextSelection") {
-            enableTextSelection = settings.bool("enableTextSelection")
+        if let value = settings.number("enableTextSelection")?.boolValue {
+            enableTextSelection = value
             textInteractionChanged = true
         }
-        if settings.keys.contains("enableCopy") {
-            enableCopy = settings.bool("enableCopy")
+        if let value = settings.number("enableCopy")?.boolValue {
+            enableCopy = value
             textInteractionChanged = true
         }
         if textInteractionChanged {
@@ -1599,8 +1593,14 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     }
 
     @objc private func handleSelectionChanged(_: Notification) {
+        if isRerendering { return }
+        if let current = pdfView.currentSelection,
+           let owned = searchOwnedSelection,
+           isSameSelection(current, owned)
+        {
+            return
+        }
         guard enableTextSelection else {
-            // Clear anything that slipped through after selection was disabled.
             if pdfView.currentSelection != nil {
                 pdfView.clearSelection()
             }
@@ -1760,11 +1760,15 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     }
 
     func getSelectedText(_: FlutterMethodCall, result: FlutterResult) {
-        guard enableTextSelection else {
+        guard enableTextSelection, let current = pdfView.currentSelection else {
             result(nil)
             return
         }
-        result(pdfView.currentSelection?.string)
+        if let owned = searchOwnedSelection, isSameSelection(current, owned) {
+            result(nil)
+            return
+        }
+        result(current.string)
     }
 
     func clearSelection(_: FlutterMethodCall, result: FlutterResult) {
@@ -1776,9 +1780,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let arguments = call.arguments as? [String: Any]
         let minZoom = CGFloat(arguments?.double("minZoom") ?? 0)
         let maxZoom = CGFloat(arguments?.double("maxZoom") ?? 0)
-        // Match Android's validation (INVALID_ARGS) instead of silently
-        // accepting zero/inverted limits.
-        guard minZoom > 0, maxZoom > 0, maxZoom >= minZoom else {
+        guard minZoom.isFinite, maxZoom.isFinite, minZoom > 0, maxZoom > 0, maxZoom >= minZoom else {
             result(
                 FlutterError(
                     code: "INVALID_ARGS",
@@ -1824,20 +1826,20 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     }
 
     private func applyZoomLimits(minZoom: CGFloat, maxZoom: CGFloat) {
-        // Persist the multipliers — applyLayoutUpdates re-derives PDFKit's
-        // min/max from these on every layout pass, so writing only the PDFKit
-        // values would be reverted by the next rotation/resize.
         minScaleFactor = minZoom
         maxScaleFactor = maxZoom
         let fitScale = resolvedFitScale()
-        // Before the document lays out, fitScale can still be 0/NaN — skip the
-        // immediate application and let the next layout pass apply the stored
-        // multipliers instead of feeding NaN into PDFKit (#268).
         if fitScale.isFinite, fitScale > 0 {
             let minScale = fitScale * minZoom
-            let maxScale = fitScale * maxZoom
-            pdfView.minScaleFactor = minScale
-            pdfView.maxScaleFactor = max(maxScale, minScale)
+            let maxScale = max(fitScale * maxZoom, minScale)
+            if minScale.isFinite, maxScale.isFinite {
+                pdfView.minScaleFactor = minScale
+                pdfView.maxScaleFactor = maxScale
+                let clamped = min(max(pdfView.scaleFactor, minScale), maxScale)
+                if clamped.isFinite, clamped > 0, abs(clamped - pdfView.scaleFactor) > 0.001 {
+                    pdfView.scaleFactor = clamped
+                }
+            }
         }
     }
 
@@ -1888,13 +1890,14 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         catchingNSException {
             if paging.usePageViewController != useHorizontalPaging {
                 useHorizontalPaging = paging.usePageViewController
-                pdfView.usePageViewController(useHorizontalPaging, withViewOptions: nil)
+                pdfView.usePageViewController(
+                    useHorizontalPaging,
+                    withViewOptions: pageViewControllerOptions()
+                )
             }
             pdfView.displayMode = paging.displayMode
             rebindScrollView()
 
-            // A rebuild resets PDFKit's own scale factors, so re-derive them
-            // before restoring the scale or the restore is clamped away.
             restoreViewport(scale: savedScale, destination: savedDestination, page: savedPage)
         } onException: { error in
             NSLog(
@@ -1907,7 +1910,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         applySwipeEnabled()
         scheduleTextInteractionSettings()
         if pageAlignment == .top {
-            pinContentToTop(animated: false)
+            pinContentToTop(animated: false, forceScrollToTop: false)
         }
         setNeedsLayout()
     }
@@ -1970,22 +1973,31 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let savedDestination = pdfView.currentDestination
         let savedOffset = scrollView?.contentOffset
         let savedPage = pdfView.currentPage
+        let selectionToRestore: PDFSelection?
+        if let current = pdfView.currentSelection,
+           let owned = searchOwnedSelection,
+           isSameSelection(current, owned)
+        {
+            selectionToRestore = owned
+        } else {
+            selectionToRestore = nil
+        }
 
         isRerendering = true
         catchingNSException {
             pdfView.document = nil
             pdfView.document = document
+            rebindScrollView()
 
-            // Reassigning the document resets PDFKit's own min/max scale factors,
-            // so re-derive them before restoring the scale — otherwise the restore
-            // is clamped to PDFKit's defaults.
             restoreViewport(scale: savedScale, destination: savedDestination, page: savedPage)
-            // The destination restores the page and the point within it; the raw
-            // offset pins the remaining sub-page scroll. PDFKit keeps the same
-            // scroll view across a document swap, so the cached reference (and the
-            // contentOffset observation on it) stays valid.
             if let savedOffset, let scrollView {
                 scrollView.setContentOffset(savedOffset, animated: false)
+            }
+            if !searchSelections.isEmpty {
+                pdfView.highlightedSelections = searchSelections
+            }
+            if let selectionToRestore {
+                pdfView.setCurrentSelection(selectionToRestore, animate: false)
             }
             applySwipeEnabled()
         } onException: { error in
@@ -1993,6 +2005,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
         isRerendering = false
         scheduleTextInteractionSettings()
+        if pageAlignment == .top {
+            pinContentToTop(animated: false, forceScrollToTop: false)
+        }
     }
 
     /// Captures the currently visible PDF contents and writes a PNG to `fileName`.
@@ -2011,11 +2026,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             return
         }
 
-        let outputURL = URL(fileURLWithPath: fileName)
-        // Require a directory component so we don't silently write next to CWD.
-        guard outputURL.pathComponents.count > 1,
-              !outputURL.deletingLastPathComponent().path.isEmpty
-        else {
+        guard !(fileName as NSString).deletingLastPathComponent.isEmpty else {
             result(
                 FlutterError(
                     code: "FAIL",
@@ -2025,6 +2036,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             )
             return
         }
+        let outputURL = URL(fileURLWithPath: fileName)
 
         let size = pdfView.bounds.size
         guard size.width > 0, size.height > 0 else {
@@ -2101,7 +2113,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     private func capturePDFImage(size: CGSize) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
-        format.scale = UIScreen.main.scale
+        format.scale = window?.screen.scale ?? UIScreen.main.scale
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
 
         // 1) Preferred: rasterize the PDFKit layer (includes zoom/scroll).
@@ -2181,6 +2193,8 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let pageSize = rotatedSize(of: page, box: box)
         guard pageSize.width > 0, pageSize.height > 0 else { return false }
         context.saveGState()
+        context.setFillColor(UIColor.white.cgColor)
+        context.fill(rect)
         context.translateBy(x: rect.minX, y: rect.maxY)
         context.scaleBy(x: rect.width / pageSize.width, y: -rect.height / pageSize.height)
         page.transform(context, for: box)
@@ -2279,6 +2293,26 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         if !enableTextSelection || !enableCopy {
             applyTextInteractionSettings()
         }
+        if useHorizontalPaging {
+            let fitScale = fitScaleForCurrentPolicy()
+            if fitScale.isFinite, fitScale > 0 {
+                let minScale = fitScale * minScaleFactor
+                let maxScale = max(fitScale * maxScaleFactor, minScale)
+                if minScale.isFinite, maxScale.isFinite {
+                    pdfView.minScaleFactor = minScale
+                    pdfView.maxScaleFactor = maxScale
+                    let nearFit = lastFitScale <= 0
+                        || abs(pdfView.scaleFactor - lastFitScale) <= max(0.02, lastFitScale * 0.02)
+                    let target = nearFit
+                        ? fitScale
+                        : fitScale * (pdfView.scaleFactor / lastFitScale)
+                    if target.isFinite, target > 0 {
+                        pdfView.scaleFactor = min(max(target, minScale), maxScale)
+                    }
+                    lastFitScale = fitScale
+                }
+            }
+        }
         guard let document = pdfView.document, let currentPage = pdfView.currentPage else {
             return
         }
@@ -2333,11 +2367,12 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     // MARK: - PDFViewDelegate
 
     func pdfViewWillClick(onLink _: PDFView, with url: URL) {
-        if !preventLinkNavigation {
+        if !preventLinkNavigation,
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https"
+        {
             UIApplication.shared.open(url, options: [:]) { success in
-                if success {
-                    NSLog("URL opened successfully")
-                } else {
+                if !success {
                     NSLog("Failed to open URL")
                 }
             }

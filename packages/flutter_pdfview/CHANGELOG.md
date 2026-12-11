@@ -1,3 +1,27 @@
+## 2.0.0
+
+Stable 2.0.0 release, promoting the `2.0.0-beta.1` → `2.0.0-beta.5` series with final polish across Dart, Android, and iOS.
+
+- **Dart & network downloads**:
+  - **Breaking change.** Remove `PDFView.fitEachPage` and its constructor argument, deprecated since 1.2.9
+  - **Breaking change.** Remove `PDFView.nightMode` and its constructor argument. Use `colorMode: PdfColorMode.dark` for dark pages
+  - Cancel in-flight `PdfSource.network` downloads on widget disposal or source change, apply a 30s connection timeout, and use monotonic temp-file IDs
+  - Depend on `flutter_pdfview_platform_interface ^1.1.1`
+- **Android (`androidx.pdf`)**:
+  - Wire `onPageError` via `PdfView.requestFailedListener`
+  - Refine `enableSwipe: false` touch interception to allow taps, links, pinch-zoom, and text-selection handle drags while blocking scroll drags
+  - Encode `getScreenshot` PNGs off the main thread and replace the output atomically. Fix dark-mode fallback background fill
+  - Clamp out-of-bounds `defaultPage`, validate finite `setZoomLimits`, and remove deprecated `android.enableJetifier`
+- **iOS (`PDFKit`)**:
+  - Stop `PageAlignment.top` from resetting scroll position on layout passes for tall documents, and handle rotated pages in top-edge navigation
+  - Keep active search highlights when `enableTextSelection: false`, exclude search-owned selections from `getSelectedText`/`onTextSelectionChanged`, and preserve search highlights across dark-mode rerenders
+  - Apply `spacing` accurately for centered and horizontal layouts (including `UIPageViewController.OptionsKey.interPageSpacing`), support runtime `pageFling` updates, handle `NSNull` cleanly in `updateSettings`, and refit mixed-orientation pages on horizontal page turns
+  - Validate finite values in `setPosition`/`setScale`/`setZoomLimits`, clamp horizontal `setPosition` and zoom on limit changes, restrict automatic link opening to `http`/`https` schemes, defer initial `onPageChanged`, and fix `getScreenshot` bare-filename check, screen scale, and light-mode page background fill
+  - Update `flutter_pdfview.podspec` (`2.0.0`, MIT license, local `:path` source, replace deprecated `VALID_ARCHS`)
+- **Docs & example**:
+  - Shrink oversized example PDF assets (`demo-landscape.pdf` and `corrupted.pdf`), reducing the published package archive significantly
+  - Update READMEs with accurate controller signatures, `material_ui` quick-start import, and Flutter/Dart/AGP requirements
+
 ## 2.0.0-beta.5
 
 Fixes pre-2.0.0 stability, layout and copy-control issues on Android and iOS.

@@ -97,14 +97,6 @@ android {
         }
     }
     namespace 'io.endigo.plugins.pdfviewflutter.pdfium'
-
-    // #287: pdfium-android ships libc++_shared.so; apps that also pull another
-    // native lib (ffmpeg-kit, etc.) hit mergeDebugNativeLibs conflicts.
-    packaging {
-        jniLibs {
-            pickFirsts += ['**/libc++_shared.so']
-        }
-    }
 }
 
 // Replaces the `kotlinOptions` block, which Built-in Kotlin removes. This form

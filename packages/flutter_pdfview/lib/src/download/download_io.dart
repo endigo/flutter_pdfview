@@ -1,26 +1,64 @@
 import 'dart:io';
 
-/// Downloads [url] to a new temporary file and returns its path.
+int _nextDownloadId = 0;
+
+/// An in-flight temporary-file download that can be aborted via [cancel].
+final class PdfDownload {
+  PdfDownload._(this.path, this._cancel);
+
+  /// Resolves to the downloaded temporary file path.
+  final Future<String> path;
+
+  final void Function() _cancel;
+
+  /// Aborts the download if it is still running.
+  void cancel() => _cancel();
+}
+
+/// Starts downloading [url] to a new temporary file.
 ///
-/// Throws an [HttpException] for a non-2xx response; the partial file is
-/// removed on any failure.
-Future<String> downloadToTemporaryFile(Uri url, {Map<String, String>? headers}) async {
+/// Throws an [HttpException] for a non-2xx response; partial files are removed
+/// on failure or cancellation.
+PdfDownload startDownloadToTemporaryFile(Uri url, {Map<String, String>? headers}) {
+  final HttpClient client = HttpClient()..connectionTimeout = const Duration(seconds: 30);
+  bool cancelled = false;
+  final Future<String> future = _download(
+    client,
+    url,
+    headers: headers,
+    isCancelled: () => cancelled,
+  );
+  return PdfDownload._(future, () {
+    cancelled = true;
+    client.close(force: true);
+  });
+}
+
+Future<String> _download(
+  HttpClient client,
+  Uri url, {
+  Map<String, String>? headers,
+  required bool Function() isCancelled,
+}) async {
   final Directory dir = Directory('${Directory.systemTemp.path}/flutter_pdfview');
   await dir.create(recursive: true);
+  final int id = _nextDownloadId++;
   final File file = File(
-    '${dir.path}/download_${DateTime.now().microsecondsSinceEpoch}_${url.hashCode.toUnsigned(32)}.pdf',
+    '${dir.path}/download_${DateTime.now().microsecondsSinceEpoch}_${id}_${url.hashCode.toUnsigned(32)}.pdf',
   );
-  final HttpClient client = HttpClient();
   try {
     final HttpClientRequest request = await client.getUrl(url);
     headers?.forEach(request.headers.set);
     final HttpClientResponse response = await request.close();
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      // Drain so the connection can close cleanly.
       await response.drain<void>();
       throw HttpException('HTTP ${response.statusCode} while downloading the PDF', uri: url);
     }
     await response.pipe(file.openWrite());
+    if (isCancelled()) {
+      await deleteDownloadedFile(file.path);
+      throw const HttpException('Download cancelled');
+    }
     return file.path;
   } catch (_) {
     await deleteDownloadedFile(file.path);
@@ -30,7 +68,7 @@ Future<String> downloadToTemporaryFile(Uri url, {Map<String, String>? headers}) 
   }
 }
 
-/// Deletes a file returned by [downloadToTemporaryFile]; never throws.
+/// Deletes a file returned by [startDownloadToTemporaryFile]; never throws.
 Future<void> deleteDownloadedFile(String path) async {
   try {
     await File(path).delete();

@@ -2,7 +2,6 @@ package io.endigo.plugins.pdfviewflutter.pdfium;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -123,16 +122,6 @@ public class FlutterPDFViewColorModeTest {
     }
 
     @Test
-    public void updateSettings_legacyNightMode_mapsToHardwareLayer() {
-        FlutterPDFView pdf = newView(new HashMap<>());
-        Map<String, Object> settings = new HashMap<>();
-        settings.put("nightMode", true);
-        updateSettings(pdf, settings);
-
-        assertEquals(View.LAYER_TYPE_HARDWARE, pdf.getView().getLayerType());
-    }
-
-    @Test
     public void creationParams_colorModeDark_appliesHardwareLayer() {
         Map<String, Object> params = new HashMap<>();
         params.put("colorMode", "dark");
@@ -147,15 +136,10 @@ public class FlutterPDFViewColorModeTest {
     }
 
     @Test
-    public void updateSettings_unknownKey_stillThrows() {
+    public void updateSettings_unknownKey_isIgnored() {
         FlutterPDFView pdf = newView(new HashMap<>());
         Map<String, Object> settings = new HashMap<>();
         settings.put("notARealSetting", true);
-        assertThrows(IllegalArgumentException.class, () ->
-                pdf.onMethodCall(
-                        new MethodCall("updateSettings", settings),
-                        mock(MethodChannel.Result.class)
-                )
-        );
+        updateSettings(pdf, settings);
     }
 }

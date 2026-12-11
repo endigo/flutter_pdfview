@@ -15,8 +15,6 @@ PdfViewSettings _settingsFromWidget(PDFView widget, {required PdfColorMode resol
     swipeHorizontal: widget.swipeHorizontal,
     showScrollIndicators: widget.showScrollIndicators,
     password: widget.password,
-    // ignore: deprecated_member_use_from_same_package
-    nightMode: widget.nightMode,
     colorMode: resolvedColorMode,
     autoSpacing: widget.autoSpacing,
     spacing: widget.spacing,

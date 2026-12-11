@@ -62,18 +62,32 @@ def main():
     if not command:
         parser.error("a command is required")
 
-    # Inherit stdout/stderr so neither streaming nor a silent child can block
-    # the supervisor. The new session keeps group signals away from CI's shell.
-    process = subprocess.Popen(command, start_new_session=True)
+    process = None
+    launching = False
+    pending_signal = None
 
     def interrupted(signum, _frame):
+        nonlocal pending_signal
+        if launching:
+            pending_signal = signum
+            return
         raise SystemExit(128 + signum)
 
     previous = {
         signum: signal.signal(signum, interrupted)
         for signum in (signal.SIGINT, signal.SIGTERM)
     }
+    result = None
+    cleanup_cancel = None
     try:
+        # Defer raising inside Popen so the child session is always registered for cleanup.
+        launching = True
+        try:
+            process = subprocess.Popen(command, start_new_session=True)
+        finally:
+            launching = False
+        if pending_signal is not None:
+            raise SystemExit(128 + pending_signal)
         try:
             result = process.wait(timeout=args.timeout)
         except subprocess.TimeoutExpired:
@@ -85,14 +99,22 @@ def main():
             )
             result = 124
     finally:
-        # A second cancellation signal must accelerate cleanup, not interrupt it.
-        for signum in previous:
-            signal.signal(signum, lambda *_: signal_group(process, signal.SIGKILL))
-        stop_group(process, args.kill_after)
-        process.wait()
+        if process is not None:
+            def escalate(signum, _frame):
+                nonlocal cleanup_cancel
+                if cleanup_cancel is None:
+                    cleanup_cancel = 128 + signum
+                signal_group(process, signal.SIGKILL)
+
+            for signum in previous:
+                signal.signal(signum, escalate)
+            stop_group(process, args.kill_after)
+            process.wait()
         for signum, handler in previous.items():
             signal.signal(signum, handler)
 
+    if result != 124 and cleanup_cancel is not None:
+        return cleanup_cancel
     return result if result >= 0 else 128 - result
 
 

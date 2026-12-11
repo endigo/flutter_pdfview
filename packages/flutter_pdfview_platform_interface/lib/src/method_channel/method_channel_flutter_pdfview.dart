@@ -74,6 +74,6 @@ class MethodChannelFlutterPdfView extends FlutterPdfViewPlatform {
         creationParamsCodec: const StandardMessageCodec(),
       );
     }
-    return Text('$defaultTargetPlatform is not yet supported by the pdfview_flutter plugin');
+    return Text('$defaultTargetPlatform is not yet supported by the flutter_pdfview plugin');
   }
 }

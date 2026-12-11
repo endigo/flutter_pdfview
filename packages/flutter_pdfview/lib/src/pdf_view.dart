@@ -40,11 +40,6 @@ class PDFView extends StatefulWidget {
     this.swipeHorizontal = false,
     this.showScrollIndicators = false,
     this.password,
-    @Deprecated(
-      'Use colorMode instead. nightMode: true maps to PdfColorMode.dark when '
-      'colorMode is left at PdfColorMode.system.',
-    )
-    this.nightMode = false,
     this.colorMode = PdfColorMode.system,
     this.autoSpacing = true,
     this.spacing,
@@ -54,7 +49,6 @@ class PDFView extends StatefulWidget {
     this.useBestQuality = true,
     this.enableRenderDuringScale = true,
     this.thumbnailRatio = 0.8,
-    this.fitEachPage = true,
     this.defaultPage = 0,
     this.fitPolicy = FitPolicy.WIDTH,
     this.pageAlignment = PageAlignment.center,
@@ -198,18 +192,6 @@ class PDFView extends StatefulWidget {
   /// again), while iOS ignores the change and keeps an unlocked document open.
   final String? password;
 
-  /// Indicates whether or not the PDF viewer is in night mode. If set to true, the viewer is in
-  /// night mode.
-  ///
-  /// Deprecated: use [colorMode] instead. When [colorMode] is [PdfColorMode.system] (the default)
-  /// and this is `true`, the resolved mode is [PdfColorMode.dark]. An explicit [colorMode] always
-  /// wins.
-  @Deprecated(
-    'Use colorMode instead. nightMode: true maps to PdfColorMode.dark when '
-    'colorMode is left at PdfColorMode.system.',
-  )
-  final bool nightMode;
-
   /// Color theme for page content and the gutter.
   ///
   /// Defaults to [PdfColorMode.system], which follows the app [Theme] brightness
@@ -301,10 +283,6 @@ class PDFView extends StatefulWidget {
   /// Supported on Android and iOS.
   final PageAlignment pageAlignment;
 
-  /// Whether each page is fitted individually.
-  @Deprecated('will be removed next version')
-  final bool fitEachPage;
-
   /// Indicates whether or not clicking on links in the PDF document will open the link in a new
   /// page. If set to true, link navigation is prevented and [onLinkHandler] is called instead.
   final bool preventLinkNavigation;
@@ -389,6 +367,9 @@ class _PDFViewState extends State<PDFView> {
   /// The network source [_downloadedPath] holds, or is being downloaded for.
   NetworkPdfSource? _downloadSource;
 
+  /// The in-flight download, cancelled when the source changes or the view disposes.
+  PdfDownload? _activeDownload;
+
   /// Bumped to orphan an in-flight download.
   int _downloadToken = 0;
 
@@ -406,8 +387,13 @@ class _PDFViewState extends State<PDFView> {
     _discardDownload();
     _downloadSource = source;
     final int token = _downloadToken;
-    downloadToTemporaryFile(source.url, headers: source.headers).then(
+    final PdfDownload download = startDownloadToTemporaryFile(source.url, headers: source.headers);
+    _activeDownload = download;
+    download.path.then(
       (String path) {
+        if (_activeDownload == download) {
+          _activeDownload = null;
+        }
         if (!mounted || token != _downloadToken) {
           deleteDownloadedFile(path);
           return;
@@ -417,6 +403,9 @@ class _PDFViewState extends State<PDFView> {
         });
       },
       onError: (Object error) {
+        if (_activeDownload == download) {
+          _activeDownload = null;
+        }
         if (!mounted || token != _downloadToken) {
           return;
         }
@@ -428,6 +417,8 @@ class _PDFViewState extends State<PDFView> {
   void _discardDownload() {
     _downloadToken++;
     _downloadSource = null;
+    _activeDownload?.cancel();
+    _activeDownload = null;
     final String? path = _downloadedPath;
     _downloadedPath = null;
     if (path != null) {
@@ -448,14 +439,8 @@ class _PDFViewState extends State<PDFView> {
   /// Called from [build] so [Theme]/[MediaQuery] dependencies stick. Also used
   /// when pushing settings updates after [didUpdateWidget]/[didChangeDependencies].
   PdfColorMode _resolveColorMode(BuildContext context) {
-    // Explicit colorMode always wins over the deprecated nightMode flag.
     if (widget.colorMode != PdfColorMode.system) {
       return widget.colorMode;
-    }
-    // Legacy: nightMode: true with the default colorMode ⇒ dark.
-    // ignore: deprecated_member_use_from_same_package
-    if (widget.nightMode) {
-      return PdfColorMode.dark;
     }
     // Prefer Theme when a Theme widget is actually an ancestor. Theme.of alone
     // returns ThemeData.fallback() (light) when none is present, which would
