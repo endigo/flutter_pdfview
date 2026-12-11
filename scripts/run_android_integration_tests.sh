@@ -9,7 +9,7 @@ for attempt in 1 2 3; do
   timeout 30 adb logcat -c || true
   # All suites share one app launch and one DDS connection.
   rc=0
-  timeout --kill-after=30 300 flutter test integration_test/android_suites.dart -r expanded "$@" 2>&1 |
+  timeout --kill-after=30 300 flutter test integration_test/all_suites.dart -r expanded "$@" 2>&1 |
     tee "$test_log" || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     exit 0
