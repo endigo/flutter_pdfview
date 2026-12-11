@@ -8,8 +8,8 @@ Stable 2.0.0 release, promoting the `2.0.0-beta.1` → `2.0.0-beta.5` series wit
 - **Android (`androidx.pdf`)**:
   - Wire `onPageError` via `PdfView.requestFailedListener`
   - Refine `enableSwipe: false` touch interception to allow taps, links, pinch-zoom, and text-selection handle drags while blocking scroll drags
-  - Move `getScreenshot` PNG encoding and disk I/O off the main thread, and fix dark-mode fallback background fill
-  - Clamp out-of-bounds `defaultPage`, validate finite `setZoomLimits`, release raw `pdfData` after writing to temp file, and remove deprecated `android.enableJetifier`
+  - Encode `getScreenshot` PNGs off the main thread and replace the output atomically. Fix dark-mode fallback background fill
+  - Clamp out-of-bounds `defaultPage`, validate finite `setZoomLimits`, and remove deprecated `android.enableJetifier`
 - **iOS (`PDFKit`)**:
   - Stop `PageAlignment.top` from resetting scroll position on layout passes for tall documents, and handle rotated pages in top-edge navigation
   - Keep active search highlights when `enableTextSelection: false`, exclude search-owned selections from `getSelectedText`/`onTextSelectionChanged`, and preserve search highlights across dark-mode rerenders
