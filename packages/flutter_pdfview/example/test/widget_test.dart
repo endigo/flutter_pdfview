@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview_example/src/playground_screen.dart';
 import 'package:flutter_pdfview_example/src/reader_screen.dart';
+import 'package:flutter_pdfview_example/src/showcase_screen.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 
 void main() {
@@ -35,6 +36,7 @@ void main() {
           'isTextLayerSupported' => true,
           'searchText' => <Object?>[],
           'getScale' => 1.0,
+          'setPage' || 'setScale' => true,
           _ => null,
         };
       });
@@ -122,6 +124,119 @@ void main() {
     }, variant: iOS);
   });
 
+  group('reader showcases', () {
+    Future<void> open(
+      WidgetTester tester,
+      ReaderShowcase demo, {
+      int pages = 4,
+      bool reducedMotion = false,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(disableAnimations: reducedMotion),
+            child: ShowcaseScreen(demo: demo),
+          ),
+        ),
+      );
+      await tester.pump();
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': pages});
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('play advances, pause holds, and tapping restores the controls', (
+      WidgetTester tester,
+    ) async {
+      await open(tester, ReaderShowcase.motion);
+      await tester.tap(find.byTooltip('Play'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 6100));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 1);
+      await tester.tap(find.byTooltip('Pause'));
+      await tester.pump(const Duration(seconds: 7));
+      expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 1);
+      await tester.tap(find.byTooltip('Hide controls'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Play').hitTestable(), findsNothing);
+      await tester.tap(find.byType(PageView));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Play').hitTestable(), findsOneWidget);
+    }, variant: iOS);
+
+    testWidgets('right swipe advances the Arabic PDF, picker jumps and arrows respect bounds', (
+      WidgetTester tester,
+    ) async {
+      await open(tester, ReaderShowcase.rtl);
+      expect(Directionality.of(tester.element(find.byType(PageView))), TextDirection.rtl);
+      expect(
+        tester.getCenter(find.byTooltip('الصفحة التالية')).dx,
+        lessThan(tester.getCenter(find.byTooltip('الصفحة السابقة')).dx),
+      );
+      expect(tester.widget<IconButton>(_iconButton('الصفحة السابقة')).onPressed, isNull);
+      await tester.drag(find.byType(PageView), const Offset(590, 0));
+      await tester.pumpAndSettle();
+      expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 1);
+      await tester.tap(find.byTooltip('اختر الصفحة'));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(find.text('1')).dx, greaterThan(tester.getCenter(find.text('2')).dx));
+      await tester.tap(find.text('5'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 4);
+      expect(tester.widget<IconButton>(_iconButton('الصفحة التالية')).onPressed, isNull);
+      await tester.tap(find.byTooltip('الصفحة السابقة'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 3);
+    }, variant: iOS);
+
+    testWidgets('preview seeks only on release and bookmarks survive page changes', (
+      WidgetTester tester,
+    ) async {
+      await open(tester, ReaderShowcase.controls, pages: 5, reducedMotion: true);
+      await tester.tap(find.byTooltip('Bookmark page'));
+      await tester.pumpAndSettle();
+      final Slider slider = tester.widget<Slider>(find.byType(Slider));
+      slider.onChanged!(2);
+      await tester.pump();
+      expect(find.text('3 / 5'), findsOneWidget);
+      expect(viewCalls.where((MethodCall c) => c.method == 'setPage'), isEmpty);
+      slider.onChangeEnd!(2);
+      await tester.pumpAndSettle();
+      final MethodCall call = viewCalls.lastWhere((MethodCall c) => c.method == 'setPage');
+      expect(call.arguments, <String, Object?>{'page': 2, 'withAnimation': false});
+      await _nativeCallback(tester, viewIds.single, 'onPageChanged', <String, Object?>{
+        'page': 2,
+        'total': 5,
+      });
+      await tester.pump();
+      await tester.tap(find.byTooltip('Choose a page'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.bookmark), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.bookmark));
+      await tester.pumpAndSettle();
+      expect(
+        viewCalls.lastWhere((MethodCall c) => c.method == 'setPage').arguments,
+        <String, Object?>{'page': 0, 'withAnimation': false},
+      );
+      expect(viewIds, hasLength(1));
+    }, variant: iOS);
+
+    testWidgets('one page disables navigation and controls fit a narrow phone', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await open(tester, ReaderShowcase.controls, pages: 1);
+      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
+      expect(tester.widget<IconButton>(_iconButton('Next page')).onPressed, isNull);
+      expect(tester.takeException(), isNull);
+    }, variant: iOS);
+  });
+
   group('playground', () {
     testWidgets('going back to the default background recreates the view', (
       WidgetTester tester,
@@ -187,3 +302,6 @@ Future<void> _nativeCallback(
     (_) {},
   );
 }
+
+Finder _iconButton(String tooltip) =>
+    find.byWidgetPredicate((Widget widget) => widget is IconButton && widget.tooltip == tooltip);
