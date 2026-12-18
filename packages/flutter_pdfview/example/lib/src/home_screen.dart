@@ -1,9 +1,9 @@
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'demo_documents.dart';
 import 'playground_screen.dart';
 import 'reader_screen.dart';
+import 'showcase_screen.dart';
 import 'sources_screen.dart';
 import 'widgets.dart';
 
@@ -38,7 +38,6 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('flutter_pdfview'),
@@ -53,8 +52,13 @@ class HomeScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: <Widget>[
-          _Hero(theme: theme),
-          const SectionHeader('Start here'),
+          const SectionHeader('Reader examples'),
+          for (final ReaderShowcase demo in ReaderShowcase.values)
+            _ReaderPreview(
+              demo: demo,
+              onTap: () => _push(context, ShowcaseScreen(demo: demo)),
+            ),
+          const SectionHeader('Basics'),
           FeatureTile(
             icon: Icons.chrome_reader_mode_outlined,
             title: 'Reader',
@@ -94,40 +98,48 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-class _Hero extends StatelessWidget {
-  const _Hero({required this.theme});
+class _ReaderPreview extends StatelessWidget {
+  const _ReaderPreview({required this.demo, required this.onTap});
 
-  final ThemeData theme;
-
-  String get _engine => switch (defaultTargetPlatform) {
-    TargetPlatform.iOS => 'PDFKit on iOS',
-    TargetPlatform.android => "Android's own PDF renderer",
-    _ => 'iOS and Android',
-  };
+  final ReaderShowcase demo;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colors = theme.colorScheme;
+    final ThemeData theme = Theme.of(context);
     return Card(
-      color: colors.primaryContainer,
-      margin: const EdgeInsets.only(top: 8),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.symmetric(vertical: 5),
+      child: InkWell(
+        onTap: onTap,
+        child: Row(
           children: <Widget>[
-            Icon(Icons.picture_as_pdf, size: 36, color: colors.onPrimaryContainer),
-            const SizedBox(height: 12),
-            Text(
-              'Native PDF viewing for Flutter',
-              style: theme.textTheme.titleLarge?.copyWith(color: colors.onPrimaryContainer),
+            Ink.image(
+              image: AssetImage(demo.cover),
+              width: 114,
+              height: 108,
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
             ),
-            const SizedBox(height: 6),
-            Text(
-              'Rendered by $_engine: search, selection, passwords and dark pages, '
-              'with no PDF engine bundled in your app.',
-              style: theme.textTheme.bodyMedium?.copyWith(color: colors.onPrimaryContainer),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(demo.title, style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 4),
+                    Text(
+                      demo.description,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
+            const Padding(padding: EdgeInsets.only(right: 10), child: Icon(Icons.chevron_right)),
           ],
         ),
       ),

@@ -40,6 +40,9 @@ flutter:
   uses-material-design: true
 
   assets:
+    - assets/coast/
+    - assets/coast.pdf
+    - assets/demo-rtl.pdf
     - assets/demo.pdf
     - assets/corrupted.pdf
     - assets/demo-link.pdf

@@ -1,9 +1,12 @@
 # flutter_pdfview showcase
 
-The example app for [`flutter_pdfview`](https://pub.dev/packages/flutter_pdfview): a
-complete reader, every way to open a document, the text layer, passwords, and a
-playground with every option and callback. Each screen is self-contained and
-written to be copied into an app.
+Try three ways to read *A day on the coast*, a five-page picture book in English
+and Arabic. The example app also includes a full reader, document sources,
+search, passwords and a playground for trying individual options.
+
+| Animated reader | Custom controls | RTL reader |
+|---|---|---|
+| ![The lighthouse at sunrise with playback controls](../../../doc/screenshots/ios/story.png) | ![Page two with a bookmark saved and a page slider](../../../doc/screenshots/ios/controls.png) | ![The Arabic story with mirrored page navigation](../../../doc/screenshots/ios/rtl.png) |
 
 ## Run
 
@@ -19,6 +22,9 @@ flutter run
 
 | Screen | File | Shows |
 |---|---|---|
+| **Animated reader** | [story_reader.dart](lib/src/story_reader.dart) | Press play to advance every six seconds. Swipe to take over, or tap the page to hide and restore the controls. |
+| **Custom controls** | [controls_reader.dart](lib/src/controls_reader.dart) | Drag to preview, release to jump. Bookmark pages and find them in the thumbnail grid during this session. Try pinch zoom and dark pages. |
+| **RTL reader** | [story_reader.dart](lib/src/story_reader.dart) | Swipe right to advance through the Arabic edition. The buttons, progress bar and thumbnail grid follow the reading direction. |
 | **Reader** | `lib/src/reader_screen.dart` | A full reader: page slider, go to page, zoom buttons, light/dark/system pages, fit width/height/page, find in document with match navigation, screenshots, tap to hide the controls, an error state and a password prompt with retry |
 | **Open from anywhere** | `lib/src/sources_screen.dart` | `PdfSource.asset`, `.network` (any URL you paste), `.file`, `.uri` and `.bytes`, each with the code to copy |
 | **Searchable text** | Reader + `assets/demo-text.pdf` | Search, selection, and the copy controls. Search is offered only where `isTextLayerSupported()` is `true` |
@@ -27,6 +33,25 @@ flutter run
 | **Landscape pages** | Reader + `assets/demo-landscape.pdf` | The fit modes on wide pages |
 | **Broken file** | Reader + `assets/corrupted.pdf` | `onError` and an error screen instead of a blank view |
 | **Playground** | `lib/src/playground_screen.dart` | Every `PDFView` option as a live control, grouped into "live" and "on creation", with a counter showing when the native view is recreated; a log of every callback; and the `PDFView(...)` code for the current settings |
+
+Tap the code icon in any of these readers for a copyable snippet.
+[showcase_screen.dart](lib/src/showcase_screen.dart) contains the shared picker,
+asset paths and snippets.
+
+### Choosing a paging approach
+
+For the short picture book, a Flutter `PageView.builder` creates a native
+`PDFView` for each visible page. `defaultPage` selects the page, and
+`IgnorePointer` gives Flutter the swipe gesture. Setting `Directionality` to
+RTL reverses the swipe while preserving PDF page indices. This also lets
+Flutter animate page turns across engines and skip the animation when the
+device requests reduced motion.
+
+For a long document, pinch zoom or text selection, follow **Custom controls**.
+One native view handles scrolling, and `onPageChanged` keeps the slider and
+bookmarks in sync. The thumbnails are bundled previews of this book. Supply
+matching previews if you change the document. Only the optional Android Pdfium
+engine supports choosing animated scrolling with `setPage(withAnimation: true)`.
 
 ### Patterns worth copying
 
@@ -58,3 +83,5 @@ Fixtures:
 
 - `assets/demo-protected.pdf`: built with `scripts/make_protected_pdf.py`
 - `assets/demo-text.pdf`: built with `scripts/make_text_pdf.py` (known pages and words)
+- The two editions and their thumbnails are bundled with the app. To regenerate
+  them on macOS, run `uv run scripts/make_story.py` from the repository root.
