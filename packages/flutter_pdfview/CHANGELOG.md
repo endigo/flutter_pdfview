@@ -1,3 +1,14 @@
+## 2.0.1
+
+Example app and documentation only. No changes to the plugin's API or native code.
+
+- **Example app**: three reader showcases built around *A day on the coast*, a five-page picture book in English and Arabic. Each one shows a copyable snippet:
+  - **Animated reader**: timed page turns with play and pause, swipe to take over, and tap to hide the controls
+  - **Custom controls**: a page slider that previews while you drag and jumps on release, bookmarks, a thumbnail page picker, zoom, and dark pages
+  - **RTL reader**: the Arabic edition with right-swipe paging and mirrored controls
+- The example app's iOS deployment target is now 15.0. The plugin still supports iOS 13.0
+- README: screenshots of the new readers
+
 ## 2.0.0
 
 Stable 2.0.0 release, promoting the `2.0.0-beta.1` → `2.0.0-beta.5` series with final polish across Dart, Android, and iOS.

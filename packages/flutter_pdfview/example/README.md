@@ -6,7 +6,7 @@ search, passwords and a playground for trying individual options.
 
 | Animated reader | Custom controls | RTL reader |
 |---|---|---|
-| ![The lighthouse at sunrise with playback controls](../../../doc/screenshots/ios/story.png) | ![Page two with a bookmark saved and a page slider](../../../doc/screenshots/ios/controls.png) | ![The Arabic story with mirrored page navigation](../../../doc/screenshots/ios/rtl.png) |
+| ![The lighthouse at sunrise with playback controls](https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/story.png) | ![Page two with the page slider and one saved bookmark](https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/controls.png) | ![The Arabic story with mirrored page navigation](https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/rtl.png) |
 
 ## Run
 

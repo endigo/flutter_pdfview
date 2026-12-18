@@ -23,7 +23,7 @@ a reader with thumbnail previews and bookmarks, and an Arabic edition with
 right-to-left swipes. Tap the code icon in each reader to see how it works.
 
 <table>
-<tr><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/story.png" width="200" alt="Picture book with playback controls"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/controls.png" width="200" alt="Reader with a saved bookmark"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/rtl.png" width="200" alt="Arabic story with mirrored controls"></td></tr>
+<tr><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/story.png" width="200" alt="Picture book with playback controls"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/controls.png" width="200" alt="Reader with a page slider and a saved bookmark"></td><td><img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/doc/screenshots/ios/rtl.png" width="200" alt="Arabic story with mirrored controls"></td></tr>
 <tr><td align="center">Animated reader</td><td align="center">Custom controls</td><td align="center">RTL reader</td></tr>
 </table>
 
