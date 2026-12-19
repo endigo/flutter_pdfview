@@ -50,12 +50,18 @@ class TextLayer {
 
   // ------------------------------------------------------------- selection
 
+  /// Whether the selection was made by touch, and so gets handles and a menu.
+  final ValueNotifier<bool> touch = ValueNotifier<bool>(false);
+
   /// The range a drag started from: a word, or one position twice.
   ({PagePosition start, PagePosition end})? _anchor;
 
   /// Where a drag wants to extend the selection to.
   PagePoint? _extendTo;
   int _drag = 0;
+
+  /// Whether a handle is dragged. It always leaves something selected.
+  bool _byHandle = false;
 
   int _report = 0;
   String? _reportedText;
@@ -65,6 +71,8 @@ class TextLayer {
     final int drag = ++_drag;
     _anchor = null;
     _extendTo = null;
+    _byHandle = false;
+    touch.value = false;
     selection.clear();
     final PdfPageText text = await content.loadText(at.page);
     if (drag != _drag || _disposed || !options.enableTextSelection) return;
@@ -76,10 +84,11 @@ class TextLayer {
 
   /// Selects the word at [at], if there is one. [extendSelection] then keeps
   /// the whole word selected.
-  Future<void> selectWord(PagePoint at) async {
+  Future<void> selectWord(PagePoint at, {bool byTouch = false}) async {
     final int drag = ++_drag;
     _anchor = null;
     _extendTo = null;
+    _byHandle = false;
     final PdfPageText text = await content.loadText(at.page);
     if (drag != _drag || _disposed || !options.enableTextSelection) return;
     final int? character = text.characterAt(at.point, slop: 3);
@@ -89,9 +98,22 @@ class TextLayer {
     }
     final ({int start, int end}) word = text.wordAt(character);
     _anchor = (start: (page: at.page, offset: word.start), end: (page: at.page, offset: word.end));
+    touch.value = byTouch;
     selection.select(_anchor!.start, _anchor!.end);
     final PagePoint? to = _extendTo;
     if (to != null) extendSelection(to);
+  }
+
+  /// Lets [extendSelection] move one end of the selection. Returns whether
+  /// there is one.
+  bool grabHandle({required bool start}) {
+    if (selection.isEmpty) return false;
+    _drag++;
+    _extendTo = null;
+    _byHandle = true;
+    final PagePosition fixed = start ? selection.end : selection.start;
+    _anchor = (start: fixed, end: fixed);
+    return true;
   }
 
   /// Extends the selection from where it was started to [to].
@@ -119,13 +141,24 @@ class TextLayer {
     final bool after =
         focus.page > anchor.end.page ||
         (focus.page == anchor.end.page && focus.offset > anchor.end.offset);
+    if (_byHandle && !before && !after) return;
     selection.select(before ? anchor.end : anchor.start, before || after ? focus : anchor.end);
   }
 
+  /// Whether the selection covers the text at [at].
+  bool isSelected(PagePoint at) {
+    final PdfPageText? text = content.textOf(at.page);
+    if (text == null) return false;
+    final ({int start, int end})? range = selection.rangeOn(at.page, text.text.length);
+    return range != null &&
+        text.lineRects(range.start, range.end).any((Rect line) => line.contains(at.point));
+  }
+
   /// Selects the whole document.
-  void selectAll() {
+  void selectAll({bool byTouch = false}) {
     if (pageCount == 0 || !options.enableTextSelection) return;
     _drag++;
+    touch.value = byTouch;
     selection.select(
       (page: 0, offset: 0),
       (page: pageCount - 1, offset: TextSelectionModel.endOfPage),
@@ -136,6 +169,7 @@ class TextLayer {
   void clearSelection() {
     _drag++;
     _anchor = null;
+    touch.value = false;
     selection.clear();
   }
 
@@ -148,18 +182,25 @@ class TextLayer {
   }
 
   /// Copies the selected text, if that is allowed. Returns whether it is.
-  bool copySelection() {
+  ///
+  /// With [clear], nothing is selected afterwards.
+  bool copySelection({bool clear = false}) {
     if (!options.enableCopy || !options.enableTextSelection || selection.isEmpty) return false;
     // A browser only lets a page write to the clipboard while it handles the
     // key press, so text that is already here must not wait.
     final String? loaded = selection.textIfLoaded(content.textOf);
-    unawaited(
-      loaded != null
-          ? _copy(loaded)
-          : selectedText().then((String? text) async {
-              if (text != null) await _copy(text);
-            }),
-    );
+    if (loaded != null) {
+      unawaited(_copy(loaded));
+      if (clear) clearSelection();
+    } else {
+      unawaited(
+        selectedText().then((String? text) async {
+          if (text == null || _disposed) return;
+          if (clear) clearSelection();
+          await _copy(text);
+        }),
+      );
+    }
     return true;
   }
 
@@ -257,6 +298,7 @@ class TextLayer {
   void dispose() {
     _disposed = true;
     _drag++;
+    touch.dispose();
     selection.dispose();
     search.dispose();
   }

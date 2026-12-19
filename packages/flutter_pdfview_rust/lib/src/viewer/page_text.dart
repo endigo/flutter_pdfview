@@ -38,6 +38,28 @@ extension PageTextGeometry on PdfPageText {
     return rightHalf != _isRightToLeft(nearest) ? _after(nearest) : _before(nearest);
   }
 
+  /// The line a caret at [offset] draws: at the start of the text after it, or
+  /// at the end of the text before it. Null on a page without text.
+  ({Offset top, Offset bottom})? caretLine(int offset, {required bool atStart}) {
+    int? before;
+    int? after;
+    for (int i = 0; i < boxes.length; i++) {
+      if (boxes[i].isEmpty) continue;
+      if (i < offset) {
+        before = i;
+      } else {
+        after = i;
+        break;
+      }
+    }
+    final int? index = atStart ? after ?? before : before ?? after;
+    if (index == null) return null;
+    final bool leading = index == after;
+    final Rect box = boxes[index];
+    final double x = leading != _isRightToLeft(index) ? box.left : box.right;
+    return (top: Offset(x, box.top), bottom: Offset(x, box.bottom));
+  }
+
   bool _isRightToLeft(int index) {
     final Rect box = boxes[index];
     bool sameLine(Rect other) =>

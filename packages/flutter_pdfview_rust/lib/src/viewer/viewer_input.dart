@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -31,6 +32,12 @@ class ViewerInput implements ViewerGestureHandler {
   /// The mouse cursor for what is under the pointer.
   final ValueNotifier<MouseCursor> cursor = ValueNotifier<MouseCursor>(SystemMouseCursors.basic);
 
+  /// Where the menu of a right click is open, or null.
+  final ValueNotifier<Offset?> menu = ValueNotifier<Offset?>(null);
+
+  /// Whether the user is dragging something.
+  final ValueNotifier<bool> dragging = ValueNotifier<bool>(false);
+
   _Drag _drag = _Drag.none;
   int _startPage = 0;
   Offset _pointer = Offset.zero;
@@ -50,6 +57,7 @@ class ViewerInput implements ViewerGestureHandler {
 
   @override
   void onPointerDown() {
+    menu.value = null;
     _stoppedMotion = core.motion.isActive;
     core.motion.stop();
   }
@@ -75,20 +83,37 @@ class ViewerInput implements ViewerGestureHandler {
       core.navigator.toggleZoom(position);
       return;
     }
-    _selectWord(position);
+    _selectWord(position, byTouch: false);
   }
 
-  void _selectWord(Offset position) {
+  void _selectWord(Offset position, {required bool byTouch}) {
     final PagePoint? at = core.viewport.hitTest(position);
-    if (at != null && core.options.enableTextSelection) unawaited(core.text.selectWord(at));
+    if (at != null && core.options.enableTextSelection) {
+      unawaited(core.text.selectWord(at, byTouch: byTouch));
+    }
+  }
+
+  /// Opens the menu for the text at [position], where the user right-clicked.
+  Future<void> onSecondaryTap(Offset position) async {
+    // A browser opens its own menu, unless the app has turned that off.
+    if (!core.options.enableTextSelection || (kIsWeb && BrowserContextMenu.enabled)) return;
+    focusNode.requestFocus();
+    core.motion.stop();
+    menu.value = null;
+    final PagePoint? at = core.viewport.hitTest(position);
+    if (at == null) return;
+    if (!core.text.isSelected(at)) await core.text.selectWord(at);
+    if (!core.isDisposed) menu.value = position;
   }
 
   @override
   void onLongPressStart(Offset position) {
     focusNode.requestFocus();
     _drag = _Drag.select;
+    dragging.value = true;
     _pointer = position;
-    _selectWord(position);
+    if (defaultTargetPlatform == TargetPlatform.android) unawaited(HapticFeedback.vibrate());
+    _selectWord(position, byTouch: true);
   }
 
   @override
@@ -97,11 +122,28 @@ class ViewerInput implements ViewerGestureHandler {
   @override
   void onLongPressEnd() => _endDrag();
 
+  /// A finger went down on the handle at the start or end of the selection.
+  void onHandleDown({required bool start}) {
+    core.motion.stop();
+    if (!core.text.grabHandle(start: start)) return;
+    _drag = _Drag.select;
+    dragging.value = true;
+  }
+
+  /// The handle is dragged to the text at [position].
+  void onHandleMove(Offset position) {
+    if (_drag == _Drag.select) _extendSelection(position, edge: 32);
+  }
+
+  /// The handle was let go.
+  void onHandleUp() => _endDrag();
+
   @override
   void onDragStart(Offset origin, PointerDeviceKind kind) {
     focusNode.requestFocus();
     _startPage = core.viewport.layout == null ? 0 : core.viewport.currentPage;
     _drag = _Drag.pan;
+    dragging.value = true;
     if (kind != PointerDeviceKind.mouse) return;
     if (core.options.showScrollIndicators && core.options.enableSwipe) {
       final ScrollIndicators indicators = ScrollIndicators(core.viewport);
@@ -167,6 +209,7 @@ class ViewerInput implements ViewerGestureHandler {
   void _endDrag() {
     if (_drag == _Drag.select) core.motion.stop();
     _drag = _Drag.none;
+    dragging.value = false;
   }
 
   void _extendSelection(Offset position, {required double edge}) {
@@ -204,6 +247,7 @@ class ViewerInput implements ViewerGestureHandler {
   /// viewer takes over at the end of the document.
   void onPointerSignal(PointerSignalEvent event) {
     if (core.viewport.layout == null) return;
+    menu.value = null;
     final HardwareKeyboard keyboard = HardwareKeyboard.instance;
     if (event is PointerScrollInertiaCancelEvent) {
       core.motion.stop();
@@ -302,5 +346,7 @@ class ViewerInput implements ViewerGestureHandler {
     core.viewport.removeListener(_updateCursor);
     core.content.removeListener(_updateCursor);
     cursor.dispose();
+    menu.dispose();
+    dragging.dispose();
   }
 }

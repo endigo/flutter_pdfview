@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
 import 'page_semantics.dart';
 import 'rust_pdf_view_controller.dart';
 import 'scene_painter.dart';
+import 'selection_controls.dart';
 import 'viewer_core.dart';
 import 'viewer_gesture_recognizer.dart';
 import 'viewer_input.dart';
@@ -136,7 +140,13 @@ class _RustPdfViewState extends State<RustPdfView>
         MediaQuery.maybeDevicePixelRatioOf(context) ?? View.of(context).devicePixelRatio;
     return Focus(
       focusNode: _focusNode,
-      onKeyEvent: (_, KeyEvent event) => _shortcuts.handle(event),
+      onKeyEvent: (_, KeyEvent event) {
+        if (event.logicalKey == LogicalKeyboardKey.escape && _input.menu.value != null) {
+          _input.menu.value = null;
+          return KeyEventResult.handled;
+        }
+        return _shortcuts.handle(event);
+      },
       child: ValueListenableBuilder<MouseCursor>(
         valueListenable: _input.cursor,
         builder: (BuildContext context, MouseCursor cursor, Widget? child) => MouseRegion(
@@ -147,35 +157,48 @@ class _RustPdfViewState extends State<RustPdfView>
         ),
         child: Listener(
           onPointerSignal: _input.onPointerSignal,
-          child: RawGestureDetector(
-            key: ValueKey<int>(_recognizerGeneration),
-            behavior: HitTestBehavior.opaque,
-            gestures: <Type, GestureRecognizerFactory>{
-              ViewerGestureRecognizer:
-                  GestureRecognizerFactoryWithHandlers<ViewerGestureRecognizer>(
-                    () => ViewerGestureRecognizer(
-                      handler: _input,
-                      factories:
-                          widget.gestureRecognizers ??
-                          const <Factory<OneSequenceGestureRecognizer>>{},
-                      debugOwner: this,
-                    ),
-                    (ViewerGestureRecognizer recognizer) =>
-                        recognizer.gestureSettings = MediaQuery.maybeGestureSettingsOf(context),
+          child: Stack(
+            fit: StackFit.expand,
+            alignment: Alignment.topLeft,
+            children: <Widget>[
+              RawGestureDetector(
+                key: ValueKey<int>(_recognizerGeneration),
+                behavior: HitTestBehavior.opaque,
+                gestures: <Type, GestureRecognizerFactory>{
+                  ViewerGestureRecognizer:
+                      GestureRecognizerFactoryWithHandlers<ViewerGestureRecognizer>(
+                        () => ViewerGestureRecognizer(
+                          handler: _input,
+                          factories:
+                              widget.gestureRecognizers ??
+                              const <Factory<OneSequenceGestureRecognizer>>{},
+                          debugOwner: this,
+                        ),
+                        (ViewerGestureRecognizer recognizer) =>
+                            recognizer.gestureSettings = MediaQuery.maybeGestureSettingsOf(context),
+                      ),
+                  TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                    TapGestureRecognizer.new,
+                    (TapGestureRecognizer recognizer) =>
+                        recognizer.onSecondaryTapUp = (TapUpDetails details) =>
+                            unawaited(_input.onSecondaryTap(details.localPosition)),
                   ),
-            },
-            child: LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints constraints) {
-                _core.layOut(constraints.biggest, devicePixelRatio);
-                return RepaintBoundary(
-                  child: CustomPaint(
-                    size: Size.infinite,
-                    painter: _createPainter(),
-                    child: PageSemantics(core: _core, textDirection: widget.layoutDirection),
-                  ),
-                );
-              },
-            ),
+                },
+                child: LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints constraints) {
+                    _core.layOut(constraints.biggest, devicePixelRatio);
+                    return RepaintBoundary(
+                      child: CustomPaint(
+                        size: Size.infinite,
+                        painter: _createPainter(),
+                        child: PageSemantics(core: _core, textDirection: widget.layoutDirection),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              SelectionControls(core: _core, input: _input),
+            ],
           ),
         ),
       ),
