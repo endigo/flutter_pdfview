@@ -1,0 +1,170 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/painting.dart';
+import 'package:flutter_pdfview_rust/src/engine/engine.dart';
+
+/// Width and height of a character of [layOutText], in points.
+const double charWidth = 10;
+const double charHeight = 12;
+
+/// Lays [text] out from (20, 20), one line every 20 points.
+PdfPageText layOutText(String text) {
+  final List<Rect> boxes = <Rect>[];
+  int column = 0;
+  int line = 0;
+  for (int i = 0; i < text.length; i++) {
+    if (text[i] == '\n') {
+      boxes.add(Rect.zero);
+      column = 0;
+      line++;
+      continue;
+    }
+    boxes.add(
+      text[i] == ' '
+          ? Rect.zero
+          : Rect.fromLTWH(20 + column * charWidth, 20 + line * 20, charWidth, charHeight),
+    );
+    column++;
+  }
+  return PdfPageText(text, boxes);
+}
+
+/// The center of character [column] of [line], as laid out by [layOutText].
+Offset charCenter(int column, {int line = 0}) =>
+    Offset(20 + (column + 0.5) * charWidth, 20 + line * 20 + charHeight / 2);
+
+class FakeEngine implements PdfEngine {
+  FakeEngine({
+    List<ui.Size>? pageSizes,
+    this.texts = const <int, String>{},
+    this.links = const <int, List<PdfPageLink>>{},
+    this.password,
+    this.openError,
+  }) : pageSizes = pageSizes ?? List<ui.Size>.filled(5, const ui.Size(400, 600));
+
+  final List<ui.Size> pageSizes;
+  final Map<int, String> texts;
+  final Map<int, List<PdfPageLink>> links;
+  final String? password;
+  Exception? openError;
+
+  /// When set, opening waits for it.
+  Completer<void>? openGate;
+
+  /// When set, every render waits for it.
+  Completer<void>? renderGate;
+
+  /// Pages that cannot be drawn.
+  final Set<int> brokenPages = <int>{};
+
+  final List<String?> openedWith = <String?>[];
+  final List<FakeDocument> documents = <FakeDocument>[];
+
+  FakeDocument get document => documents.last;
+
+  @override
+  Future<PdfEngineDocument> open(Uint8List bytes, {String? password}) async {
+    openedWith.add(password);
+    await openGate?.future;
+    if (openError case final Exception error) throw error;
+    if (this.password != null && password != this.password) {
+      throw PdfEngineException(
+        password == null ? PdfEngineError.passwordMissing : PdfEngineError.passwordIncorrect,
+      );
+    }
+    final FakeDocument document = FakeDocument(this);
+    documents.add(document);
+    return document;
+  }
+}
+
+class FakeDocument implements PdfEngineDocument {
+  FakeDocument(this.engine);
+
+  final FakeEngine engine;
+  final List<FakeRenderTask> tasks = <FakeRenderTask>[];
+  final List<int> textRequests = <int>[];
+  bool closed = false;
+
+  @override
+  List<ui.Size> get pageSizes => engine.pageSizes;
+
+  @override
+  PdfRenderTask render(PdfRenderRequest request) {
+    if (closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
+    final FakeRenderTask task = FakeRenderTask(this, request);
+    tasks.add(task);
+    return task;
+  }
+
+  @override
+  Future<PdfPageText> pageText(int pageIndex) async {
+    if (closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
+    textRequests.add(pageIndex);
+    return layOutText(engine.texts[pageIndex] ?? '');
+  }
+
+  @override
+  Future<List<PdfPageLink>> pageLinks(int pageIndex) async {
+    if (closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
+    return engine.links[pageIndex] ?? const <PdfPageLink>[];
+  }
+
+  @override
+  Future<void> close() async => closed = true;
+}
+
+class FakeRenderTask implements PdfRenderTask {
+  FakeRenderTask(this.document, this.request);
+
+  final FakeDocument document;
+  final PdfRenderRequest request;
+  bool cancelled = false;
+
+  @override
+  late final Future<Uint8List?> pixels = _render();
+
+  Future<Uint8List?> _render() async {
+    await document.engine.renderGate?.future;
+    if (cancelled) return null;
+    if (document.closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
+    if (document.engine.brokenPages.contains(request.pageIndex)) {
+      throw const PdfEngineException(PdfEngineError.internal, 'broken page');
+    }
+    return Uint8List(request.width * request.height * 4);
+  }
+
+  @override
+  void cancel() => cancelled = true;
+}
+
+/// Stands in for image decoding, which needs real time, and records images.
+class FakeDecoder {
+  final List<ui.Image> images = <ui.Image>[];
+
+  /// When set, decoding waits for it.
+  Completer<void>? gate;
+
+  /// Whether images get their real size, which takes time and memory.
+  bool realSize = false;
+
+  Future<ui.Image> call(Uint8List pixels, int width, int height) async {
+    await gate?.future;
+    final ui.Image image = realSize ? solidImage(width, height) : solidImage(2, 2);
+    images.add(image);
+    return image;
+  }
+
+  int get alive => images.where((ui.Image image) => !image.debugDisposed).length;
+}
+
+ui.Image solidImage(int width, int height) {
+  final ui.PictureRecorder recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawColor(const Color(0xFF00FF00), BlendMode.src);
+  final ui.Picture picture = recorder.endRecording();
+  final ui.Image image = picture.toImageSync(width, height);
+  picture.dispose();
+  return image;
+}

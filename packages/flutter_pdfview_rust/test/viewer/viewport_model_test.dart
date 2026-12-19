@@ -1,0 +1,157 @@
+import 'dart:ui';
+
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
+import 'package:flutter_pdfview_rust/src/viewer/page_layout.dart';
+import 'package:flutter_pdfview_rust/src/viewer/viewport_model.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+ViewportModel model({
+  int pages = 5,
+  Size page = const Size(400, 600),
+  Size viewport = const Size(400, 600),
+  bool horizontal = false,
+  bool paged = false,
+  PageAlignment alignment = PageAlignment.center,
+}) => ViewportModel()
+  ..setLayout(
+    PageLayout(
+      pageSizes: List<Size>.filled(pages, page),
+      viewport: viewport,
+      fitPolicy: FitPolicy.WIDTH,
+      horizontal: horizontal,
+      paged: paged,
+      alignment: alignment,
+      gap: 8,
+    ),
+    alignTop: alignment == PageAlignment.top,
+  );
+
+void main() {
+  test('a short document sits in the middle or at the top', () {
+    expect(
+      model(pages: 1, page: const Size(400, 200)).pageRect(0),
+      const Rect.fromLTWH(0, 200, 400, 200),
+    );
+    expect(
+      model(pages: 1, page: const Size(400, 200), alignment: PageAlignment.top).pageRect(0),
+      const Rect.fromLTWH(0, 0, 400, 200),
+    );
+  });
+
+  test('zooming keeps the point under the pointer in place', () {
+    final ViewportModel viewport = model()..scrollTo(const Offset(0, 700));
+    const Offset focal = Offset(120, 250);
+    final PagePoint before = viewport.hitTest(focal)!;
+    viewport.zoomTo(2.5, focal);
+    final PagePoint after = viewport.hitTest(focal)!;
+    expect(after.page, before.page);
+    expect((after.point - before.point).distance, lessThan(1e-6));
+  });
+
+  test('zoom and scroll offset stay within their limits', () {
+    final ViewportModel viewport = model()..zoomTo(100, Offset.zero);
+    expect(viewport.zoom, 4);
+    viewport.scrollTo(const Offset(1e9, 1e9));
+    expect(viewport.offset, viewport.maxOffset);
+    viewport.zoomTo(0.1, Offset.zero);
+    expect(viewport.zoom, 1);
+    expect(viewport.offset.dx, 0);
+    viewport.setZoomLimits(2, 3);
+    expect(viewport.zoom, 2);
+  });
+
+  test('hit testing converts to points on the page', () {
+    final ViewportModel viewport = model(page: const Size(200, 300));
+    expect(viewport.hitTest(const Offset(100, 50)), (page: 0, point: const Offset(50, 25)));
+    viewport.scrollTo(const Offset(0, 608));
+    expect(viewport.hitTest(const Offset(100, 50)), (page: 1, point: const Offset(50, 25)));
+    viewport.scrollTo(const Offset(0, 304));
+    // Between the pages nothing is hit, but the nearest page is known.
+    expect(viewport.hitTest(const Offset(100, 300)), isNull);
+    expect(viewport.nearestPage(const Offset(100, 297))!.page, 0);
+    expect(viewport.nearestPage(const Offset(100, 303))!.page, 1);
+  });
+
+  test('a page rect and a hit test are inverse at any zoom', () {
+    final ViewportModel viewport = model()
+      ..scrollTo(const Offset(0, 900))
+      ..zoomTo(1.7, const Offset(30, 40));
+    const Rect onPage = Rect.fromLTWH(50, 60, 10, 10);
+    final int page = viewport.currentPage;
+    final Offset shown = viewport.toViewport(page, onPage).center;
+    expect((viewport.nearestPage(shown)!.point - onPage.center).distance, lessThan(1e-6));
+  });
+
+  test('resizing keeps the place and the zoom', () {
+    final ViewportModel viewport = model()
+      ..zoomTo(2, Offset.zero)
+      ..scrollTo(const Offset(0, 2 * (608 + 300)));
+    final double start = viewport.nearestPage(Offset.zero)!.point.dy;
+    viewport.setLayout(
+      PageLayout(
+        pageSizes: List<Size>.filled(5, const Size(400, 600)),
+        viewport: const Size(800, 500),
+        fitPolicy: FitPolicy.WIDTH,
+        horizontal: false,
+        paged: false,
+        alignment: PageAlignment.center,
+        gap: 8,
+      ),
+      alignTop: false,
+    );
+    expect(viewport.zoom, 2);
+    expect(viewport.nearestPage(Offset.zero)!.page, 1);
+    expect(viewport.nearestPage(Offset.zero)!.point.dy, closeTo(start, 1e-6));
+  });
+
+  test('a jump to a page that cannot reach the top still makes it current', () {
+    final ViewportModel viewport = model(pages: 4, page: const Size(400, 200))
+      ..scrollTo(const Offset(0, 1e9));
+    expect(viewport.currentPage, 2);
+    viewport.scrollTo(viewport.pageOffset(3), page: 3);
+    expect(viewport.currentPage, 3);
+    viewport.scrollTo(viewport.offset - const Offset(0, 10));
+    expect(viewport.currentPage, 2);
+  });
+
+  test('reveal moves only when needed', () {
+    final ViewportModel viewport = model();
+    expect(viewport.revealOffset(0, const Rect.fromLTWH(100, 300, 50, 10)), Offset.zero);
+    final Offset target = viewport.revealOffset(2, const Rect.fromLTWH(100, 300, 50, 10));
+    viewport.scrollTo(target);
+    expect(viewport.toViewport(2, const Rect.fromLTWH(100, 300, 50, 10)).center.dy, 300);
+  });
+
+  group('rest position', () {
+    test('vertical documents coast freely', () {
+      expect(model().restTarget(startPage: 0, velocity: 2000, snap: true), isNull);
+    });
+
+    test('a fling turns one page, a slow drag returns or completes', () {
+      final ViewportModel viewport = model(horizontal: true, paged: true)
+        ..scrollTo(const Offset(60, 0));
+      double? rest(double velocity) =>
+          viewport.restTarget(startPage: 0, velocity: velocity, snap: true);
+      expect(rest(2000), 408);
+      expect(rest(-2000), 0);
+      expect(rest(0), 0);
+      viewport.scrollTo(const Offset(260, 0));
+      expect(rest(0), 408);
+    });
+
+    test('a zoomed page is scrolled to its edge before the next one', () {
+      final ViewportModel viewport = model(horizontal: true, paged: true)
+        ..zoomTo(2, Offset.zero)
+        ..scrollTo(const Offset(100, 0));
+      expect(viewport.restTarget(startPage: 0, velocity: 2000, snap: true), isNull);
+      viewport.scrollTo(const Offset(420, 0));
+      expect(viewport.restTarget(startPage: 0, velocity: 2000, snap: true), 816);
+    });
+
+    test('snapping without flinging may pass several pages', () {
+      final ViewportModel viewport = model(horizontal: true);
+      expect(viewport.restTarget(startPage: 0, velocity: 3000, snap: true), 816);
+      expect(viewport.restTarget(startPage: 0, velocity: 3000, snap: false), isNull);
+    });
+  });
+}
