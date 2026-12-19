@@ -1,0 +1,263 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
+
+import '../engine/engine.dart';
+import 'document_search.dart';
+import 'page_content.dart';
+import 'page_text.dart';
+import 'text_selection.dart';
+import 'viewer_options.dart';
+import 'viewport_model.dart';
+import 'viewport_navigator.dart';
+
+/// Selection, copying and search, and the callbacks that report them.
+class TextLayer {
+  /// Creates the text layer over the pages in [content].
+  TextLayer({
+    required this.content,
+    required this.navigator,
+    required this.options,
+    required this.callbacks,
+  }) {
+    selection.addListener(_onSelectionChanged);
+  }
+
+  /// Loads the text.
+  final PageContent content;
+
+  /// Scrolls to matches.
+  final ViewportNavigator navigator;
+
+  /// The live settings.
+  final ViewerOptions options;
+
+  /// Returns the callbacks to report to, or null once nobody listens.
+  final PdfViewCallbacks? Function() callbacks;
+
+  /// What the user selected.
+  final TextSelectionModel selection = TextSelectionModel();
+
+  /// What the app searched for.
+  final DocumentSearch search = DocumentSearch();
+
+  /// The number of pages, or 0 while no document is open.
+  int pageCount = 0;
+
+  bool _disposed = false;
+
+  // ------------------------------------------------------------- selection
+
+  /// The range a drag started from: a word, or one position twice.
+  ({PagePosition start, PagePosition end})? _anchor;
+
+  /// Where a drag wants to extend the selection to.
+  PagePoint? _extendTo;
+  int _drag = 0;
+
+  int _report = 0;
+  String? _reportedText;
+
+  /// Starts a selection at [at]; [extendSelection] completes it.
+  Future<void> startSelection(PagePoint at) async {
+    final int drag = ++_drag;
+    _anchor = null;
+    _extendTo = null;
+    selection.clear();
+    final PdfPageText text = await content.loadText(at.page);
+    if (drag != _drag || _disposed || !options.enableTextSelection) return;
+    final PagePosition position = (page: at.page, offset: text.caretAt(at.point));
+    _anchor = (start: position, end: position);
+    final PagePoint? to = _extendTo;
+    if (to != null) extendSelection(to);
+  }
+
+  /// Selects the word at [at], if there is one. [extendSelection] then keeps
+  /// the whole word selected.
+  Future<void> selectWord(PagePoint at) async {
+    final int drag = ++_drag;
+    _anchor = null;
+    _extendTo = null;
+    final PdfPageText text = await content.loadText(at.page);
+    if (drag != _drag || _disposed || !options.enableTextSelection) return;
+    final int? character = text.characterAt(at.point, slop: 3);
+    if (character == null) {
+      selection.clear();
+      return;
+    }
+    final ({int start, int end}) word = text.wordAt(character);
+    _anchor = (start: (page: at.page, offset: word.start), end: (page: at.page, offset: word.end));
+    selection.select(_anchor!.start, _anchor!.end);
+    final PagePoint? to = _extendTo;
+    if (to != null) extendSelection(to);
+  }
+
+  /// Extends the selection from where it was started to [to].
+  void extendSelection(PagePoint to) {
+    _extendTo = to;
+    final ({PagePosition start, PagePosition end})? anchor = _anchor;
+    if (anchor == null) return;
+    final PdfPageText? text = content.textOf(to.page);
+    if (text == null) {
+      final int drag = _drag;
+      unawaited(
+        content.loadText(to.page).then((_) {
+          // Continues only if the drag is still aimed at this page.
+          if (drag == _drag && !_disposed && _extendTo == to && content.textOf(to.page) != null) {
+            extendSelection(to);
+          }
+        }),
+      );
+      return;
+    }
+    final PagePosition focus = (page: to.page, offset: text.caretAt(to.point));
+    final bool before =
+        focus.page < anchor.start.page ||
+        (focus.page == anchor.start.page && focus.offset < anchor.start.offset);
+    final bool after =
+        focus.page > anchor.end.page ||
+        (focus.page == anchor.end.page && focus.offset > anchor.end.offset);
+    selection.select(before ? anchor.end : anchor.start, before || after ? focus : anchor.end);
+  }
+
+  /// Selects the whole document.
+  void selectAll() {
+    if (pageCount == 0 || !options.enableTextSelection) return;
+    _drag++;
+    selection.select(
+      (page: 0, offset: 0),
+      (page: pageCount - 1, offset: TextSelectionModel.endOfPage),
+    );
+  }
+
+  /// Selects nothing.
+  void clearSelection() {
+    _drag++;
+    _anchor = null;
+    selection.clear();
+  }
+
+  /// The selected text, or null without one.
+  Future<String?> selectedText() async {
+    if (selection.isEmpty || !options.enableTextSelection) return null;
+    final String? text =
+        selection.textIfLoaded(content.textOf) ?? await selection.readText(content.scanText);
+    return text == null || text.isEmpty ? null : text;
+  }
+
+  /// Copies the selected text, if that is allowed. Returns whether it is.
+  bool copySelection() {
+    if (!options.enableCopy || !options.enableTextSelection || selection.isEmpty) return false;
+    // A browser only lets a page write to the clipboard while it handles the
+    // key press, so text that is already here must not wait.
+    final String? loaded = selection.textIfLoaded(content.textOf);
+    unawaited(
+      loaded != null
+          ? _copy(loaded)
+          : selectedText().then((String? text) async {
+              if (text != null) await _copy(text);
+            }),
+    );
+    return true;
+  }
+
+  Future<void> _copy(String text) async {
+    if (text.isEmpty) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } on PlatformException catch (error) {
+      debugPrint('flutter_pdfview: copying failed: $error');
+    }
+  }
+
+  void _onSelectionChanged() {
+    final int report = ++_report;
+    final String? text = selection.textIfLoaded(content.textOf);
+    if (text != null) {
+      _reportText(text);
+      return;
+    }
+    unawaited(
+      selection.readText(content.scanText).then((String? text) {
+        if (text != null && report == _report && !_disposed) _reportText(text);
+      }),
+    );
+  }
+
+  void _reportText(String text) {
+    final String? selected = text.isEmpty ? null : text;
+    if (selected == _reportedText) return;
+    _reportedText = selected;
+    callbacks()?.onTextSelectionChanged?.call(selected);
+  }
+
+  // ---------------------------------------------------------------- search
+
+  /// Searches the document and activates the first match.
+  ///
+  /// A search that a newer one or [clearSearch] replaces returns no matches.
+  Future<List<PdfTextMatch>> searchText(String query, {required bool caseSensitive}) async {
+    if (query.isEmpty || pageCount == 0) {
+      clearSearch();
+      return const <PdfTextMatch>[];
+    }
+    final List<SearchMatch>? found = await search.find(
+      query,
+      caseSensitive: caseSensitive,
+      pageCount: pageCount,
+      loadText: content.scanText,
+    );
+    if (found == null || _disposed) return const <PdfTextMatch>[];
+    if (found.isEmpty) {
+      callbacks()?.onSearchResultChanged?.call(-1, 0);
+      return const <PdfTextMatch>[];
+    }
+    activateMatch(0);
+    return <PdfTextMatch>[for (int i = 0; i < found.length; i++) _describe(i)];
+  }
+
+  /// Makes the match at [index] the active one and scrolls to it.
+  ///
+  /// Returns null when there is no such match.
+  PdfTextMatch? activateMatch(int index) {
+    if (index < 0 || index >= search.matches.length) return null;
+    search.current = index;
+    final SearchMatch match = search.matches[index];
+    if (navigator.viewport.layout != null) {
+      if (match.rects.isEmpty) {
+        navigator.goToPage(match.page, animate: true);
+      } else {
+        navigator.reveal(match.page, match.rects.first);
+      }
+    }
+    callbacks()?.onSearchResultChanged?.call(index, search.matches.length);
+    return _describe(index);
+  }
+
+  /// Activates the match [step] places from the current one, wrapping around.
+  PdfTextMatch? stepMatch(int step) {
+    final int count = search.matches.length;
+    return count == 0 ? null : activateMatch((search.current + step) % count);
+  }
+
+  PdfTextMatch _describe(int index) {
+    final SearchMatch match = search.matches[index];
+    return PdfTextMatch(pageIndex: match.page, matchIndex: index, text: match.text);
+  }
+
+  /// Forgets the search and reports that there is none.
+  void clearSearch() {
+    search.clear();
+    callbacks()?.onSearchResultChanged?.call(-1, 0);
+  }
+
+  /// Stops pending work.
+  void dispose() {
+    _disposed = true;
+    _drag++;
+    selection.dispose();
+    search.dispose();
+  }
+}

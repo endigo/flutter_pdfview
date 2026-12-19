@@ -1,0 +1,168 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
+import 'package:flutter_pdfview_rust/flutter_pdfview_rust.dart';
+import 'package:flutter_pdfview_rust/src/engine/engine.dart';
+import 'package:flutter_pdfview_rust/src/viewer/viewer_services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_engine.dart';
+
+/// Shows a viewer over a fake engine and records everything it reports.
+///
+/// The view is 400 x 600 and so are the default pages, so that at zoom 1 a
+/// point on page 0 is a pixel in the view.
+class ViewerTester {
+  ViewerTester(this.tester, {FakeEngine? engine}) : engine = engine ?? FakeEngine();
+
+  final WidgetTester tester;
+  final FakeEngine engine;
+  final FakeDecoder decoder = FakeDecoder();
+  final List<String> events = <String>[];
+  final List<Uri> opened = <Uri>[];
+  PdfViewPlatformController? controller;
+  late PdfEngine Function() createEngine = () => engine;
+
+  static const Size viewSize = Size(400, 600);
+
+  late final PdfViewCallbacks callbacks = PdfViewCallbacks(
+    onRender: (int? pages) => events.add('render $pages'),
+    onLoadComplete: (int? pages) => events.add('load $pages'),
+    onPageChanged: (int? page, int? total) => events.add('page $page/$total'),
+    onError: (dynamic error) => events.add('error $error'),
+    onPageError: (int? page, dynamic error) => events.add('pageError $page $error'),
+    onPasswordRequired: (PDFPasswordFailure failure) => events.add('password ${failure.name}'),
+    onLinkHandler: (String? uri) => events.add('link $uri'),
+    onDraw: (double x, double y, double scale) => draws.add((x, y, scale)),
+    onTap: () => events.add('tap'),
+    onTextSelectionChanged: (String? text) => events.add('selection $text'),
+    onSearchResultChanged: (int index, int total) => events.add('search $index/$total'),
+  );
+
+  final List<(double, double, double)> draws = <(double, double, double)>[];
+
+  Widget build({
+    PdfViewSettings? settings,
+    PdfViewCreationParams? params,
+    Set<Factory<OneSequenceGestureRecognizer>>? gestureRecognizers,
+    Key? key,
+  }) {
+    final FlutterPdfViewRust platform = FlutterPdfViewRust(
+      services: ViewerServices(
+        createEngine: () => createEngine(),
+        decodePixels: decoder.call,
+        openUrl: (Uri url) async {
+          opened.add(url);
+          return true;
+        },
+      ),
+    );
+    return platform.buildView(
+      key: key,
+      creationParams:
+          params ??
+          PdfViewCreationParams(
+            pdfData: Uint8List.fromList(<int>[1]),
+            settings: settings ?? PdfViewSettings(),
+          ),
+      callbacks: callbacks,
+      gestureRecognizers: gestureRecognizers,
+      onPlatformViewCreated: (PdfViewPlatformController value) {
+        events.add('created');
+        controller = value;
+      },
+    );
+  }
+
+  Future<void> pump({
+    PdfViewSettings? settings,
+    PdfViewCreationParams? params,
+    Set<Factory<OneSequenceGestureRecognizer>>? gestureRecognizers,
+    bool disableAnimations = false,
+    bool settle = true,
+    double devicePixelRatio = 1,
+    Widget Function(Widget viewer)? wrap,
+  }) async {
+    tester.view.devicePixelRatio = devicePixelRatio;
+    tester.view.physicalSize = viewSize * devicePixelRatio;
+    addTearDown(tester.view.reset);
+    final Widget viewer = build(
+      settings: settings,
+      params: params,
+      gestureRecognizers: gestureRecognizers,
+    );
+    await tester.pumpWidget(
+      Builder(
+        builder: (BuildContext context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: wrap?.call(viewer) ?? viewer,
+          ),
+        ),
+      ),
+    );
+    if (settle) await tester.pumpAndSettle();
+  }
+
+  Future<Offset> position() => controller!.getPosition();
+
+  Future<double> scale() => controller!.getScale();
+
+  Future<int?> page() => controller!.getCurrentPage();
+
+  /// Lets a tap be told apart from a double tap.
+  Future<void> waitForDoubleTap() =>
+      tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 10));
+
+  Future<void> scroll(Offset delta, {Offset at = const Offset(200, 300)}) async {
+    await tester.sendEventToBinding(PointerScrollEvent(position: at, scrollDelta: delta));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> press(LogicalKeyboardKey key, {List<LogicalKeyboardKey> holding = const []}) async {
+    for (final LogicalKeyboardKey modifier in holding) {
+      await tester.sendKeyDownEvent(modifier);
+    }
+    await tester.sendKeyEvent(key);
+    for (final LogicalKeyboardKey modifier in holding.reversed) {
+      await tester.sendKeyUpEvent(modifier);
+    }
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> mouseDrag(Offset from, Offset to) async {
+    final TestGesture mouse = await tester.startGesture(from, kind: ui.PointerDeviceKind.mouse);
+    await tester.pump();
+    await mouse.moveTo(Offset.lerp(from, to, 0.5)!);
+    await tester.pump();
+    await mouse.moveTo(to);
+    await tester.pump();
+    await mouse.up();
+    await tester.pumpAndSettle();
+  }
+
+  /// Records what is written to the clipboard.
+  List<String> recordClipboard() {
+    final List<String> copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (
+      MethodCall call,
+    ) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map<Object?, Object?>)['text']! as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    return copied;
+  }
+}
