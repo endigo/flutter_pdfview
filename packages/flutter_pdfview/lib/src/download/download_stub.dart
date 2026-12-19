@@ -11,7 +11,7 @@ final class PdfDownload {
 
 /// Starts downloading [url] to a new temporary file.
 ///
-/// Unavailable without `dart:io`: PDFView has no native viewer there either.
+/// Unavailable without `dart:io` or a browser.
 PdfDownload startDownloadToTemporaryFile(Uri url, {Map<String, String>? headers}) {
   return PdfDownload._(
     Future<String>.error(UnsupportedError('PdfSource.network is not supported on this platform.')),

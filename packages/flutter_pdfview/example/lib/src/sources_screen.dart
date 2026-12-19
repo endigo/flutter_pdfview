@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:path_provider/path_provider.dart';
@@ -142,24 +143,27 @@ class _SourcesScreenState extends State<SourcesScreen> {
               _open('URL', PdfSource.network(url));
             },
           ),
-          SourceCard(
-            icon: Icons.description_outlined,
-            title: 'File',
-            description: 'A file your app downloaded or saved, by its path.',
-            code: 'PDFView(source: PdfSource.file(file.path))',
-            onOpen: () =>
-                _prepareAndOpen('File', () async => PdfSource.file((await _savedFile()).path)),
-          ),
-          SourceCard(
-            icon: Icons.insert_link,
-            title: 'URI',
-            description:
-                'file: URIs everywhere, and content: URIs on Android: what the system '
-                'file picker and other apps hand you.',
-            code: 'PDFView(source: PdfSource.uri(pickedUri))',
-            onOpen: () =>
-                _prepareAndOpen('URI', () async => PdfSource.uri((await _savedFile()).uri)),
-          ),
+          // A browser app has no file paths to open.
+          if (!kIsWeb) ...<Widget>[
+            SourceCard(
+              icon: Icons.description_outlined,
+              title: 'File',
+              description: 'A file your app downloaded or saved, by its path.',
+              code: 'PDFView(source: PdfSource.file(file.path))',
+              onOpen: () =>
+                  _prepareAndOpen('File', () async => PdfSource.file((await _savedFile()).path)),
+            ),
+            SourceCard(
+              icon: Icons.insert_link,
+              title: 'URI',
+              description:
+                  'file: URIs everywhere, and content: URIs on Android: what the system '
+                  'file picker and other apps hand you.',
+              code: 'PDFView(source: PdfSource.uri(pickedUri))',
+              onOpen: () =>
+                  _prepareAndOpen('URI', () async => PdfSource.uri((await _savedFile()).uri)),
+            ),
+          ],
           SourceCard(
             icon: Icons.memory,
             title: 'Bytes',
