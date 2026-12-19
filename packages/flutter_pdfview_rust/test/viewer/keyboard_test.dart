@@ -11,6 +11,30 @@ const List<LogicalKeyboardKey> control = <LogicalKeyboardKey>[LogicalKeyboardKey
 const List<LogicalKeyboardKey> meta = <LogicalKeyboardKey>[LogicalKeyboardKey.metaLeft];
 
 void main() {
+  testWidgets('leaves the focus to a field that opens later', (WidgetTester tester) async {
+    final FocusNode field = FocusNode();
+    addTearDown(field.dispose);
+    final ValueNotifier<bool> searching = ValueNotifier<bool>(false);
+    addTearDown(searching.dispose);
+    final ViewerTester viewer = ViewerTester(tester);
+    await viewer.pump(
+      wrap: (Widget child) => Column(
+        children: <Widget>[
+          ValueListenableBuilder<bool>(
+            valueListenable: searching,
+            builder: (_, bool open, _) => open
+                ? Focus(focusNode: field, autofocus: true, child: const SizedBox(height: 40))
+                : const SizedBox(height: 40),
+          ),
+          Expanded(child: child),
+        ],
+      ),
+    );
+    searching.value = true;
+    await tester.pumpAndSettle();
+    expect(field.hasPrimaryFocus, isTrue);
+  });
+
   testWidgets('navigates a vertical document', (WidgetTester tester) async {
     final ViewerTester viewer = ViewerTester(tester);
     await viewer.pump();
@@ -131,6 +155,7 @@ void main() {
   testWidgets('reduced motion jumps', (WidgetTester tester) async {
     final ViewerTester viewer = ViewerTester(tester);
     await viewer.pump(disableAnimations: true);
+    await viewer.focus();
     await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
     expect(await viewer.position(), const Offset(0, -540));
     await viewer.controller!.setPage(3, withAnimation: true);

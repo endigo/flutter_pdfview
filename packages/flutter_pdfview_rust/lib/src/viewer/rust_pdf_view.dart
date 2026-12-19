@@ -136,7 +136,6 @@ class _RustPdfViewState extends State<RustPdfView>
         MediaQuery.maybeDevicePixelRatioOf(context) ?? View.of(context).devicePixelRatio;
     return Focus(
       focusNode: _focusNode,
-      autofocus: true,
       onKeyEvent: (_, KeyEvent event) => _shortcuts.handle(event),
       child: ValueListenableBuilder<MouseCursor>(
         valueListenable: _input.cursor,

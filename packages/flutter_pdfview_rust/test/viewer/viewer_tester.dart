@@ -124,7 +124,18 @@ class ViewerTester {
     await tester.pumpAndSettle();
   }
 
+  /// Gives the viewer the keyboard, as a click in it does.
+  Future<void> focus() async {
+    final Finder focus = find.byWidgetPredicate(
+      (Widget widget) => widget is Focus && widget.focusNode?.debugLabel == 'PDF viewer',
+    );
+    tester.widget<Focus>(focus).focusNode!.requestFocus();
+    await tester.pump();
+  }
+
+  /// Presses [key] with the viewer focused.
   Future<void> press(LogicalKeyboardKey key, {List<LogicalKeyboardKey> holding = const []}) async {
+    await focus();
     for (final LogicalKeyboardKey modifier in holding) {
       await tester.sendKeyDownEvent(modifier);
     }

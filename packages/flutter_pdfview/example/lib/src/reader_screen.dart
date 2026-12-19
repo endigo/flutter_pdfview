@@ -49,12 +49,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   bool _searching = false;
   late final TextEditingController _query = TextEditingController(text: widget.searchHint);
+  final FocusNode _queryFocus = FocusNode();
   int _matchIndex = -1;
   int _matchTotal = 0;
 
   @override
   void dispose() {
     _query.dispose();
+    _queryFocus.dispose();
     super.dispose();
   }
 
@@ -171,6 +173,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
     });
   }
 
+  void _openSearch() {
+    setState(() => _searching = true);
+    // Autofocus would lose to the viewer if the user clicked in it before.
+    _queryFocus.requestFocus();
+  }
+
   Future<void> _search() async {
     final String query = _query.text.trim();
     final List<PdfTextMatch> matches = await _controller?.searchText(query) ?? <PdfTextMatch>[];
@@ -247,9 +255,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ? 'No text layer on this device or engine'
               : 'Find in document',
           icon: const Icon(Icons.search),
-          onPressed: _textLayer == true && _rendered
-              ? () => setState(() => _searching = true)
-              : null,
+          onPressed: _textLayer == true && _rendered ? _openSearch : null,
         ),
         PopupMenuButton<PdfColorMode>(
           tooltip: 'Page colors',
@@ -326,7 +332,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       ),
       title: TextField(
         controller: _query,
-        autofocus: true,
+        focusNode: _queryFocus,
         textInputAction: TextInputAction.search,
         decoration: const InputDecoration(hintText: 'Find in document', border: InputBorder.none),
         onSubmitted: (_) => _search(),
