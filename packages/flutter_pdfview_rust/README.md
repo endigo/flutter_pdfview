@@ -31,7 +31,8 @@ and iOS.
 | Web | WebAssembly in a Web Worker | Any browser Flutter supports |
 
 Flutter 3.44 or later is required. Android and iOS apps contain none of this: they
-use the viewers in `flutter_pdfview`.
+use the viewers in `flutter_pdfview`. To use this engine on Android as well, add
+[`flutter_pdfview_android_rust`](https://pub.dev/packages/flutter_pdfview_android_rust).
 
 **You do not need Rust.** The first desktop build downloads the library for its
 platform (about 5 MB) from this repository's GitHub releases and checks it against
@@ -65,6 +66,8 @@ documents, add this to `macos/Runner/DebugProfile.entitlements` and
   the file.
 - With a Content-Security-Policy, allow `worker-src 'self'` and
   `script-src 'self' 'wasm-unsafe-eval'`.
+- A right click opens the browser's menu. To get the viewer's own menu with *Copy* and
+  *Select all*, call `BrowserContextMenu.disableContextMenu()` in your app.
 - No special headers are needed. The module does not use `SharedArrayBuffer`.
 
 ## Limitations

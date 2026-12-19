@@ -104,8 +104,8 @@ class PDFViewController {
 
   /// Jumps to the zero-based [page] and returns whether the jump succeeded.
   ///
-  /// When [withAnimation] is true, the web, desktop and
-  /// `flutter_pdfview_android_pdfium` animate the scroll
+  /// When [withAnimation] is true, the web, desktop, `flutter_pdfview_android_rust`
+  /// and `flutter_pdfview_android_pdfium` animate the scroll
   /// ([#251](https://github.com/endigo/flutter_pdfview/pull/251)). iOS and
   /// Android's default engine ignore the flag (instant jump). Defaults to
   /// `false` so existing callers keep the previous behaviour.

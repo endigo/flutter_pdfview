@@ -1,14 +1,19 @@
 import 'dart:io';
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import 'source_exception.dart';
 
 /// Whether [writeImageFile] can work on this platform.
 const bool canWriteFiles = true;
 
-/// Reads the document that `PdfViewCreationParams.filePath` names: a path or a
-/// `file:` URI.
+/// Reads the document that `PdfViewCreationParams.filePath` names: a path, a
+/// `file:` URI or, on Android, a `content:` URI.
 Future<Uint8List> readDocumentFile(String filePath) async {
+  if (Platform.isAndroid && filePath.toLowerCase().startsWith('content:')) {
+    return readContentUri(filePath);
+  }
   if (RegExp('^[a-z][a-z0-9+.-]+://', caseSensitive: false).hasMatch(filePath) &&
       !_isFileUri(filePath)) {
     throw PdfSourceException(
@@ -26,6 +31,30 @@ Future<Uint8List> readDocumentFile(String filePath) async {
       'cannot create document: File is not readable at $path: '
       '${error.osError?.message ?? error.message}.',
     );
+  }
+}
+
+const MethodChannel _android = MethodChannel('plugins.endigo.io/pdfview_android_rust');
+
+/// Reads a document that another Android app provides.
+///
+/// Only Android itself can open it, so `flutter_pdfview_android_rust` copies it
+/// to a temporary file.
+@visibleForTesting
+Future<Uint8List> readContentUri(String uri) async {
+  final String path;
+  try {
+    path = (await _android.invokeMethod<String>('copyContent', uri))!;
+  } on PlatformException catch (error) {
+    throw PdfSourceException('cannot create document: Could not open $uri: ${error.message}.');
+  }
+  final File copy = File(path);
+  try {
+    return await copy.readAsBytes();
+  } on FileSystemException catch (error) {
+    throw PdfSourceException('cannot create document: Could not read $uri: ${error.message}.');
+  } finally {
+    await copy.delete().then<void>((_) {}, onError: (_) {});
   }
 }
 

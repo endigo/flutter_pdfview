@@ -92,10 +92,48 @@ void main() {
     expect(requests, isEmpty);
   });
 
-  test('phones get no library', () {
-    for (final Architecture architecture in Architecture.values) {
-      expect(rustTarget(OS.android, architecture), isNull);
-      expect(rustTarget(OS.iOS, architecture), isNull);
+  test('phones get no library', () async {
+    for (final OS os in <OS>[OS.android, OS.iOS]) {
+      await testCodeBuildHook(
+        mainMethod: (List<String> args) => build(args, buildEngineLibrary),
+        targetOS: os,
+        targetArchitecture: Architecture.arm64,
+        check: (_, BuildOutput output) => expect(output.assets.code, isEmpty),
+      );
     }
+  });
+
+  test('flutter_pdfview_android_rust needs to know where the engine is', () async {
+    await expectLater(
+      testCodeBuildHook(
+        mainMethod: (List<String> args) => build(args, buildAndroidEngineLibrary),
+        targetOS: OS.android,
+        targetArchitecture: Architecture.arm64,
+        check: (_, _) {},
+      ),
+      throwsA(anything),
+    );
+  });
+
+  test('the Android engine is linked with the NDK for 16 KB pages', () async {
+    Uri tool(String name) => (File('${temp.path}/$name')..createSync()).uri;
+    await testCodeBuildHook(
+      mainMethod: (List<String> args) => build(args, (BuildInput input, _) async {
+        final Map<String, String> environment = androidCargoEnvironment(
+          input.config.code,
+          rustTarget(OS.android, Architecture.arm)!,
+        );
+        expect(environment['CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER'], '${temp.path}/clang');
+        expect(
+          environment['RUSTFLAGS'],
+          allOf(contains('--target=armv7a-linux-androideabi24'), contains('max-page-size=16384')),
+        );
+      }),
+      targetOS: OS.android,
+      targetArchitecture: Architecture.arm,
+      targetAndroidNdkApi: 24,
+      cCompiler: CCompilerConfig(archiver: tool('ar'), compiler: tool('clang'), linker: tool('ld')),
+      check: (_, _) {},
+    );
   });
 }

@@ -7,7 +7,7 @@ import 'dart:ui' show Offset, Rect, Size;
 import 'package:ffi/ffi.dart';
 
 import '../engine.dart';
-import 'bindings.dart';
+import 'library.dart';
 import 'worker_pool.dart';
 
 /// A document as opened by the engine.

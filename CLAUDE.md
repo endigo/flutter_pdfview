@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is a Flutter plugin that shows PDFs on iOS, Android, web, macOS, Windows and Linux:
 - **iOS**: Uses native PDFKit (iOS 13.0+), implemented in Swift
-- **Android**: Uses Jetpack androidx.pdf (Android's own renderer, `PdfView` + `SandboxedPdfLoader`), implemented in Kotlin. The 1.x AndroidPdfViewer/PDFium engine lives on as the opt-in `packages/flutter_pdfview_android_pdfium` package (federated override: an app that depends on it directly gets it instead)
+- **Android**: Uses Jetpack androidx.pdf (Android's own renderer, `PdfView` + `SandboxedPdfLoader`), implemented in Kotlin. The 1.x AndroidPdfViewer/PDFium engine lives on as the opt-in `packages/flutter_pdfview_android_pdfium` package (federated override: an app that depends on it directly gets it instead). `packages/flutter_pdfview_android_rust` is opt-in the same way and uses the Rust engine below
 - **Web, macOS, Windows, Linux**: `packages/flutter_pdfview_rust`, a Rust engine ([hayro](https://github.com/LaurenzV/hayro)) with a viewer written in Flutter. Endorsed, so apps get it without adding it
 
 ## Repository Layout
@@ -30,6 +30,7 @@ packages/
     lib/
     test/
   flutter_pdfview_android_pdfium/       opt-in PDFium engine for Android
+  flutter_pdfview_android_rust/         opt-in Rust engine for Android: a hook and a content: URI reader
   flutter_pdfview_rust/                 web, macOS, Windows and Linux
     rust/                 the engine: a standalone cargo workspace with a C ABI
     hook/build.dart       bundles the native library into desktop apps
@@ -97,6 +98,7 @@ checking that the tag's version matches the package's `pubspec.yaml`:
 | `flutter_pdfview_platform_interface-v<version>` | `packages/flutter_pdfview_platform_interface` |
 | `flutter_pdfview_android_pdfium-v<version>` | `packages/flutter_pdfview_android_pdfium` |
 | `flutter_pdfview_rust-v<version>` | `packages/flutter_pdfview_rust` |
+| `flutter_pdfview_android_rust-v<version>` | `packages/flutter_pdfview_android_rust` |
 
 Push the interface's tag first when a release needs a new interface version. Publish
 `flutter_pdfview_rust` before a `flutter_pdfview` that needs it, and its engine release
@@ -172,6 +174,9 @@ flutter pub publish
      real documents can reach: hayro copes with damaged and recursive input by itself
    - Needs Rust in this repository (the hook runs cargo). Apps that use the published package
      download a library whose checksum is in `prebuilt.json`
+   - On Android the library belongs to `flutter_pdfview_android_rust`, because a package can only
+     bundle libraries under its own name. Its hook calls `buildAndroidEngineLibrary` here, and
+     `ffi/library.dart` looks the functions up by file name instead of through `@Native`
    - The wasm module is not in git. Build it with `tool/build_wasm.sh` before running on the web
    - The root `.gitignore` ignores every `build/` folder, so never name a source folder `build`
 
@@ -213,6 +218,8 @@ flutter pub publish
 - Default engine: minimum SDK 28, compile SDK 36 with `compileSdkExtension 19` (required by
   androidx.pdf in the plugin *and* the app). Vertical scrolling only
 - PDFium package: minimum SDK 21; horizontal paging; no text layer
+- Rust package: minimum SDK 24; horizontal paging and text layer. Run `flutter clean` in the example
+  after removing it, or the library from the last build stays in the app
 - Kotlin, JVM target 17. KGP is applied whenever AGP's built-in Kotlin is off — via
   `pluginManager.apply`, never an `apply plugin:` line, which Flutter text-matches
 - True hybrid composition (`initExpensiveAndroidView`)
@@ -234,7 +241,8 @@ the method-channel controller, and text-layer method-channel decoding
 Android has a Robolectric/JUnit suite run via `melos run test:android` (wraps
 `scripts/run_android_unit_tests.sh`; set `ANDROID_MODULE=packages/flutter_pdfview_android_pdfium/android`
 for the PDFium package, whose suite includes `FlutterPDFViewTextLayerTest` for the
-unsupported-path codes). Keep both green.
+unsupported-path codes, or `packages/flutter_pdfview_android_rust/android` for the Rust
+package). Keep all green.
 
 `flutter_pdfview_rust` has three suites:
 

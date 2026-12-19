@@ -32,7 +32,7 @@ jobs:
         # Infos are not fatal: newer Flutter releases add deprecations (e.g. the
         # material.dart move) that the package's minimum Flutter cannot adopt.
         run: |
-          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example packages/flutter_pdfview_android_pdfium packages/flutter_pdfview_rust; do
+          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example packages/flutter_pdfview_android_pdfium packages/flutter_pdfview_rust packages/flutter_pdfview_android_rust; do
             (cd "$pkg" && flutter analyze --no-pub --no-fatal-infos .)
           done
       - name: Test
@@ -151,6 +151,10 @@ jobs:
           - engine: pdfium
             module: packages/flutter_pdfview_android_pdfium/android
             plugin_class: io.endigo.plugins.pdfviewflutter.pdfium.PDFViewFlutterPlugin
+          # The opt-in flutter_pdfview_android_rust package, likewise.
+          - engine: rust
+            module: packages/flutter_pdfview_android_rust/android
+            plugin_class: io.endigo.plugins.pdfviewflutter.rust.PDFViewFlutterPlugin
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -163,10 +167,16 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Opt the example into the PDFium engine
-        if: matrix.engine == 'pdfium'
+      - name: Install Rust for Android
+        if: matrix.engine == 'rust'
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustup default stable
+      - name: Opt the example into the engine
+        if: matrix.engine != 'bundled'
         working-directory: packages/flutter_pdfview/example
-        run: dart pub add 'flutter_pdfview_android_pdfium:{"path":"../../flutter_pdfview_android_pdfium"}'
+        run: dart pub add 'flutter_pdfview_android_${{ matrix.engine }}:{"path":"../../flutter_pdfview_android_${{ matrix.engine }}"}'
       - name: Resolve workspace
         run: flutter pub get
       - name: Build example APK
@@ -187,6 +197,9 @@ jobs:
           apk=build/app/outputs/flutter-apk/app-debug.apk
           ls -l "$apk"
           unzip -l "$apk" | grep '\.so$' || true
+          # The Rust engine, for three architectures, only where an app asks for it.
+          engines="$(unzip -l "$apk" | grep -c 'libflutter_pdfview_engine\.so$' || true)"
+          test "$engines" -eq ${{ matrix.engine == 'rust' && 3 || 0 }}
       - name: Android unit tests
         env:
           ANDROID_MODULE: ${{ matrix.module }}
@@ -224,6 +237,17 @@ jobs:
             target: google_apis
             text_layer: false
             password_open: true
+          # Does everything on every version.
+          - engine: rust
+            api: 28
+            target: google_apis
+            text_layer: true
+            password_open: true
+          - engine: rust
+            api: 35
+            target: google_apis
+            text_layer: true
+            password_open: true
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM
@@ -241,10 +265,16 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Opt the example into the PDFium engine
-        if: matrix.engine == 'pdfium'
+      - name: Install Rust for Android
+        if: matrix.engine == 'rust'
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustup default stable
+      - name: Opt the example into the engine
+        if: matrix.engine != 'androidx'
         working-directory: packages/flutter_pdfview/example
-        run: dart pub add 'flutter_pdfview_android_pdfium:{"path":"../../flutter_pdfview_android_pdfium"}'
+        run: dart pub add 'flutter_pdfview_android_${{ matrix.engine }}:{"path":"../../flutter_pdfview_android_${{ matrix.engine }}"}'
       - name: Resolve workspace
         run: flutter pub get
       - name: Pre-build the test APK

@@ -171,7 +171,8 @@ class PDFView extends StatefulWidget {
   /// Indicates whether or not the user can swipe horizontally to change pages in the PDF document.
   /// If set to true, horizontal swiping is enabled.
   ///
-  /// On Android this needs `flutter_pdfview_android_pdfium`; the default
+  /// On Android this needs `flutter_pdfview_android_rust` or
+  /// `flutter_pdfview_android_pdfium`; the default
   /// `androidx.pdf` engine scrolls vertically only and ignores it, as it does
   /// [pageFling] and [pageSnap]. Every other platform supports it.
   final bool swipeHorizontal;
@@ -308,7 +309,7 @@ class PDFView extends StatefulWidget {
   ///   ([#108](https://github.com/endigo/flutter_pdfview/issues/108)).
   /// - **Android** (default `androidx.pdf` engine): `false` clears any selection
   ///   and drops new ones as they appear, at runtime.
-  /// - **Web and desktop**: `false` clears any selection and prevents new ones.
+  /// - **Web, desktop and `flutter_pdfview_android_rust`**: `false` clears any selection and prevents new ones.
   /// - **Android with `flutter_pdfview_android_pdfium`**: no selection UI, so
   ///   `false` only suppresses the long-press callback, applied on the next
   ///   document load.
@@ -320,8 +321,9 @@ class PDFView extends StatefulWidget {
   /// stop text leaving the document entirely.
   ///
   /// On Android's default `androidx.pdf` engine it removes Copy, Copy link and
-  /// smart actions from the selection menu. On the web and desktop it disables
-  /// the copy shortcut. No effect with `flutter_pdfview_android_pdfium`, which has no selection.
+  /// smart actions from the selection menu. On the web and desktop, and
+  /// with `flutter_pdfview_android_rust`, it disables the copy shortcut and removes Copy
+  /// from the menu. No effect with `flutter_pdfview_android_pdfium`, which has no selection.
   final bool enableCopy;
 
   @override

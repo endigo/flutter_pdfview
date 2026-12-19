@@ -96,6 +96,26 @@ void main() {
     expect(result.rendered, textPageCount);
   });
 
+  group('a content: URI', () {
+    // Served by the provider in android/app/src/debug/AndroidManifest.xml.
+    Uri content(String name) =>
+        Uri.parse('content://com.example.flutter_pdfview_example.files/documents/$name');
+
+    testWidgets('opens', (WidgetTester tester) async {
+      final Directory files = await getApplicationSupportDirectory();
+      await File('${files.path}/content-demo-text.pdf').writeAsBytes(textBytes, flush: true);
+      final result = await open(tester, PdfSource.uri(content('content-demo-text.pdf')));
+      expect(result.errors, isEmpty);
+      expect(result.rendered, textPageCount);
+    });
+
+    testWidgets('that does not exist reports an error', (WidgetTester tester) async {
+      final result = await open(tester, PdfSource.uri(content('not-there.pdf')));
+      expect(result.rendered, isNull);
+      expect(result.errors, isNotEmpty);
+    });
+  }, skip: !Platform.isAndroid);
+
   testWidgets('bytes open', (WidgetTester tester) async {
     final result = await open(tester, PdfSource.bytes(textBytes));
     expect(result.errors, isEmpty);

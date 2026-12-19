@@ -12,6 +12,9 @@ EXTENSIONS = {
     "x86_64-pc-windows-msvc": "dll",
     "x86_64-unknown-linux-gnu": "so",
     "aarch64-unknown-linux-gnu": "so",
+    "aarch64-linux-android": "so",
+    "armv7-linux-androideabi": "so",
+    "x86_64-linux-android": "so",
 }
 BASE = "https://github.com/endigo/flutter_pdfview/releases/download"
 

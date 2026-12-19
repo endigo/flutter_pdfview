@@ -6,16 +6,18 @@ name: Publish to pub.dev
 #   flutter_pdfview_platform_interface-v1.2.0 -> packages/flutter_pdfview_platform_interface
 #   flutter_pdfview_android_pdfium-v1.0.0     -> packages/flutter_pdfview_android_pdfium
 #   flutter_pdfview_rust-v0.1.0               -> packages/flutter_pdfview_rust
+#   flutter_pdfview_android_rust-v0.1.0       -> packages/flutter_pdfview_android_rust
 #
 # pub.dev must have automated publishing enabled for each package, for this
 # repository, with the matching tag pattern: `v{{version}}`,
 # `flutter_pdfview_platform_interface-v{{version}}`,
-# `flutter_pdfview_android_pdfium-v{{version}}` and `flutter_pdfview_rust-v{{version}}`.
+# `flutter_pdfview_android_pdfium-v{{version}}`, `flutter_pdfview_rust-v{{version}}` and
+# `flutter_pdfview_android_rust-v{{version}}`.
 #
 # Push the interface's tag first when a release needs a new interface version:
 # the app-facing package cannot be published until its dependency exists. The same
 # goes for flutter_pdfview_rust, which needs its engine release before that: see
-# packages/flutter_pdfview_rust/tool/README.md.
+# packages/flutter_pdfview_rust/tool/README.md. flutter_pdfview_android_rust comes after it.
 
 on:
   push:
@@ -24,6 +26,7 @@ on:
       - 'flutter_pdfview_platform_interface-v[0-9]+.[0-9]+.[0-9]+*'
       - 'flutter_pdfview_android_pdfium-v[0-9]+.[0-9]+.[0-9]+*'
       - 'flutter_pdfview_rust-v[0-9]+.[0-9]+.[0-9]+*'
+      - 'flutter_pdfview_android_rust-v[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
   publish:
@@ -45,6 +48,9 @@ jobs:
             flutter_pdfview_android_pdfium-v*)
               package=flutter_pdfview_android_pdfium
               version="${tag#flutter_pdfview_android_pdfium-v}" ;;
+            flutter_pdfview_android_rust-v*)
+              package=flutter_pdfview_android_rust
+              version="${tag#flutter_pdfview_android_rust-v}" ;;
             flutter_pdfview_rust-v*)
               package=flutter_pdfview_rust
               version="${tag#flutter_pdfview_rust-v}" ;;

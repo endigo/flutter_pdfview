@@ -1,0 +1,73 @@
+import 'dart:ffi';
+import 'dart:io';
+
+import 'bindings.dart' as native;
+
+export 'bindings.dart' show kEngineAbiVersion, kRenderDark;
+
+/// The engine on Android, where `flutter_pdfview_android_rust` bundles it.
+///
+/// A package can only bundle libraries under its own name, so the `@Native`
+/// bindings of this package do not find that one.
+final DynamicLibrary? _android = Platform.isAndroid
+    ? DynamicLibrary.open('libflutter_pdfview_engine.so')
+    : null;
+
+typedef _PageJsonNative = Int32 Function(Int32, Int32, Pointer<Pointer<Uint8>>, Pointer<Size>);
+typedef _PageJson = int Function(int, int, Pointer<Pointer<Uint8>>, Pointer<Size>);
+
+/// `fpv_abi_version`. Like the rest, throws an [ArgumentError] when the app has
+/// no engine.
+final int Function() fpvAbiVersion =
+    _android?.lookupFunction<Uint32 Function(), int Function()>('fpv_abi_version', isLeaf: true) ??
+    native.fpvAbiVersion;
+
+/// `fpv_free`.
+final void Function(Pointer<Uint8>, int) fpvFree =
+    _android
+        ?.lookupFunction<Void Function(Pointer<Uint8>, Size), void Function(Pointer<Uint8>, int)>(
+          'fpv_free',
+        ) ??
+    native.fpvFree;
+
+/// `fpv_open`.
+final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int) fpvOpen =
+    _android?.lookupFunction<
+      Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+      int Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
+    >('fpv_open') ??
+    native.fpvOpen;
+
+/// `fpv_close`.
+final void Function(int) fpvClose =
+    _android?.lookupFunction<Void Function(Int32), void Function(int)>('fpv_close') ??
+    native.fpvClose;
+
+/// `fpv_page_count`.
+final int Function(int) fpvPageCount =
+    _android?.lookupFunction<Int32 Function(Int32), int Function(int)>('fpv_page_count') ??
+    native.fpvPageCount;
+
+/// `fpv_page_sizes`.
+final int Function(int, Pointer<Float>, int) fpvPageSizes =
+    _android?.lookupFunction<
+      Int32 Function(Int32, Pointer<Float>, Size),
+      int Function(int, Pointer<Float>, int)
+    >('fpv_page_sizes') ??
+    native.fpvPageSizes;
+
+/// `fpv_render`.
+final int Function(int, int, double, int, int, int, int, int, Pointer<Uint8>, int) fpvRender =
+    _android?.lookupFunction<
+      Int32 Function(Int32, Int32, Float, Int32, Int32, Int32, Int32, Uint32, Pointer<Uint8>, Size),
+      int Function(int, int, double, int, int, int, int, int, Pointer<Uint8>, int)
+    >('fpv_render') ??
+    native.fpvRender;
+
+/// `fpv_page_text`.
+final int Function(int, int, Pointer<Pointer<Uint8>>, Pointer<Size>) fpvPageText =
+    _android?.lookupFunction<_PageJsonNative, _PageJson>('fpv_page_text') ?? native.fpvPageText;
+
+/// `fpv_page_links`.
+final int Function(int, int, Pointer<Pointer<Uint8>>, Pointer<Size>) fpvPageLinks =
+    _android?.lookupFunction<_PageJsonNative, _PageJson>('fpv_page_links') ?? native.fpvPageLinks;

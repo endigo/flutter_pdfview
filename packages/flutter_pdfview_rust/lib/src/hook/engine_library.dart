@@ -17,16 +17,20 @@ const String _crate = 'flutter_pdfview_engine';
 /// Name of the library that holds the `@Native` bindings.
 const String kEngineAssetName = 'src/engine/ffi/bindings.dart';
 
-/// The Rust target to build for, or null where the package adds nothing.
-///
-/// Android and iOS use their own viewers in `flutter_pdfview`, and the web
-/// uses the WebAssembly module.
+/// Key under which the hook of this package tells the one of
+/// `flutter_pdfview_android_rust` where the engine is.
+const String _packageRootKey = 'package_root';
+
+/// The Rust target to build for, or null where there is no engine library.
 String? rustTarget(OS os, Architecture architecture) => switch ((os, architecture)) {
   (OS.macOS, Architecture.arm64) => 'aarch64-apple-darwin',
   (OS.macOS, Architecture.x64) => 'x86_64-apple-darwin',
   (OS.windows, Architecture.x64) => 'x86_64-pc-windows-msvc',
   (OS.linux, Architecture.x64) => 'x86_64-unknown-linux-gnu',
   (OS.linux, Architecture.arm64) => 'aarch64-unknown-linux-gnu',
+  (OS.android, Architecture.arm64) => 'aarch64-linux-android',
+  (OS.android, Architecture.arm) => 'armv7-linux-androideabi',
+  (OS.android, Architecture.x64) => 'x86_64-linux-android',
   _ => null,
 };
 
@@ -34,33 +38,62 @@ String? rustTarget(OS os, Architecture architecture) => switch ((os, architectur
 String prebuiltFileName(String target, OS os) =>
     '$_crate-$target.${os.dylibFileName('').split('.').last}';
 
-/// Adds the engine library for the target platform to [output].
+/// Adds the engine library for a desktop platform to [output].
+///
+/// Phones get nothing: Android and iOS apps use the viewers in
+/// `flutter_pdfview`, unless `flutter_pdfview_android_rust` adds the library
+/// with [buildAndroidEngineLibrary].
 Future<void> buildEngineLibrary(BuildInput input, BuildOutputBuilder output) async {
   if (!input.config.buildCodeAssets) {
     return;
   }
+  final OS os = input.config.code.targetOS;
+  if (os == OS.android) {
+    output.metadata[_packageRootKey] = input.packageRoot.toFilePath();
+  } else if (os == OS.macOS || os == OS.windows || os == OS.linux) {
+    await _addLibrary(input, output, enginePackage: input.packageRoot, asset: kEngineAssetName);
+  }
+}
+
+/// Adds the engine library for Android to [output], on behalf of
+/// `flutter_pdfview_android_rust`.
+Future<void> buildAndroidEngineLibrary(BuildInput input, BuildOutputBuilder output) async {
+  if (!input.config.buildCodeAssets || input.config.code.targetOS != OS.android) {
+    return;
+  }
+  final Object? root = input.metadata['flutter_pdfview_rust'][_packageRootKey];
+  if (root is! String) {
+    throw StateError('${input.packageName} needs the build hook of flutter_pdfview_rust.');
+  }
+  await _addLibrary(input, output, enginePackage: Uri.directory(root), asset: 'engine');
+}
+
+Future<void> _addLibrary(
+  BuildInput input,
+  BuildOutputBuilder output, {
+  required Uri enginePackage,
+  required String asset,
+}) async {
   final CodeConfig code = input.config.code;
   final OS os = code.targetOS;
   final String? target = rustTarget(os, code.targetArchitecture);
   if (target == null) {
-    if (os == OS.macOS || os == OS.windows || os == OS.linux) {
-      throw UnsupportedError(
-        'flutter_pdfview_rust does not support ${code.targetArchitecture} on $os yet.',
-      );
-    }
-    return;
+    throw UnsupportedError(
+      '${input.packageName} does not support ${code.targetArchitecture} on $os yet.',
+    );
   }
 
   final Object? fromSource = input.userDefines['build_from_source'];
   if (fromSource is! bool?) {
-    throw const FormatException(
-      'hooks.user_defines.flutter_pdfview_rust.build_from_source must be true or false.',
+    throw FormatException(
+      'hooks.user_defines.${input.packageName}.build_from_source must be true or false.',
     );
   }
-  final File library = fromSource ?? isRepositoryCheckout(input.packageRoot)
-      ? await _cargoBuild(input, output, target)
+  final File library = fromSource ?? isRepositoryCheckout(enginePackage)
+      ? await _cargoBuild(input, output, target, enginePackage.resolve('rust/'))
       : await downloadPrebuilt(
-          manifest: File.fromUri(input.packageRoot.resolve('prebuilt.json')),
+          package: input.packageName,
+          manifest: File.fromUri(enginePackage.resolve('prebuilt.json')),
           target: target,
           os: os,
           cache: Directory.fromUri(input.outputDirectoryShared.resolve('prebuilt/')),
@@ -69,7 +102,7 @@ Future<void> buildEngineLibrary(BuildInput input, BuildOutputBuilder output) asy
   output.assets.code.add(
     CodeAsset(
       package: input.packageName,
-      name: kEngineAssetName,
+      name: asset,
       linkMode: DynamicLoadingBundled(),
       file: library.uri,
     ),
@@ -84,8 +117,12 @@ bool isRepositoryCheckout(Uri packageRoot) {
       workspace.readAsStringSync().contains('name: flutter_pdfview_workspace');
 }
 
-Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String target) async {
-  final Uri rust = input.packageRoot.resolve('rust/');
+Future<File> _cargoBuild(
+  BuildInput input,
+  BuildOutputBuilder output,
+  String target,
+  Uri rust,
+) async {
   output.dependencies.addAll(<Uri>[
     rust.resolve('Cargo.toml'),
     rust.resolve('Cargo.lock'),
@@ -118,11 +155,12 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String tar
           // Flutter rewrites the install name to a longer one.
           'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names',
         },
+        if (code.targetOS == OS.android) ...androidCargoEnvironment(code, target),
       },
     );
   } on ProcessException catch (error) {
     throw StateError(
-      'flutter_pdfview_rust builds its engine from source here and needs Rust. '
+      '${input.packageName} builds its engine from source here and needs Rust. '
       'Install it from https://rustup.rs and build again. ($error)',
     );
   }
@@ -135,6 +173,25 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String tar
   return File.fromUri(
     targetDir.uri.resolve('$target/release/${code.targetOS.dylibFileName(_crate)}'),
   );
+}
+
+/// What cargo needs to link with the Android NDK.
+Map<String, String> androidCargoEnvironment(CodeConfig code, String target) {
+  final Uri? clang = code.cCompiler?.compiler;
+  if (clang == null) {
+    throw StateError(
+      'Building the PDF engine for Android needs the Android NDK. Install it with the SDK Manager '
+      'of Android Studio and build again.',
+    );
+  }
+  final String clangTarget = target.replaceFirst('armv7-', 'armv7a-');
+  return <String, String>{
+    'CARGO_TARGET_${target.toUpperCase().replaceAll('-', '_')}_LINKER': clang.toFilePath(),
+    'RUSTFLAGS':
+        '-C link-arg=--target=$clangTarget${code.android.targetNdkApi} '
+        // Android 15 devices may have memory pages of 16 KB.
+        '-C link-arg=-Wl,-z,max-page-size=16384',
+  };
 }
 
 /// IDEs start builds without the shell's PATH, so look where rustup installs.
@@ -155,22 +212,23 @@ Future<File> downloadPrebuilt({
   required OS os,
   required Directory cache,
   required BuildOutputBuilder output,
+  String package = 'flutter_pdfview_rust',
   String baseUrl = 'https://github.com/endigo/flutter_pdfview/releases/download',
 }) async {
   output.dependencies.add(manifest.uri);
-  const String fromSource =
+  final String fromSource =
       'To build the engine yourself instead, install Rust (https://rustup.rs) and add this to the '
       "pubspec.yaml of your app (or of your pub workspace's root):\n"
       '  hooks:\n'
       '    user_defines:\n'
-      '      flutter_pdfview_rust:\n'
+      '      $package:\n'
       '        build_from_source: true';
 
   final Map<String, Object?> json =
       jsonDecode(await manifest.readAsString()) as Map<String, Object?>;
   final Object? expected = (json['sha256']! as Map<String, Object?>)[target];
   if (expected is! String) {
-    throw StateError('flutter_pdfview_rust has no prebuilt engine for $target. $fromSource');
+    throw StateError('$package has no prebuilt engine for $target. $fromSource');
   }
 
   final File library = File.fromUri(cache.uri.resolve('$expected/${os.dylibFileName(_crate)}'));
@@ -184,14 +242,14 @@ Future<File> downloadPrebuilt({
     bytes = await _get(url);
   } on IOException catch (error) {
     throw StateError(
-      'Could not download the flutter_pdfview_rust engine from $url: $error\n'
+      'Could not download the $package engine from $url: $error\n'
       'Check the network connection and build again. $fromSource',
     );
   }
   final String actual = _sha256(bytes);
   if (actual != expected) {
     throw StateError(
-      'The flutter_pdfview_rust engine downloaded from $url does not match its published '
+      'The $package engine downloaded from $url does not match its published '
       'checksum, so it was not used.\n  expected $expected\n  received $actual\n$fromSource',
     );
   }

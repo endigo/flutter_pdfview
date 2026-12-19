@@ -15,7 +15,9 @@ published, so a release has two steps.
    library and compares its checksum, builds the WebAssembly module into the
    package and publishes it to pub.dev.
 
-Publish this package before a `flutter_pdfview` version that depends on it.
+Publish this package before a `flutter_pdfview` version that depends on it, and before
+`flutter_pdfview_android_rust`, which takes its library from the same engine release
+(tag `flutter_pdfview_android_rust-v<version>`).
 
 Inside this repository the hook always builds the engine from `rust/` with
 cargo, so local changes take effect without a release. A macOS release build is
@@ -23,4 +25,10 @@ universal and needs both targets:
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
+```
+
+Android builds with `flutter_pdfview_android_rust` need the Android NDK and:
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ```

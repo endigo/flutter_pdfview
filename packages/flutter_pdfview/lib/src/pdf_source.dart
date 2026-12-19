@@ -36,6 +36,9 @@ sealed class PdfSource {
 
   /// A document by URI: `file:` on every platform but the web, and on Android also
   /// `content:`, as returned by the system file picker or a content provider.
+  ///
+  /// On the web, a `blob:` URL, such as `URL.createObjectURL` gives for a file
+  /// from an `<input type="file">`.
   const factory PdfSource.uri(Uri uri) = UriPdfSource;
 
   /// A document downloaded over HTTP(S), with optional request [headers]
