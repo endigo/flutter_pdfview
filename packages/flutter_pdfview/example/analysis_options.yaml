@@ -1,5 +1,11 @@
 # The example is an app, not a library: it keeps the package's rules except
 # the one that requires API docs on every public member.
+analyzer:
+  exclude:
+    - web/**
+    - windows/**
+    - macos/**
+    - linux/**
 include: ../analysis_options.yaml
 
 linter:

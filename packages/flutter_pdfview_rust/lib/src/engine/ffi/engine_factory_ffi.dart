@@ -1,5 +1,130 @@
+import 'dart:async';
+import 'dart:ffi' hide Size;
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' show Size;
+
+import 'package:ffi/ffi.dart';
+
 import '../engine.dart';
+import 'jobs.dart';
+import 'worker_pool.dart';
 
 /// Creates the engine for this platform. Cheap: loading happens on first open.
-PdfEngine createPdfEngine() =>
-    throw const PdfEngineException(PdfEngineError.unavailable, 'No PDF engine here.');
+PdfEngine createPdfEngine() => const _FfiEngine();
+
+/// Shared by every document, so many open views do not multiply isolates.
+/// One core is left for the UI.
+final WorkerPool _pool = WorkerPool((Platform.numberOfProcessors - 1).clamp(1, 4));
+
+final class _FfiEngine implements PdfEngine {
+  const _FfiEngine();
+
+  @override
+  Future<PdfEngineDocument> open(Uint8List bytes, {String? password}) async {
+    final Pointer<Uint8> data = malloc<Uint8>(math.max(bytes.length, 1));
+    data.asTypedList(bytes.length).setAll(0, bytes);
+    final OpenedDocument? opened = await _pool
+        .submit(OpenJob(data.address, bytes.length, password), urgent: true)
+        .result;
+    return _FfiDocument(opened!);
+  }
+}
+
+final class _FfiDocument implements PdfEngineDocument {
+  _FfiDocument(OpenedDocument opened)
+    : _handle = opened.handle,
+      pageSizes = List<Size>.unmodifiable(opened.pageSizes);
+
+  final int _handle;
+
+  /// Set by [close]. The engine keeps a closed document alive until the calls
+  /// already running on it return, so close never waits for them.
+  Future<void>? _closing;
+
+  /// Queued and running work, so that [close] can drop what has not started.
+  final Set<WorkerTask<Object?>> _tasks = <WorkerTask<Object?>>{};
+
+  @override
+  final List<Size> pageSizes;
+
+  static const PdfEngineException _closed = PdfEngineException(
+    PdfEngineError.invalidArgument,
+    'The document is closed.',
+  );
+
+  WorkerTask<T> _submit<T>(WorkerJob<T> job, {bool urgent = false}) {
+    final WorkerTask<T> task = _pool.submit(job, urgent: urgent);
+    _tasks.add(task);
+    unawaited(
+      task.result.then<void>((_) {}, onError: (_) {}).whenComplete(() => _tasks.remove(task)),
+    );
+    return task;
+  }
+
+  Future<T> _query<T extends Object>(WorkerJob<T> job) async {
+    if (_closing != null) {
+      throw _closed;
+    }
+    return await _submit(job).result ?? (throw _closed);
+  }
+
+  @override
+  PdfRenderTask render(PdfRenderRequest request) =>
+      _closing != null ? const _ClosedRenderTask() : _FfiRenderTask(this, request);
+
+  @override
+  Future<PdfPageText> pageText(int pageIndex) => _query(TextJob(_handle, pageIndex));
+
+  @override
+  Future<List<PdfPageLink>> pageLinks(int pageIndex) => _query(LinksJob(_handle, pageIndex));
+
+  @override
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    for (final WorkerTask<Object?> task in _tasks.toList()) {
+      task.cancel();
+    }
+    await _pool.submit(CloseJob(_handle), urgent: true).result;
+  }
+}
+
+final class _FfiRenderTask implements PdfRenderTask {
+  _FfiRenderTask(_FfiDocument document, PdfRenderRequest request)
+    : _task = document._submit(RenderJob(document._handle, request), urgent: true) {
+    pixels = _task.result.then((int? address) {
+      if (address == null) {
+        return null;
+      }
+      // Always adopted, even when cancelled meanwhile: the finalizer frees it.
+      final Uint8List bytes = Pointer<Uint8>.fromAddress(
+        address,
+      ).asTypedList(request.width * request.height * 4, finalizer: malloc.nativeFree);
+      return _cancelled ? null : bytes;
+    });
+  }
+
+  final WorkerTask<int> _task;
+  bool _cancelled = false;
+
+  @override
+  late final Future<Uint8List?> pixels;
+
+  @override
+  void cancel() {
+    _cancelled = true;
+    _task.cancel();
+  }
+}
+
+final class _ClosedRenderTask implements PdfRenderTask {
+  const _ClosedRenderTask();
+
+  @override
+  Future<Uint8List?> get pixels => Future<Uint8List?>.error(_FfiDocument._closed);
+
+  @override
+  void cancel() {}
+}

@@ -1,0 +1,132 @@
+// Runs the real engine, which the build hook compiles for the host.
+@TestOn('vm')
+library;
+
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui';
+
+import 'package:flutter_pdfview_rust/src/engine/engine.dart';
+import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Uint8List fixture(String name) => File('../flutter_pdfview/example/assets/$name').readAsBytesSync();
+
+Matcher failsWith(PdfEngineError error) =>
+    throwsA(isA<PdfEngineException>().having((PdfEngineException e) => e.error, 'error', error));
+
+/// The RGBA value of the pixel at ([x], [y]).
+List<int> pixel(Uint8List pixels, int width, int x, int y) =>
+    pixels.sublist((y * width + x) * 4, (y * width + x) * 4 + 4);
+
+void main() {
+  final PdfEngine engine = createPdfEngine();
+  const PdfRenderRequest firstPage = PdfRenderRequest(
+    pageIndex: 0,
+    scale: 1,
+    width: 400,
+    height: 600,
+  );
+
+  test('opens every readable fixture', () async {
+    const Map<String, int> pages = <String, int>{
+      'coast.pdf': 5,
+      'demo-landscape.pdf': 3,
+      'demo-link.pdf': 10,
+      'demo-rtl.pdf': 5,
+      'demo-text.pdf': 3,
+      'demo.pdf': 36,
+    };
+    for (final MapEntry<String, int>(:String key, :int value) in pages.entries) {
+      final PdfEngineDocument document = await engine.open(fixture(key));
+      expect(document.pageSizes, hasLength(value), reason: key);
+      await document.close();
+    }
+  });
+
+  test('draws known colors, and a region matches the whole page', () async {
+    final PdfEngineDocument document = await engine.open(fixture('coast.pdf'));
+    expect(document.pageSizes.first, const Size(400, 600));
+    final Uint8List page = (await document.render(firstPage).pixels)!;
+    // The sky, #ffb082, and the paper, #fff9ec.
+    expect(pixel(page, 400, 5, 5), <int>[0xff, 0xb0, 0x82, 0xff]);
+    expect(pixel(page, 400, 5, 595), <int>[0xff, 0xf9, 0xec, 0xff]);
+
+    final Uint8List region = (await document
+        .render(
+          const PdfRenderRequest(pageIndex: 0, scale: 1, x: 100, y: 200, width: 64, height: 32),
+        )
+        .pixels)!;
+    int different = 0;
+    for (int y = 0; y < 32; y++) {
+      for (int x = 0; x < 64; x++) {
+        for (int c = 0; c < 4; c++) {
+          final int a = region[(y * 64 + x) * 4 + c];
+          final int b = page[((y + 200) * 400 + x + 100) * 4 + c];
+          different += (a - b).abs() > 2 ? 1 : 0;
+        }
+      }
+    }
+    expect(different, 0);
+    await document.close();
+  });
+
+  test('reports why a document does not open', () async {
+    await expectLater(engine.open(fixture('corrupted.pdf')), failsWith(PdfEngineError.invalid));
+    await expectLater(engine.open(Uint8List(0)), failsWith(PdfEngineError.invalid));
+    final Uint8List protected = fixture('demo-protected.pdf');
+    await expectLater(engine.open(protected), failsWith(PdfEngineError.passwordMissing));
+    await expectLater(
+      engine.open(protected, password: 'wrong'),
+      failsWith(PdfEngineError.passwordIncorrect),
+    );
+    final PdfEngineDocument document = await engine.open(protected, password: 'hunter2');
+    expect(document.pageSizes, hasLength(2));
+    await document.close();
+  });
+
+  test('rejects pages and regions that do not exist', () async {
+    final PdfEngineDocument document = await engine.open(fixture('coast.pdf'));
+    for (final PdfRenderRequest request in const <PdfRenderRequest>[
+      PdfRenderRequest(pageIndex: 5, scale: 1, width: 10, height: 10),
+      PdfRenderRequest(pageIndex: -1, scale: 1, width: 10, height: 10),
+      PdfRenderRequest(pageIndex: 0, scale: 1, width: 0, height: 10),
+      PdfRenderRequest(pageIndex: 0, scale: double.nan, width: 10, height: 10),
+    ]) {
+      await expectLater(document.render(request).pixels, failsWith(PdfEngineError.invalidArgument));
+    }
+    await expectLater(document.pageText(5), failsWith(PdfEngineError.invalidArgument));
+    await document.close();
+  });
+
+  test('renders in parallel, and a cancelled render gives null', () async {
+    final PdfEngineDocument document = await engine.open(fixture('demo.pdf'));
+    final List<PdfRenderTask> tasks = <PdfRenderTask>[
+      for (int i = 0; i < 36; i++)
+        document.render(PdfRenderRequest(pageIndex: i, scale: 2, width: 1024, height: 1024)),
+    ];
+    tasks.last.cancel();
+    final List<Uint8List?> pixels = await Future.wait(
+      tasks.map((PdfRenderTask task) => task.pixels),
+    );
+    expect(pixels.last, isNull);
+    expect(pixels.take(35).map((Uint8List? p) => p?.length), everyElement(1024 * 1024 * 4));
+    await document.close();
+  });
+
+  test('closing during renders settles them, and later calls fail', () async {
+    final PdfEngineDocument document = await engine.open(fixture('demo.pdf'));
+    final List<Future<Uint8List?>> renders = <Future<Uint8List?>>[
+      for (int i = 0; i < 20; i++)
+        document.render(PdfRenderRequest(pageIndex: i, scale: 2, width: 800, height: 800)).pixels,
+    ];
+    final Future<void> settled = Future.wait(
+      renders.map((Future<Uint8List?> f) => f.then<void>((_) {}, onError: (_) {})),
+    );
+    await Future.wait(<Future<void>>[document.close(), document.close()]);
+    await settled;
+    await expectLater(document.render(firstPage).pixels, failsWith(PdfEngineError.invalidArgument));
+    await expectLater(document.pageText(0), failsWith(PdfEngineError.invalidArgument));
+    await expectLater(document.pageLinks(0), failsWith(PdfEngineError.invalidArgument));
+  });
+}

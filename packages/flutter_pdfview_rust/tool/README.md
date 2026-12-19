@@ -1,0 +1,21 @@
+# Releasing flutter_pdfview_rust
+
+Apps do not need Rust: while an app is built, `hook/build.dart` downloads the
+engine library for its platform from a GitHub release and checks it against the
+checksums in `prebuilt.json`. Those files must exist before the package is
+published, so a release has two steps.
+
+1. **Engine.** When anything under `rust/` changed since the last engine
+   release, raise `version` in `rust/Cargo.toml`, merge, and push the tag
+   `flutter_pdfview_rust-engine-v<version>`. `engine-release.yml` builds the
+   libraries and attaches them, with a new `prebuilt.json`, to a GitHub release.
+   Commit that `prebuilt.json` to this package.
+2. **Package.** Update `version` in `pubspec.yaml` and the changelog, merge, and
+   push the tag `flutter_pdfview_rust-v<version>`. `publish.yml` downloads every
+   library and compares its checksum, builds the WebAssembly module into the
+   package and publishes it to pub.dev.
+
+Publish this package before a `flutter_pdfview` version that depends on it.
+
+Inside this repository the hook always builds the engine from `rust/` with
+cargo, so local changes take effect without a release.
