@@ -313,6 +313,7 @@ jobs:
       - name: Resolve workspace
         run: flutter pub get
       - name: Boot an iPhone simulator
+        timeout-minutes: 10
         run: |
           udid="$(xcrun simctl list devices available --json | python3 -c '
           import json, sys

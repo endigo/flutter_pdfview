@@ -116,7 +116,12 @@ class TimeoutTest(unittest.TestCase):
     def test_group_that_never_accepts_signals_is_given_up_on(self):
         supervisor = runpy.run_path(str(SUPERVISOR))
         process = mock.Mock(pid=4242)
-        process.wait.side_effect = subprocess.TimeoutExpired("command", 0.2)
+
+        def wait(timeout=None):
+            self.assertIsNotNone(timeout, "would wait forever")
+            raise subprocess.TimeoutExpired("command", timeout)
+
+        process.wait.side_effect = wait
         arguments = [str(SUPERVISOR), "--timeout", "0.2", "--kill-after", "0.2", "--", "command"]
         with mock.patch("sys.platform", "darwin"), \
                 mock.patch("sys.argv", arguments), \

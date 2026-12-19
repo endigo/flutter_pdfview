@@ -28,9 +28,10 @@ for attempt in 1 2 3; do
   elif [[ "$rc" -eq 124 ]] &&
     # The simulator can hang while the app starts or, with every test passed,
     # while it closes. Stopping the run fails the test it was in, so only
-    # failures from before that count. One awk, not a pipe: under pipefail a
+    # failures from before that count: a test marked [E], or the exception that
+    # flutter_test prints before it. One awk, not a pipe: under pipefail a
     # reader that stops early would make a failed test look like none.
-    awk '/--- command exceeded / { exit } /\[E\]/ { failed = 1; exit } END { exit failed }' "$test_log"; then
+    awk '/--- command exceeded / { exit } /\[E\]|EXCEPTION CAUGHT BY/ { failed = 1; exit } END { exit failed }' "$test_log"; then
     retry=true
   fi
   if [[ "$attempt" -eq 3 || "$retry" == false ]]; then

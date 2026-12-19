@@ -110,6 +110,11 @@ class RetryTest(unittest.TestCase):
         self.assert_runs_once(FAILED + CUT_OFF, 124)
         self.assert_runs_once(STARTED + NO_CONNECTION, 1)
 
+    def test_failure_that_is_still_being_reported_is_not_retried(self):
+        self.assert_runs_once(
+            STARTED + "══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══\n" + CUT_OFF, 124,
+        )
+
     def test_failure_before_much_output_is_not_retried(self):
         # More than a pipe holds, so that a reader that stops early is noticed.
         trace = "#1      a line of a long stack trace (package:example/example.dart)\n" * 20000
