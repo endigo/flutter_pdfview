@@ -106,7 +106,7 @@ void main() {
       await viewer.pump();
       final PdfViewPlatformController controller = viewer.controller!;
       expect(await controller.isTextLayerSupported(), isTrue);
-      final List<PdfTextMatch> matches = await controller.searchText('alpha');
+      final List<PdfTextMatch> matches = await viewer.search('alpha');
       expect(
         matches.map((PdfTextMatch match) => (match.pageIndex, match.matchIndex, match.text)),
         <(int, int, String)>[(0, 0, 'Alpha'), (2, 1, 'alpha'), (2, 2, 'ALPHA')],
@@ -131,10 +131,10 @@ void main() {
     testWidgets('honours caseSensitive and reports no matches', (WidgetTester tester) async {
       final ViewerTester viewer = create(tester);
       await viewer.pump();
-      expect(await viewer.controller!.searchText('ALPHA', caseSensitive: true), hasLength(1));
-      expect(await viewer.controller!.searchText('nothing'), isEmpty);
+      expect(await viewer.search('ALPHA', caseSensitive: true), hasLength(1));
+      expect(await viewer.search('nothing'), isEmpty);
       expect(viewer.events.last, 'search -1/0');
-      expect(await viewer.controller!.searchText(''), isEmpty);
+      expect(await viewer.search(''), isEmpty);
       await tester.pumpAndSettle();
     });
 

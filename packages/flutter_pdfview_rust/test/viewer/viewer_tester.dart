@@ -115,6 +115,17 @@ class ViewerTester {
 
   Future<int?> page() => controller!.getCurrentPage();
 
+  /// Searches while time goes on: a search that takes long pauses for frames,
+  /// and in a test only pumping ends that pause.
+  Future<List<PdfTextMatch>> search(String query, {bool caseSensitive = false}) async {
+    final Future<List<PdfTextMatch>> matches = controller!.searchText(
+      query,
+      caseSensitive: caseSensitive,
+    );
+    await tester.pumpAndSettle();
+    return matches;
+  }
+
   /// Lets a tap be told apart from a double tap.
   Future<void> waitForDoubleTap() =>
       tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 10));
