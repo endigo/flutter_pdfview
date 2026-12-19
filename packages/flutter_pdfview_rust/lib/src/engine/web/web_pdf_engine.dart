@@ -396,7 +396,10 @@ final class WebPdfEngine implements PdfEngine {
     }
 
     while (_queue.isNotEmpty) {
-      final next = _queue.removeFirst();
+      // Drawing overtakes other work, so that a search reading every page does
+      // not hold up the pages on screen.
+      final next = _queue.firstWhere((op) => op.isRender, orElse: () => _queue.first);
+      _queue.remove(next);
       if (next.cancelled || next.completer.isCompleted) {
         continue;
       }

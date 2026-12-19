@@ -79,7 +79,8 @@ jobs:
         run: flutter pub get
       - name: Browser tests
         run: |
-          (cd packages/flutter_pdfview_rust && flutter test --platform chrome)
+          (cd packages/flutter_pdfview_rust && flutter test --platform chrome test/engine/web_engine_test.dart)
+          (cd packages/flutter_pdfview_rust && flutter test --platform chrome --wasm test/engine/web_engine_test.dart)
           (cd packages/flutter_pdfview && flutter test --platform chrome test/download_web_test.dart)
       - name: Build example
         working-directory: packages/flutter_pdfview/example
@@ -120,7 +121,7 @@ jobs:
         run: flutter pub get
       - name: Engine tests
         working-directory: packages/flutter_pdfview_rust
-        run: flutter test test/engine test/build
+        run: flutter test test/engine test/hook
       - name: Build example
         working-directory: packages/flutter_pdfview/example
         run: flutter build ${{ matrix.platform }} --release

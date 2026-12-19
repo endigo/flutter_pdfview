@@ -157,7 +157,7 @@ void main() {
     late WebPdfEngine engine;
 
     setUp(() {
-      engine = createPdfEngine() as WebPdfEngine;
+      engine = WebPdfEngine();
     });
 
     tearDown(() {
@@ -389,5 +389,14 @@ void main() {
         absolute,
       );
     });
+  });
+
+  test('reads the text of a real document', () async {
+    final document = await createPdfEngine().open(_demoTextPdf);
+    final page = await document.pageText(0);
+    expect(page.text, 'Alpha searchable Beta');
+    expect(page.boxes, hasLength(page.text.length));
+    expect(await document.pageLinks(0), isEmpty);
+    await document.close();
   });
 }

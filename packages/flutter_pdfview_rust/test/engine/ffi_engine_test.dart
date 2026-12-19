@@ -99,6 +99,28 @@ void main() {
     await document.close();
   });
 
+  test('reads text with a box for each code unit, and links', () async {
+    final PdfEngineDocument text = await engine.open(fixture('demo-text.pdf'));
+    final PdfPageText page = await text.pageText(0);
+    expect(page.text.trim(), isNotEmpty);
+    expect(page.boxes, hasLength(page.text.length));
+    final Rect bounds = Offset.zero & text.pageSizes.first;
+    for (int i = 0; i < page.text.length; i++) {
+      if (page.text[i].trim().isNotEmpty) {
+        expect(bounds.overlaps(page.boxes[i]), isTrue, reason: '${page.text[i]} at $i');
+      }
+    }
+    await text.close();
+
+    final PdfEngineDocument linked = await engine.open(fixture('demo-link.pdf'));
+    final List<PdfPageLink> links = <PdfPageLink>[
+      for (int i = 0; i < linked.pageSizes.length; i++) ...await linked.pageLinks(i),
+    ];
+    expect(links.where((PdfPageLink link) => link.uri != null), isNotEmpty);
+    expect(links.where((PdfPageLink link) => link.pageIndex != null), isNotEmpty);
+    await linked.close();
+  });
+
   test('renders in parallel, and a cancelled render gives null', () async {
     final PdfEngineDocument document = await engine.open(fixture('demo.pdf'));
     final List<PdfRenderTask> tasks = <PdfRenderTask>[
