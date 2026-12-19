@@ -1,5 +1,6 @@
 import '../engine.dart';
+import 'web_pdf_engine.dart';
 
-/// Creates the engine for this platform. Cheap: loading happens on first open.
-PdfEngine createPdfEngine() =>
-    throw const PdfEngineException(PdfEngineError.unavailable, 'No PDF engine here.');
+/// Creates the engine for the web platform. Cheap: loading happens on first
+/// [PdfEngine.open].
+PdfEngine createPdfEngine() => WebPdfEngine();

@@ -1,0 +1,837 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:js_interop';
+import 'dart:typed_data';
+import 'dart:ui' show Size;
+import 'dart:ui_web' as ui_web;
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:web/web.dart' as web;
+
+import '../engine.dart';
+import 'abi_codec.dart';
+
+const int _fpvRenderDark = 1;
+const bool _isWasmTarget = bool.fromEnvironment('dart.tool.dart2wasm');
+
+const String _packageAssetKeyPrefix = 'packages/flutter_pdfview_rust/src/engine/web/assets/';
+const String _workerFileName = 'pdf_worker.js';
+const String _wasmFileName = 'flutter_pdfview_engine.wasm';
+
+/// Web implementation of [PdfEngine] backed by the Rust WebAssembly engine
+/// running in a dedicated Web Worker.
+///
+/// Works in both dart2js and `flutter build web --wasm`, under non-root
+/// `<base href>` values, and without COOP/COEP headers (`SharedArrayBuffer` is
+/// not used).
+///
+/// ## Strict Content-Security-Policy (CSP)
+///
+/// Deployments with a strict CSP need:
+/// - `worker-src 'self'` (or `script-src 'self'` if `worker-src` is omitted)
+///   to load `pdf_worker.js` as a dedicated Web Worker from the app origin.
+///   No `blob:` URL is used when `pdf_worker.js` is same-origin and carries a
+///   compatible `Cross-Origin-Embedder-Policy` header (if COEP is enabled).
+///   If COEP is enabled on the HTML document but omitted on `.js` responses,
+///   or if `assetBase` points to another origin, the engine falls back to a
+///   same-origin `blob:` worker, which requires `worker-src 'self' blob:`.
+/// - `script-src 'self' 'wasm-unsafe-eval'` to allow compiling and
+///   instantiating the WebAssembly module (`'unsafe-eval'` and `'unsafe-inline'`
+///   are not required).
+/// - `connect-src 'self'` (or the configured `assetBase` origin) so the worker
+///   can fetch `flutter_pdfview_engine.wasm`.
+final class WebPdfEngine implements PdfEngine {
+  /// Creates a web PDF engine. Worker startup is deferred until the first
+  /// [open] call.
+  ///
+  /// [workerUrl] and [wasmUrlProvider] are exposed for tests (for example, to
+  /// exercise missing-wasm diagnostics or WebAssembly trap recovery).
+  WebPdfEngine({
+    @visibleForTesting String? workerUrl,
+    @visibleForTesting String? Function()? wasmUrlProvider,
+  }) : _explicitWorkerUrl = workerUrl,
+       _wasmUrlFactory = wasmUrlProvider;
+
+  final String? _explicitWorkerUrl;
+  final String? Function()? _wasmUrlFactory;
+
+  String? _resolvedWorkerUrl;
+  String? _resolvedWasmUrl;
+
+  web.Worker? _worker;
+  Future<void>? _initFuture;
+  int _generation = 0;
+  int _nextRequestId = 1;
+  bool _disposed = false;
+
+  final Queue<_QueuedOp> _queue = Queue<_QueuedOp>();
+  _QueuedOp? _inFlight;
+
+  @override
+  Future<PdfEngineDocument> open(Uint8List bytes, {String? password}) async {
+    if (_disposed) {
+      throw const PdfEngineException(PdfEngineError.unavailable, 'Engine has been disposed.');
+    }
+    await _ensureWorkerReady();
+    final generation = _generation;
+
+    // Copy into a standalone buffer so transferring the ArrayBuffer to the
+    // worker never detaches the caller's Uint8List (e.g., on password retry)
+    // and always sends only the slice [0, bytes.length).
+    final copy =
+        (_isWasmTarget &&
+            bytes.offsetInBytes == 0 &&
+            bytes.lengthInBytes == bytes.buffer.lengthInBytes)
+        ? bytes
+        : Uint8List.fromList(bytes);
+    final buffer = copy.buffer.toJS;
+
+    final reply = await _enqueue(
+      generation: generation,
+      docHandle: null,
+      buildMessage: (id) =>
+          _WorkerRequest.open(id: id, type: 'open', data: buffer, password: password),
+      transfer: <JSAny>[buffer],
+    );
+
+    final handle = reply.doc;
+    final sizesBuffer = reply.pageSizes;
+    if (handle == null || sizesBuffer == null) {
+      throw const PdfEngineException(
+        PdfEngineError.internal,
+        'Malformed open response from PDF worker.',
+      );
+    }
+
+    final floats = sizesBuffer.toDart.asFloat32List();
+    final pageCount = floats.length ~/ 2;
+    final pageSizes = List<Size>.generate(
+      pageCount,
+      (i) => Size(floats[i * 2], floats[i * 2 + 1]),
+      growable: false,
+    );
+
+    return _WebPdfDocument(this, generation, handle, List<Size>.unmodifiable(pageSizes));
+  }
+
+  /// Terminates the active worker and fails any pending work.
+  @visibleForTesting
+  void dispose() {
+    _disposed = true;
+    _resetWorker(const PdfEngineException(PdfEngineError.unavailable, 'PDF engine was disposed.'));
+  }
+
+  Future<void> _ensureWorkerReady() {
+    final existing = _initFuture;
+    if (existing != null) {
+      return existing;
+    }
+    late final Future<void> future;
+    future = _startWorker().catchError((Object error, StackTrace stackTrace) {
+      if (identical(_initFuture, future)) {
+        _initFuture = null;
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+    _initFuture = future;
+    return future;
+  }
+
+  Future<void> _startWorker() async {
+    final (workerUrl, wasmUrl) = await _resolveAssetUrls();
+    try {
+      await _bootWorker(workerUrl, wasmUrl);
+    } on _WorkerScriptBlockedException catch (blocked) {
+      if (!workerUrl.startsWith('http')) {
+        throw blocked.asEngineException();
+      }
+      // If the page is cross-origin isolated (e.g., Skwasm / `flutter test --wasm`)
+      // and the server omitted `Cross-Origin-Embedder-Policy` on `.js` assets, or
+      // if `assetBase` is cross-origin, direct `new Worker(workerUrl)` is blocked
+      // by the browser. Retry via a same-origin Blob URL created from the fetched
+      // worker source, which inherits the document's COEP policy.
+      final scriptText = await _fetchScriptText(workerUrl);
+      if (scriptText == null) {
+        throw blocked.asEngineException();
+      }
+      final blob = web.Blob(
+        <JSAny>[scriptText.toJS].toJS,
+        web.BlobPropertyBag(type: 'text/javascript'),
+      );
+      final blobUrl = web.URL.createObjectURL(blob);
+      try {
+        await _bootWorker(blobUrl, wasmUrl);
+      } on _WorkerScriptBlockedException catch (retryBlocked) {
+        throw retryBlocked.asEngineException();
+      } finally {
+        web.URL.revokeObjectURL(blobUrl);
+      }
+    }
+  }
+
+  Future<String?> _fetchScriptText(String url) async {
+    try {
+      final response = await web.window.fetch(url.toJS).toDart;
+      if (!response.ok) {
+        return null;
+      }
+      final contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      if (contentType.contains('text/html')) {
+        return null;
+      }
+      return (await response.text().toDart).toDart;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> _bootWorker(String workerUrl, String wasmUrl) async {
+    late final web.Worker worker;
+    try {
+      worker = web.Worker(workerUrl.toJS);
+    } on Object catch (e) {
+      throw _WorkerScriptBlockedException('Failed to create PDF Web Worker from $workerUrl: $e');
+    }
+
+    final initCompleter = Completer<void>();
+    final initId = _nextRequestId++;
+    final myGeneration = _generation;
+
+    worker.onmessage = ((web.MessageEvent event) {
+      if (_worker != worker || myGeneration != _generation) {
+        return;
+      }
+      final data = event.data;
+      if (data == null) {
+        return;
+      }
+      final reply = data as _WorkerReply;
+      if (!initCompleter.isCompleted && reply.id == initId) {
+        if (reply.ok) {
+          initCompleter.complete();
+        } else {
+          final error = _replyToException(reply);
+          _clearFailedStart(worker);
+          initCompleter.completeError(error);
+        }
+        return;
+      }
+      _handleWorkerReply(reply);
+    }).toJS;
+
+    worker.onerror = ((web.Event event) {
+      if (_worker != worker || myGeneration != _generation) {
+        return;
+      }
+      final detail = event.isA<web.ErrorEvent>() ? (event as web.ErrorEvent).message : '';
+      final message = detail.isEmpty
+          ? 'PDF Web Worker crashed unexpectedly.'
+          : 'PDF Web Worker error: $detail';
+      if (!initCompleter.isCompleted) {
+        _clearFailedStart(worker);
+        initCompleter.completeError(_WorkerScriptBlockedException(message));
+      } else {
+        _handleWorkerTrap(message);
+      }
+    }).toJS;
+
+    worker.onmessageerror = ((web.Event _) {
+      if (_worker != worker || myGeneration != _generation) {
+        return;
+      }
+      const message = 'Failed to deserialize message from PDF Web Worker.';
+      if (!initCompleter.isCompleted) {
+        _clearFailedStart(worker);
+        initCompleter.completeError(const PdfEngineException(PdfEngineError.internal, message));
+      } else {
+        _handleWorkerTrap(message);
+      }
+    }).toJS;
+
+    _worker = worker;
+    worker.postMessage(_WorkerRequest.init(id: initId, type: 'init', wasmUrl: wasmUrl));
+
+    return initCompleter.future;
+  }
+
+  void _clearFailedStart(web.Worker worker) {
+    if (_worker == worker) {
+      _worker = null;
+      _initFuture = null;
+    }
+    worker.terminate();
+  }
+
+  Future<(String workerUrl, String wasmUrl)> _resolveAssetUrls() async {
+    final overrideWasm = _wasmUrlFactory?.call();
+    if (_explicitWorkerUrl != null && overrideWasm != null) {
+      return (_resolveAgainstBase(_explicitWorkerUrl), _resolveAgainstBase(overrideWasm));
+    }
+
+    if (_resolvedWorkerUrl == null || _resolvedWasmUrl == null) {
+      // In Flutter web apps (`flutter build web` / `flutter run -d chrome`),
+      // package assets live under `assetManager.getAssetUrl(...)` (resolved
+      // against `<base href>`). In `flutter test --platform chrome`, Flutter's
+      // test server does not serve `assets/` but serves `lib/` files directly
+      // under `/packages/<pkg>/...`.
+      final candidateDirs = <(String worker, String wasm)>[
+        (
+          _assetHref('$_packageAssetKeyPrefix$_workerFileName'),
+          _assetHref('$_packageAssetKeyPrefix$_wasmFileName'),
+        ),
+        (
+          _resolveAgainstBase('/$_packageAssetKeyPrefix$_workerFileName'),
+          _resolveAgainstBase('/$_packageAssetKeyPrefix$_wasmFileName'),
+        ),
+      ];
+
+      (String, String)? chosen;
+      for (final pair in candidateDirs) {
+        if (await _isUsableScriptUrl(pair.$1)) {
+          chosen = pair;
+          break;
+        }
+      }
+
+      if (chosen == null) {
+        if (_explicitWorkerUrl != null) {
+          _resolvedWorkerUrl = _resolveAgainstBase(_explicitWorkerUrl);
+          _resolvedWasmUrl = _assetHref('$_packageAssetKeyPrefix$_wasmFileName');
+        } else {
+          throw const PdfEngineException(
+            PdfEngineError.unavailable,
+            'Could not locate flutter_pdfview_rust web worker asset '
+            '(pdf_worker.js). Ensure flutter_pdfview_rust is listed in '
+            'pubspec.yaml and web assets were bundled.',
+          );
+        }
+      } else {
+        _resolvedWorkerUrl = _explicitWorkerUrl != null
+            ? _resolveAgainstBase(_explicitWorkerUrl)
+            : chosen.$1;
+        _resolvedWasmUrl = chosen.$2;
+      }
+    }
+
+    final wasmUrl = overrideWasm != null ? _resolveAgainstBase(overrideWasm) : _resolvedWasmUrl!;
+    return (_resolvedWorkerUrl!, wasmUrl);
+  }
+
+  String _assetHref(String assetKey) {
+    final assetUrl = ui_web.assetManager.getAssetUrl(assetKey);
+    return _resolveAgainstBase(assetUrl);
+  }
+
+  String _resolveAgainstBase(String url) => resolveAgainstBase(url);
+
+  /// Resolves [url] against [baseUri] (defaulting to `document.baseURI`) so
+  /// relative Flutter asset paths honor non-root `<base href>` values.
+  @visibleForTesting
+  static String resolveAgainstBase(String url, {String? baseUri}) {
+    return web.URL(url, baseUri ?? web.document.baseURI).href;
+  }
+
+  Future<bool> _isUsableScriptUrl(String url) async {
+    try {
+      final response = await web.window.fetch(url.toJS).toDart;
+      if (!response.ok) {
+        return false;
+      }
+      final contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      // Reject SPA HTML fallbacks that return HTTP 200 with index.html.
+      if (contentType.contains('text/html')) {
+        return false;
+      }
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<_WorkerReply> _enqueue({
+    required int generation,
+    required int? docHandle,
+    required JSObject Function(int id) buildMessage,
+    List<JSAny>? transfer,
+    bool isRender = false,
+  }) {
+    final op = _QueuedOp(
+      generation: generation,
+      docHandle: docHandle,
+      buildMessage: buildMessage,
+      transfer: transfer,
+      isRender: isRender,
+    );
+    return _enqueueOp(op);
+  }
+
+  Future<_WorkerReply> _enqueueOp(_QueuedOp op) {
+    if (_disposed) {
+      op.completer.completeError(
+        const PdfEngineException(PdfEngineError.unavailable, 'Engine has been disposed.'),
+      );
+      return op.completer.future;
+    }
+    if (op.generation != _generation || _worker == null) {
+      op.completer.completeError(
+        const PdfEngineException(
+          PdfEngineError.internal,
+          'Document invalidated by a WebAssembly trap; reopen the document.',
+        ),
+      );
+      return op.completer.future;
+    }
+    _queue.addLast(op);
+    _pumpQueue();
+    return op.completer.future;
+  }
+
+  void _pumpQueue() {
+    if (_inFlight != null || _queue.isEmpty) {
+      return;
+    }
+    final worker = _worker;
+    if (worker == null) {
+      return;
+    }
+
+    while (_queue.isNotEmpty) {
+      final next = _queue.removeFirst();
+      if (next.cancelled || next.completer.isCompleted) {
+        continue;
+      }
+      if (next.generation != _generation) {
+        next.completer.completeError(
+          const PdfEngineException(
+            PdfEngineError.internal,
+            'Document invalidated by a WebAssembly trap; reopen the document.',
+          ),
+        );
+        continue;
+      }
+      final id = _nextRequestId++;
+      next.requestId = id;
+      _inFlight = next;
+      final message = next.buildMessage(id);
+      if (next.transfer != null && next.transfer!.isNotEmpty) {
+        worker.postMessage(message, next.transfer!.toJS);
+      } else {
+        worker.postMessage(message);
+      }
+      return;
+    }
+  }
+
+  void _handleWorkerReply(_WorkerReply reply) {
+    final active = _inFlight;
+    if (active == null || active.requestId != reply.id) {
+      return;
+    }
+    _inFlight = null;
+
+    if (reply.trapped) {
+      final detail = reply.message ?? 'WebAssembly runtime error';
+      final exception = PdfEngineException(
+        PdfEngineError.internal,
+        'WebAssembly engine trapped: $detail',
+      );
+      if (!active.completer.isCompleted) {
+        active.completer.completeError(exception);
+      }
+      _resetWorker(
+        const PdfEngineException(
+          PdfEngineError.internal,
+          'PDF engine worker restarted after a WebAssembly trap; reopen the document.',
+        ),
+      );
+      return;
+    }
+
+    if (!active.completer.isCompleted) {
+      if (reply.ok) {
+        active.completer.complete(reply);
+      } else {
+        active.completer.completeError(_replyToException(reply));
+      }
+    }
+    _pumpQueue();
+  }
+
+  void _handleWorkerTrap(String message) {
+    final active = _inFlight;
+    _inFlight = null;
+    if (active != null && !active.completer.isCompleted) {
+      active.completer.completeError(PdfEngineException(PdfEngineError.internal, message));
+    }
+    _resetWorker(
+      const PdfEngineException(
+        PdfEngineError.internal,
+        'PDF engine worker restarted after a WebAssembly trap; reopen the document.',
+      ),
+    );
+  }
+
+  void _resetWorker(PdfEngineException queuedError) {
+    final oldWorker = _worker;
+    _worker = null;
+    _initFuture = null;
+    _generation++;
+
+    final active = _inFlight;
+    _inFlight = null;
+    if (active != null && !active.completer.isCompleted) {
+      active.completer.completeError(queuedError);
+    }
+
+    while (_queue.isNotEmpty) {
+      final op = _queue.removeFirst();
+      if (!op.completer.isCompleted) {
+        op.completer.completeError(queuedError);
+      }
+    }
+
+    oldWorker?.terminate();
+  }
+
+  bool _cancelQueuedOp(_QueuedOp op) {
+    if (op.cancelled) {
+      return true;
+    }
+    op.cancelled = true;
+    // If still in the pending queue (has not started on the worker), drop it
+    // immediately so the worker never executes it.
+    if (_queue.remove(op)) {
+      return true;
+    }
+    return false;
+  }
+
+  void _failQueuedOpsForDocument(int generation, int docHandle) {
+    final remaining = Queue<_QueuedOp>();
+    while (_queue.isNotEmpty) {
+      final op = _queue.removeFirst();
+      if (op.generation == generation && op.docHandle == docHandle) {
+        if (!op.completer.isCompleted) {
+          op.completer.completeError(
+            const PdfEngineException(PdfEngineError.invalidArgument, 'Document is closed.'),
+          );
+        }
+      } else {
+        remaining.addLast(op);
+      }
+    }
+    _queue.addAll(remaining);
+  }
+
+  PdfEngineException _replyToException(_WorkerReply reply) {
+    if (reply.errorCode == 'unavailable') {
+      return PdfEngineException(
+        PdfEngineError.unavailable,
+        reply.message ?? 'PDF WebAssembly engine is unavailable.',
+      );
+    }
+    final abiError = reply.abiError;
+    if (abiError != null) {
+      return abiErrorToException(abiError, reply.message);
+    }
+    return PdfEngineException(
+      PdfEngineError.internal,
+      reply.message ?? 'Unexpected PDF worker failure.',
+    );
+  }
+}
+
+final class _WebPdfDocument implements PdfEngineDocument {
+  _WebPdfDocument(this._engine, this._generation, this._handle, this.pageSizes);
+
+  final WebPdfEngine _engine;
+  final int _generation;
+  final int _handle;
+
+  @override
+  final List<Size> pageSizes;
+
+  bool _closed = false;
+  Future<void>? _closeFuture;
+
+  PdfEngineException? _checkUsable() {
+    if (_closed) {
+      return const PdfEngineException(PdfEngineError.invalidArgument, 'Document is closed.');
+    }
+    if (_generation != _engine._generation || _engine._worker == null) {
+      return const PdfEngineException(
+        PdfEngineError.internal,
+        'Document invalidated by a WebAssembly trap; reopen the document.',
+      );
+    }
+    return null;
+  }
+
+  @override
+  PdfRenderTask render(PdfRenderRequest request) {
+    final unusable = _checkUsable();
+    if (unusable != null) {
+      return _FailedRenderTask(unusable);
+    }
+
+    final flags = request.dark ? _fpvRenderDark : 0;
+    final op = _QueuedOp(
+      generation: _generation,
+      docHandle: _handle,
+      isRender: true,
+      buildMessage: (id) => _WorkerRequest.render(
+        id: id,
+        type: 'render',
+        doc: _handle,
+        page: request.pageIndex,
+        scale: request.scale,
+        x: request.x,
+        y: request.y,
+        width: request.width,
+        height: request.height,
+        flags: flags,
+      ),
+    );
+    final replyFuture = _engine._enqueueOp(op);
+    return _WebPdfRenderTask(_engine, op, replyFuture);
+  }
+
+  @override
+  Future<PdfPageText> pageText(int pageIndex) async {
+    final unusable = _checkUsable();
+    if (unusable != null) {
+      throw unusable;
+    }
+    final reply = await _engine._enqueue(
+      generation: _generation,
+      docHandle: _handle,
+      buildMessage: (id) =>
+          _WorkerRequest.pageQuery(id: id, type: 'pageText', doc: _handle, page: pageIndex),
+    );
+    final json = reply.json;
+    if (json == null) {
+      throw const PdfEngineException(PdfEngineError.internal, 'Missing page text payload.');
+    }
+    return decodePageTextJson(json);
+  }
+
+  @override
+  Future<List<PdfPageLink>> pageLinks(int pageIndex) async {
+    final unusable = _checkUsable();
+    if (unusable != null) {
+      throw unusable;
+    }
+    final reply = await _engine._enqueue(
+      generation: _generation,
+      docHandle: _handle,
+      buildMessage: (id) =>
+          _WorkerRequest.pageQuery(id: id, type: 'pageLinks', doc: _handle, page: pageIndex),
+    );
+    final json = reply.json;
+    if (json == null) {
+      throw const PdfEngineException(PdfEngineError.internal, 'Missing page links payload.');
+    }
+    return decodePageLinksJson(json);
+  }
+
+  @override
+  Future<void> close() {
+    if (_closeFuture != null) {
+      return _closeFuture!;
+    }
+    _closed = true;
+    _engine._failQueuedOpsForDocument(_generation, _handle);
+
+    // If the worker already died from a trap, its linear memory is gone so
+    // there is nothing left to free.
+    if (_generation != _engine._generation || _engine._worker == null) {
+      _closeFuture = Future<void>.value();
+      return _closeFuture!;
+    }
+
+    _closeFuture = _engine
+        ._enqueue(
+          generation: _generation,
+          docHandle: _handle,
+          buildMessage: (id) => _WorkerRequest.close(id: id, type: 'close', doc: _handle),
+        )
+        .then<void>((_) {})
+        .catchError((Object _) {
+          // A trap during close still releases the worker; close stays clean.
+        });
+    return _closeFuture!;
+  }
+}
+
+final class _WebPdfRenderTask implements PdfRenderTask {
+  _WebPdfRenderTask(this._engine, this._op, Future<_WorkerReply> replyFuture) {
+    unawaited(
+      replyFuture.then(
+        (reply) {
+          if (_completer.isCompleted) {
+            return;
+          }
+          if (_op.cancelled) {
+            _completer.complete(null);
+            return;
+          }
+          final buffer = reply.pixels;
+          if (buffer == null) {
+            _completer.completeError(
+              const PdfEngineException(PdfEngineError.internal, 'Missing pixel buffer.'),
+            );
+            return;
+          }
+          _completer.complete(buffer.toDart.asUint8List());
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (_completer.isCompleted) {
+            return;
+          }
+          if (_op.cancelled) {
+            _completer.complete(null);
+            return;
+          }
+          _completer.completeError(error, stackTrace);
+        },
+      ),
+    );
+  }
+
+  final WebPdfEngine _engine;
+  final _QueuedOp _op;
+  final Completer<Uint8List?> _completer = Completer<Uint8List?>();
+
+  @override
+  Future<Uint8List?> get pixels => _completer.future;
+
+  @override
+  void cancel() {
+    if (_completer.isCompleted) {
+      return;
+    }
+    final droppedBeforeStart = _engine._cancelQueuedOp(_op);
+    if (droppedBeforeStart) {
+      // Complete the internal op completer cleanly so nothing leaks, then
+      // resolve pixels to null immediately.
+      if (!_op.completer.isCompleted) {
+        _completer.complete(null);
+      }
+    }
+  }
+}
+
+final class _WorkerScriptBlockedException implements Exception {
+  const _WorkerScriptBlockedException(this.message);
+
+  final String message;
+
+  PdfEngineException asEngineException() => PdfEngineException(PdfEngineError.unavailable, message);
+}
+
+final class _FailedRenderTask implements PdfRenderTask {
+  _FailedRenderTask(PdfEngineException error) : pixels = Future<Uint8List?>.error(error);
+
+  @override
+  final Future<Uint8List?> pixels;
+
+  @override
+  void cancel() {}
+}
+
+final class _QueuedOp {
+  _QueuedOp({
+    required this.generation,
+    required this.docHandle,
+    required this.buildMessage,
+    this.transfer,
+    this.isRender = false,
+  });
+
+  final int generation;
+  final int? docHandle;
+  final JSObject Function(int id) buildMessage;
+  final List<JSAny>? transfer;
+  final bool isRender;
+  final Completer<_WorkerReply> completer = Completer<_WorkerReply>();
+
+  int? requestId;
+  bool cancelled = false;
+}
+
+extension type _WorkerRequest._(JSObject _) implements JSObject {
+  external factory _WorkerRequest.init({
+    required int id,
+    required String type,
+    required String wasmUrl,
+  });
+
+  external factory _WorkerRequest.open({
+    required int id,
+    required String type,
+    required JSArrayBuffer data,
+    String? password,
+  });
+
+  external factory _WorkerRequest.close({required int id, required String type, required int doc});
+
+  external factory _WorkerRequest.render({
+    required int id,
+    required String type,
+    required int doc,
+    required int page,
+    required double scale,
+    required int x,
+    required int y,
+    required int width,
+    required int height,
+    required int flags,
+  });
+
+  external factory _WorkerRequest.pageQuery({
+    required int id,
+    required String type,
+    required int doc,
+    required int page,
+  });
+}
+
+extension type _WorkerReply._(JSObject _) implements JSObject {
+  @JS('id')
+  external JSNumber? get _id;
+  int get id => _id?.toDartInt ?? 0;
+
+  @JS('ok')
+  external JSBoolean? get _ok;
+  bool get ok => _ok?.toDart ?? false;
+
+  @JS('trapped')
+  external JSBoolean? get _trapped;
+  bool get trapped => _trapped?.toDart ?? false;
+
+  @JS('errorCode')
+  external JSString? get _errorCode;
+  String? get errorCode => _errorCode?.toDart;
+
+  @JS('abiError')
+  external JSNumber? get _abiError;
+  int? get abiError => _abiError?.toDartInt;
+
+  @JS('message')
+  external JSString? get _message;
+  String? get message => _message?.toDart;
+
+  @JS('doc')
+  external JSNumber? get _doc;
+  int? get doc => _doc?.toDartInt;
+
+  @JS('pageSizes')
+  external JSArrayBuffer? get pageSizes;
+
+  @JS('pixels')
+  external JSArrayBuffer? get pixels;
+
+  @JS('json')
+  external JSString? get _json;
+  String? get json => _json?.toDart;
+}

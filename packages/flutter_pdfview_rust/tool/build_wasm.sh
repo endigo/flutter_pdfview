@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Builds the Rust PDF engine for WebAssembly and copies it into
+# lib/src/engine/web/assets/.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PACKAGE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+RUST_DIR="$PACKAGE_DIR/rust"
+TARGET="wasm32-unknown-unknown"
+OUT_DIR="$PACKAGE_DIR/lib/src/engine/web/assets"
+OUT_FILE="$OUT_DIR/flutter_pdfview_engine.wasm"
+
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "error: cargo not found on PATH. Install Rust from https://rustup.rs/." >&2
+  exit 1
+fi
+
+if command -v rustup >/dev/null 2>&1; then
+  if ! rustup target list --installed | grep -qx "$TARGET"; then
+    echo "error: Rust target '$TARGET' is not installed." >&2
+    echo "Run: rustup target add $TARGET" >&2
+    exit 1
+  fi
+fi
+
+# Respect caller's CARGO_BUILD_JOBS if set; otherwise let Cargo decide.
+cargo build \
+  --manifest-path "$RUST_DIR/Cargo.toml" \
+  --release \
+  --target "$TARGET"
+
+BUILT="$RUST_DIR/target/$TARGET/release/flutter_pdfview_engine.wasm"
+if [ ! -f "$BUILT" ]; then
+  echo "error: expected wasm output not found at $BUILT" >&2
+  exit 1
+fi
+
+mkdir -p "$OUT_DIR"
+cp "$BUILT" "$OUT_FILE"
+
+SIZE="$(wc -c < "$OUT_FILE" | tr -d ' ')"
+echo "Built $OUT_FILE ($SIZE bytes)"
