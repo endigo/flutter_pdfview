@@ -114,7 +114,14 @@ def main():
             for signum in previous:
                 signal.signal(signum, escalate)
             stop_group(process, args.kill_after)
-            process.wait()
+            try:
+                process.wait(timeout=args.kill_after)
+            except subprocess.TimeoutExpired:
+                print(
+                    f"--- process {process.pid} is still there after SIGKILL; going on without it",
+                    file=sys.stderr,
+                    flush=True,
+                )
         for signum, handler in previous.items():
             signal.signal(signum, handler)
 

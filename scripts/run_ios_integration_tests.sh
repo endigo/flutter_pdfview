@@ -22,24 +22,25 @@ for attempt in 1 2 3; do
   fi
 
   retry=false
-  if [[ "$rc" -eq 124 ]]; then
+  if ! grep -qF '(setUpAll)' "$test_log" &&
+    grep -qE 'No tests ran\.|Connecting to the VM Service timed out|Failed to start Dart Development Service' "$test_log"; then
+    retry=true
+  elif [[ "$rc" -eq 124 ]] &&
     # The simulator can hang while the app starts or, with every test passed,
     # while it closes. Stopping the run fails the test it was in, so only
-    # failures from before that count.
-    if ! sed '/--- command exceeded /,$d' "$test_log" | grep -qF '[E]'; then
-      retry=true
-    fi
-  elif ! grep -qF '(setUpAll)' "$test_log" &&
-    grep -qE 'No tests ran\.|Connecting to the VM Service timed out|Failed to start Dart Development Service' "$test_log"; then
+    # failures from before that count. One awk, not a pipe: under pipefail a
+    # reader that stops early would make a failed test look like none.
+    awk '/--- command exceeded / { exit } /\[E\]/ { failed = 1; exit } END { exit failed }' "$test_log"; then
     retry=true
   fi
   if [[ "$attempt" -eq 3 || "$retry" == false ]]; then
     exit "$rc"
   fi
 
-  echo "--- No test failed, but the run did not finish; rebooting the simulator"
+  echo "::warning::iOS tests: attempt $attempt did not finish, although no test failed; retrying on a rebooted simulator"
   limited 60 xcrun simctl shutdown "$SIMULATOR" || true
-  limited 60 xcrun simctl boot "$SIMULATOR" || true
-  limited 300 xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null || exit 1
+  # Fails unless the simulator did shut down, so the next attempt never gets the one that hung.
+  limited 60 xcrun simctl boot "$SIMULATOR" || exit "$rc"
+  limited 300 xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null || exit "$rc"
   limit=480
 done

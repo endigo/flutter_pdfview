@@ -300,7 +300,8 @@ jobs:
     # Builds the Swift plugin and exercises PDFKit on the simulator.
     name: iOS simulator
     runs-on: macos-latest
-    timeout-minutes: 60
+    # Three attempts and two reboots can take 50 minutes.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Test the CI scripts
