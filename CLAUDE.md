@@ -4,9 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Flutter plugin that provides native PDF viewing capabilities for iOS and Android platforms. The plugin wraps platform-specific PDF rendering libraries:
+This is a Flutter plugin that shows PDFs on iOS, Android, web, macOS, Windows and Linux:
 - **iOS**: Uses native PDFKit (iOS 13.0+), implemented in Swift
 - **Android**: Uses Jetpack androidx.pdf (Android's own renderer, `PdfView` + `SandboxedPdfLoader`), implemented in Kotlin. The 1.x AndroidPdfViewer/PDFium engine lives on as the opt-in `packages/flutter_pdfview_android_pdfium` package (federated override: an app that depends on it directly gets it instead)
+- **Web, macOS, Windows, Linux**: `packages/flutter_pdfview_rust`, a Rust engine ([hayro](https://github.com/LaurenzV/hayro)) with a viewer written in Flutter. Endorsed, so apps get it without adding it
 
 ## Repository Layout
 
@@ -28,6 +29,13 @@ packages/
   flutter_pdfview_platform_interface/   the shared interface (published separately)
     lib/
     test/
+  flutter_pdfview_android_pdfium/       opt-in PDFium engine for Android
+  flutter_pdfview_rust/                 web, macOS, Windows and Linux
+    rust/                 the engine: a standalone cargo workspace with a C ABI
+    hook/build.dart       bundles the native library into desktop apps
+    lib/src/engine/       Dart bindings: ffi/ (isolate pool) and web/ (Web Worker)
+    lib/src/viewer/       the viewer widget and its controller
+    tool/                 wasm build, release checks and release steps
 ```
 
 Paths in the rest of this file are relative to `packages/flutter_pdfview/` unless they start
@@ -38,9 +46,9 @@ resolve.
 The plugin is **federated**. `flutter_pdfview` depends on
 `flutter_pdfview_platform_interface: ^1.0.0`, which resolves to the local package inside this
 workspace and to the published one on pub.dev — so the interface must be **published first**.
-The Android and iOS implementations still live inside the app-facing package; a new platform
-(web, macOS, Windows) is added as its own package that extends `FlutterPdfViewPlatform`, with no
-change to the app-facing package.
+The Android and iOS implementations still live inside the app-facing package. The other platforms
+are implemented by `flutter_pdfview_rust`, which extends `FlutterPdfViewPlatform` and is listed as
+`default_package` in the app-facing pubspec.
 
 ## Key Commands
 
@@ -88,8 +96,11 @@ checking that the tag's version matches the package's `pubspec.yaml`:
 | `v<version>` (e.g. `v2.0.0`) | `packages/flutter_pdfview` |
 | `flutter_pdfview_platform_interface-v<version>` | `packages/flutter_pdfview_platform_interface` |
 | `flutter_pdfview_android_pdfium-v<version>` | `packages/flutter_pdfview_android_pdfium` |
+| `flutter_pdfview_rust-v<version>` | `packages/flutter_pdfview_rust` |
 
-Push the interface's tag first when a release needs a new interface version. Each package needs
+Push the interface's tag first when a release needs a new interface version. Publish
+`flutter_pdfview_rust` before a `flutter_pdfview` that needs it, and its engine release
+(`flutter_pdfview_rust-engine-v<version>`) before that: see `packages/flutter_pdfview_rust/tool/README.md`. Each package needs
 automated publishing enabled on pub.dev with the matching tag pattern (`v{{version}}`, etc.).
 
 To publish by hand instead, run from the package directory, never the workspace root (the root
@@ -151,6 +162,19 @@ flutter pub publish
    - Plugin registration keeps the `FLTPDFViewFlutterPlugin` class name for compatibility
    - A small Objective-C shim target retains `NSException` guards around PDFKit
 
+5. **Rust engine and viewer** (`packages/flutter_pdfview_rust/`):
+   - `rust/include/flutter_pdfview_engine.h` is the contract. Native and wasm builds share it, and
+     the wasm module has no imports. Changing it means raising the ABI version in the header,
+     `rust/src/lib.rs`, `ffi/bindings.dart` and `web/assets/pdf_worker.js`
+   - `lib/src/engine/engine.dart` is the Dart contract the viewer codes against. Nothing in it
+     blocks the UI isolate
+   - `rust/src/limits.rs` refuses only documents that expand without bound. Do not add limits that
+     real documents can reach: hayro copes with damaged and recursive input by itself
+   - Needs Rust in this repository (the hook runs cargo). Apps that use the published package
+     download a library whose checksum is in `prebuilt.json`
+   - The wasm module is not in git. Build it with `tool/build_wasm.sh` before running on the web
+   - The root `.gitignore` ignores every `build/` folder, so never name a source folder `build`
+
 ### Communication Flow
 
 1. Flutter app creates `PDFView` widget with configuration
@@ -194,6 +218,11 @@ flutter pub publish
 - True hybrid composition (`initExpensiveAndroidView`)
 - CI (`.github/workflows/ci.yml`) builds the example with each engine and runs both suites
 
+### Web, macOS, Windows, Linux
+- No platform view: the viewer is ordinary Flutter, so `Opacity`, `ColorFiltered` and clips apply
+- Flutter 3.44 or later. macOS apps that open network URLs need the network client entitlement
+- CI builds and tests all four; the desktop job checks that the engine is in the app bundle
+
 ## Testing Approach
 
 Dart tests live in `test/` and cover creation params, settings diffing, fit/scale math, page
@@ -206,6 +235,15 @@ Android has a Robolectric/JUnit suite run via `melos run test:android` (wraps
 `scripts/run_android_unit_tests.sh`; set `ANDROID_MODULE=packages/flutter_pdfview_android_pdfium/android`
 for the PDFium package, whose suite includes `FlutterPDFViewTextLayerTest` for the
 unsupported-path codes). Keep both green.
+
+`flutter_pdfview_rust` has three suites:
+
+```bash
+cd packages/flutter_pdfview_rust
+(cd rust && cargo test --release)    # the engine through its C ABI
+flutter test                         # hook, native bindings and viewer
+tool/build_wasm.sh && flutter test --platform chrome test/engine/web_engine_test.dart
+```
 
 `example/integration_test/` drives the real native viewers end to end (`password_test.dart`,
 `text_layer_test.dart`). Text fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`.
