@@ -1,0 +1,243 @@
+use std::sync::Arc;
+
+use hayro::hayro_interpret::{InterpreterSettings, TransformExt};
+use hayro::hayro_syntax::Pdf;
+use hayro::kurbo::Affine;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
+use hayro::{RenderCache, RenderSettings, render_into};
+
+use crate::ERR_INTERNAL;
+pub(super) use worker::Cache;
+
+pub(super) struct Tile {
+    pub index: usize,
+    pub scale: f32,
+    pub x: i32,
+    pub y: i32,
+    pub width: u16,
+    pub height: u16,
+}
+
+// Hayro caches borrow the PDF and can accumulate rasterizations at each zoom.
+#[derive(Default)]
+struct Local<'a> {
+    cache: RenderCache<'a>,
+    page: usize,
+    uses: u8,
+}
+
+impl<'a> Local<'a> {
+    fn draw(&mut self, pdf: &'a Pdf, tile: Tile) -> Result<Pixmap, i32> {
+        if self.page != tile.index || self.uses >= 64 {
+            self.cache = RenderCache::new();
+            self.page = tile.index;
+            self.uses = 0;
+        }
+        self.uses += 1;
+        let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
+        let transform = Affine::translate((-f64::from(tile.x), -f64::from(tile.y)))
+            * Affine::scale(f64::from(tile.scale))
+            * page.initial_transform(true).to_kurbo();
+        let mut context = RenderContext::new(tile.width, tile.height);
+        render_into(
+            page,
+            &self.cache,
+            &InterpreterSettings::default(),
+            &RenderSettings::default(),
+            &mut context,
+            transform,
+        );
+        context.flush();
+        let mut pixmap = Pixmap::new(tile.width, tile.height);
+        context.render_with(
+            &mut pixmap,
+            &mut Resources::default(),
+            RasterizerSettings {
+                target_init: TargetInit::Clear(WHITE),
+                ..Default::default()
+            },
+        );
+        Ok(pixmap)
+    }
+}
+
+// Only the worker touches Rc. The last document reference closes its channel,
+// including when close runs on a different thread from render.
+#[cfg(not(target_arch = "wasm32"))]
+mod worker {
+    use super::*;
+    use std::sync::{
+        OnceLock,
+        mpsc::{self, SyncSender},
+    };
+
+    struct Request(Tile, SyncSender<Result<Pixmap, i32>>);
+
+    struct Worker {
+        sender: SyncSender<Request>,
+        thread: std::thread::JoinHandle<()>,
+    }
+
+    fn start(pdf: Arc<Pdf>) -> Option<Worker> {
+        let (sender, rx) = mpsc::sync_channel::<Request>(1);
+        let thread = std::thread::Builder::new()
+            .name("fpv-render".into())
+            .stack_size(8 << 20)
+            .spawn(move || {
+                let mut local = Local::default();
+                while let Ok(Request(tile, reply)) = rx.recv() {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        local.draw(&pdf, tile)
+                    }))
+                    .unwrap_or_else(|_| {
+                        local = Local::default();
+                        Err(ERR_INTERNAL)
+                    });
+                    let _ = reply.send(result);
+                }
+            })
+            .ok()?;
+        Some(Worker { sender, thread })
+    }
+
+    #[derive(Default)]
+    pub(crate) struct Cache(OnceLock<Option<Worker>>);
+
+    impl Cache {
+        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
+            let worker = self
+                .0
+                .get_or_init(|| start(pdf.clone()))
+                .as_ref()
+                .ok_or(ERR_INTERNAL)?;
+            let (tx, rx) = mpsc::sync_channel(1);
+            worker
+                .sender
+                .send(Request(tile, tx))
+                .map_err(|_| ERR_INTERNAL)?;
+            rx.recv().map_err(|_| ERR_INTERNAL)?
+        }
+    }
+
+    impl Drop for Cache {
+        fn drop(&mut self) {
+            if let Some(Some(worker)) = self.0.take() {
+                drop(worker.sender);
+                let _ = worker.thread.join();
+            }
+        }
+    }
+}
+
+// Import-free wasm runs on a single thread. Bind the borrow to its owning Arc
+// inside a safe cell, and keep just the most recently used document hot.
+#[cfg(target_arch = "wasm32")]
+mod worker {
+    use super::*;
+    use std::{
+        cell::RefCell,
+        sync::{OnceLock, Weak},
+    };
+
+    self_cell::self_cell! {
+        struct Entry {
+            owner: Arc<Pdf>,
+            #[not_covariant]
+            dependent: Local,
+        }
+    }
+    thread_local! {
+        static LAST: RefCell<Option<Entry>> = const { RefCell::new(None) };
+    }
+
+    #[derive(Default)]
+    pub(crate) struct Cache(OnceLock<Weak<Pdf>>);
+
+    impl Cache {
+        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
+            self.0.get_or_init(|| Arc::downgrade(pdf));
+            LAST.with_borrow_mut(|slot| {
+                if slot
+                    .as_ref()
+                    .is_some_and(|e| !Arc::ptr_eq(e.borrow_owner(), pdf))
+                {
+                    *slot = None;
+                }
+                let entry =
+                    slot.get_or_insert_with(|| Entry::new(pdf.clone(), |_| Local::default()));
+                entry.with_dependent_mut(|pdf, local| local.draw(pdf, tile))
+            })
+        }
+    }
+
+    impl Drop for Cache {
+        fn drop(&mut self) {
+            if let Some(pdf) = self.0.get() {
+                LAST.with_borrow_mut(|slot| {
+                    if slot
+                        .as_ref()
+                        .is_some_and(|e| pdf.as_ptr() == Arc::as_ptr(e.borrow_owner()))
+                    {
+                        *slot = None;
+                    }
+                });
+            }
+        }
+    }
+}
+
+pub(super) fn dark(pixels: &mut [u8]) {
+    for p in pixels.as_chunks_mut::<4>().0 {
+        // PdfColorMatrix's additive bias becomes alpha in premultiplied space.
+        let alpha = i16::from(p[3]);
+        let sum = i16::from(p[0]) + i16::from(p[1]) + i16::from(p[2]);
+        let shift = alpha - (2 * sum + 1) / 3;
+        for c in &mut p[..3] {
+            *c = (i16::from(*c) + shift).clamp(0, alpha) as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dropping_cache_releases_pdf() {
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let pdf = Arc::new(Pdf::new(bytes.to_vec()).unwrap());
+        let cache = Cache::default();
+        cache
+            .render(
+                &pdf,
+                Tile {
+                    index: 0,
+                    scale: 1.,
+                    x: 0,
+                    y: 0,
+                    width: 10,
+                    height: 10,
+                },
+            )
+            .unwrap();
+        let weak = Arc::downgrade(&pdf);
+        drop(pdf);
+        assert!(weak.upgrade().is_some());
+        drop(cache);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn premultiplied_matrix() {
+        let mut pixels = [0, 0, 0, 0, 128, 0, 0, 128, 20, 30, 40, 100, 255, 0, 0, 255];
+        dark(&mut pixels);
+        assert_eq!(
+            pixels,
+            [
+                0, 0, 0, 0, 128, 43, 43, 128, 60, 70, 80, 100, 255, 85, 85, 255
+            ]
+        );
+    }
+}
