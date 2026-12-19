@@ -123,7 +123,10 @@ void main() {
           input.config.code,
           rustTarget(OS.android, Architecture.arm)!,
         );
-        expect(environment['CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER'], '${temp.path}/clang');
+        expect(
+          environment['CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER'],
+          File('${temp.path}/clang').uri.toFilePath(),
+        );
         expect(
           environment['RUSTFLAGS'],
           allOf(contains('--target=armv7a-linux-androideabi24'), contains('max-page-size=16384')),
