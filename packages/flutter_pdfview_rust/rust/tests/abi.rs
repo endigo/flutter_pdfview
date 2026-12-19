@@ -392,84 +392,72 @@ fn rotated_destinations_and_cyclic_names() {
     assert_eq!(links[3]["target"], serde_json::json!([240., 200.]));
 }
 
-#[test]
-fn malformed_pages_and_form_recursion() {
-    for rect in ["0 0 0 10", "0 0 999999999 1", "0 0 NaN 1"] {
-        assert_eq!(
-            open(
-                &pdf(&[ROOT, TREE, &format!("<< /Type /Page /MediaBox [{rect}] >>")]),
-                None
-            ),
-            -1
-        );
+/// Opens the document and returns the results of drawing and reading page 0.
+fn use_page(objects: &[&str]) -> (i32, i32) {
+    let doc = Doc::new(&pdf(objects), None);
+    let mut pixels = [0; 4];
+    let (mut text, mut len) = (null_mut(), 0);
+    let drawn = unsafe { fpv_render(doc.0, 0, 1., 0, 0, 1, 1, 0, pixels.as_mut_ptr(), 4) };
+    let read = unsafe { fpv_page_text(doc.0, 0, &mut text, &mut len) };
+    if read >= 0 {
+        unsafe { fpv_free(text, len) };
     }
-    assert_eq!(
-        open(
-            &pdf(&[ROOT, "<< /Type /Pages /Kids [2 0 R] /Count 99999 >>"]),
-            None
-        ),
-        -1
-    );
+    (drawn, read)
+}
+
+const FORM_PAGE: &str = "<< /Type /Page /MediaBox [0 0 20 20] /Contents 4 0 R /Resources << /XObject << /Fm 5 0 R >> >> >>";
+
+#[test]
+fn page_trees_without_usable_pages_do_not_open() {
+    let page = "<< /Type /Page /MediaBox [0 0 999999999 1] >>";
+    assert_eq!(open(&pdf(&[ROOT, TREE, page]), None), -1);
+    let cycle = "<< /Type /Pages /Kids [2 0 R] /Count 99999 >>";
+    assert_eq!(open(&pdf(&[ROOT, cycle]), None), -1);
+}
+
+#[test]
+fn damaged_pages_are_still_drawn() {
+    // Like other viewers, fall back to a default size for an unusable box.
+    for rect in ["0 0 0 10", "0 0 NaN 1"] {
+        let page = format!("<< /Type /Page /MediaBox [{rect}] >>");
+        assert_eq!(use_page(&[ROOT, TREE, &page]), (0, 0), "{rect}");
+    }
     for content in [
-        "/Fm Do",
         "1 0 0 1 NaN 2 cm",
         "99999999999 0 m",
         "100000 0 0 1 0 0 cm 100000 0 0 1 0 0 cm",
     ] {
-        let doc = Doc::new(
-            &pdf(&[
-                ROOT,
-                TREE,
-                "<< /Type /Page /MediaBox [0 0 20 20] /Contents 4 0 R /Resources << /XObject << /Fm 5 0 R >> >> >>",
-                &stream("", content),
-                &stream("/Subtype /Form /BBox [0 0 20 20]", "/Fm Do /Fm Do"),
-            ]),
-            None,
-        );
-        let mut out = [0; 4];
-        assert_eq!(
-            unsafe { fpv_render(doc.0, 0, 1., 0, 0, 1, 1, 0, out.as_mut_ptr(), 4) },
-            -1
-        );
-        assert_eq!(
-            unsafe { fpv_page_text(doc.0, 0, &mut null_mut(), &mut 0) },
-            -1
-        );
+        let objects = [ROOT, TREE, FORM_PAGE, &stream("", content)];
+        assert_eq!(use_page(&objects), (0, 0), "{content}");
     }
+    let image =
+        "/Subtype /Image /Width 50000 /Height 50000 /ColorSpace /DeviceRGB /BitsPerComponent 8";
+    let objects = [
+        ROOT,
+        TREE,
+        FORM_PAGE,
+        &stream("", "/Fm Do"),
+        &stream(image, "x"),
+    ];
+    assert_eq!(use_page(&objects), (0, 0));
 }
 
 #[test]
-fn oversized_streams_and_images() {
-    let streams = format!("[{}]", "4 0 R ".repeat(4097));
-    let doc = Doc::new(
-        &pdf(&[
-            ROOT,
-            TREE,
-            &format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 64 64] /Contents {streams} >>"),
-            &stream("", "q Q"),
-        ]),
-        None,
-    );
-    let mut out = [0; 4];
-    assert_eq!(
-        unsafe { fpv_render(doc.0, 0, 1., 0, 0, 1, 1, 0, out.as_mut_ptr(), 4) },
-        -1
-    );
-    let doc = Doc::new(
-        &pdf(&[
-            ROOT,
-            TREE,
-            "<< /Type /Page /MediaBox [0 0 64 64] /Contents 4 0 R /Resources << /XObject << /Pic 5 0 R >> >> >>",
-            &stream("", "/Pic Do"),
-            &stream(
-                "/Subtype /Image /Width 50000 /Height 50000 /ColorSpace /DeviceRGB /BitsPerComponent 8",
-                "x",
-            ),
-        ]),
-        None,
-    );
-    assert_eq!(
-        unsafe { fpv_render(doc.0, 0, 1., 0, 0, 1, 1, 0, out.as_mut_ptr(), 4) },
-        -1
-    );
+fn forms_that_multiply_are_refused() {
+    let itself = stream("/Subtype /Form /BBox [0 0 20 20]", "/Fm Do /Fm Do");
+    let objects = [ROOT, TREE, FORM_PAGE, &stream("", "/Fm Do"), &itself];
+    assert_eq!(use_page(&objects), (-1, -1));
+
+    let mut objects: Vec<String> = [ROOT, TREE, FORM_PAGE].map(String::from).into();
+    objects.push(stream("", "/Fm Do"));
+    // Each of 40 forms draws the next one twice.
+    for next in 6..46 {
+        let dict = format!(
+            "/Subtype /Form /BBox [0 0 20 20] /Resources << /XObject << /Fm {next} 0 R >> >>"
+        );
+        objects.push(stream(&dict, "/Fm Do /Fm Do"));
+    }
+    objects.push(stream("/Subtype /Form /BBox [0 0 20 20]", "0 0 9 9 re f"));
+    let objects: Vec<&str> = objects.iter().map(String::as_str).collect();
+    assert_eq!(use_page(&objects), (-1, -1));
 }

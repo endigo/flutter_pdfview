@@ -12,9 +12,10 @@ use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::{Affine, BezPath, Point, Rect, Vec2};
 use serde::Serialize;
 
-use crate::{ERR_INTERNAL, ERR_INVALID};
+use crate::ERR_INTERNAL;
 
-const MAX_UNITS: usize = 500_000;
+/// Text past this many UTF-16 units on one page is left out.
+const MAX_UNITS: usize = 2_000_000;
 
 #[derive(Default, Serialize)]
 struct PageText {
@@ -194,9 +195,6 @@ pub(super) fn extract(page: &Page<'_>) -> Result<Vec<u8>, i32> {
     );
     let mut device = Collector::default();
     interpret_page(page, &mut context, &mut device);
-    if device.overflow {
-        return Err(ERR_INVALID);
-    }
     serde_json::to_vec(&device.output).map_err(|_| ERR_INTERNAL)
 }
 

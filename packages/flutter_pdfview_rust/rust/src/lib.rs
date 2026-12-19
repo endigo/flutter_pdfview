@@ -21,7 +21,6 @@ const MAX_BYTES: usize = 256 * 1024 * 1024;
 
 struct Document {
     pdf: Arc<Pdf>,
-    content_left: Mutex<usize>,
     checks: Vec<OnceLock<Result<(), i32>>>,
     cache: render::Cache,
 }
@@ -29,7 +28,7 @@ struct Document {
 impl Document {
     fn checked_page(&self, index: usize) -> Result<&Page<'_>, i32> {
         let page = self.pdf.pages().get(index).ok_or(ERR_ARGUMENT)?;
-        (*self.checks[index].get_or_init(|| limits::content(page, &self.content_left)))?;
+        (*self.checks[index].get_or_init(|| limits::content(page)))?;
         Ok(page)
     }
 }
@@ -169,7 +168,6 @@ pub unsafe extern "C" fn fpv_open(
         })?;
         limits::document(&pdf)?;
         let doc = Arc::new(Document {
-            content_left: Mutex::new(MAX_BYTES),
             checks: (0..pdf.pages().len()).map(|_| OnceLock::new()).collect(),
             pdf: Arc::new(pdf),
             cache: render::Cache::default(),

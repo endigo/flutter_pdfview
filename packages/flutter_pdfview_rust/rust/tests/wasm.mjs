@@ -43,13 +43,17 @@ function modified(from, to) {
   return doc;
 }
 assert.equal(modified('4 0 R 6 0 R 8 0 R', '2 0 R 2 0 R 2 0 R'), -1);
-assert.equal(modified('612 792', '000 792'), -1);
-assert.equal(modified('612 792', 'NaN 792'), -1);
-const invalid = modified('72 720 Td', '72 NaN Td');
-assert.ok(invalid > 0);
-assert.equal(api.fpv_page_text(invalid, 0, outputs, outputs + 4), -1);
-assert.equal(api.fpv_render(invalid, 0, 1, 0, 0, 128, 128, 0, tile, tileSize), -1);
-api.fpv_close(invalid);
+// Damaged pages are still drawn.
+for (const damaged of [
+  modified('612 792', '000 792'),
+  modified('612 792', 'NaN 792'),
+  modified('72 720 Td', '72 NaN Td'),
+]) {
+  assert.ok(damaged > 0);
+  json(api.fpv_page_text, damaged, 0);
+  assert.equal(api.fpv_render(damaged, 0, 1, 0, 0, 128, 128, 0, tile, tileSize), 0);
+  api.fpv_close(damaged);
+}
 
 let pages = 0;
 for (const file of readdirSync(assets).filter(name => name.endsWith('.pdf'))) {

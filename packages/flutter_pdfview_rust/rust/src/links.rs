@@ -9,7 +9,9 @@ use hayro::hayro_syntax::{
 use hayro::kurbo::{Point, Rect};
 use serde::Serialize;
 
-use crate::{ERR_ARGUMENT, ERR_INTERNAL, ERR_INVALID};
+use crate::{ERR_ARGUMENT, ERR_INTERNAL};
+
+const MAX_ANNOTATIONS: usize = 100_000;
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -210,10 +212,7 @@ pub(super) fn extract(pdf: &Pdf, index: usize) -> Result<Vec<u8>, i32> {
     let destinations = Destinations::new(pdf);
     let mut links = Vec::new();
     let mut uri_bytes = 0;
-    for (n, annot) in annots.filter_iter::<Dict<'_>>().enumerate() {
-        if n >= 16_384 {
-            return Err(ERR_INVALID);
-        }
+    for annot in annots.filter_iter::<Dict<'_>>().take(MAX_ANNOTATIONS) {
         if annot.get::<Name<'_>>(b"Subtype").as_deref() != Some(b"Link")
             || annot.get::<u32>(b"F").unwrap_or(0) & (2 | 32) != 0
         {
@@ -235,7 +234,7 @@ pub(super) fn extract(pdf: &Pdf, index: usize) -> Result<Vec<u8>, i32> {
             if let Link::Uri { uri, .. } = &link {
                 uri_bytes += uri.len();
                 if uri_bytes > 4 << 20 {
-                    return Err(ERR_INVALID);
+                    break;
                 }
             }
             links.push(link);

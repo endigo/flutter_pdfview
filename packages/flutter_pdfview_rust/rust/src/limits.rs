@@ -1,283 +1,171 @@
-//! Bound expensive work before handing page contents to the interpreter.
-use std::collections::HashSet;
-use std::sync::{Mutex, PoisonError};
+//! Refuse documents built to exhaust time or memory.
+//!
+//! Hayro copes with broken and recursive input by itself. What is left are small
+//! files that expand without bound, so these limits sit far above real pages.
+use std::collections::HashMap;
 
 use hayro::hayro_syntax::{
     Filter, Pdf,
     content::UntypedIter,
-    object::{Array, Dict, Name, Object, ObjectIdentifier, Rect, Stream},
+    object::{Array, Dict, Name, Object, ObjectIdentifier, Stream},
     page::{Page, Resources},
 };
-use hayro::kurbo::Affine;
 use miniz_oxide::inflate::{decompress_to_vec_with_limit, decompress_to_vec_zlib_with_limit};
 
 use crate::ERR_INVALID;
 
+const MAX_PAGES: usize = 100_000;
+/// Expanded size of one content stream.
+const MAX_CONTENT: usize = 256 << 20;
+/// Operators on a page, counting a form each time it is drawn.
+const MAX_OPERATIONS: u64 = 20_000_000;
+const MAX_FORM_DEPTH: usize = 64;
+/// DEFLATE cannot expand further than this.
+const MAX_DEFLATE_RATIO: usize = 1032;
+
 pub(super) fn document(pdf: &Pdf) -> Result<(), i32> {
-    // Hayro visits page references iteratively and skips repeated object ids.
-    // Check the actual intersection before its zero-area A4 fallback.
-    if !(1..=100_000).contains(&pdf.pages().len()) {
+    let pages = pdf.pages();
+    let drawable = pages.iter().all(|page| {
+        let (w, h) = page.render_dimensions();
+        [w, h].iter().all(|v| (0.001..=1_000_000.).contains(v))
+    });
+    if pages.is_empty() || pages.len() > MAX_PAGES || !drawable {
         return Err(ERR_INVALID);
-    }
-    for p in pdf.pages().iter() {
-        for key in [b"MediaBox".as_slice(), b"CropBox"] {
-            if p.raw().contains_key(key) && p.raw().get::<Rect>(key).is_none() {
-                return Err(ERR_INVALID);
-            }
-        }
-        let r = p.intersected_crop_box();
-        if ![r.x0, r.y0, r.x1, r.y1]
-            .iter()
-            .all(|v| v.abs() <= 10_000_000.)
-            || ![r.width(), r.height()]
-                .iter()
-                .all(|v| (0.001..=1_000_000.).contains(v))
-        {
-            return Err(ERR_INVALID);
-        }
     }
     Ok(())
 }
 
-const MAX_CONTENT: usize = 16 << 20;
+pub(super) fn content(page: &Page<'_>) -> Result<(), i32> {
+    match page.raw().get::<Object<'_>>(b"Contents") {
+        Some(Object::Stream(s)) => check_size(&s)?,
+        Some(Object::Array(a)) => a
+            .filter_iter::<Stream<'_>>()
+            .try_for_each(|s| check_size(&s))?,
+        _ => {}
+    }
+    let mut forms = Forms::default();
+    let mut total =
+        forms.operations(page.page_stream().unwrap_or_default(), page.resources(), 0)?;
+    let annots = page.raw().get::<Array<'_>>(b"Annots").unwrap_or_default();
+    for annot in annots.filter_iter::<Dict<'_>>() {
+        let normal =
+            annot
+                .get::<Dict<'_>>(b"AP")
+                .and_then(|ap| match ap.get::<Object<'_>>(b"N")? {
+                    Object::Stream(s) => Some(s),
+                    Object::Dict(states) => states.get(annot.get::<Name<'_>>(b"AS")?),
+                    _ => None,
+                });
+        if let Some(form) = normal {
+            total = total.saturating_add(forms.form(&form, page.resources(), 0)?);
+        }
+    }
+    if total > MAX_OPERATIONS {
+        return Err(ERR_INVALID);
+    }
+    Ok(())
+}
 
-// Hayro concatenates /Contents without a limit. Account for repeated references
-// and check DEFLATE expansion before asking it to allocate the page stream.
-fn stream_size(stream: &Stream<'_>, limit: usize) -> Result<usize, i32> {
+/// Expands a stream only when it is large enough to exceed the limit.
+fn check_size(stream: &Stream<'_>) -> Result<(), i32> {
     let raw = stream.raw_data();
-    if raw.len() > limit {
-        return Err(ERR_INVALID);
+    let deflated = stream.filters().contains(&Filter::FlateDecode);
+    if !deflated || raw.len() <= MAX_CONTENT / MAX_DEFLATE_RATIO {
+        return Ok(());
     }
-    let filters = stream.filters();
-    match filters.as_slice() {
-        [] => Ok(raw.len()),
-        [Filter::FlateDecode] => {
-            let bytes = if raw.len() >= 2
-                && raw[0] & 15 == 8
-                && u16::from_be_bytes([raw[0], raw[1]]).is_multiple_of(31)
-                && raw[1] & 32 == 0
-            {
-                decompress_to_vec_zlib_with_limit(&raw, limit)
-            } else {
-                decompress_to_vec_with_limit(&raw, limit)
-            };
-            bytes.map(|b| b.len()).map_err(|_| ERR_INVALID)
-        }
-        _ if filters.len() > 4
-            || filters
-                .iter()
-                .filter(|f| {
-                    matches!(
-                        f,
-                        Filter::FlateDecode | Filter::LzwDecode | Filter::RunLengthDecode
-                    )
-                })
-                .count()
-                > 1 =>
-        {
-            Err(ERR_INVALID)
-        }
-        _ => stream
-            .decoded_data()
-            .ok()
-            .filter(|b| b.len() <= limit)
-            .map(|b| b.len())
-            .ok_or(ERR_INVALID),
-    }
-}
-
-pub(super) fn content(page: &Page<'_>, content_left: &Mutex<usize>) -> Result<(), i32> {
-    let size = match page.raw().get::<Object<'_>>(b"Contents") {
-        Some(Object::Stream(s)) => stream_size(&s, MAX_CONTENT)?,
-        Some(Object::Array(a)) => {
-            let mut left = MAX_CONTENT;
-            for (i, s) in a.filter_iter::<Stream<'_>>().enumerate() {
-                if i >= 4096 {
-                    return Err(ERR_INVALID);
-                }
-                left = left
-                    .checked_sub(stream_size(&s, left)? + 1)
-                    .ok_or(ERR_INVALID)?;
-            }
-            MAX_CONTENT - left
-        }
-        _ => 0,
+    let zlib = raw[0] & 15 == 8 && u16::from_be_bytes([raw[0], raw[1]]).is_multiple_of(31);
+    let result = if zlib {
+        decompress_to_vec_zlib_with_limit(&raw, MAX_CONTENT)
+    } else {
+        decompress_to_vec_with_limit(&raw, MAX_CONTENT)
     };
-    // Page::page_stream retains its bytes until the PDF is dropped.
-    {
-        let mut left = content_left.lock().unwrap_or_else(PoisonError::into_inner);
-        *left = left.checked_sub(size).ok_or(ERR_INVALID)?;
+    match result {
+        Err(e) if e.status == miniz_oxide::inflate::TINFLStatus::HasMoreOutput => Err(ERR_INVALID),
+        // Hayro recovers what it can from damaged data.
+        _ => Ok(()),
     }
-    let mut budget = Budget {
-        bytes: MAX_CONTENT,
-        operations: 500_000,
-        glyph_bytes: 500_000,
-        image_pixels: 64_000_000,
-        images: HashSet::new(),
-        forms: Vec::new(),
-    };
-    budget.check(
-        page.page_stream().unwrap_or_default(),
-        page.resources(),
-        Affine::IDENTITY,
-    )?;
-    if let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") {
-        if annots.raw_iter().take(16_385).count() > 16_384 {
-            return Err(ERR_INVALID);
-        }
-        for annot in annots.filter_iter::<Dict<'_>>() {
-            let Some(ap) = annot.get::<Dict<'_>>(b"AP") else {
-                continue;
-            };
-            let normal = match ap.get::<Object<'_>>(b"N") {
-                Some(Object::Stream(s)) => Some(s),
-                Some(Object::Dict(states)) => annot
-                    .get::<Name<'_>>(b"AS")
-                    .and_then(|name| states.get(name))
-                    .or_else(|| states.get(b"Off")),
-                _ => None,
-            };
-            if let Some(stream) = normal {
-                budget.form(&stream, page.resources(), Affine::IDENTITY)?;
-            }
-        }
-    }
-    Ok(())
 }
 
-struct Budget {
-    bytes: usize,
-    images: HashSet<ObjectIdentifier>,
-    image_pixels: u32,
-    operations: usize,
-    glyph_bytes: usize,
-    forms: Vec<ObjectIdentifier>,
-}
+/// Counts operators, visiting each form once however often it is drawn.
+///
+/// A form is `None` while it is being counted. Meeting it again then means that it
+/// draws itself, which PDF forbids and which takes exponential time to draw.
+#[derive(Default)]
+struct Forms(HashMap<ObjectIdentifier, Option<u64>>);
 
-impl Budget {
-    fn check(
+impl Forms {
+    fn operations(
         &mut self,
         data: &[u8],
         resources: &Resources<'_>,
-        mut transform: Affine,
-    ) -> Result<(), i32> {
-        self.bytes = self.bytes.checked_sub(data.len()).ok_or(ERR_INVALID)?;
-        let mut stack = Vec::new();
-        check_transform(transform)?;
+        depth: usize,
+    ) -> Result<u64, i32> {
+        let mut total = 0u64;
         let mut ops = UntypedIter::new(data);
         while let Some(op) = ops.next() {
-            self.operations = self.operations.checked_sub(1).ok_or(ERR_INVALID)?;
-            match &**op.operator {
-                b"q" => {
-                    stack.push(transform);
-                    if stack.len() > 256 {
-                        return Err(ERR_INVALID);
-                    }
-                }
-                b"Q" => transform = stack.pop().unwrap_or(transform),
-                b"cm" => {
-                    let mut values = op.operands().filter_map(|o| match o {
-                        Object::Number(n) => Some(n.as_f64()),
-                        _ => None,
-                    });
-                    let mut coefficients = [0.; 6];
-                    for c in &mut coefficients {
-                        *c = values.next().ok_or(ERR_INVALID)?;
-                    }
-                    transform *= Affine::new(coefficients);
-                    check_transform(transform)?;
-                }
-                b"NaN" | b"Inf" | b"Infinity" => return Err(ERR_INVALID),
-                _ => {}
+            total = total.saturating_add(1);
+            if &**op.operator != b"Do" {
+                continue;
             }
             for operand in op.operands() {
-                match operand {
-                    Object::Number(n) if !(-1e8..=1e8).contains(&n.as_f64()) => {
-                        return Err(ERR_INVALID);
-                    }
-                    Object::String(s) => {
-                        self.glyph_bytes =
-                            self.glyph_bytes.checked_sub(s.len()).ok_or(ERR_INVALID)?
-                    }
-                    Object::Array(a) if &**op.operator == b"TJ" => {
-                        self.glyph_bytes = self
-                            .glyph_bytes
-                            .checked_sub(a.data().len())
-                            .ok_or(ERR_INVALID)?;
-                    }
-                    Object::Name(name) if &**op.operator == b"Do" => {
-                        if let Some(stream) = resources.get_x_object(name) {
-                            match stream.dict().get::<Name<'_>>(b"Subtype").as_deref() {
-                                Some(b"Image") => self.image(&stream)?,
-                                Some(b"Form") => self.form(&stream, resources, transform)?,
-                                _ => {}
-                            }
-                        }
-                    }
-                    Object::Stream(s) => self.image(s)?,
-                    _ => {}
+                if let Object::Name(name) = operand
+                    && let Some(stream) = resources.get_x_object(name)
+                    && stream.dict().get::<Name<'_>>(b"Subtype").as_deref() == Some(b"Form")
+                {
+                    total = total.saturating_add(self.form(&stream, resources, depth + 1)?);
                 }
             }
         }
-        Ok(())
+        Ok(total)
     }
 
     fn form(
         &mut self,
         stream: &Stream<'_>,
         resources: &Resources<'_>,
-        mut transform: Affine,
-    ) -> Result<(), i32> {
-        // Charge each invocation, including shared subtrees.
-        if self.forms.len() >= 16 || self.forms.contains(&stream.obj_id()) {
+        depth: usize,
+    ) -> Result<u64, i32> {
+        if depth > MAX_FORM_DEPTH {
             return Err(ERR_INVALID);
         }
-        let d = stream.dict();
-        if let Some(matrix) = d.get::<[f64; 6]>(b"Matrix") {
-            transform *= Affine::new(matrix);
+        let id = stream.obj_id();
+        if let Some(known) = self.0.get(&id) {
+            return known.ok_or(ERR_INVALID);
         }
-        stream_size(stream, self.bytes)?;
-        let data = stream.decoded_data().map_err(|_| ERR_INVALID)?;
-        let local = d.get(b"Resources").map(Resources::new);
-        self.forms.push(stream.obj_id());
-        self.check(&data, local.as_ref().unwrap_or(resources), transform)?;
-        self.forms.pop();
-        Ok(())
-    }
-
-    fn image(&mut self, stream: &Stream<'_>) -> Result<(), i32> {
-        let d = stream.dict();
-        if let Some(id) = d.obj_id()
-            && !self.images.insert(id)
-        {
-            return Ok(());
-        }
-        let w = d.get::<u32>(b"W").or_else(|| d.get(b"Width")).unwrap_or(0);
-        let h = d.get::<u32>(b"H").or_else(|| d.get(b"Height")).unwrap_or(0);
-        if !(1..=65535).contains(&w) || !(1..=65535).contains(&h) {
-            return Err(ERR_INVALID);
-        }
-        self.image_pixels = self.image_pixels.checked_sub(w * h).ok_or(ERR_INVALID)?;
-        let filters = stream.filters();
-        if filters.as_slice() == [Filter::FlateDecode] {
-            stream_size(stream, 128 << 20)?;
-        } else if filters.len() > 4
-            || filters
-                .iter()
-                .filter(|f| **f == Filter::FlateDecode)
-                .count()
-                > 1
-        {
-            return Err(ERR_INVALID);
-        }
-        Ok(())
+        self.0.insert(id, None);
+        check_size(stream)?;
+        let data = stream.decoded_data().unwrap_or_default();
+        let local = stream.dict().get(b"Resources").map(Resources::new);
+        let total = self.operations(&data, local.as_ref().unwrap_or(resources), depth)?;
+        self.0.insert(id, Some(total));
+        Ok(total)
     }
 }
 
-fn check_transform(transform: Affine) -> Result<(), i32> {
-    if transform.as_coeffs().iter().all(|v| v.abs() <= 1e8) {
-        Ok(())
-    } else {
-        Err(ERR_INVALID)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page_with(content: &[u8]) -> Pdf {
+        let mut file = format!(
+            "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+             2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+             3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Contents 4 0 R>>endobj\n\
+             4 0 obj<</Filter/FlateDecode/Length {}>>stream\n",
+            content.len()
+        )
+        .into_bytes();
+        file.extend_from_slice(content);
+        file.extend_from_slice(b"\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF");
+        Pdf::new(file).unwrap()
+    }
+
+    #[test]
+    fn deflate_bomb_is_refused() {
+        let compress = |len| miniz_oxide::deflate::compress_to_vec_zlib(&vec![b' '; len], 1);
+        for (len, expected) in [(1 << 20, Ok(())), (MAX_CONTENT + 1, Err(ERR_INVALID))] {
+            let pdf = page_with(&compress(len));
+            assert_eq!(content(&pdf.pages()[0]), expected);
+        }
     }
 }
