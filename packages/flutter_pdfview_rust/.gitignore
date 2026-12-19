@@ -1,0 +1,2 @@
+# Built by tool/build_wasm.sh; included in the published package via .pubignore.
+lib/src/engine/web/assets/flutter_pdfview_engine.wasm

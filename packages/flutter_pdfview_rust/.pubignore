@@ -1,0 +1,8 @@
+# .pubignore overrides .gitignore so
+# `lib/src/engine/web/assets/flutter_pdfview_engine.wasm` (built by
+# tool/build_wasm.sh right before publishing) is shipped on pub.dev without
+# committing the binary to git.
+.DS_Store
+.dart_tool/
+build/
+rust/target/

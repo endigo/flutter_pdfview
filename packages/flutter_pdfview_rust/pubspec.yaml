@@ -38,6 +38,12 @@ dev_dependencies:
     sdk: flutter
 
 flutter:
+  assets:
+    # WebAssembly engine and worker; restricted to web so desktop/mobile
+    # bundles do not carry the ~5 MB wasm binary (supported since Flutter 3.41).
+    - path: packages/flutter_pdfview_rust/src/engine/web/assets/
+      platforms:
+        - web
   plugin:
     implements: flutter_pdfview
     platforms:
