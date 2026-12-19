@@ -1,0 +1,21 @@
+[package]
+name = "flutter_pdfview_engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+description = "PDF engine of flutter_pdfview_rust: a C ABI over hayro, for native targets and WebAssembly."
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+hayro = "0.10.0"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[workspace]

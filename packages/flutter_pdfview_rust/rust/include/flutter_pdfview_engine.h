@@ -1,0 +1,54 @@
+/* C ABI of flutter_pdfview_engine, version 1.
+ *
+ * The same functions are exported by the native libraries and, unmangled and
+ * without any imports, by the WebAssembly module (size_t is 32 bits there).
+ *
+ * Functions returning int32_t return >= 0 on success and an FPV_ERR_* code on
+ * failure. Functions never unwind into the caller. A document may be used from
+ * several threads at once. Geometry is in points after page rotation, origin
+ * at the top left of the crop box, y down.
+ */
+#ifndef FLUTTER_PDFVIEW_ENGINE_H
+#define FLUTTER_PDFVIEW_ENGINE_H
+#include <stddef.h>
+#include <stdint.h>
+
+#define FPV_ERR_INVALID (-1)
+#define FPV_ERR_PASSWORD_MISSING (-2)
+#define FPV_ERR_PASSWORD_INCORRECT (-3)
+#define FPV_ERR_UNSUPPORTED_ENCRYPTION (-4)
+#define FPV_ERR_ARGUMENT (-5)
+#define FPV_ERR_INTERNAL (-100)
+
+#define FPV_RENDER_DARK 1u
+
+uint32_t fpv_abi_version(void);
+
+/* Memory shared with the caller. len must match on free. Null when len is 0. */
+uint8_t *fpv_alloc(size_t len);
+void fpv_free(uint8_t *ptr, size_t len);
+
+/* Copies data. password may be null (none given), UTF-8. Returns a handle > 0. */
+int32_t fpv_open(const uint8_t *data, size_t len, const uint8_t *password, size_t password_len);
+void fpv_close(int32_t doc);
+
+int32_t fpv_page_count(int32_t doc);
+/* Writes width, height pairs; capacity counts floats. Returns floats written. */
+int32_t fpv_page_sizes(int32_t doc, float *out, size_t capacity);
+
+/* Draws a width x height pixel region at (x, y) of the page scaled by scale
+ * pixels per point, as premultiplied RGBA over opaque white.
+ * out_len must be width * height * 4. width and height are 1..=8192. */
+int32_t fpv_render(int32_t doc, int32_t page, float scale, int32_t x, int32_t y,
+                   int32_t width, int32_t height, uint32_t flags, uint8_t *out, size_t out_len);
+
+/* Both write a UTF-8 JSON buffer to free with fpv_free(*out, *out_len).
+ *
+ * text:  {"text": "...", "boxes": [l, t, r, b, ...]}
+ *        four numbers per UTF-16 code unit of text; see PdfPageText in Dart.
+ * links: [{"rect": [l, t, r, b], "uri": "..."},
+ *         {"rect": [l, t, r, b], "page": 3, "target": [x, y]}]  target optional */
+int32_t fpv_page_text(int32_t doc, int32_t page, uint8_t **out, size_t *out_len);
+int32_t fpv_page_links(int32_t doc, int32_t page, uint8_t **out, size_t *out_len);
+
+#endif
