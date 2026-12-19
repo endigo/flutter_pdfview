@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 SUPERVISOR = Path(__file__).resolve().parents[1] / "run_with_timeout.py"
@@ -98,6 +99,19 @@ class TimeoutTest(unittest.TestCase):
             if process.poll() is None:
                 process.kill()
             process.wait()
+
+    def test_waits_for_a_group_that_refuses_signals_while_exiting(self):
+        stop_group = runpy.run_path(str(SUPERVISOR))["stop_group"]
+        process = mock.Mock(pid=4242)
+        with mock.patch("sys.platform", "darwin"), \
+                mock.patch("os.killpg", side_effect=PermissionError) as killpg, \
+                mock.patch("subprocess.check_output", side_effect=[
+                    "4242 ?E\n", "4242 ?E\n", "4242 Z\n",
+                ]):
+            stop_group(process, grace=30)
+        self.assertEqual(
+            [call.args[1] for call in killpg.call_args_list], [signal.SIGTERM, 0, 0],
+        )
 
     def assert_stubborn_child_stopped(self, cancel=False, parent_exits=False):
         with tempfile.TemporaryDirectory() as directory:

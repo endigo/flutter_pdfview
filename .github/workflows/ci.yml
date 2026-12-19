@@ -303,7 +303,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Test timeout supervisor
+      - name: Test the CI scripts
         run: python3 -B -m unittest discover -s scripts/tests -v
       - uses: subosito/flutter-action@v2
         with:
@@ -325,32 +325,7 @@ jobs:
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: Run integration tests
         working-directory: packages/flutter_pdfview/example
-        shell: bash
-        # Retry a failed VM Service attachment once on a rebooted simulator.
-        run: |
-          test_log="$(mktemp)"
-          trap 'rm -f "$test_log"' EXIT
-          for attempt in 1 2; do
-            echo "=== iOS integration tests (attempt $attempt)"
-            rc=0
-            python3 "$GITHUB_WORKSPACE/scripts/run_with_timeout.py" \
-              --timeout 480 --kill-after 30 -- \
-              flutter test integration_test/all_suites.dart -d "$SIMULATOR" \
-              --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true \
-              --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true \
-              -r expanded 2>&1 | tee "$test_log" || rc=$?
-            if [ "$rc" -eq 0 ]; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 2 ] || grep -qF '(setUpAll)' "$test_log"; then
-              exit "$rc"
-            fi
-            if [ "$rc" -ne 124 ] &&
-              ! grep -qE 'No tests ran\.|Connecting to the VM Service timed out|Failed to start Dart Development Service' "$test_log"; then
-              exit "$rc"
-            fi
-            echo "--- Suite startup failed; rebooting the simulator"
-            xcrun simctl shutdown "$SIMULATOR" || true
-            xcrun simctl boot "$SIMULATOR"
-            xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
-          done
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/run_ios_integration_tests.sh"
+          --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true
+          --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true

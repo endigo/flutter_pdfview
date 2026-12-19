@@ -19,15 +19,20 @@ def signal_group(process, signum):
         if sys.platform != "darwin":
             raise
         # XNU skips zombies when signalling a group and may return EPERM if
-        # none are alive. Confirm that state rather than hiding a real denial.
+        # none are alive, or if one is still exiting. The group is gone only in
+        # the first case; in the second, stop_group looks again until its
+        # deadline. Neither may replace the command's own exit code.
         process.poll()
-        states = subprocess.check_output(
-            ["ps", "-axo", "pgid=,stat="], text=True, timeout=2,
-        )
+        try:
+            states = subprocess.check_output(
+                ["ps", "-axo", "pgid=,stat="], text=True, timeout=10,
+            )
+        except subprocess.SubprocessError:
+            return True
         for line in states.splitlines():
             pgid, state = line.split()
             if int(pgid) == process.pid and not state.startswith("Z"):
-                raise
+                return True
         return False
 
 
