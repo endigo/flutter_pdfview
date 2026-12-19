@@ -41,10 +41,13 @@ void main() {
     }
 
     await until(() => rendered);
-    await tester.fling(find.byType(PDFView), const Offset(-200, 0), 1500);
+    // Most of the page, so that the result does not depend on the speed: on a
+    // slow machine the finger seems to stop before it lifts.
+    final Offset swipe = Offset(tester.getSize(find.byType(PDFView)).width * 0.7, 0);
+    await tester.drag(find.byType(PDFView), -swipe);
     await until(() => pages.isNotEmpty && pages.last == 1);
     await tester.pumpAndSettle();
-    await tester.fling(find.byType(PDFView), const Offset(200, 0), 1500);
+    await tester.drag(find.byType(PDFView), swipe);
     await until(() => pages.last == 0);
     expect(pages, isNot(contains(2)));
   }, skip: Platform.isIOS || (Platform.isAndroid && androidEngine != 'rust'));
