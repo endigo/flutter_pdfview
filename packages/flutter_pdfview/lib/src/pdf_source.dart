@@ -19,7 +19,7 @@ part of '../flutter_pdfview.dart';
 sealed class PdfSource {
   const PdfSource._();
 
-  /// A file on disk, by its absolute path.
+  /// A file on disk, by its absolute path. Not available on the web.
   const factory PdfSource.file(String path) = FilePdfSource;
 
   /// A Flutter asset, by the key it is listed under in `pubspec.yaml`, such
@@ -34,15 +34,18 @@ sealed class PdfSource {
   /// The raw bytes of a document.
   const factory PdfSource.bytes(Uint8List data) = BytesPdfSource;
 
-  /// A document by URI: `file:` on every platform, and on Android also
+  /// A document by URI: `file:` on every platform but the web, and on Android also
   /// `content:`, as returned by the system file picker or a content provider.
+  ///
+  /// On the web, a `blob:` URL, such as `URL.createObjectURL` gives for a file
+  /// from an `<input type="file">`.
   const factory PdfSource.uri(Uri uri) = UriPdfSource;
 
   /// A document downloaded over HTTP(S), with optional request [headers]
   /// (an `Authorization` header, for example).
   ///
-  /// [PDFView] downloads it to a temporary file before creating the native
-  /// view, shows [PDFView.placeholder] meanwhile, and deletes the file when
+  /// [PDFView] downloads it to a temporary file (on the web, to memory, if the
+  /// server allows it through CORS) before creating the viewer, shows [PDFView.placeholder] meanwhile, and deletes the file when
   /// the view is disposed or its source changes. A failed download (network
   /// error or non-2xx status) is reported through [PDFView.onError].
   ///

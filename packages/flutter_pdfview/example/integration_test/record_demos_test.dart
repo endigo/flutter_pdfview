@@ -13,9 +13,11 @@ void main() {
       await tester.tap(f);
       await wait(ms);
     }
+
     Future<void> show(String title) async {
       await tap(find.text(title), 1200);
     }
+
     await tester.pumpWidget(const MyApp());
     await wait(1100);
     mark('start');
@@ -26,7 +28,11 @@ void main() {
     await tap(find.byTooltip('Play'), 7060);
     await tap(find.byTooltip('Pause'), 350);
     await tap(find.byTooltip('Hide controls'), 800);
-    await tester.timedDrag(find.byType(PageView), const Offset(-290,0), const Duration(milliseconds: 450));
+    await tester.timedDrag(
+      find.byType(PageView),
+      const Offset(-290, 0),
+      const Duration(milliseconds: 450),
+    );
     await wait(880);
     await tap(find.byType(PageView), 820);
     mark('endstory');
@@ -37,10 +43,10 @@ void main() {
     await wait(670);
     await tap(find.byTooltip('Bookmark page'), 780);
     final slider = tester.getRect(find.byType(Slider));
-    final drag = await tester.startGesture(slider.centerLeft + const Offset(24,0));
+    final drag = await tester.startGesture(slider.centerLeft + const Offset(24, 0));
     await wait(220);
-    for (int i=1;i<=32;i++) {
-      await drag.moveTo(slider.centerLeft + Offset(24+(slider.width-48)*0.75*i/32,0));
+    for (int i = 1; i <= 32; i++) {
+      await drag.moveTo(slider.centerLeft + Offset(24 + (slider.width - 48) * 0.75 * i / 32, 0));
       await wait(50);
     }
     await wait(480);
@@ -57,8 +63,12 @@ void main() {
     await show('RTL reader');
     mark('rtl');
     await wait(780);
-    for (int i=0; i<2; i++) {
-      await tester.timedDrag(find.byType(PageView), const Offset(279,0), const Duration(milliseconds: 490));
+    for (int i = 0; i < 2; i++) {
+      await tester.timedDrag(
+        find.byType(PageView),
+        const Offset(279, 0),
+        const Duration(milliseconds: 490),
+      );
       await wait(910);
     }
     expect(find.text('3 من 5'), findsOneWidget);

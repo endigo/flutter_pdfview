@@ -1,0 +1,144 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
+import 'package:flutter_pdfview_rust/src/engine/engine.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_engine.dart';
+import 'viewer_tester.dart';
+
+void main() {
+  testWidgets('reports page, render and load in the order of iOS', (WidgetTester tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    await viewer.pump();
+    expect(viewer.events, <String>['created', 'page 0/5', 'render 5', 'load 5']);
+    expect(viewer.draws, isEmpty);
+    expect(await viewer.controller!.getPageCount(), 5);
+    expect(await viewer.controller!.getCurrentPageSize(), const Size(400, 600));
+  });
+
+  testWidgets('opens on the default page', (WidgetTester tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    await viewer.pump(settings: PdfViewSettings(defaultPage: 3));
+    expect(viewer.events, contains('page 3/5'));
+    expect(await viewer.position(), const Offset(0, -3 * 608));
+  });
+
+  testWidgets('a default page out of range means the last page', (WidgetTester tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    await viewer.pump(settings: PdfViewSettings(defaultPage: 99));
+    expect(await viewer.page(), 4);
+  });
+
+  testWidgets('a page set before the document is open is shown then', (WidgetTester tester) async {
+    final FakeEngine engine = FakeEngine()..openGate = Completer<void>();
+    final ViewerTester viewer = ViewerTester(tester, engine: engine);
+    await viewer.pump();
+    expect(await viewer.controller!.getPageCount(), isNull);
+    expect(await viewer.controller!.getCurrentPage(), isNull);
+    expect(await viewer.controller!.setPage(2), isTrue);
+    expect(await viewer.controller!.setScale(2), isTrue);
+    expect(await viewer.controller!.setPosition(Offset.zero), isFalse);
+    engine.openGate!.complete();
+    await tester.pumpAndSettle();
+    expect(await viewer.page(), 2);
+    expect(await viewer.scale(), 2);
+  });
+
+  testWidgets('waits for a size before it reports anything', (WidgetTester tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    Widget sized(double size) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Center(
+        child: SizedBox(width: size, height: size, child: viewer.build()),
+      ),
+    );
+    await tester.pumpWidget(sized(0));
+    await tester.pumpAndSettle();
+    expect(viewer.events, <String>['created']);
+    await tester.pumpWidget(sized(300));
+    await tester.pumpAndSettle();
+    expect(viewer.events, <String>['created', 'page 0/5', 'render 5', 'load 5']);
+  });
+
+  for (final (PdfEngineError error, String message) in <(PdfEngineError, String)>[
+    (PdfEngineError.invalid, 'not in PDF format or corrupted'),
+    (PdfEngineError.unsupportedEncryption, 'encryption'),
+    (PdfEngineError.unavailable, 'could not be loaded'),
+    (PdfEngineError.internal, 'failed'),
+  ]) {
+    testWidgets('reports ${error.name}', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        engine: FakeEngine(openError: PdfEngineException(error)),
+      );
+      await viewer.pump();
+      expect(viewer.events, hasLength(2));
+      expect(viewer.events.last, allOf(startsWith('error '), contains(message)));
+      expect(await viewer.controller!.reload(), isFalse);
+      viewer.engine.openError = null;
+      expect(await viewer.controller!.reload(), isTrue);
+      await tester.pumpAndSettle();
+      expect(viewer.events, contains('load 5'));
+    });
+  }
+
+  testWidgets('reports documents and sources without content', (WidgetTester tester) async {
+    final ViewerTester empty = ViewerTester(tester, engine: FakeEngine(pageSizes: const <Size>[]));
+    await empty.pump();
+    expect(empty.events.last, 'error PDF has no pages.');
+    expect(empty.engine.document.closed, isTrue);
+
+    await tester.pumpWidget(const SizedBox());
+    final ViewerTester noData = ViewerTester(tester);
+    await noData.pump(
+      params: PdfViewCreationParams(pdfData: Uint8List(0), settings: PdfViewSettings()),
+    );
+    expect(noData.events.last, contains('pdfData is empty'));
+  });
+
+  testWidgets('opens assets', (WidgetTester tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler('flutter/assets', (
+      ByteData? message,
+    ) async {
+      final String key = utf8.decode(message!.buffer.asUint8List());
+      return key == 'assets/a.pdf' ? ByteData(3) : null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMessageHandler('flutter/assets', null),
+    );
+    final ViewerTester viewer = ViewerTester(tester);
+    await viewer.pump(
+      params: PdfViewCreationParams(assetPath: 'assets/a.pdf', settings: PdfViewSettings()),
+    );
+    expect(viewer.events.last, 'load 5');
+
+    await tester.pumpWidget(const SizedBox());
+    final ViewerTester missing = ViewerTester(tester);
+    await missing.pump(
+      params: PdfViewCreationParams(assetPath: 'missing.pdf', settings: PdfViewSettings()),
+    );
+    expect(missing.events.last, contains('Asset not found: missing.pdf'));
+  });
+
+  testWidgets('an engine that does not load is an error like any other', (
+    WidgetTester tester,
+  ) async {
+    final ViewerTester viewer = ViewerTester(tester)
+      ..createEngine = () => throw ArgumentError('no library');
+    await viewer.pump();
+    expect(viewer.events.last, contains('could not be loaded'));
+    expect(viewer.events.last, contains('no library'));
+  });
+
+  testWidgets('a page that cannot be drawn is reported once', (WidgetTester tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    viewer.engine.brokenPages.add(0);
+    await viewer.pump();
+    await viewer.scroll(const Offset(0, 10));
+    expect(viewer.events.where((String event) => event.startsWith('pageError 0')), hasLength(1));
+  });
+}

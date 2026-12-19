@@ -17,6 +17,8 @@ workspace:
   - packages/flutter_pdfview/example
   - packages/flutter_pdfview_platform_interface
   - packages/flutter_pdfview_android_pdfium
+  - packages/flutter_pdfview_android_rust
+  - packages/flutter_pdfview_rust
 
 dev_dependencies:
   melos: ^7.0.0

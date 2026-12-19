@@ -1,0 +1,169 @@
+import 'package:flutter/widgets.dart';
+
+import 'viewer_options.dart';
+import 'viewport_model.dart';
+import 'viewport_motion.dart';
+
+/// Every way of getting around a document: by page, by distance and by zoom.
+class ViewportNavigator {
+  /// Creates a navigator for [viewport].
+  ViewportNavigator({required this.viewport, required this.motion, required this.options});
+
+  /// Where the reader is.
+  final ViewportModel viewport;
+
+  /// Animates the moves.
+  final ViewportMotion motion;
+
+  /// The live settings.
+  final ViewerOptions options;
+
+  /// Whether the system asks for reduced motion; moves are then immediate.
+  bool disableAnimations = false;
+
+  /// The zoom a double tap goes to, when the app has set one.
+  double? doubleTapZoom;
+
+  int get _pageCount => viewport.layout?.pageCount ?? 0;
+
+  void _moveTo(Offset target, {int? page, required bool animate}) {
+    if (animate && !disableAnimations) {
+      motion.scrollTo(target, page: page);
+    } else {
+      motion.stop();
+      viewport.scrollTo(target, page: page);
+    }
+  }
+
+  /// Shows the start of [page], which must exist.
+  void goToPage(int page, {bool animate = false}) =>
+      _moveTo(viewport.pageOffset(page), page: page, animate: animate);
+
+  /// Shows [point] on [page], or its start without one.
+  void goToPoint(int page, Offset? point) {
+    if (page < 0 || page >= _pageCount) return;
+    if (point == null) {
+      goToPage(page, animate: true);
+    } else {
+      _moveTo(viewport.pointOffset(page, point), animate: true);
+    }
+  }
+
+  /// Brings [rect] on [page] into view.
+  void reveal(int page, Rect rect) => _moveTo(viewport.revealOffset(page, rect), animate: true);
+
+  /// Goes [pages] pages forward or, when negative, back.
+  ///
+  /// Returns whether there is such a page.
+  bool turnPage(int pages) {
+    if (viewport.layout == null) return false;
+    final int target = viewport.currentPage + pages;
+    if (target < 0 || target >= _pageCount) return false;
+    goToPage(target, animate: true);
+    return true;
+  }
+
+  /// Goes to the start or the end of the document.
+  void goToEdge({required bool end}) {
+    if (_pageCount == 0) return;
+    if (!end || viewport.layout!.paged) {
+      goToPage(end ? _pageCount - 1 : 0, animate: true);
+    } else {
+      _moveTo(
+        viewport.horizontal
+            ? Offset(viewport.maxOffset.dx, viewport.offset.dy)
+            : Offset(viewport.offset.dx, viewport.maxOffset.dy),
+        page: _pageCount - 1,
+        animate: true,
+      );
+    }
+  }
+
+  /// Where scrolling by [delta] leads without turning a page.
+  ///
+  /// In a paged layout that is at most the edge of the current page.
+  Offset offsetAfter(Offset delta) {
+    final Offset target = viewport.clampOffset(viewport.offset + delta);
+    if (!(viewport.layout?.paged ?? false)) return target;
+    final (:double min, :double max) = viewport.layout!.restRange(
+      viewport.currentPage,
+      viewport.zoom,
+    );
+    return Offset(target.dx.clamp(min, max), target.dy);
+  }
+
+  /// Scrolls by [delta] without turning a page; returns whether it moved.
+  bool scrollBy(Offset delta, {bool animate = false}) {
+    final Offset target = offsetAfter(delta);
+    if (target == viewport.offset) return false;
+    _moveTo(target, animate: animate);
+    return true;
+  }
+
+  /// Zooms by [factor] around [focal].
+  void zoomBy(double factor, Offset focal) {
+    if (!factor.isFinite || factor <= 0) return;
+    motion.stop();
+    viewport.zoomTo(viewport.zoom * factor, focal);
+  }
+
+  /// Zooms to [zoom] around [focal].
+  void zoomTo(double zoom, Offset focal) {
+    final double target = zoom.clamp(viewport.minZoom, viewport.maxZoom);
+    if (disableAnimations) {
+      motion.stop();
+      viewport.zoomTo(target, focal);
+    } else {
+      motion.zoomTo(target, focal);
+    }
+  }
+
+  /// Zooms in around [focal] at the fitted zoom, and back to it otherwise.
+  void toggleZoom(Offset focal) {
+    final bool fitted = (viewport.zoom - 1).abs() <= 0.02;
+    zoomTo(fitted ? doubleTapZoom ?? 2 : 1, focal);
+  }
+
+  /// Continues after a drag that began on [startPage] was released with
+  /// [velocity], in scroll offset per second.
+  void release({required int startPage, required Offset velocity}) {
+    if (viewport.layout == null) return;
+    final double main = viewport.horizontal ? velocity.dx : velocity.dy;
+    final double? rest = viewport.restTarget(
+      startPage: startPage,
+      velocity: main,
+      snap: options.pageSnap,
+    );
+    if (rest != null) {
+      final Offset target = viewport.clampOffset(viewport.withMain(rest));
+      if ((target - viewport.offset).distance > 0.5) {
+        _moveTo(target, animate: true);
+        return;
+      }
+    }
+    Offset min = Offset.zero;
+    Offset max = viewport.maxOffset;
+    if (viewport.layout!.paged) {
+      // Coasting inside a zoomed page stops at its edges.
+      min = offsetAfter(const Offset(double.negativeInfinity, double.negativeInfinity));
+      max = offsetAfter(Offset.infinite);
+    }
+    if (velocity.distance < 50) return;
+    motion.coast(
+      velocity,
+      min: min,
+      max: max,
+      onEnd: viewport.horizontal && options.pageSnap ? _snap : null,
+    );
+  }
+
+  /// Coasting can end between two pages.
+  void _snap() {
+    final double? rest = viewport.restTarget(
+      startPage: viewport.currentPage,
+      velocity: 0,
+      snap: true,
+    );
+    if (rest != null) _moveTo(viewport.clampOffset(viewport.withMain(rest)), animate: true);
+  }
+}

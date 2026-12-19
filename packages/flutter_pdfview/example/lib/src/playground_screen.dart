@@ -268,13 +268,13 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
           'pageFling',
           _pageFling,
           (bool v) => setState(() => _pageFling = v),
-          subtitle: 'iOS, and Android with the PDFium engine.',
+          subtitle: 'Everywhere but the default Android engine.',
         ),
         _Switch(
           'pageSnap',
           _pageSnap,
           (bool v) => setState(() => _pageSnap = v),
-          subtitle: 'Android with the PDFium engine.',
+          subtitle: 'Everywhere but iOS and the default Android engine.',
         ),
         const _GroupHeader(
           title: 'On creation',
@@ -303,7 +303,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
           'swipeHorizontal',
           _swipeHorizontal,
           (bool v) => setState(() => _swipeHorizontal = v),
-          subtitle: 'iOS, and Android with the PDFium engine.',
+          subtitle: 'Everywhere but the default Android engine.',
         ),
         _Switch(
           'showScrollIndicators',

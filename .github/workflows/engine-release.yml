@@ -1,0 +1,115 @@
+name: Release engine libraries
+
+# Builds the native libraries that flutter_pdfview_rust and
+# flutter_pdfview_android_rust download while an app is built, and attaches them to the GitHub release of the tag, for example
+# flutter_pdfview_rust-engine-v0.1.0.
+#
+# Run this before publishing the package: its prebuilt.json must hold the
+# checksums of these files. See packages/flutter_pdfview_rust/tool/README.md.
+
+on:
+  push:
+    tags:
+      - 'flutter_pdfview_rust-engine-v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            library: libflutter_pdfview_engine.dylib
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            library: libflutter_pdfview_engine.dylib
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            library: flutter_pdfview_engine.dll
+          # The oldest supported Ubuntu, so the library runs on older glibc.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            library: libflutter_pdfview_engine.so
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            library: libflutter_pdfview_engine.so
+          - target: aarch64-linux-android
+            os: ubuntu-latest
+            library: libflutter_pdfview_engine.so
+          - target: armv7-linux-androideabi
+            os: ubuntu-latest
+            library: libflutter_pdfview_engine.so
+          - target: x86_64-linux-android
+            os: ubuntu-latest
+            library: libflutter_pdfview_engine.so
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/flutter_pdfview_rust/rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+      - name: Build
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '10.15'
+          # Flutter rewrites the install name to a longer one.
+          RUSTFLAGS: ${{ contains(matrix.target, 'apple') && '-C link-arg=-Wl,-headerpad_max_install_names' || '' }}
+        run: |
+          target='${{ matrix.target }}'
+          # As androidCargoEnvironment in lib/src/hook/engine_library.dart does:
+          # Android 7.0, and memory pages of 16 KB.
+          if [[ "$target" == *android* ]]; then
+            linker="CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<< "$target")_LINKER"
+            export "$linker=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+            export RUSTFLAGS="-C link-arg=--target=${target/#armv7-/armv7a-}24 -C link-arg=-Wl,-z,max-page-size=16384"
+          fi
+          cargo build --release --locked --target "$target"
+          library='${{ matrix.library }}'
+          mkdir dist
+          cp "target/${{ matrix.target }}/release/$library" "dist/flutter_pdfview_engine-${{ matrix.target }}.${library##*.}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: packages/flutter_pdfview_rust/rust/dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # creates the release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write prebuilt.json
+        run: |
+          python3 - <<'EOF'
+          import hashlib, json, os, pathlib
+          prefix = "flutter_pdfview_engine-"
+          files = sorted(pathlib.Path("dist").iterdir())
+          manifest = {
+              "release": os.environ["GITHUB_REF_NAME"],
+              "sha256": {f.stem.removeprefix(prefix): hashlib.sha256(f.read_bytes()).hexdigest() for f in files},
+          }
+          text = json.dumps(manifest, indent=2) + "\n"
+          pathlib.Path("dist/prebuilt.json").write_text(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"Commit this as packages/flutter_pdfview_rust/prebuilt.json:\n\n```json\n{text}```\n")
+          EOF
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --latest=false \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Native libraries for flutter_pdfview_rust and flutter_pdfview_android_rust. Apps download them while building; there is nothing to install by hand."

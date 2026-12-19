@@ -1,6 +1,6 @@
 // End-to-end coverage for the text layer, driving the real native viewers:
 // PDFKit on iOS, and on Android either the default androidx.pdf engine or the
-// opt-in flutter_pdfview_android_pdfium package.
+// opt-in flutter_pdfview_android_pdfium or flutter_pdfview_android_rust package.
 //
 //   cd example && flutter test integration_test/text_layer_test.dart
 //   # with the PDFium package added to the example:

@@ -5,14 +5,19 @@ name: Publish to pub.dev
 #   v2.0.0                                   -> packages/flutter_pdfview
 #   flutter_pdfview_platform_interface-v1.2.0 -> packages/flutter_pdfview_platform_interface
 #   flutter_pdfview_android_pdfium-v1.0.0     -> packages/flutter_pdfview_android_pdfium
+#   flutter_pdfview_rust-v0.1.0               -> packages/flutter_pdfview_rust
+#   flutter_pdfview_android_rust-v0.1.0       -> packages/flutter_pdfview_android_rust
 #
 # pub.dev must have automated publishing enabled for each package, for this
 # repository, with the matching tag pattern: `v{{version}}`,
-# `flutter_pdfview_platform_interface-v{{version}}` and
-# `flutter_pdfview_android_pdfium-v{{version}}`.
+# `flutter_pdfview_platform_interface-v{{version}}`,
+# `flutter_pdfview_android_pdfium-v{{version}}`, `flutter_pdfview_rust-v{{version}}` and
+# `flutter_pdfview_android_rust-v{{version}}`.
 #
 # Push the interface's tag first when a release needs a new interface version:
-# the app-facing package cannot be published until its dependency exists.
+# the app-facing package cannot be published until its dependency exists. The same
+# goes for flutter_pdfview_rust, which needs its engine release before that: see
+# packages/flutter_pdfview_rust/tool/README.md. flutter_pdfview_android_rust comes after it.
 
 on:
   push:
@@ -20,6 +25,8 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+*'
       - 'flutter_pdfview_platform_interface-v[0-9]+.[0-9]+.[0-9]+*'
       - 'flutter_pdfview_android_pdfium-v[0-9]+.[0-9]+.[0-9]+*'
+      - 'flutter_pdfview_rust-v[0-9]+.[0-9]+.[0-9]+*'
+      - 'flutter_pdfview_android_rust-v[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
   publish:
@@ -41,6 +48,12 @@ jobs:
             flutter_pdfview_android_pdfium-v*)
               package=flutter_pdfview_android_pdfium
               version="${tag#flutter_pdfview_android_pdfium-v}" ;;
+            flutter_pdfview_android_rust-v*)
+              package=flutter_pdfview_android_rust
+              version="${tag#flutter_pdfview_android_rust-v}" ;;
+            flutter_pdfview_rust-v*)
+              package=flutter_pdfview_rust
+              version="${tag#flutter_pdfview_rust-v}" ;;
             v*)
               package=flutter_pdfview
               version="${tag#v}" ;;
@@ -56,6 +69,19 @@ jobs:
           fi
           echo "Publishing $package $version"
           echo "dir=packages/$package" >> "$GITHUB_OUTPUT"
+
+      # The package is useless without its engine, and pub.dev versions cannot
+      # be replaced, so check that every library is listed and downloadable.
+      - name: Check the engine release
+        if: steps.package.outputs.dir == 'packages/flutter_pdfview_rust'
+        working-directory: packages/flutter_pdfview_rust
+        run: python3 tool/check_prebuilt.py
+
+      - name: Build the WebAssembly engine
+        if: steps.package.outputs.dir == 'packages/flutter_pdfview_rust'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          packages/flutter_pdfview_rust/tool/build_wasm.sh
 
       # The packages need the Flutter SDK to resolve, so Flutter does the
       # publishing itself.

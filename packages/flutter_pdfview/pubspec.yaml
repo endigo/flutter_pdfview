@@ -1,6 +1,6 @@
 name: flutter_pdfview
-description: A Flutter plugin that provides a PDFView widget on Android and iOS.
-version: 2.0.1
+description: A Flutter plugin that provides a PDFView widget on Android, iOS, web, macOS, Windows and Linux.
+version: 2.1.0
 homepage: https://github.com/endigo/flutter_pdfview
 repository: https://github.com/endigo/flutter_pdfview
 issue_tracker: https://github.com/endigo/flutter_pdfview/issues
@@ -26,9 +26,13 @@ dependencies:
   # to packages/flutter_pdfview_platform_interface; on pub.dev it resolves to the
   # published package, so that one must be released first.
   flutter_pdfview_platform_interface: ^1.1.1
+  # The web and desktop implementation. It adds no native code on mobile.
+  flutter_pdfview_rust: ^0.1.0
   # Theme, for PdfColorMode.system. Replaces package:flutter/material.dart,
   # which Flutter 3.50 deprecates.
   material_ui: ^1.0.0
+  # Downloads for PdfSource.network on the web.
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_lints: ^6.0.0
@@ -43,3 +47,11 @@ flutter:
         pluginClass: PDFViewFlutterPlugin
       ios:
         pluginClass: FLTPDFViewFlutterPlugin
+      macos:
+        default_package: flutter_pdfview_rust
+      windows:
+        default_package: flutter_pdfview_rust
+      linux:
+        default_package: flutter_pdfview_rust
+      web:
+        default_package: flutter_pdfview_rust

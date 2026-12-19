@@ -1,0 +1,412 @@
+// Web Worker hosting the flutter_pdfview_engine WebAssembly module.
+//
+// Runs off the UI thread with no SharedArrayBuffer (no COOP/COEP required).
+// The module has no imports and exports `memory` plus the fpv_* C ABI.
+// Every call that allocates can grow linear memory and detach prior TypedArray
+// views, so memory views are always re-created after every wasm call.
+'use strict';
+
+const EXPECTED_ABI_VERSION = 1;
+const ERR_ARGUMENT = -5;
+const MAX_RENDER_DIM = 8192;
+
+const REQUIRED_EXPORTS = [
+  'fpv_abi_version',
+  'fpv_alloc',
+  'fpv_free',
+  'fpv_open',
+  'fpv_close',
+  'fpv_page_count',
+  'fpv_page_sizes',
+  'fpv_render',
+  'fpv_page_text',
+  'fpv_page_links',
+];
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder('utf-8', { fatal: false });
+
+let exports = null;
+let memory = null;
+let dead = false;
+
+function u8() {
+  return new Uint8Array(memory.buffer);
+}
+
+function dv() {
+  return new DataView(memory.buffer);
+}
+
+function alloc(len) {
+  const ptr = exports.fpv_alloc(len) >>> 0;
+  if (len > 0 && ptr === 0) {
+    throw new RangeError('fpv_alloc returned null for ' + len + ' bytes');
+  }
+  return ptr;
+}
+
+function free(ptr, len) {
+  if (ptr !== 0 && len > 0) {
+    exports.fpv_free(ptr, len);
+  }
+}
+
+function isWasmMagic(bytes) {
+  return (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x61 &&
+    bytes[2] === 0x73 &&
+    bytes[3] === 0x6d
+  );
+}
+
+async function handleInit(msg) {
+  const wasmUrl = msg.wasmUrl;
+  let response;
+  try {
+    response = await fetch(wasmUrl);
+  } catch (err) {
+    return {
+      id: msg.id,
+      ok: false,
+      errorCode: 'unavailable',
+      message:
+        'Failed to fetch PDF WebAssembly engine from ' +
+        wasmUrl +
+        ': ' +
+        (err && err.message ? err.message : String(err)) +
+        '. If building from source, run packages/flutter_pdfview_rust/tool/build_wasm.sh.',
+    };
+  }
+
+  if (!response.ok) {
+    return {
+      id: msg.id,
+      ok: false,
+      errorCode: 'unavailable',
+      message:
+        'PDF WebAssembly engine not found at ' +
+        wasmUrl +
+        ' (HTTP ' +
+        response.status +
+        '). Run packages/flutter_pdfview_rust/tool/build_wasm.sh to build it.',
+    };
+  }
+
+  let result;
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  try {
+    if (
+      contentType.includes('application/wasm') &&
+      typeof WebAssembly.instantiateStreaming === 'function'
+    ) {
+      result = await WebAssembly.instantiateStreaming(response, {});
+    } else {
+      const buffer = await response.arrayBuffer();
+      const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+      if (!isWasmMagic(head)) {
+        return {
+          id: msg.id,
+          ok: false,
+          errorCode: 'unavailable',
+          message:
+            'Resource at ' +
+            wasmUrl +
+            ' is not a valid WebAssembly binary (missing \\0asm header; ' +
+            'the server may have returned an HTML fallback). ' +
+            'Run packages/flutter_pdfview_rust/tool/build_wasm.sh to build it.',
+        };
+      }
+      result = await WebAssembly.instantiate(buffer, {});
+    }
+  } catch (err) {
+    return {
+      id: msg.id,
+      ok: false,
+      errorCode: 'unavailable',
+      message:
+        'Failed to compile or instantiate PDF WebAssembly engine from ' +
+        wasmUrl +
+        ': ' +
+        (err && err.message ? err.message : String(err)),
+    };
+  }
+
+  const instExports = result.instance.exports;
+  if (!(instExports.memory instanceof WebAssembly.Memory)) {
+    return {
+      id: msg.id,
+      ok: false,
+      errorCode: 'unavailable',
+      message: 'PDF WebAssembly module does not export linear memory.',
+    };
+  }
+  for (const name of REQUIRED_EXPORTS) {
+    if (typeof instExports[name] !== 'function') {
+      return {
+        id: msg.id,
+        ok: false,
+        errorCode: 'unavailable',
+        message: 'PDF WebAssembly module is missing required export "' + name + '".',
+      };
+    }
+  }
+
+  const abiVersion = instExports.fpv_abi_version() >>> 0;
+  if (abiVersion !== EXPECTED_ABI_VERSION) {
+    return {
+      id: msg.id,
+      ok: false,
+      errorCode: 'unavailable',
+      message:
+        'PDF WebAssembly ABI version mismatch: got ' +
+        abiVersion +
+        ', expected ' +
+        EXPECTED_ABI_VERSION +
+        '.',
+    };
+  }
+
+  exports = instExports;
+  memory = instExports.memory;
+  dead = false;
+  return { id: msg.id, ok: true };
+}
+
+function handleOpen(msg) {
+  const bytes = new Uint8Array(msg.data);
+  // Allocate at least 1 byte so empty input passes a non-null pointer and
+  // lets the engine classify it as ERR_INVALID rather than ERR_ARGUMENT.
+  const dataAllocLen = Math.max(1, bytes.byteLength);
+  const dataPtr = alloc(dataAllocLen);
+
+  let pwPtr = 0;
+  let pwLen = 0;
+  let pwAllocLen = 0;
+  let handle = 0;
+
+  try {
+    if (bytes.byteLength > 0) {
+      u8().set(bytes, dataPtr);
+    }
+
+    if (msg.password !== null && msg.password !== undefined) {
+      const pwBytes = textEncoder.encode(msg.password);
+      pwLen = pwBytes.byteLength;
+      // Non-null pointer distinguishes an explicit empty password "" from null.
+      pwAllocLen = Math.max(1, pwLen);
+      pwPtr = alloc(pwAllocLen);
+      if (pwLen > 0) {
+        u8().set(pwBytes, pwPtr);
+      }
+    }
+
+    handle = exports.fpv_open(dataPtr, bytes.byteLength, pwPtr, pwLen) | 0;
+  } finally {
+    free(pwPtr, pwAllocLen);
+    free(dataPtr, dataAllocLen);
+  }
+
+  if (handle <= 0) {
+    return { reply: { id: msg.id, ok: false, abiError: handle } };
+  }
+
+  const pageCount = exports.fpv_page_count(handle) | 0;
+  if (pageCount < 0) {
+    exports.fpv_close(handle);
+    return { reply: { id: msg.id, ok: false, abiError: pageCount } };
+  }
+
+  if (pageCount === 0) {
+    const empty = new Float32Array(0);
+    return {
+      reply: { id: msg.id, ok: true, doc: handle, pageSizes: empty.buffer },
+      transfer: [empty.buffer],
+    };
+  }
+
+  const floatCount = pageCount * 2;
+  const byteLen = floatCount * 4;
+  // Allocate 4 extra bytes so we can pass a 4-byte-aligned float* even if the
+  // underlying byte allocator returns an unaligned address.
+  const rawPtr = alloc(byteLen + 4);
+  const alignedPtr = (rawPtr + 3) & ~3;
+  try {
+    const written = exports.fpv_page_sizes(handle, alignedPtr, floatCount) | 0;
+    if (written < 0) {
+      exports.fpv_close(handle);
+      return { reply: { id: msg.id, ok: false, abiError: written } };
+    }
+    const view = dv();
+    const sizes = new Float32Array(written);
+    for (let i = 0; i < written; i++) {
+      sizes[i] = view.getFloat32(alignedPtr + i * 4, true);
+    }
+    return {
+      reply: { id: msg.id, ok: true, doc: handle, pageSizes: sizes.buffer },
+      transfer: [sizes.buffer],
+    };
+  } finally {
+    free(rawPtr, byteLen + 4);
+  }
+}
+
+function handleClose(msg) {
+  exports.fpv_close(msg.doc | 0);
+  return { reply: { id: msg.id, ok: true } };
+}
+
+function handleRender(msg) {
+  const width = msg.width | 0;
+  const height = msg.height | 0;
+  const scale = msg.scale;
+  if (
+    width < 1 ||
+    width > MAX_RENDER_DIM ||
+    height < 1 ||
+    height > MAX_RENDER_DIM ||
+    !Number.isFinite(scale) ||
+    scale <= 0
+  ) {
+    return { reply: { id: msg.id, ok: false, abiError: ERR_ARGUMENT } };
+  }
+
+  const outLen = width * height * 4;
+  const outPtr = alloc(outLen);
+  try {
+    const rc =
+      exports.fpv_render(
+        msg.doc | 0,
+        msg.page | 0,
+        scale,
+        msg.x | 0,
+        msg.y | 0,
+        width,
+        height,
+        msg.flags >>> 0,
+        outPtr,
+        outLen,
+      ) | 0;
+    if (rc < 0) {
+      return { reply: { id: msg.id, ok: false, abiError: rc } };
+    }
+    // Copy out of linear memory into a standalone buffer so it can be
+    // transferred back to the main thread with zero extra copies.
+    const pixels = u8().slice(outPtr, outPtr + outLen);
+    return {
+      reply: { id: msg.id, ok: true, pixels: pixels.buffer },
+      transfer: [pixels.buffer],
+    };
+  } finally {
+    free(outPtr, outLen);
+  }
+}
+
+function handleJsonOut(msg, fn) {
+  // 12 bytes ensures room for two 4-byte-aligned u32 out-parameters.
+  const rawPtr = alloc(12);
+  const outPtrPtr = (rawPtr + 3) & ~3;
+  const outLenPtr = outPtrPtr + 4;
+  let bufPtr = 0;
+  let bufLen = 0;
+
+  try {
+    const initView = dv();
+    initView.setUint32(outPtrPtr, 0, true);
+    initView.setUint32(outLenPtr, 0, true);
+
+    const rc = fn(msg.doc | 0, msg.page | 0, outPtrPtr, outLenPtr) | 0;
+
+    // Re-create view because the call allocates the output JSON buffer.
+    const outView = dv();
+    bufPtr = outView.getUint32(outPtrPtr, true);
+    bufLen = outView.getUint32(outLenPtr, true);
+
+    if (rc < 0) {
+      return { reply: { id: msg.id, ok: false, abiError: rc } };
+    }
+
+    const json =
+      bufPtr !== 0 && bufLen > 0
+        ? textDecoder.decode(u8().subarray(bufPtr, bufPtr + bufLen))
+        : '';
+    return { reply: { id: msg.id, ok: true, json } };
+  } finally {
+    free(bufPtr, bufLen);
+    free(rawPtr, 12);
+  }
+}
+
+self.onmessage = async (event) => {
+  const msg = event.data;
+  if (!msg || typeof msg !== 'object') {
+    return;
+  }
+
+  if (msg.type === 'init') {
+    const reply = await handleInit(msg);
+    self.postMessage(reply);
+    return;
+  }
+
+  if (dead || !exports || !memory) {
+    self.postMessage({
+      id: msg.id,
+      ok: false,
+      trapped: true,
+      message: 'WebAssembly instance is not alive.',
+    });
+    return;
+  }
+
+  try {
+    let outcome;
+    switch (msg.type) {
+      case 'open':
+        outcome = handleOpen(msg);
+        break;
+      case 'close':
+        outcome = handleClose(msg);
+        break;
+      case 'render':
+        outcome = handleRender(msg);
+        break;
+      case 'pageText':
+        outcome = handleJsonOut(msg, exports.fpv_page_text);
+        break;
+      case 'pageLinks':
+        outcome = handleJsonOut(msg, exports.fpv_page_links);
+        break;
+      default:
+        outcome = {
+          reply: {
+            id: msg.id,
+            ok: false,
+            abiError: ERR_ARGUMENT,
+            message: 'Unknown worker command: ' + msg.type,
+          },
+        };
+    }
+
+    if (outcome.transfer) {
+      self.postMessage(outcome.reply, outcome.transfer);
+    } else {
+      self.postMessage(outcome.reply);
+    }
+  } catch (err) {
+    // A WebAssembly trap (RuntimeError) or OOM (RangeError) leaves linear
+    // memory and Rust global state poisoned; mark dead so the Dart side
+    // terminates this worker and spawns a clean replacement.
+    dead = true;
+    exports = null;
+    memory = null;
+    self.postMessage({
+      id: msg.id,
+      ok: false,
+      trapped: true,
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
+};

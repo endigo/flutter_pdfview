@@ -1,0 +1,227 @@
+import 'dart:convert';
+import 'dart:ffi' hide Size;
+import 'dart:ffi' as ffi show Size;
+import 'dart:typed_data';
+import 'dart:ui' show Offset, Rect, Size;
+
+import 'package:ffi/ffi.dart';
+
+import '../engine.dart';
+import 'library.dart';
+import 'worker_pool.dart';
+
+/// A document as opened by the engine.
+typedef OpenedDocument = ({int handle, List<Size> pageSizes});
+
+PdfEngineException _failure(int code) => switch (code) {
+  -1 => const PdfEngineException(PdfEngineError.invalid),
+  -2 => const PdfEngineException(PdfEngineError.passwordMissing),
+  -3 => const PdfEngineException(PdfEngineError.passwordIncorrect),
+  -4 => const PdfEngineException(PdfEngineError.unsupportedEncryption),
+  -5 => const PdfEngineException(PdfEngineError.invalidArgument),
+  _ => PdfEngineException(PdfEngineError.internal, 'engine error $code'),
+};
+
+int _check(int result) => result < 0 ? throw _failure(result) : result;
+
+void _checkLibrary() {
+  final int version;
+  try {
+    version = fpvAbiVersion();
+  } on ArgumentError catch (error) {
+    throw PdfEngineException(
+      PdfEngineError.unavailable,
+      'The PDF engine library is not bundled with this app: ${error.message}',
+    );
+  }
+  if (version != kEngineAbiVersion) {
+    throw PdfEngineException(
+      PdfEngineError.unavailable,
+      'The PDF engine has ABI version $version, but $kEngineAbiVersion is needed. '
+      'Run "flutter clean" and build again.',
+    );
+  }
+}
+
+/// Opens the document in native memory at [address], then frees that memory.
+final class OpenJob extends WorkerJob<OpenedDocument> {
+  /// Takes ownership of [length] bytes allocated with [malloc] at [address].
+  const OpenJob(this.address, this.length, this.password);
+
+  /// Address of the document.
+  final int address;
+
+  /// Size of the document in bytes.
+  final int length;
+
+  /// The password to try, if any.
+  final String? password;
+
+  @override
+  OpenedDocument run() {
+    final Pointer<Uint8> data = Pointer<Uint8>.fromAddress(address);
+    try {
+      _checkLibrary();
+      return using((Arena arena) {
+        Pointer<Uint8> secret = nullptr;
+        int secretLength = 0;
+        if (password case final String password) {
+          final Uint8List bytes = utf8.encode(password);
+          secretLength = bytes.length;
+          // Not null even when empty: null means no password was given.
+          secret = arena<Uint8>(secretLength + 1)..asTypedList(secretLength + 1).setAll(0, bytes);
+        }
+        final int handle = _check(fpvOpen(data, length, secret, secretLength));
+        try {
+          final int count = _check(fpvPageCount(handle));
+          final Pointer<Float> sizes = arena<Float>(count * 2 + 1);
+          _check(fpvPageSizes(handle, sizes, count * 2));
+          return (
+            handle: handle,
+            pageSizes: <Size>[for (int i = 0; i < count; i++) Size(sizes[i * 2], sizes[i * 2 + 1])],
+          );
+        } catch (_) {
+          fpvClose(handle);
+          rethrow;
+        }
+      });
+    } finally {
+      malloc.free(data);
+    }
+  }
+}
+
+/// Closes a document.
+final class CloseJob extends WorkerJob<void> {
+  /// Closes [handle].
+  const CloseJob(this.handle);
+
+  /// The document.
+  final int handle;
+
+  @override
+  void run() => fpvClose(handle);
+}
+
+/// Draws a region and returns the address of its pixels, which the receiver
+/// frees with [malloc]. Sending an address avoids copying the pixels.
+final class RenderJob extends WorkerJob<int> {
+  /// Draws [request] from the document [handle].
+  const RenderJob(this.handle, this.request);
+
+  /// The document.
+  final int handle;
+
+  /// What to draw.
+  final PdfRenderRequest request;
+
+  @override
+  int run() {
+    final int length = request.width * request.height * 4;
+    if (request.width <= 0 || request.height <= 0) {
+      throw const PdfEngineException(PdfEngineError.invalidArgument);
+    }
+    final Pointer<Uint8> pixels = malloc<Uint8>(length);
+    try {
+      _check(
+        fpvRender(
+          handle,
+          request.pageIndex,
+          request.scale,
+          request.x,
+          request.y,
+          request.width,
+          request.height,
+          request.dark ? kRenderDark : 0,
+          pixels,
+          length,
+        ),
+      );
+    } catch (_) {
+      malloc.free(pixels);
+      rethrow;
+    }
+    return pixels.address;
+  }
+}
+
+Object? _json(int Function(Pointer<Pointer<Uint8>> out, Pointer<ffi.Size> length) call) {
+  return using((Arena arena) {
+    final Pointer<Pointer<Uint8>> out = arena<Pointer<Uint8>>();
+    final Pointer<ffi.Size> length = arena<ffi.Size>();
+    _check(call(out, length));
+    try {
+      return jsonDecode(utf8.decode(out.value.asTypedList(length.value)));
+    } finally {
+      fpvFree(out.value, length.value);
+    }
+  });
+}
+
+Rect _rect(List<Object?> values, [int at = 0]) => Rect.fromLTRB(
+  (values[at]! as num).toDouble(),
+  (values[at + 1]! as num).toDouble(),
+  (values[at + 2]! as num).toDouble(),
+  (values[at + 3]! as num).toDouble(),
+);
+
+/// Reads a page's text.
+final class TextJob extends WorkerJob<PdfPageText> {
+  /// Reads page [page] of the document [handle].
+  const TextJob(this.handle, this.page);
+
+  /// The document.
+  final int handle;
+
+  /// Zero-based page index.
+  final int page;
+
+  @override
+  PdfPageText run() {
+    final Map<String, Object?> json =
+        _json((Pointer<Pointer<Uint8>> out, Pointer<ffi.Size> length) {
+              return fpvPageText(handle, page, out, length);
+            })!
+            as Map<String, Object?>;
+    final String text = json['text']! as String;
+    final List<Object?> boxes = json['boxes']! as List<Object?>;
+    if (boxes.length != text.length * 4) {
+      throw const PdfEngineException(PdfEngineError.internal, 'text and boxes differ in length');
+    }
+    return PdfPageText(text, <Rect>[for (int i = 0; i < boxes.length; i += 4) _rect(boxes, i)]);
+  }
+}
+
+/// Reads a page's links.
+final class LinksJob extends WorkerJob<List<PdfPageLink>> {
+  /// Reads page [page] of the document [handle].
+  const LinksJob(this.handle, this.page);
+
+  /// The document.
+  final int handle;
+
+  /// Zero-based page index.
+  final int page;
+
+  @override
+  List<PdfPageLink> run() {
+    final List<Object?> json =
+        _json((Pointer<Pointer<Uint8>> out, Pointer<ffi.Size> length) {
+              return fpvPageLinks(handle, page, out, length);
+            })!
+            as List<Object?>;
+    return <PdfPageLink>[
+      for (final Object? entry in json)
+        if (entry case final Map<String, Object?> link)
+          PdfPageLink(
+            rect: _rect(link['rect']! as List<Object?>),
+            uri: link['uri'] as String?,
+            pageIndex: (link['page'] as num?)?.toInt(),
+            target: switch (link['target']) {
+              [final num x, final num y] => Offset(x.toDouble(), y.toDouble()),
+              _ => null,
+            },
+          ),
+    ];
+  }
+}

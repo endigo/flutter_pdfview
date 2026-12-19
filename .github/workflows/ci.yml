@@ -32,14 +32,108 @@ jobs:
         # Infos are not fatal: newer Flutter releases add deprecations (e.g. the
         # material.dart move) that the package's minimum Flutter cannot adopt.
         run: |
-          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example packages/flutter_pdfview_android_pdfium; do
+          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example packages/flutter_pdfview_android_pdfium packages/flutter_pdfview_rust packages/flutter_pdfview_android_rust; do
             (cd "$pkg" && flutter analyze --no-pub --no-fatal-infos .)
           done
       - name: Test
         run: |
-          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example; do
+          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example packages/flutter_pdfview_rust; do
             (cd "$pkg" && flutter test)
           done
+
+  engine:
+    name: Rust engine
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/flutter_pdfview_rust/rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        # Optimized: the fixtures are drawn in full.
+        run: cargo test --locked --release
+
+  web:
+    # dart2js and dart2wasm, and the engine's WebAssembly module in Chrome.
+    name: Web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build the WebAssembly engine
+        run: |
+          rustup target add wasm32-unknown-unknown
+          packages/flutter_pdfview_rust/tool/build_wasm.sh
+      - name: Resolve workspace
+        run: flutter pub get
+      - name: Browser tests
+        run: |
+          (cd packages/flutter_pdfview_rust && flutter test --platform chrome test/engine/web_engine_test.dart)
+          (cd packages/flutter_pdfview_rust && flutter test --platform chrome --wasm test/engine/web_engine_test.dart)
+          (cd packages/flutter_pdfview && flutter test --platform chrome test/download_web_test.dart)
+      - name: Build example
+        working-directory: packages/flutter_pdfview/example
+        run: |
+          flutter build web
+          flutter build web --wasm
+
+  desktop:
+    name: Desktop (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            os: macos-latest
+          - platform: windows
+            os: windows-latest
+          - platform: linux
+            os: ubuntu-latest
+            run_with: xvfb-run -a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Linux build tools
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgtk-3-dev xvfb xdg-user-dirs
+      - name: Install Rust target
+        # Flutter builds a universal macOS app.
+        if: matrix.platform == 'macos'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - name: Resolve workspace
+        run: flutter pub get
+      - name: Engine tests
+        working-directory: packages/flutter_pdfview_rust
+        run: flutter test test/engine test/hook
+      - name: Integration tests
+        working-directory: packages/flutter_pdfview/example
+        shell: bash
+        run: ${{ matrix.run_with }} flutter test integration_test/all_suites.dart -d ${{ matrix.platform }}
+      - name: Build example
+        working-directory: packages/flutter_pdfview/example
+        run: flutter build ${{ matrix.platform }} --release
+      - name: Check that the engine is bundled
+        working-directory: packages/flutter_pdfview/example
+        shell: bash
+        run: find build -path '*elease*' -name '*flutter_pdfview_engine*' | grep .
 
   android:
     name: Android (${{ matrix.engine }} engine)
@@ -57,6 +151,10 @@ jobs:
           - engine: pdfium
             module: packages/flutter_pdfview_android_pdfium/android
             plugin_class: io.endigo.plugins.pdfviewflutter.pdfium.PDFViewFlutterPlugin
+          # The opt-in flutter_pdfview_android_rust package, likewise.
+          - engine: rust
+            module: packages/flutter_pdfview_android_rust/android
+            plugin_class: io.endigo.plugins.pdfviewflutter.rust.PDFViewFlutterPlugin
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -69,10 +167,16 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Opt the example into the PDFium engine
-        if: matrix.engine == 'pdfium'
+      - name: Install Rust for Android
+        if: matrix.engine == 'rust'
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustup default stable
+      - name: Opt the example into the engine
+        if: matrix.engine != 'bundled'
         working-directory: packages/flutter_pdfview/example
-        run: dart pub add 'flutter_pdfview_android_pdfium:{"path":"../../flutter_pdfview_android_pdfium"}'
+        run: dart pub add 'flutter_pdfview_android_${{ matrix.engine }}:{"path":"../../flutter_pdfview_android_${{ matrix.engine }}"}'
       - name: Resolve workspace
         run: flutter pub get
       - name: Build example APK
@@ -93,6 +197,9 @@ jobs:
           apk=build/app/outputs/flutter-apk/app-debug.apk
           ls -l "$apk"
           unzip -l "$apk" | grep '\.so$' || true
+          # The Rust engine, for three architectures, only where an app asks for it.
+          engines="$(unzip -l "$apk" | grep -c 'libflutter_pdfview_engine\.so$' || true)"
+          test "$engines" -eq ${{ matrix.engine == 'rust' && 3 || 0 }}
       - name: Android unit tests
         env:
           ANDROID_MODULE: ${{ matrix.module }}
@@ -130,6 +237,17 @@ jobs:
             target: google_apis
             text_layer: false
             password_open: true
+          # Does everything on every version.
+          - engine: rust
+            api: 28
+            target: google_apis
+            text_layer: true
+            password_open: true
+          - engine: rust
+            api: 35
+            target: google_apis
+            text_layer: true
+            password_open: true
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM
@@ -147,10 +265,16 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Opt the example into the PDFium engine
-        if: matrix.engine == 'pdfium'
+      - name: Install Rust for Android
+        if: matrix.engine == 'rust'
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustup default stable
+      - name: Opt the example into the engine
+        if: matrix.engine != 'androidx'
         working-directory: packages/flutter_pdfview/example
-        run: dart pub add 'flutter_pdfview_android_pdfium:{"path":"../../flutter_pdfview_android_pdfium"}'
+        run: dart pub add 'flutter_pdfview_android_${{ matrix.engine }}:{"path":"../../flutter_pdfview_android_${{ matrix.engine }}"}'
       - name: Resolve workspace
         run: flutter pub get
       - name: Pre-build the test APK

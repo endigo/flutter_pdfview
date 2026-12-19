@@ -1,0 +1,439 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
+import 'package:flutter_pdfview_rust/src/engine/engine.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_engine.dart';
+import 'viewer_tester.dart';
+
+const Offset center = Offset(200, 300);
+
+PdfViewSettings paged({bool pageSnap = true}) =>
+    PdfViewSettings(swipeHorizontal: true, pageFling: true, pageSnap: pageSnap);
+
+void main() {
+  group('touch', () {
+    testWidgets('dragging scrolls and reports position and page', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await tester.timedDragFrom(center, const Offset(0, -250), const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      final Offset position = await viewer.position();
+      expect(position.dy, lessThan(-200));
+      expect(viewer.draws.last, (position.dx, position.dy, 1.0));
+      await tester.timedDragFrom(center, const Offset(0, -250), const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(viewer.events.last, 'page 1/5');
+    });
+
+    testWidgets('a fling coasts on, and a touch stops it without a tap', (
+      WidgetTester tester,
+    ) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await tester.flingFrom(center, const Offset(0, -100), 2000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final double early = (await viewer.position()).dy;
+      await tester.pump(const Duration(milliseconds: 100));
+      final double later = (await viewer.position()).dy;
+      expect(later, lessThan(early));
+      await tester.tapAt(center);
+      await tester.pumpAndSettle();
+      await viewer.waitForDoubleTap();
+      expect((await viewer.position()).dy, later);
+      expect(viewer.events, isNot(contains('tap')));
+    });
+
+    testWidgets('pinching zooms around the fingers', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      final TestGesture one = await tester.startGesture(center - const Offset(30, 0), pointer: 1);
+      final TestGesture two = await tester.startGesture(center + const Offset(30, 0), pointer: 2);
+      for (int i = 0; i < 10; i++) {
+        await one.moveBy(const Offset(-6, 0));
+        await two.moveBy(const Offset(6, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await one.up();
+      await two.up();
+      await tester.pumpAndSettle();
+      final double scale = await viewer.scale();
+      expect(scale, inInclusiveRange(2, 3.5));
+      final Offset position = await viewer.position();
+      expect(position.dx, closeTo(200 - 200 * scale, 25));
+    });
+
+    testWidgets('a double tap zooms in and out, and is not a tap', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      Future<void> doubleTap() async {
+        await tester.tapAt(center);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tapAt(center);
+        await tester.pumpAndSettle();
+        await viewer.waitForDoubleTap();
+      }
+
+      await doubleTap();
+      expect(await viewer.scale(), 2);
+      await doubleTap();
+      expect(await viewer.scale(), 1);
+      expect(viewer.events, isNot(contains('tap')));
+      await viewer.controller!.setZoomLimits(1, 3, 4);
+      await doubleTap();
+      expect(await viewer.scale(), 3);
+    });
+
+    testWidgets('a tap is reported once', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await tester.tapAt(center);
+      await viewer.waitForDoubleTap();
+      expect(viewer.events.where((String event) => event == 'tap'), hasLength(1));
+    });
+
+    testWidgets('a long press selects a word and extends it', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        engine: FakeEngine(texts: {0: 'Hello brave world'}),
+      );
+      await viewer.pump();
+      final TestGesture finger = await tester.startGesture(charCenter(2));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await tester.pump();
+      expect(viewer.events.last, 'selection Hello');
+      await finger.moveTo(charCenter(10) + const Offset(3, 0));
+      await tester.pump();
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(await viewer.controller!.getSelectedText(), 'Hello brave');
+    });
+  });
+
+  group('paged', () {
+    testWidgets('a fling turns exactly one page', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: paged());
+      await tester.flingFrom(center, const Offset(-200, 0), 5000);
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 1);
+      expect(await viewer.position(), const Offset(-408, 0));
+      await tester.flingFrom(center, const Offset(200, 0), 5000);
+      await tester.pumpAndSettle();
+      expect(await viewer.position(), Offset.zero);
+    });
+
+    testWidgets('a short drag returns to the page', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: paged());
+      await tester.timedDragFrom(center, const Offset(-120, 0), const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(await viewer.position(), Offset.zero);
+    });
+
+    testWidgets('a wheel turns one page per swipe', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: paged());
+      for (int i = 0; i < 10; i++) {
+        await tester.sendEventToBinding(
+          const PointerScrollEvent(position: center, scrollDelta: Offset(0, 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 1);
+      await viewer.scroll(const Offset(0, -100));
+      expect(await viewer.page(), 0);
+    });
+  });
+
+  group('wheel', () {
+    testWidgets('scrolls, and zooms at the pointer with ctrl', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await viewer.scroll(const Offset(0, 100));
+      expect(await viewer.position(), const Offset(0, -100));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await viewer.scroll(const Offset(0, -100), at: const Offset(0, 100));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      final double scale = await viewer.scale();
+      expect(scale, greaterThan(1.5));
+      final Offset position = await viewer.position();
+      expect(position.dx, 0);
+      expect(position.dy, closeTo(100 - 200 * scale, 1e-6));
+    });
+
+    testWidgets('shift scrolls sideways when zoomed', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await viewer.controller!.setScale(2);
+      final Offset before = await viewer.position();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await viewer.scroll(const Offset(0, 50));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      expect(await viewer.position(), before - const Offset(50, 0));
+    });
+
+    testWidgets('a browser pinch zooms', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await tester.sendEventToBinding(const PointerScaleEvent(position: center, scale: 1.5));
+      await tester.pumpAndSettle();
+      expect(await viewer.scale(), 1.5);
+    });
+  });
+
+  testWidgets('a trackpad scrolls and pinches', (WidgetTester tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    await viewer.pump();
+    final TestGesture pad = await tester.createGesture(kind: ui.PointerDeviceKind.trackpad);
+    await pad.panZoomStart(center);
+    await tester.pump();
+    for (int i = 1; i <= 10; i++) {
+      await pad.panZoomUpdate(center, pan: Offset(0, -20.0 * i));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await pad.panZoomEnd();
+    await tester.pumpAndSettle();
+    expect((await viewer.position()).dy, lessThan(-150));
+
+    await pad.panZoomStart(center);
+    for (int i = 1; i <= 10; i++) {
+      await pad.panZoomUpdate(center, scale: 1 + i * 0.1);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await pad.panZoomEnd();
+    await tester.pumpAndSettle();
+    expect(await viewer.scale(), closeTo(2, 1e-6));
+  });
+
+  group('mouse', () {
+    final FakeEngine engine = FakeEngine(
+      texts: <int, String>{0: 'Hello brave world\nsecond line', 1: 'Next page'},
+      links: <int, List<PdfPageLink>>{
+        0: const <PdfPageLink>[
+          PdfPageLink(rect: Rect.fromLTWH(20, 200, 100, 20), uri: 'https://example.com/a'),
+        ],
+      },
+    );
+
+    testWidgets('dragging selects text across lines', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester, engine: engine);
+      await viewer.pump();
+      await viewer.mouseDrag(
+        charCenter(6) - const Offset(3, 0),
+        charCenter(5, line: 1) + const Offset(3, 0),
+      );
+      expect(viewer.events.last, 'selection brave world\nsecond');
+      expect(await viewer.position(), Offset.zero);
+      await tester.tapAt(const Offset(300, 500), kind: ui.PointerDeviceKind.mouse);
+      await viewer.waitForDoubleTap();
+      expect(viewer.events, containsAllInOrder(<String>['selection null', 'tap']));
+      expect(await viewer.controller!.getSelectedText(), isNull);
+    });
+
+    testWidgets('a drag past the edge scrolls and selects the next page', (
+      WidgetTester tester,
+    ) async {
+      final ViewerTester viewer = ViewerTester(tester, engine: engine);
+      await viewer.pump();
+      final TestGesture mouse = await tester.startGesture(
+        charCenter(0, line: 1) - const Offset(3, 0),
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await mouse.moveTo(const Offset(390, 400));
+      await tester.pump();
+      await mouse.moveTo(const Offset(390, 640));
+      for (int i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect((await viewer.position()).dy, lessThan(-100));
+      expect(await viewer.controller!.getSelectedText(), startsWith('second line\nNext page'));
+    });
+
+    testWidgets('a double click selects a word', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester, engine: engine);
+      await viewer.pump();
+      await tester.tapAt(charCenter(8), kind: ui.PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(charCenter(8), kind: ui.PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      await viewer.waitForDoubleTap();
+      expect(viewer.events.last, 'selection brave');
+      expect(await viewer.scale(), 1);
+    });
+
+    testWidgets('dragging pans when text cannot be selected', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester, engine: engine);
+      await viewer.pump(settings: PdfViewSettings(enableTextSelection: false));
+      await viewer.mouseDrag(const Offset(200, 400), const Offset(200, 200));
+      expect((await viewer.position()).dy, lessThan(-150));
+      expect(await viewer.controller!.getSelectedText(), isNull);
+    });
+
+    testWidgets('the scroll indicator can be dragged', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester, engine: engine);
+      await viewer.pump(settings: PdfViewSettings(showScrollIndicators: true));
+      await viewer.mouseDrag(const Offset(396, 20), const Offset(396, 320));
+      expect((await viewer.position()).dy, lessThan(-1000));
+      expect(await viewer.controller!.getSelectedText(), isNull);
+    });
+
+    testWidgets('the cursor shows links and text', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester, engine: engine);
+      await viewer.pump();
+      final TestGesture mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(300, 500));
+      addTearDown(mouse.removePointer);
+      Future<MouseCursor?> cursorAt(Offset position) async {
+        await mouse.moveTo(position);
+        await tester.pumpAndSettle();
+        await mouse.moveBy(const Offset(1, 0));
+        await tester.pumpAndSettle();
+        return RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+      }
+
+      expect(await cursorAt(const Offset(300, 500)), SystemMouseCursors.basic);
+      expect(await cursorAt(charCenter(1)), SystemMouseCursors.text);
+      expect(await cursorAt(const Offset(50, 210)), SystemMouseCursors.click);
+    });
+  });
+
+  group('links', () {
+    const PdfPageLink web = PdfPageLink(
+      rect: Rect.fromLTWH(0, 0, 100, 50),
+      uri: 'https://example.com/a',
+    );
+    const PdfPageLink mail = PdfPageLink(
+      rect: Rect.fromLTWH(0, 100, 100, 50),
+      uri: 'mailto:a@example.com',
+    );
+    const PdfPageLink internal = PdfPageLink(
+      rect: Rect.fromLTWH(0, 200, 100, 50),
+      pageIndex: 3,
+      target: Offset(0, 100),
+    );
+    ViewerTester create(WidgetTester tester) => ViewerTester(
+      tester,
+      engine: FakeEngine(
+        links: <int, List<PdfPageLink>>{
+          0: const <PdfPageLink>[web, mail, internal],
+        },
+      ),
+    );
+
+    testWidgets('only web links open, all external ones are reported', (WidgetTester tester) async {
+      final ViewerTester viewer = create(tester);
+      await viewer.pump();
+      await tester.tapAt(web.rect.center);
+      await viewer.waitForDoubleTap();
+      await tester.tapAt(mail.rect.center);
+      await viewer.waitForDoubleTap();
+      expect(viewer.opened, <Uri>[Uri.parse(web.uri!)]);
+      expect(viewer.events, containsAllInOrder(<String>['link ${web.uri}', 'link ${mail.uri}']));
+    });
+
+    testWidgets('preventLinkNavigation only reports', (WidgetTester tester) async {
+      final ViewerTester viewer = create(tester);
+      await viewer.pump(settings: PdfViewSettings(preventLinkNavigation: true));
+      await tester.tapAt(web.rect.center);
+      await viewer.waitForDoubleTap();
+      expect(viewer.opened, isEmpty);
+      expect(viewer.events, contains('link ${web.uri}'));
+    });
+
+    testWidgets('internal links scroll to their target', (WidgetTester tester) async {
+      final ViewerTester viewer = create(tester);
+      await viewer.pump();
+      await tester.tapAt(internal.rect.center);
+      await tester.pumpAndSettle();
+      await viewer.waitForDoubleTap();
+      expect(await viewer.position(), const Offset(0, -(3 * 608.0 + 100)));
+      expect(viewer.events.where((String event) => event.startsWith('link')), isEmpty);
+    });
+  });
+
+  group('inside a scrollable', () {
+    Widget list(Widget viewer) => ListView(
+      children: <Widget>[
+        SizedBox(height: 400, child: viewer),
+        const SizedBox(height: 2000),
+      ],
+    );
+    double scrolled(WidgetTester tester) =>
+        tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
+
+    testWidgets('the scrollable gets drags by default', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(wrap: list);
+      await tester.timedDragFrom(
+        const Offset(200, 300),
+        const Offset(0, -200),
+        const Duration(seconds: 1),
+      );
+      await tester.pumpAndSettle();
+      expect(scrolled(tester), greaterThan(100));
+      expect(await viewer.position(), Offset.zero);
+    });
+
+    testWidgets('an eager recognizer gives them to the viewer', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(
+        wrap: list,
+        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+          Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+        },
+      );
+      await tester.timedDragFrom(
+        const Offset(200, 300),
+        const Offset(0, -200),
+        const Duration(seconds: 1),
+      );
+      await tester.pumpAndSettle();
+      expect(scrolled(tester), 0);
+      expect((await viewer.position()).dy, lessThan(-100));
+      // Taps still work when the recognizer wins at once.
+      await tester.tapAt(const Offset(200, 200));
+      await viewer.waitForDoubleTap();
+      expect(viewer.events.last, 'tap');
+    });
+
+    testWidgets('the wheel moves on to the scrollable at the end', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        engine: FakeEngine(pageSizes: const <Size>[Size(400, 600)]),
+      );
+      await viewer.pump(wrap: list);
+      await viewer.scroll(const Offset(0, 500), at: const Offset(200, 200));
+      expect(await viewer.position(), const Offset(0, -200));
+      expect(scrolled(tester), 0);
+      await viewer.scroll(const Offset(0, 50), at: const Offset(200, 200));
+      expect(scrolled(tester), 50);
+    });
+  });
+
+  testWidgets('enableSwipe: false blocks scrolling but not zooming', (WidgetTester tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    await viewer.pump(settings: PdfViewSettings(enableSwipe: false));
+    await tester.timedDragFrom(center, const Offset(0, -200), const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    await viewer.scroll(const Offset(0, 100));
+    expect(await viewer.position(), Offset.zero);
+    await tester.sendEventToBinding(const PointerScaleEvent(position: center, scale: 2));
+    await tester.pumpAndSettle();
+    expect(await viewer.scale(), 2);
+    expect(await viewer.controller!.setPage(2), isTrue);
+    await tester.pumpAndSettle();
+    expect(await viewer.page(), 2);
+  });
+}
