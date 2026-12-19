@@ -1,4 +1,13 @@
 {
   "release": "flutter_pdfview_rust-engine-v0.1.0",
-  "sha256": {}
+  "sha256": {
+    "aarch64-apple-darwin": "f0453d1536fb18204bfc77fcc32af29f072101984ae20dc834e0ae2cb3e0114c",
+    "aarch64-linux-android": "2df36b066ab65069ef626078f3daac0815e70b89d6e06ad0c1c07bfea8123125",
+    "aarch64-unknown-linux-gnu": "8112337f6c6d0d7677b14ad7ce5f0a7fd820341a26b3ae7d11e49ba013bec78f",
+    "armv7-linux-androideabi": "e514ce69ef9cdc7d0eae872da34d4cbffc0917c87d642160185f0d4b4933daf7",
+    "x86_64-apple-darwin": "fce70a67f99b1a4c2f47083e315c6f14118fa3a001ea7aa4220f505cc4d08c04",
+    "x86_64-linux-android": "02ee3e3915f55a7cc76c2394565f4de9d43e052f16577c4b505afc4134d3d7ba",
+    "x86_64-pc-windows-msvc": "c328e35be44d7508344f7103ee76bb278daa140bf787f4af38c003bca2b286eb",
+    "x86_64-unknown-linux-gnu": "c9b4519bcb7516f3b20a4be0633b83560056e768e872dc930ecb3d968f9967fe"
+  }
 }
