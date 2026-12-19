@@ -173,11 +173,11 @@ class PDFView extends StatefulWidget {
   ///
   /// On Android this needs `flutter_pdfview_android_pdfium`; the default
   /// `androidx.pdf` engine scrolls vertically only and ignores it, as it does
-  /// [pageFling] and [pageSnap].
+  /// [pageFling] and [pageSnap]. Every other platform supports it.
   final bool swipeHorizontal;
 
   /// Indicates whether or not the PDF viewer should show scroll indicators - scroll handles on
-  /// Android and scrollbars on iOS.
+  /// Android and scrollbars elsewhere.
   ///
   /// NB: on iOS, if [pageFling] is set to true, scroll indicators will not show.
   final bool showScrollIndicators;
@@ -204,16 +204,17 @@ class PDFView extends StatefulWidget {
 
   /// Whether the viewer adds spacing (page breaks) between pages.
   ///
-  /// On both platforms this only controls gaps between pages. It does **not**
+  /// This only controls gaps between pages. It does **not**
   /// change initial zoom or [fitPolicy] — that was a historical iOS bug (#150).
   final bool autoSpacing;
 
   /// Gap between pages when [autoSpacing] is true.
   ///
-  /// Units are density-independent pixels on Android and points on iOS.
+  /// Units are points on iOS and logical pixels elsewhere.
   /// `null` (the default) keeps each platform's historical gap:
   /// - Android: `0` with centered [pageAlignment], or `8` with [PageAlignment.top]
   /// - iOS: `4` top+bottom with centered alignment, or `8` bottom-only with top
+  /// - Web and desktop: `8`
   ///
   /// Creation-time only (like [autoSpacing]): changing it after the view is
   /// created requires remounting the [PDFView]. See
@@ -230,35 +231,34 @@ class PDFView extends StatefulWidget {
   final bool pageSnap;
 
   /// Controls whether the PDF renderer uses anti-aliasing when compositing
-  /// page bitmaps (Android only; default `true`).
+  /// page bitmaps (default `true`).
   ///
-  /// No effect on iOS (PDFKit is vector). See the README "Render quality"
+  /// Only `flutter_pdfview_android_pdfium` uses it. See the README "Render quality"
   /// section and [#158](https://github.com/endigo/flutter_pdfview/issues/158).
   final bool enableAntialiasing;
 
-  /// Uses full-color ARGB_8888 page bitmaps instead of RGB_565 (Android only;
-  /// default `true`).
+  /// Uses full-color ARGB_8888 page bitmaps instead of RGB_565 (default
+  /// `true`).
   ///
   /// This improves color fidelity and text edges slightly. It does **not**
   /// increase spatial resolution — AndroidPdfViewer still rasterizes at view
   /// pixel size. Prefer raising [thumbnailRatio] for sharper low-res previews.
-  /// No effect on iOS.
+  /// Only `flutter_pdfview_android_pdfium` uses it.
   final bool useBestQuality;
 
-  /// Re-rasterizes page tiles while the user pinches to zoom (Android only;
-  /// default `true`).
+  /// Re-rasterizes page tiles while the user pinches to zoom (default `true`).
   ///
   /// Without this, zoomed regions stay blurry until the gesture ends. Costs
-  /// more CPU/GPU during the pinch. No effect on iOS.
+  /// more CPU/GPU during the pinch. Only `flutter_pdfview_android_pdfium` uses it.
   final bool enableRenderDuringScale;
 
   /// Full-page preview scale used by AndroidPdfViewer while high-res tiles
-  /// load (Android only).
+  /// load.
   ///
   /// Library default inside AndroidPdfViewer is `0.3`; this plugin defaults to
   /// `0.8` for a sharper first paint. Must be within `(0, 1]` when non-null.
   /// `1.0` is sharpest but uses more memory (one full-page bitmap per cached
-  /// page). No effect on iOS.
+  /// page). Only `flutter_pdfview_android_pdfium` uses it.
   final double? thumbnailRatio;
 
   /// The page to display when the PDF document is loaded.
@@ -269,8 +269,6 @@ class PDFView extends StatefulWidget {
   /// - [FitPolicy.WIDTH]: scale so the page width fills the viewport width.
   /// - [FitPolicy.HEIGHT]: scale so the page height fills the viewport height.
   /// - [FitPolicy.BOTH]: scale so the entire page is visible (letterbox if needed).
-  ///
-  /// Supported on Android and iOS.
   final FitPolicy fitPolicy;
 
   /// How a document that is shorter than the viewport is placed inside it.
@@ -279,8 +277,6 @@ class PDFView extends StatefulWidget {
   /// and PDFKit). Use [PageAlignment.top] so free space sits below the page —
   /// typical for single-page PDFs ([#250](https://github.com/endigo/flutter_pdfview/issues/250),
   /// [#272](https://github.com/endigo/flutter_pdfview/issues/272)).
-  ///
-  /// Supported on Android and iOS.
   final PageAlignment pageAlignment;
 
   /// Indicates whether or not clicking on links in the PDF document will open the link in a new
@@ -300,7 +296,8 @@ class PDFView extends StatefulWidget {
   /// Minimum zoom level. Defaults to 1.0 (fit to page).
   final double minZoom;
 
-  /// Whether the user may long-press to select text in the document.
+  /// Whether the user may select text in the document, by long-pressing or, on
+  /// the web and desktop, by dragging with the mouse.
   ///
   /// Defaults to `true`.
   ///
@@ -311,6 +308,7 @@ class PDFView extends StatefulWidget {
   ///   ([#108](https://github.com/endigo/flutter_pdfview/issues/108)).
   /// - **Android** (default `androidx.pdf` engine): `false` clears any selection
   ///   and drops new ones as they appear, at runtime.
+  /// - **Web and desktop**: `false` clears any selection and prevents new ones.
   /// - **Android with `flutter_pdfview_android_pdfium`**: no selection UI, so
   ///   `false` only suppresses the long-press callback, applied on the next
   ///   document load.
@@ -321,9 +319,9 @@ class PDFView extends StatefulWidget {
   /// Defaults to `true`. Set both this and [enableTextSelection] to `false` to
   /// stop text leaving the document entirely.
   ///
-  /// Supported on iOS and on Android's default `androidx.pdf` engine, where it
-  /// removes Copy, Copy link and smart actions from the selection menu. No
-  /// effect with `flutter_pdfview_android_pdfium`, which has no selection.
+  /// On Android's default `androidx.pdf` engine it removes Copy, Copy link and
+  /// smart actions from the selection menu. On the web and desktop it disables
+  /// the copy shortcut. No effect with `flutter_pdfview_android_pdfium`, which has no selection.
   final bool enableCopy;
 
   @override

@@ -1,6 +1,6 @@
-/// A Flutter plugin that renders PDF documents with the platform's native
-/// viewer: PDFKit on iOS and Android's own PDF renderer (`androidx.pdf`) on
-/// Android.
+/// A Flutter plugin that shows PDF documents: with PDFKit on iOS, Android's own
+/// PDF renderer (`androidx.pdf`) on Android, and a renderer written in Rust on
+/// the web, macOS, Windows and Linux.
 ///
 /// Add a [PDFView] to the widget tree with a [PdfSource] (an asset, a file, a
 /// URI, bytes or a URL), then drive the document from Dart through the
@@ -26,7 +26,7 @@
 /// public API of the plugin; the libraries under `src/` are implementation
 /// details and must not be imported directly.
 ///
-/// The native views are reached through
+/// The viewers are reached through
 /// `package:flutter_pdfview_platform_interface`. Apps do not need to depend on
 /// it — only alternative platform implementations do.
 library;

@@ -18,4 +18,9 @@ published, so a release has two steps.
 Publish this package before a `flutter_pdfview` version that depends on it.
 
 Inside this repository the hook always builds the engine from `rust/` with
-cargo, so local changes take effect without a release.
+cargo, so local changes take effect without a release. A macOS release build is
+universal and needs both targets:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+```

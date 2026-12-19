@@ -104,16 +104,18 @@ class PDFViewController {
 
   /// Jumps to the zero-based [page] and returns whether the jump succeeded.
   ///
-  /// When [withAnimation] is true, Android animates the scroll
-  /// ([#251](https://github.com/endigo/flutter_pdfview/pull/251)). iOS has no
-  /// equivalent PDFKit API and ignores the flag (instant jump). Defaults to
+  /// When [withAnimation] is true, the web, desktop and
+  /// `flutter_pdfview_android_pdfium` animate the scroll
+  /// ([#251](https://github.com/endigo/flutter_pdfview/pull/251)). iOS and
+  /// Android's default engine ignore the flag (instant jump). Defaults to
   /// `false` so existing callers keep the previous behaviour.
   Future<bool?> setPage(int page, {bool withAnimation = false}) =>
       _platform.setPage(page, withAnimation: withAnimation);
 
   /// Whether this platform has a text layer at all.
   ///
-  /// `true` on iOS and on Android's default `androidx.pdf` engine. `false` with
+  /// `true` on iOS, web and desktop, and on Android's default `androidx.pdf`
+  /// engine where the device supports it. `false` with
   /// `flutter_pdfview_android_pdfium`: AndroidPdfViewer does not bind Pdfium's
   /// `FPDFText_*` API, so there is nothing to select or search
   /// ([#137](https://github.com/endigo/flutter_pdfview/issues/137),

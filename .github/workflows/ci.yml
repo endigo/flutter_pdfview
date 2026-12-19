@@ -102,6 +102,7 @@ jobs:
             os: windows-latest
           - platform: linux
             os: ubuntu-latest
+            run_with: xvfb-run -a
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -112,7 +113,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libgtk-3-dev
+          sudo apt-get install -y ninja-build libgtk-3-dev xvfb xdg-user-dirs
       - name: Install Rust target
         # Flutter builds a universal macOS app.
         if: matrix.platform == 'macos'
@@ -122,6 +123,10 @@ jobs:
       - name: Engine tests
         working-directory: packages/flutter_pdfview_rust
         run: flutter test test/engine test/hook
+      - name: Integration tests
+        working-directory: packages/flutter_pdfview/example
+        shell: bash
+        run: ${{ matrix.run_with }} flutter test integration_test/all_suites.dart -d ${{ matrix.platform }}
       - name: Build example
         working-directory: packages/flutter_pdfview/example
         run: flutter build ${{ matrix.platform }} --release

@@ -1,3 +1,14 @@
+## 2.1.0
+
+Web, macOS, Windows and Linux support.
+
+- **New platforms**: `PDFView` now works on the web, macOS, Windows and Linux, through the new `flutter_pdfview_rust` package. It is included automatically, and apps do not need Rust. Android and iOS keep their viewers, and the renderer is not added to mobile apps
+  - Text search, selection, links, passwords, dark pages, horizontal paging and zoom, with mouse, trackpad and keyboard control
+  - `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio` have no effect there, and `getScreenshot` returns an empty string on the web
+- `PdfSource.network` works on the web, where the document is kept in memory. The server must allow your site to read it (CORS)
+- macOS apps need the `com.apple.security.network.client` entitlement for `PdfSource.network`
+- **Example app**: runs on all six platforms. Find in document now always focuses its search field
+
 ## 2.0.1
 
 Example app and documentation only. No changes to the plugin's API or native code.
