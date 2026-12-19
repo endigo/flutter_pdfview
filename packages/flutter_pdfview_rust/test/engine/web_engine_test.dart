@@ -399,4 +399,14 @@ void main() {
     expect(await document.pageLinks(0), isEmpty);
     await document.close();
   });
+
+  test('keeps bytes that JavaScript owns, as assets and downloads are', () async {
+    final bytes = Uint8List.fromList(_demoProtectedPdf).toJS.toDart;
+    final engine = createPdfEngine();
+    await expectLater(engine.open(bytes), throwsA(isA<PdfEngineException>()));
+    expect(bytes, _demoProtectedPdf);
+    final document = await engine.open(bytes, password: 'hunter2');
+    expect(document.pageSizes, hasLength(2));
+    await document.close();
+  });
 }

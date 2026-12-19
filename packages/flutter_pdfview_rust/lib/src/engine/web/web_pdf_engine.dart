@@ -12,7 +12,6 @@ import '../engine.dart';
 import 'abi_codec.dart';
 
 const int _fpvRenderDark = 1;
-const bool _isWasmTarget = bool.fromEnvironment('dart.tool.dart2wasm');
 
 const String _packageAssetKeyPrefix = 'packages/flutter_pdfview_rust/src/engine/web/assets/';
 const String _workerFileName = 'pdf_worker.js';
@@ -75,15 +74,10 @@ final class WebPdfEngine implements PdfEngine {
     await _ensureWorkerReady();
     final generation = _generation;
 
-    // Copy into a standalone buffer so transferring the ArrayBuffer to the
-    // worker never detaches the caller's Uint8List (e.g., on password retry)
-    // and always sends only the slice [0, bytes.length).
-    final copy =
-        (_isWasmTarget &&
-            bytes.offsetInBytes == 0 &&
-            bytes.lengthInBytes == bytes.buffer.lengthInBytes)
-        ? bytes
-        : Uint8List.fromList(bytes);
+    // Always a copy: transferring a buffer empties it, and the caller passes the
+    // same bytes again when a password is retried. With dart2wasm too, where
+    // assets and downloads are often views of a JavaScript buffer.
+    final copy = Uint8List.fromList(bytes);
     final buffer = copy.buffer.toJS;
 
     final reply = await _enqueue(
