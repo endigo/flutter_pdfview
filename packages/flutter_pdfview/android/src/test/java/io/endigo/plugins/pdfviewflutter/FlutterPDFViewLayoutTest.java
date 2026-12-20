@@ -150,4 +150,36 @@ public class FlutterPDFViewLayoutTest {
         for (Map.Entry<String, Object> limit : limits.entrySet()) set(limit.getKey(), limit.getValue());
         assertTrue(pdfView.getMaxZoom() >= pdfView.getMinZoom());
     }
+
+    @Test
+    public void pageMode_keepsWhatIsAtTheTopOfTheView() throws Exception {
+        for (String fitPolicy : new String[] {"FitPolicy.WIDTH", "FitPolicy.HEIGHT", "FitPolicy.BOTH"}) {
+            open(Collections.singletonMap("fitPolicy", fitPolicy));
+            invoke("setPage", Collections.singletonMap("page", 3));
+            invoke("setScale", Collections.singletonMap("scale", 2.0));
+            // A quarter down page 3, and its middle in the middle of the view.
+            pdfView.scrollTo(200, pdfView.getScrollY() + Math.round(topLeftOf(3).y) + 300);
+            assertEquals(fitPolicy, -300, topLeftOf(3).y, 1);
+
+            set("pageMode", "double");
+            float width = 400 * pdfView.getZoom();
+            assertEquals(fitPolicy, -150 * pdfView.getZoom(), topLeftOf(3).y, 1);
+            assertEquals(fitPolicy, 200, topLeftOf(3).x + width / 2, 10);
+            assertEquals(3, currentPage());
+
+            set("pageMode", "single");
+            assertEquals(2f, pdfView.getZoom(), 1e-4);
+            assertEquals(fitPolicy, -300, topLeftOf(3).y, 2);
+            assertEquals(3, currentPage());
+            view.dispose();
+        }
+    }
+
+    private int currentPage() {
+        MethodChannel.Result result = mock(MethodChannel.Result.class);
+        ArgumentCaptor<Object> page = ArgumentCaptor.forClass(Object.class);
+        view.onMethodCall(new MethodCall("currentPage", null), result);
+        verify(result).success(page.capture());
+        return (Integer) page.getValue();
+    }
 }

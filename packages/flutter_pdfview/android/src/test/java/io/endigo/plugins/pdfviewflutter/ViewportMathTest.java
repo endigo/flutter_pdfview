@@ -42,6 +42,17 @@ public class ViewportMathTest {
         assertEquals(0f, ViewportMath.fitZoom(FitPolicy.WIDTH, 1080, 1920, 0f, 800f), EPS);
     }
 
+    // ------------------------------------------------------------ page mode
+
+    @Test
+    public void topInside_keepsHalfOfThePageOrTheView() {
+        assertEquals(100f, ViewportMath.topInside(100f, 600f, 300f), EPS);
+        // Above the page, as for a last page that cannot reach the top.
+        assertEquals(0f, ViewportMath.topInside(-200f, 600f, 300f), EPS);
+        assertEquals(450f, ViewportMath.topInside(590f, 600f, 300f), EPS);
+        assertEquals(300f, ViewportMath.topInside(590f, 600f, 2000f), EPS);
+    }
+
     // ------------------------------------------------------------ scale conversion
 
     @Test

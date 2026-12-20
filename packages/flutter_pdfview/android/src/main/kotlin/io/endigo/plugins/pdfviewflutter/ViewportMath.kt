@@ -89,6 +89,14 @@ object ViewportMath {
     fun toViewZoom(scale: Float, fitZoom: Float): Float = scale * fitZoom
 
     /**
+     * [top], the place on a page at the top of the view, moved as little as
+     * needed for half of the page, or half a view of it, to be visible.
+     */
+    @JvmStatic
+    fun topInside(top: Float, pageHeight: Float, viewHeight: Float): Float =
+        top.coerceIn(0f, pageHeight - minOf(pageHeight, viewHeight) / 2f)
+
+    /**
      * The page that occupies the most of a viewport of [viewportHeight]
      * pixels, given each visible page's on-screen [tops] and [bottoms]. Ties go
      * to the earlier page; returns [fallback] when nothing is visible.

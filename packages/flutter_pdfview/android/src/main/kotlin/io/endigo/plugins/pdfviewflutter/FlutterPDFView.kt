@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
@@ -836,29 +837,45 @@ class FlutterPDFView(
 
     /**
      * Shows one or two pages side by side, after [pageMode] or the width of the
-     * view changed. The current page stays current and the zoom stays the same
-     * relative to the fitted size. Returns whether anything changed.
+     * view changed. The current page stays current, what was at the top of the
+     * view stays there, and the zoom stays the same relative to the fitted size.
+     * Returns whether anything changed.
      */
     private fun applyPagesPerRow(view: PdfView): Boolean {
         val pagesPerRow = resolvePagesPerRow()
         if (pagesPerRow == view.pagesPerRow) return false
         val page = currentPage
         val scale = lastRelativeScale
+        val place = placeOnPage(view, page)
         changingPagesPerRow = true
         try {
-            withApplyingFitZoom {
-                view.pagesPerRow = pagesPerRow
-                if (firstContentLoaded && page >= 0) {
-                    view.scrollToPage(page)
-                }
-            }
+            withApplyingFitZoom { view.pagesPerRow = pagesPerRow }
             lastRelativeScale = scale
             applyFitZoom(view)
+            place?.let { scrollToPlace(view, page, it) }
         } finally {
             changingPagesPerRow = false
         }
         pinnedPage = page.takeIf { it >= 0 }
         return true
+    }
+
+    /** The place on [page], in points, at the middle of the top of the view. */
+    private fun placeOnPage(view: PdfView, page: Int): PointF? {
+        if (!firstContentLoaded || page < 0) return null
+        val corner = view.pdfToViewPoint(PdfPoint(page, 0f, 0f)) ?: return null
+        return PointF((view.width / 2f - corner.x) / view.zoom, -corner.y / view.zoom)
+    }
+
+    /** Undoes [placeOnPage] at another zoom, keeping the page in view. */
+    private fun scrollToPlace(view: PdfView, page: Int, place: PointF) {
+        val corner = view.pdfToViewPoint(PdfPoint(page, 0f, 0f)) ?: return
+        val x = place.x.coerceIn(0f, pageWidths[page])
+        val y = ViewportMath.topInside(place.y, pageHeights[page], view.height / view.zoom)
+        view.scrollBy(
+            (corner.x + x * view.zoom - view.width / 2f).roundToInt(),
+            (corner.y + y * view.zoom).roundToInt(),
+        )
     }
 
     private fun applyFitZoom(view: PdfView) {
