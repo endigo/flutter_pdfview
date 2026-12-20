@@ -228,6 +228,66 @@ void main() {
     });
   });
 
+  group('a new layout', () {
+    test('leaves the page a jump could not bring to the top in view', () {
+      final ViewportModel viewport = model(pagesPerRow: 2);
+      viewport.scrollTo(viewport.pageOffset(4), page: 4);
+      expect(viewport.offset.dy, 298);
+      viewport.setLayout(layoutOf(), alignTop: false);
+      expect(viewport.currentPage, 4);
+      expect(viewport.pageRect(4).top, 0);
+
+      final ViewportModel short = model(page: const Size(400, 200));
+      short.scrollTo(short.pageOffset(4), page: 4);
+      short.setLayout(
+        layoutOf(
+          pageSizes: List<Size>.filled(5, const Size(400, 200)),
+          viewport: const Size(400, 300),
+        ),
+        alignTop: false,
+      );
+      expect(short.currentPage, 4);
+      expect(short.pageRect(4).bottom, 300);
+    });
+
+    test('shows at least half a view of a page that was nearly over', () {
+      final ViewportModel viewport = model()
+        ..zoomTo(2, Offset.zero)
+        ..scrollTo(const Offset(0, 1216 + 1200 - 310));
+      expect(viewport.currentPage, 1);
+      viewport.setLayout(layoutOf(pagesPerRow: 2), alignTop: false);
+      expect(viewport.currentPage, 1);
+      expect(viewport.pageRect(1).bottom, closeTo(294, 1e-6));
+    });
+
+    test('keeps what is in the middle of a zoomed page when the order is mirrored', () {
+      for (final bool horizontal in <bool>[false, true]) {
+        final ViewportModel viewport = model(
+          pagesPerRow: 2,
+          horizontal: horizontal,
+          paged: horizontal,
+        )..zoomTo(2, Offset.zero);
+        viewport.scrollTo(viewport.pageOffset(0), page: 0);
+        final PagePoint before = viewport.hitTest(const Offset(200, 10))!;
+        viewport.setLayout(
+          layoutOf(pagesPerRow: 2, horizontal: horizontal, paged: horizontal, rightToLeft: true),
+          alignTop: false,
+        );
+        final PagePoint after = viewport.hitTest(const Offset(200, 10))!;
+        expect(after.page, 0, reason: 'horizontal: $horizontal');
+        expect((after.point - before.point).distance, lessThan(20));
+      }
+    });
+
+    test('shows the current page of a zoomed pair alone', () {
+      final ViewportModel viewport = model(pagesPerRow: 2)..zoomTo(2, Offset.zero);
+      viewport.scrollTo(viewport.pageOffset(1), page: 1);
+      viewport.setLayout(layoutOf(), alignTop: false);
+      expect(viewport.currentPage, 1);
+      expect(viewport.hitTest(const Offset(200, 10))!.page, 1);
+    });
+  });
+
   test('a jump to the shorter page of a pair brings it into view', () {
     // Page 1 sits halfway down page 0, 700 to 1100 pixels from the top.
     final ViewportModel viewport = model(

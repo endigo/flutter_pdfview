@@ -74,31 +74,58 @@ class ViewportModel extends ChangeNotifier {
     }
     final bool rearranged =
         old.pagesPerRow != layout.pagesPerRow || old.readingDirection != layout.readingDirection;
-    final int current = currentPage;
-    final int page = layout.paged || rearranged ? current : old.pageAt(mainOffset / _zoom);
+    final int page = layout.paged || rearranged || _pinnedPage != null
+        ? currentPage
+        : old.pageAt(mainOffset / _zoom);
     // The reader stays on their page, also when it becomes the second of a pair.
-    if (rearranged) _pinnedPage = current;
-    final double within = (mainOffset / _zoom - old.rowStart(page)) / old.rowLength(page);
-    final double crossCenter =
-        (_crossOfOffset(_offset) + _crossOf(old.viewport, old.horizontal) / 2) /
-        (_crossOf(old.contentSize, old.horizontal) * _zoom);
+    if (rearranged) _pinnedPage = page;
+    final Rect before = pageRect(page);
+    final bool wasShown = before.overlaps(Offset.zero & old.viewport);
+    // Reading down a document, the top of the view stays where it is on the
+    // page. Otherwise its center does.
+    final Offset anchor = Offset(0.5, old.horizontal ? 0.5 : 0);
+    final Offset from = anchor.scale(old.viewport.width, old.viewport.height) - before.topLeft;
+    final Offset place = from.scale(1 / before.width, 1 / before.height);
     _layout = layout;
-    double main = (layout.rowStart(page) + within * layout.rowLength(page)) * _zoom;
+    _offset = _offsetAt(page, place, anchor, inside: rearranged);
+    if (rearranged && layout.horizontal) {
+      final (:double min, :double max) = layout.restRange(page, _zoom);
+      _offset = _clamp(withMain(mainOffset.clamp(min, max)), _zoom);
+    }
+    if (wasShown && !pageRect(page).overlaps(Offset.zero & size)) {
+      _offset = _offsetAt(page, place, anchor, inside: true);
+    }
+  }
+
+  /// The scroll offset that brings `place` on [page], as a fraction of its size,
+  /// to `anchor`, a fraction of the viewport. With [inside], as close to that as
+  /// leaves a good part of the page in view.
+  Offset _offsetAt(int page, Offset place, Offset anchor, {required bool inside}) {
+    final PageLayout layout = _layout!;
+    final Rect rect =
+        (layout.pageRect(page).topLeft * _zoom) & (layout.pageRect(page).size * _zoom);
+    double x = place.dx;
+    double y = place.dy;
+    if (inside) {
+      x = x.clamp(0, 1);
+      // From the top of the view, half a page or half a view must remain.
+      y = y.clamp(0, anchor.dy > 0 ? 1 : 1 - math.min(1, size.height / rect.height) / 2);
+    }
+    Offset offset =
+        rect.topLeft +
+        Offset(x * rect.width, y * rect.height) -
+        anchor.scale(size.width, size.height) +
+        _insetAt(_zoom);
     if (layout.paged) {
       final (:double min, :double max) = layout.restRange(page, _zoom);
-      main = main.clamp(min, max);
+      offset = _fromAxes(_mainOf(offset).clamp(min, max), _crossOfOffset(offset));
     }
-    final double cross =
-        crossCenter * _crossOf(layout.contentSize, layout.horizontal) * _zoom -
-        _crossOf(layout.viewport, layout.horizontal) / 2;
-    _offset = _clamp(_fromAxes(main, cross), _zoom);
+    return _clamp(offset, _zoom);
   }
 
   double _mainOf(Offset value) => horizontal ? value.dx : value.dy;
 
   double _crossOfOffset(Offset value) => horizontal ? value.dy : value.dx;
-
-  static double _crossOf(Size value, bool horizontal) => horizontal ? value.height : value.width;
 
   Offset _fromAxes(double main, double cross) =>
       horizontal ? Offset(main, cross) : Offset(cross, main);
