@@ -90,6 +90,10 @@ public class FlutterPDFViewLayoutTest {
     }
 
     private void open(Map<String, Object> params) throws Exception {
+        open(params, 600);
+    }
+
+    private void open(Map<String, Object> params, int height) throws Exception {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         // Robolectric's activity has no display of its own.
         Context context = new ContextThemeWrapper(activity, android.R.style.Theme_Light_NoTitleBar) {
@@ -101,7 +105,7 @@ public class FlutterPDFViewLayoutTest {
         view = new FlutterPDFView(context, mock(BinaryMessenger.class), 47, params);
         ViewGroup container = (ViewGroup) view.getView();
         pdfView = (PdfView) container.getChildAt(0);
-        activity.setContentView(container, new ViewGroup.LayoutParams(400, 600));
+        activity.setContentView(container, new ViewGroup.LayoutParams(400, height));
         ShadowLooper.idleMainLooper();
         List<PdfDocument.PageInfo> infos = new ArrayList<>();
         for (int page = 0; page < 5; page++) infos.add(pageInfo(page));
@@ -174,6 +178,14 @@ public class FlutterPDFViewLayoutTest {
             assertEquals(3, currentPage());
             view.dispose();
         }
+    }
+
+    @Test
+    public void defaultPage_isCurrentWhileThePageBeforeItStillShows() throws Exception {
+        // The page is shown in the middle, with the end of the one before it above.
+        open(Collections.singletonMap("defaultPage", 2), 800);
+        assertEquals(100, topLeftOf(2).y, 1);
+        assertEquals(2, currentPage());
     }
 
     @Test

@@ -533,10 +533,14 @@ class FlutterPDFView(
         if (defaultPage > 0 && pageCount > 0) {
             val page = defaultPage.coerceIn(0, pageCount - 1)
             jumpTarget = page
-            view.scrollToPage(page)
             pinnedPage = page
+            // Before the scroll, which may arrive at once: the page before this one
+            // can still show above it, and is then the first visible page.
+            updateCurrentPage(view, force = true)
+            view.scrollToPage(page)
+        } else {
+            updateCurrentPage(view, force = true)
         }
-        updateCurrentPage(view, force = true)
         methodChannel.invokeMethod("onRender", mapOf("pages" to pageCount))
     }
 
