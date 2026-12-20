@@ -2615,14 +2615,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         if !enableTextSelection || !enableCopy {
             applyTextInteractionSettings()
         }
-        if fitsPageOnEveryJump {
-            // A jump leaves PDFKit's own fit; anything else is the reader's zoom.
-            if abs(pdfView.scaleFactor - pdfView.scaleFactorForSizeToFit) < 0.001 {
-                lastFitScale = resolvedFitScale()
-                applyZoomLimits(minZoom: minScaleFactor, maxZoom: maxScaleFactor)
-                pdfView.scaleFactor = lastFitScale
-            }
-        } else if useHorizontalPaging {
+        if useHorizontalPaging || fitsPageOnEveryJump {
             let fitScale = fitScaleForCurrentPolicy()
             if fitScale.isFinite, fitScale > 0 {
                 let minScale = fitScale * minScaleFactor
@@ -2631,7 +2624,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                     let currentScale = pdfView.scaleFactor
                     pdfView.minScaleFactor = minScale
                     pdfView.maxScaleFactor = maxScale
-                    // PDFKit may have fitted a page of another size by itself.
+                    // PDFKit may have fitted the page by itself, as it does since
+                    // iOS 27 without the page view controller. Before, it keeps
+                    // the scale of the page it comes from.
                     let nearFit = lastFitScale <= 0
                         || abs(currentScale - pdfView.scaleFactorForSizeToFit) < 0.001
                         || abs(currentScale - lastFitScale) <= max(0.02, lastFitScale * 0.02)
@@ -2817,7 +2812,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     }
 
     /// Whether PDFKit goes back to its own fitted scale with every `go(to:)`, as
-    /// it does for a single page without the page view controller.
+    /// it does since iOS 27 for a single page without the page view controller.
     private var fitsPageOnEveryJump: Bool {
         !useHorizontalPaging && (pdfView.displayMode == .singlePage || pdfView.displayMode == .twoUp)
     }
