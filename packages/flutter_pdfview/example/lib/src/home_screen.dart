@@ -62,7 +62,7 @@ class HomeScreen extends StatelessWidget {
           FeatureTile(
             icon: Icons.chrome_reader_mode_outlined,
             title: 'Reader',
-            subtitle: 'Page slider, go to page, zoom, page colors and fit modes',
+            subtitle: 'Page slider, contents, zoom, and one or two pages in light, dark or sepia',
             onTap: () => _read(context, DemoDocuments.guide),
           ),
           FeatureTile(

@@ -13,7 +13,9 @@ it draws them with a [renderer written in Rust](#web-and-desktop), which Android
 - **Open from anywhere:** assets, files, `content://` URIs, bytes and URLs ([Loading documents](#loading-documents))
 - **Text layer:** search with highlights, text selection, and control over copying ([Text layer](#text-layer))
 - **Password-protected PDFs,** with a callback to prompt the user and retry ([Passwords](#password-protected-documents))
-- **Dark mode** that follows your app's theme, without turning photos into negatives
+- **Dark mode** that follows your app's theme, without turning photos into negatives, and sepia pages
+- **Two pages side by side** on tablets and wide windows, and right-to-left reading ([Page layout](#page-layout))
+- **Table of contents** read from the document ([Contents](#contents-outline))
 - **Paging, zoom, fit and alignment** controls, driven from Dart through `PDFViewController`
 
 ## Screenshots
@@ -53,7 +55,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Loading documents](#loading-documents)
-- [Navigating and zooming](#navigating-and-zooming)
+- [Navigating and zooming](#navigating-and-zooming) · [Page layout](#page-layout) · [Contents](#contents-outline)
 - [Android engines](#android-engines) · [Web and desktop](#web-and-desktop)
 - [All options](#all-options) · [Controller methods](#controller-methods)
 - [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer)
@@ -65,7 +67,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.1.1
+  flutter_pdfview: ^2.2.0
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -239,6 +241,64 @@ await _controller!.setScale(scale * 1.5);
 Scale is relative to the fitted page (`1.0` = fitted per `fitPolicy`) on every
 platform and engine, and stays between `minZoom` and `maxZoom`.
 
+## Page layout
+
+Pages scroll vertically, one below the other, unless you ask for something else:
+
+```dart
+PDFView(
+  source: source,
+  // Two pages side by side while the view is at least 600 logical pixels wide.
+  pageMode: PdfPageMode.auto,
+  // Turn pages sideways. Not on Android's default engine.
+  swipeHorizontal: true,
+  // Fit the whole page, or pair of pages, into the view.
+  fitPolicy: FitPolicy.BOTH,
+)
+```
+
+- **One page per screen:** `swipeHorizontal: true` with `fitPolicy: FitPolicy.BOTH` shows
+  one whole page and turns to the next with a swipe. `pageFling` and `pageSnap` keep it from
+  stopping between two pages.
+- **Two pages:** `PdfPageMode.double` always shows two, `PdfPageMode.auto` only where there
+  is room, following rotation, folding and window size. Pages are paired from the start
+  of the document: 1 and 2, 3 and 4. `fitPolicy` fits the pair.
+- **The current page of a pair** is its first page after a swipe or scroll. After `setPage`
+  or a search match it is the page you went to, until the reader moves to another pair.
+- **Right to left:** with `rightToLeft: true` and `swipeHorizontal`, page 1 is at the right
+  and the next page comes in from the left. In a pair, the earlier page is on the right.
+  Page indexes stay the same. The option does not follow `Directionality`.
+- **No sliding:** `animatePageChanges: false` shows the next page at once when the reader
+  swipes sideways. `setPage` has its own `withAnimation`.
+
+All of these except `fitPolicy` and `swipeHorizontal` can change while the document is open.
+[All options](#all-options) lists what each engine supports.
+
+## Contents (outline)
+
+`getOutline()` returns the bookmarks of the document as a tree:
+
+```dart
+if (await controller.isOutlineSupported()) {
+  for (final PdfOutlineEntry entry in await controller.getOutline()) {
+    debugPrint('${entry.title}: page ${entry.pageIndex}, ${entry.children.length} below it');
+  }
+}
+
+// Go to an entry:
+if (entry.pageIndex != null) await controller.setPage(entry.pageIndex!);
+```
+
+Call it after `onRender`. An empty list means that the document has no outline. On Android's
+default engine, which cannot read outlines, `isOutlineSupported()` is `false` and
+`getOutline()` throws `UnsupportedError`.
+
+`pageIndex` is null for a heading that only groups its `children`, and for a web link, which has
+a `uri`. `target` is the place on the page, if the document names one, in the same
+coordinates as [`onPageTap`](#detecting-taps-ontap). The PDFium engine gives neither `uri` nor
+`target`. The example app's
+[`contents_panel.dart`](example/lib/src/contents_panel.dart) shows the tree in a sheet.
+
 ## Android engines
 
 Since 2.0, Android renders PDFs with **Android's own PDF engine** through
@@ -261,9 +321,9 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.1.1
-  flutter_pdfview_android_rust: ^0.1.0
-  # or: flutter_pdfview_android_pdfium: ^1.0.0
+  flutter_pdfview: ^2.2.0
+  flutter_pdfview_android_rust: ^0.1.1
+  # or: flutter_pdfview_android_pdfium: ^1.1.0
 ```
 
 Nothing else changes in your code, and other platforms are unaffected.
@@ -275,6 +335,9 @@ Nothing else changes in your code, and other platforms are unaffected.
 | Text layer (search, selection, copy control) | ✅ on Android 15+, or Android 11+ with the PDF system update; ❌ on Android 9–10 | ✅ | ❌ (`UnsupportedError`) |
 | Password-protected PDFs | ✅ on Android 15+, or Android 11+ with the PDF system update; on Android 9–10 `onError` explains why it cannot open them | ✅ | ✅ |
 | Horizontal paging (`swipeHorizontal`, `pageFling`, `pageSnap`) | ❌ vertical only | ✅ | ✅ |
+| Two pages side by side (`pageMode`) | ✅ | ✅ | ❌ |
+| Right to left (`rightToLeft`) | ❌ | ✅ | ❌ |
+| Contents (`getOutline`) | ❌ (`UnsupportedError`) | ✅ | ✅ without `target` and `uri` |
 | `thumbnailRatio`, `useBestQuality`, `enableAntialiasing`, `enableRenderDuringScale` | Ignored (managed by Android) | Ignored | ✅ |
 | `setPage(withAnimation:)` | Ignored | ✅ | ✅ |
 | Drawn as | Platform view | Flutter widget | Platform view |
@@ -322,6 +385,7 @@ With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* colum
 | onLoadComplete | ✅ | ✅ | ✅ | ✅ | `null` |
 | onDraw | ✅ | ✅ | ✅ | ✅ | `null` |
 | onTap | ✅ | ✅ | ✅ | ✅ | `null` |
+| onPageTap | ✅ | ✅ | ✅ | ✅ | `null` |
 | onTextSelectionChanged | ✅¹ | ❌ | ✅ | ✅ | `null` |
 | onSearchResultChanged | ✅¹ | ❌ | ✅ | ✅ | `null` |
 | enableTextSelection | ✅¹ | ❌ | ✅ | ✅ | `true` |
@@ -337,7 +401,11 @@ With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* colum
 | fitPolicy | ✅ | ✅ | ✅ | ✅ | `FitPolicy.WIDTH` |
 | pageAlignment* | ✅ | ✅ | ✅ | ✅ | `PageAlignment.center` |
 | enableSwipe | ✅ | ✅ | ✅ | ✅ | `true` |
+| enableDoubleTap | ✅ | ✅ | ✅ | ✅ | `true` |
 | swipeHorizontal | ❌ | ✅ | ✅ | ✅ | `false` |
+| pageMode | ✅ | ❌ | ✅ | ✅ | `PdfPageMode.single` |
+| rightToLeft | ❌ | ❌ | ✅ | ✅ | `false` |
+| animatePageChanges | ❌ | ✅ | ✅ | ✅ | `true` |
 | password | ✅¹ | ✅ | ✅ | ✅ | `null` |
 | colorMode | ✅ | ✅ | ✅ | ✅ | `PdfColorMode.system` |
 | autoSpacing* | ✅ | ✅ | ✅ | ✅ | `true` |
@@ -359,8 +427,10 @@ With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* colum
 Notes:
 - Give exactly one of `source`, `filePath` and `pdfData` — see [Loading documents](#loading-documents). `placeholder` shows while a `PdfSource.network` document downloads.
 - `enableTextSelection` and `enableCopy` work everywhere except with the PDFium engine. With `flutter_pdfview_android_pdfium` there is no text layer, so they have no effect — see [Text layer](#text-layer), and always check `isTextLayerSupported()` before offering that UI.
+- `pageMode`, `rightToLeft` and `animatePageChanges` are explained in [Page layout](#page-layout). On iOS, two pages side by side and right-to-left pages always turn page by page when `swipeHorizontal` is set, also with `pageFling: false`. An engine that cannot do `pageMode` or `rightToLeft` ignores it and says so once in the log.
+- `enableDoubleTap: false` turns off zooming with a double tap. On Android's default engine it also turns off zooming by dragging after a double tap. A double click with a mouse still selects a word.
 - `swipeHorizontal`, `pageFling` and `pageSnap` need `flutter_pdfview_android_rust` or `flutter_pdfview_android_pdfium` on Android: the default engine scrolls vertically only. `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio` are PDFium-engine settings and are ignored by every other engine. See [Android engines](#android-engines).
-- `colorMode` themes page content and the gutter on every platform. Values: `PdfColorMode.light`, `PdfColorMode.dark`, `PdfColorMode.system` (default). `system` follows the app `Theme` brightness (or platform brightness when no `Theme` is present) and is resolved in Dart before being sent to the native view. That is the `Theme` from `package:material_ui`; an app still on the deprecated `package:flutter/material.dart` has a different `Theme` type, so `system` follows the platform brightness there — pass `light` or `dark` explicitly to follow such an app's theme. Dark mode uses a luminance-preserving inversion (hue kept; photos do not become pure negatives). Live updates apply without remounting the platform view.
+- `colorMode` themes page content and the gutter on every platform. Values: `PdfColorMode.light`, `PdfColorMode.dark`, `PdfColorMode.sepia` (black on warm paper), `PdfColorMode.system` (default). `system` follows the app `Theme` brightness (or platform brightness when no `Theme` is present) and is resolved in Dart before being sent to the native view. That is the `Theme` from `package:material_ui`; an app still on the deprecated `package:flutter/material.dart` has a different `Theme` type, so `system` follows the platform brightness there — pass `light` or `dark` explicitly to follow such an app's theme. Dark mode uses a luminance-preserving inversion (hue kept; photos do not become pure negatives). Live updates apply without remounting the platform view.
 - `backgroundColor` can be updated at runtime together with `colorMode`. Setting it back to `null` after a non-null value leaves the previous color on screen.
 - `password` can be changed after the first build: the document is reopened in place, so the platform view is not recreated. See [Password-protected documents](#password-protected-documents).
 - `spacing` sets the gap between pages when `autoSpacing` is true (points on iOS, logical pixels elsewhere). `null` keeps each platform's default (Android: the default engine's own gap, or 0 / 8 with top alignment on the PDFium engine; iOS 4 top+bottom / 8 bottom-only with top alignment; web and desktop 8). Creation-time only — remount the view to change it ([#335](https://github.com/endigo/flutter_pdfview/pull/335)).
@@ -393,6 +463,8 @@ PDFView(
 | setZoomLimits      |                  Set the minimum, maximum and mid bounds of the zoom limits                  | `double minZoom, double midZoom, double maxZoom` |  `Future<bool>`  |
 | unlock             |            Reopen the document with a password, for encrypted PDFs ([#274](https://github.com/endigo/flutter_pdfview/issues/274))            |                `String password`                 |  `Future<bool>`  |
 | reload             |                            Reload the PDF document in the PDFView                            |                        -                         |  `Future<bool>`  |
+| isOutlineSupported | Whether this platform can read the contents of a document — see [Contents](#contents-outline) | - | `Future<bool>` |
+| getOutline         | The contents of the document, empty if it has none | - | `Future<List<PdfOutlineEntry>>` |
 | isTextLayerSupported | Whether this platform can search/select text — see [Text layer](#text-layer) | - | `Future<bool>` |
 | searchText         | Find every occurrence of a string; activates the first match | `String query, {bool caseSensitive}` | `Future<List<PdfTextMatch>>` |
 | nextMatch          | Activate the next match, wrapping at the end | - | `Future<PdfTextMatch?>` |
@@ -512,6 +584,18 @@ PDFView(
   onTap: () {
     // e.g. toggle chrome / app bar
   },
+)
+```
+
+To know where the tap was, use `onPageTap`. It is called together with `onTap` when the tap is
+on a page; a tap beside or between the pages only calls `onTap`
+([#113](https://github.com/endigo/flutter_pdfview/issues/113)):
+
+```dart
+PDFView(
+  filePath: path,
+  // In PDF points from the top left corner of the page as shown, whatever the zoom.
+  onPageTap: (int pageIndex, Offset position) => debugPrint('$pageIndex: $position'),
 )
 ```
 
@@ -791,6 +875,11 @@ PDF; see [AcroForm / fillable form fields](#acroform--fillable-form-fields).
 - **No built-in navigation UI:** build page sliders and "go to page" with the
   controller ([Navigating and zooming](#navigating-and-zooming)).
 - **PDF only.**
+- **iOS, right-to-left pairs of pages with different sizes:** PDFKit draws them in the wrong
+  places when they scroll vertically, or with `animatePageChanges: false`. Pages of the same
+  size are right, and so is the normal horizontal paging.
+- **Zoomed pages on the PDFium engine:** with `animatePageChanges: false`, a zoomed page is
+  dragged into the next one as before.
 - **Platform view:** some Flutter effects do not apply to the native view on iOS
   ([details](#backdropfilter--colorfiltered-over-pdfview-ios)).
 

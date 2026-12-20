@@ -22,8 +22,8 @@ app to replace the default Android engine:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.0.0
-  flutter_pdfview_android_pdfium: ^1.0.0
+  flutter_pdfview: ^2.2.0
+  flutter_pdfview_android_pdfium: ^1.1.0
 ```
 
 Keep importing `package:flutter_pdfview/flutter_pdfview.dart`; this package
@@ -51,4 +51,9 @@ dependencyResolutionManagement {
 
 - No text layer: `searchText` and the other text-layer methods throw
   `UnsupportedError`, and `isTextLayerSupported()` returns `false`
+- One page at a time, from left to right: `pageMode` and `rightToLeft` have no effect
+- `getOutline` returns titles and pages, but no places on the page (`target`) and no web
+  addresses (`uri`)
+- With `animatePageChanges: false`, dragging a zoomed page can still move into the next one
+- In sepia, a `backgroundColor` lighter than the paper comes out as the paper color
 - Adds the PDFium native libraries (several MB per CPU architecture) to your app

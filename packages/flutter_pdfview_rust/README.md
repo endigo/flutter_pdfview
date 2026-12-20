@@ -14,7 +14,7 @@ and Linux, so there is nothing to add:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.1.0
+  flutter_pdfview: ^2.2.0
 ```
 
 This package has no API of its own. Import
