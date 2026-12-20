@@ -1,13 +1,13 @@
 {
-  "release": "flutter_pdfview_rust-engine-v0.1.0",
+  "release": "flutter_pdfview_rust-engine-v0.2.0",
   "sha256": {
-    "aarch64-apple-darwin": "f0453d1536fb18204bfc77fcc32af29f072101984ae20dc834e0ae2cb3e0114c",
-    "aarch64-linux-android": "2df36b066ab65069ef626078f3daac0815e70b89d6e06ad0c1c07bfea8123125",
-    "aarch64-unknown-linux-gnu": "8112337f6c6d0d7677b14ad7ce5f0a7fd820341a26b3ae7d11e49ba013bec78f",
-    "armv7-linux-androideabi": "e514ce69ef9cdc7d0eae872da34d4cbffc0917c87d642160185f0d4b4933daf7",
-    "x86_64-apple-darwin": "fce70a67f99b1a4c2f47083e315c6f14118fa3a001ea7aa4220f505cc4d08c04",
-    "x86_64-linux-android": "02ee3e3915f55a7cc76c2394565f4de9d43e052f16577c4b505afc4134d3d7ba",
-    "x86_64-pc-windows-msvc": "c328e35be44d7508344f7103ee76bb278daa140bf787f4af38c003bca2b286eb",
-    "x86_64-unknown-linux-gnu": "c9b4519bcb7516f3b20a4be0633b83560056e768e872dc930ecb3d968f9967fe"
+    "aarch64-apple-darwin": "60f15eb3db5c51a2cdf753a967a1fa42bd0d06a48c5dfb34172774c65e6d713b",
+    "aarch64-linux-android": "44c0e2c1d44292747ac70111ca30f4f8cc2d3613c7ebf3f97d520bd476b5dc7a",
+    "aarch64-unknown-linux-gnu": "0bd32b8b9435275d268c547c8107ce52fa9a8e69eda6fd01636f0e392aecd986",
+    "armv7-linux-androideabi": "56dd363604cce497fb6fecae4b9b83cebb62f67c168fa80498c9c3873b82dfd0",
+    "x86_64-apple-darwin": "c8f720f07390bca02c05d9098dfbff0d824fd56dba041c66efaa4714a6087d65",
+    "x86_64-linux-android": "7899b67c67d1690512e351b1bfa2d8c9a10fa820c2e2cb524287b2a23e7f806d",
+    "x86_64-pc-windows-msvc": "f03c79f97082676edc65b5f321738b15004f1ae0a764b776ee279f88133c995d",
+    "x86_64-unknown-linux-gnu": "f16ea354c1f88302d646aa629efa3c54e6db933602cdfc765057bc7574e2b8d9"
   }
 }
