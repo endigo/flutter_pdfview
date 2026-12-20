@@ -1,5 +1,5 @@
 use flutter_pdfview_engine::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::ptr::{null, null_mut};
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -56,6 +56,17 @@ impl Doc {
         }
     }
 
+    fn outline(&self) -> Value {
+        let mut ptr = null_mut();
+        let mut len = 0;
+        unsafe {
+            assert_eq!(fpv_outline(self.0, &mut ptr, &mut len), 0);
+            let json = serde_json::from_slice(std::slice::from_raw_parts(ptr, len)).unwrap();
+            fpv_free(ptr, len);
+            json
+        }
+    }
+
     fn render(&self, page: i32, scale: f32, [x, y, w, h]: [i32; 4], flags: u32) -> Vec<u8> {
         let mut out = vec![0; (w * h * 4) as usize];
         assert_eq!(
@@ -95,12 +106,13 @@ fn near(value: &Value, expected: f64) {
 
 #[test]
 fn fixtures() {
-    assert_eq!(fpv_abi_version(), 1);
+    assert_eq!(fpv_abi_version(), 2);
     assert_eq!(open(&fixture("corrupted"), None), -1);
     for (name, count) in [
         ("coast", 5),
         ("demo-landscape", 3),
         ("demo-link", 10),
+        ("demo-outline", 6),
         ("demo-protected", 2),
         ("demo-rtl", 5),
         ("demo-text", 3),
@@ -173,6 +185,88 @@ fn fixture_links() {
     assert_eq!(external[1]["uri"], "http://www.adobe.com/");
     assert_eq!(doc.json(6, false)[0]["uri"], "http://www.mimuw.edu.pl/");
     assert_eq!(doc.json(7, false).as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn fixture_outline() {
+    let doc = Doc::new(&fixture("demo-outline"), None);
+    assert_eq!(
+        doc.outline(),
+        json!([
+            {"title": "Cover", "page": 0},
+            {"title": "Trees", "page": 1, "target": [0.0, 0.0], "children": [
+                {"title": "Oak", "page": 2, "target": [0.0, 0.0]},
+                {"title": "Growth rings", "page": 2, "target": [40.0, 300.0]},
+            ]},
+            {"title": "Animals", "children": [
+                {"title": "Birds", "page": 3, "children": [
+                    {"title": "Owl", "page": 4, "target": [50.0, 100.0]},
+                ]},
+            ]},
+            {"title": "Index 索引", "page": 5},
+            {"title": "Website", "uri": "https://example.com/"},
+        ])
+    );
+    assert_eq!(Doc::new(&fixture("demo-text"), None).outline(), json!([]));
+}
+
+/// A document of one page whose outline has the given entries, from object 5 on.
+fn outlined(entries: &[&str]) -> Doc {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>",
+        "<< /First 5 0 R >>",
+    ];
+    objects.extend(entries);
+    Doc::new(&pdf(&objects), None)
+}
+
+#[test]
+fn outline_that_loops_ends() {
+    let doc = outlined(&[
+        "<< /Title (a) /First 6 0 R /Next 5 0 R >>",
+        "<< /Title (b) /First 5 0 R /Next 7 0 R /Dest [99 0 R /Fit] >>",
+        "<< /Title (c) /Next 6 0 R >>",
+    ]);
+    assert_eq!(
+        doc.outline(),
+        json!([{"title": "a", "children": [{"title": "b"}, {"title": "c"}]}])
+    );
+}
+
+#[test]
+fn outline_depth_is_limited() {
+    let entries: Vec<_> = (0..2000)
+        .map(|i| format!("<< /Title (x) /First {} 0 R >>", i + 6))
+        .collect();
+    let doc = outlined(&entries.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut outline = &doc.outline();
+    let mut depth = 0;
+    while let Some(entry) = outline.get(0) {
+        outline = &entry["children"];
+        depth += 1;
+    }
+    assert_eq!(depth, 32);
+}
+
+#[test]
+fn outline_titles_are_decoded() {
+    let doc = outlined(&[
+        "<< /Title <E9 80 84 A0 1F> /Next 6 0 R >>",
+        "<< /Title <EF BB BF C3 A9> /Next 7 0 R >>",
+        "<< /Title <FE FF D8 3D DE 00 D8 00> /Next 8 0 R >>",
+        "<< /Dest [3 0 R /Fit] >>",
+    ]);
+    assert_eq!(
+        doc.outline(),
+        json!([
+            {"title": "é•—€˜"},
+            {"title": "é"},
+            {"title": "😀\u{fffd}"},
+            {"title": "", "page": 0},
+        ])
+    );
 }
 
 #[test]
@@ -249,6 +343,7 @@ fn invalid_arguments_and_close() {
         assert_eq!(fpv_page_sizes(id, p.as_mut_ptr(), 6), -5);
         assert_eq!(fpv_page_text(id, 0, &mut buf, &mut len), -5);
         assert_eq!(fpv_page_links(id, 0, &mut buf, &mut len), -5);
+        assert_eq!(fpv_outline(id, &mut buf, &mut len), -5);
         assert_eq!(
             fpv_render(id, 0, 1., 0, 0, 1, 1, 0, pixel.as_mut_ptr(), 4),
             -5

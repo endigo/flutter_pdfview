@@ -2,6 +2,7 @@
 
 mod limits;
 mod links;
+mod outline;
 mod render;
 mod text;
 
@@ -83,7 +84,7 @@ fn valid<T>(ptr: *const T, count: usize) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fpv_abi_version() -> u32 {
-    1
+    2
 }
 
 // Keep ownership until a matching free. Never reconstruct a Vec from caller data.
@@ -325,4 +326,11 @@ pub unsafe extern "C" fn fpv_page_links(
             links::extract(&document(doc)?.pdf, page as usize)
         })
     })
+}
+
+/// # Safety
+/// `out` and `out_len` must be writable and disjoint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fpv_outline(doc: i32, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    guard(|| unsafe { output(out, out_len, || outline::extract(&document(doc)?.pdf)) })
 }
