@@ -19,6 +19,7 @@ class PdfViewSettings {
     this.swipeHorizontal,
     this.pageMode = PdfPageMode.single,
     this.rightToLeft = false,
+    this.enableDoubleTap = true,
     this.showScrollIndicators,
     this.password,
     this.nightMode,
@@ -62,6 +63,9 @@ class PdfViewSettings {
   /// Page indexes stay those of the document. An implementation that cannot
   /// mirror its layout ignores it.
   final bool rightToLeft;
+
+  /// Whether a double tap zooms in, and back out.
+  final bool enableDoubleTap;
 
   /// Whether the native viewer shows scroll indicators.
   final bool? showScrollIndicators;
@@ -138,6 +142,7 @@ class PdfViewSettings {
       'swipeHorizontal': swipeHorizontal,
       'pageMode': pageMode.name,
       'rightToLeft': rightToLeft,
+      'enableDoubleTap': enableDoubleTap,
       'showScrollIndicators': showScrollIndicators,
       'password': password,
       // Kept for older native builds that only understand nightMode.
@@ -183,6 +188,9 @@ class PdfViewSettings {
     }
     if (rightToLeft != newSettings.rightToLeft) {
       updates['rightToLeft'] = newSettings.rightToLeft;
+    }
+    if (enableDoubleTap != newSettings.enableDoubleTap) {
+      updates['enableDoubleTap'] = newSettings.enableDoubleTap;
     }
     if (pageFling != newSettings.pageFling) {
       updates['pageFling'] = newSettings.pageFling;

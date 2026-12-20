@@ -347,6 +347,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     private var swipeHorizontal = false
     private var pageMode: PageMode = .single
     private var rightToLeft = false
+    private var enableDoubleTap = true
     /// The page a jump was aimed at. While its pair is shown it is the current
     /// page, which otherwise is the first of the pair.
     private var pinnedPage: Int?
@@ -515,6 +516,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         pageFling = args?.bool("pageFling") ?? false
         pageMode = (args?["pageMode"] as? String).flatMap(PageMode.init) ?? .single
         rightToLeft = args?.bool("rightToLeft") ?? false
+        enableDoubleTap = args?.number("enableDoubleTap")?.boolValue ?? true
         swipeEnabledAtCreation = args?.bool("enableSwipe") ?? false
         preventLinkNavigation = args?.bool("preventLinkNavigation") ?? false
         // Default to true when the key is absent, matching Dart.
@@ -1626,6 +1628,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         if pagingChanged {
             applyPagingConfiguration()
         }
+        if let value = settings.number("enableDoubleTap")?.boolValue {
+            enableDoubleTap = value
+        }
 
         if settings.keys.contains("minZoom") || settings.keys.contains("maxZoom") {
             var minZoom = minScaleFactor
@@ -2593,7 +2598,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         guard recognizer.state == .ended else { return }
 
         // Prevent zooming during scrolling
-        if isScrolling {
+        if !enableDoubleTap || isScrolling {
             return
         }
 

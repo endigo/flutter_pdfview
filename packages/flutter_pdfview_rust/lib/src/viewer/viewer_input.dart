@@ -80,11 +80,11 @@ class ViewerInput implements ViewerGestureHandler {
 
   @override
   void onDoubleTap(Offset position, PointerDeviceKind kind) {
-    if (kind != PointerDeviceKind.mouse) {
+    if (kind == PointerDeviceKind.mouse) {
+      _selectWord(position, byTouch: false);
+    } else if (core.options.enableDoubleTap) {
       core.navigator.toggleZoom(position);
-      return;
     }
-    _selectWord(position, byTouch: false);
   }
 
   void _selectWord(Offset position, {required bool byTouch}) {

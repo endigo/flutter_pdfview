@@ -12,6 +12,7 @@ const Set<String> _expectedKeys = <String>{
   'swipeHorizontal',
   'pageMode',
   'rightToLeft',
+  'enableDoubleTap',
   'showScrollIndicators',
   'password',
   'colorMode',
@@ -121,6 +122,7 @@ void main() {
           swipeHorizontal: true,
           pageMode: PdfPageMode.double,
           rightToLeft: true,
+          enableDoubleTap: false,
           showScrollIndicators: true,
           password: 's3cret',
           colorMode: PdfColorMode.dark,
@@ -148,6 +150,7 @@ void main() {
       expect(params['swipeHorizontal'], isTrue);
       expect(params['pageMode'], 'double');
       expect(params['rightToLeft'], isTrue);
+      expect(params['enableDoubleTap'], isFalse);
       expect(params['showScrollIndicators'], isTrue);
       expect(params['colorMode'], 'dark');
       expect(params['autoSpacing'], isFalse);

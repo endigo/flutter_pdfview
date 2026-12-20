@@ -40,6 +40,7 @@ class PDFView extends StatefulWidget {
     this.swipeHorizontal = false,
     this.pageMode = PdfPageMode.single,
     this.rightToLeft = false,
+    this.enableDoubleTap = true,
     this.showScrollIndicators = false,
     this.password,
     this.colorMode = PdfColorMode.system,
@@ -205,6 +206,13 @@ class PDFView extends StatefulWidget {
   /// No effect on Android's default engine, nor with
   /// `flutter_pdfview_android_pdfium`.
   final bool rightToLeft;
+
+  /// Whether a double tap zooms in, and back out.
+  ///
+  /// Defaults to `true`. When `false`, a double tap does nothing; pinching still
+  /// zooms, and double-clicking with a mouse still selects a word on the web and
+  /// desktop.
+  final bool enableDoubleTap;
 
   /// Indicates whether or not the PDF viewer should show scroll indicators - scroll handles on
   /// Android and scrollbars elsewhere.

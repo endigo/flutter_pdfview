@@ -29,6 +29,7 @@ import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
 import com.github.barteksc.pdfviewer.source.DocumentSource
 import com.github.barteksc.pdfviewer.source.FileSource
 import com.github.barteksc.pdfviewer.util.Constants
+import com.github.barteksc.pdfviewer.setDoubleTapEnabled
 import com.github.barteksc.pdfviewer.util.FitPolicy
 import com.shockwave.pdfium.PdfPasswordException
 
@@ -337,7 +338,7 @@ class FlutterPDFView(
                 .enableAntialiasing(
                     getBoolean(params, "enableAntialiasing", DEFAULT_ENABLE_ANTIALIASING)
                 )
-                .enableDoubletap(true)
+                .enableDoubletap(getBoolean(params, "enableDoubleTap", true))
                 .defaultPage(getInt(params, "defaultPage"))
                 // First-class tap callback (#133). Return false so links and
                 // double-tap zoom still receive the event.
@@ -1028,6 +1029,12 @@ class FlutterPDFView(
                     params[key] = enabled
                     configurator?.pageFling(enabled)
                     view.setPageFling(enabled)
+                }
+                "enableDoubleTap" -> {
+                    val enabled = getBoolean(settings, key, true)
+                    params[key] = enabled
+                    configurator?.enableDoubletap(enabled)
+                    view.setDoubleTapEnabled(enabled)
                 }
                 "pageSnap" -> {
                     val enabled = getBoolean(settings, key, true)

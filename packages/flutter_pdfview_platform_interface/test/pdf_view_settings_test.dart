@@ -11,6 +11,7 @@ void main() {
         swipeHorizontal: false,
         pageMode: PdfPageMode.auto,
         rightToLeft: true,
+        enableDoubleTap: false,
         showScrollIndicators: true,
         password: 'hunter2',
         nightMode: false,
@@ -39,6 +40,7 @@ void main() {
         'swipeHorizontal': false,
         'pageMode': 'auto',
         'rightToLeft': true,
+        'enableDoubleTap': false,
         'showScrollIndicators': true,
         'password': 'hunter2',
         'nightMode': false,
@@ -67,6 +69,7 @@ void main() {
       final Map<String, dynamic> map = PdfViewSettings().toMap();
       expect(map['pageMode'], 'single');
       expect(map['rightToLeft'], isFalse);
+      expect(map['enableDoubleTap'], isTrue);
     });
 
     test('rejects an unresolved system color mode', () {
@@ -112,6 +115,13 @@ void main() {
       final PdfViewSettings b = PdfViewSettings(pageMode: PdfPageMode.double, rightToLeft: true);
       expect(a.updatesMap(b), <String, dynamic>{'pageMode': 'double', 'rightToLeft': true});
       expect(b.updatesMap(b), isEmpty);
+    });
+
+    test('sends enableDoubleTap when it changes', () {
+      final PdfViewSettings a = PdfViewSettings();
+      final PdfViewSettings b = PdfViewSettings(enableDoubleTap: false);
+      expect(a.updatesMap(b), <String, dynamic>{'enableDoubleTap': false});
+      expect(b.updatesMap(a), <String, dynamic>{'enableDoubleTap': true});
     });
 
     test('serializes sepia by name', () {

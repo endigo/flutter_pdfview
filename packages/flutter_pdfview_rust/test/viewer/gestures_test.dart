@@ -91,6 +91,26 @@ void main() {
       expect(await viewer.scale(), 3);
     });
 
+    testWidgets('a double tap does nothing without enableDoubleTap', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      final PdfViewSettings off = PdfViewSettings(enableDoubleTap: false);
+      await viewer.pump(settings: off);
+      Future<void> doubleTap() async {
+        await tester.tapAt(center);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tapAt(center);
+        await tester.pumpAndSettle();
+        await viewer.waitForDoubleTap();
+      }
+
+      await doubleTap();
+      expect(await viewer.scale(), 1);
+      expect(viewer.events, isNot(contains('tap')));
+      await viewer.controller!.updateSettings(off.updatesMap(PdfViewSettings()));
+      await doubleTap();
+      expect(await viewer.scale(), 2);
+    });
+
     testWidgets('a tap is reported once', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);
       await viewer.pump();

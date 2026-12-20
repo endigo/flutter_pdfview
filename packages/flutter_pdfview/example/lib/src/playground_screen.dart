@@ -34,6 +34,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
   // Applied at runtime, without recreating the native view.
   PdfPageMode _pageMode = PdfPageMode.single;
   bool _rightToLeft = false;
+  bool _enableDoubleTap = true;
   PdfColorMode _colorMode = PdfColorMode.system;
   bool _enableSwipe = true;
   PageAlignment _pageAlignment = PageAlignment.center;
@@ -162,6 +163,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       source: _document.source,
       pageMode: _pageMode,
       rightToLeft: _rightToLeft,
+      enableDoubleTap: _enableDoubleTap,
       colorMode: _colorMode,
       enableSwipe: _enableSwipe,
       pageAlignment: _pageAlignment,
@@ -275,6 +277,12 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
         ),
         _Switch('enableSwipe', _enableSwipe, (bool v) => setState(() => _enableSwipe = v)),
         _Switch(
+          'enableDoubleTap',
+          _enableDoubleTap,
+          (bool v) => setState(() => _enableDoubleTap = v),
+          subtitle: 'Double tap to zoom.',
+        ),
+        _Switch(
           'enableTextSelection',
           _enableTextSelection,
           (bool v) => setState(() => _enableTextSelection = v),
@@ -368,6 +376,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
     add(_zoom.start != 1, 'minZoom: ${_zoom.start}');
     add(_zoom.end != 4, 'maxZoom: ${_zoom.end}');
     add(!_enableSwipe, 'enableSwipe: false');
+    add(!_enableDoubleTap, 'enableDoubleTap: false');
     add(!_enableTextSelection, 'enableTextSelection: false');
     add(!_enableCopy, 'enableCopy: false');
     add(_preventLinkNavigation, 'preventLinkNavigation: true');

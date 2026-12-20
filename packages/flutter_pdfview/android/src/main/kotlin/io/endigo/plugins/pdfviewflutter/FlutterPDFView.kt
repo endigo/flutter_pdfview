@@ -168,6 +168,7 @@ class FlutterPDFView(
     private var enableTextSelection =
         getBoolean(params, "enableTextSelection", DEFAULT_ENABLE_TEXT_SELECTION)
     private var enableCopy = getBoolean(params, "enableCopy", DEFAULT_ENABLE_COPY)
+    private var enableDoubleTap = getBoolean(params, "enableDoubleTap", true)
 
     private val containerAttachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
@@ -643,6 +644,15 @@ class FlutterPDFView(
                     }
                     return false
                 }
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (!enableDoubleTap) {
+                        // PdfView has no switch for it. Without its first tap,
+                        // the second one is the start of a new gesture.
+                        cancelPdfViewTouch(e)
+                    }
+                    return false
+                }
             },
         )
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -690,14 +700,7 @@ class FlutterPDFView(
                             kotlin.math.abs(event.y - swipeDownY) > touchSlop
                         ) {
                             blockingSwipe = true
-                            val cancel = MotionEvent.obtain(event).apply {
-                                action = MotionEvent.ACTION_CANCEL
-                            }
-                            try {
-                                pdfView?.dispatchTouchEvent(cancel)
-                            } finally {
-                                cancel.recycle()
-                            }
+                            cancelPdfViewTouch(event)
                             true
                         } else {
                             false
@@ -716,6 +719,18 @@ class FlutterPDFView(
 
         container.addOnAttachStateChangeListener(containerAttachListener)
         container.addOnLayoutChangeListener(containerLayoutListener)
+    }
+
+    /** Ends the gesture the `PdfView` is following, without its effect. */
+    private fun cancelPdfViewTouch(event: MotionEvent) {
+        val cancel = MotionEvent.obtain(event).apply {
+            action = MotionEvent.ACTION_CANCEL
+        }
+        try {
+            pdfView?.dispatchTouchEvent(cancel)
+        } finally {
+            cancel.recycle()
+        }
     }
 
     private fun updateCurrentPage(
@@ -1157,9 +1172,10 @@ class FlutterPDFView(
                     }
                 }
                 "enableCopy" -> enableCopy = getBoolean(settings, key, DEFAULT_ENABLE_COPY)
+                "enableDoubleTap" -> enableDoubleTap = getBoolean(settings, key, true)
                 // pageFling / pageSnap only apply to horizontal paging, which
-                // this engine does not have, as little as rightToLeft; anything unknown is ignored rather
-                // than failing the rebuild that sent it.
+                // this engine does not have, as little as rightToLeft; anything
+                // unknown is ignored rather than failing the rebuild that sent it.
                 else -> Unit
             }
         }
