@@ -26,6 +26,9 @@ enum class FitPolicy {
  */
 object ViewportMath {
 
+    /** Pixels by which a later page must show more than an earlier one. */
+    private const val TIE = 0.5f
+
     /** Width in dp from which [PageMode.AUTO] shows two pages. */
     const val DOUBLE_PAGE_MIN_WIDTH_DP = 600
 
@@ -99,7 +102,8 @@ object ViewportMath {
     /**
      * The page that occupies the most of a viewport of [viewportHeight]
      * pixels, given each visible page's on-screen [tops] and [bottoms]. Ties go
-     * to the earlier page; returns [fallback] when nothing is visible.
+     * to the earlier page, also when rounding makes the later one a little
+     * taller; returns [fallback] when nothing is visible.
      */
     @JvmStatic
     fun mostVisiblePage(
@@ -113,12 +117,43 @@ object ViewportMath {
         var bestVisible = 0f
         for (i in pages.indices) {
             val visible = minOf(bottoms[i], viewportHeight) - maxOf(tops[i], 0f)
-            if (visible > bestVisible) {
+            if (visible > bestVisible + TIE) {
                 bestVisible = visible
                 best = pages[i]
             }
         }
         return best
+    }
+
+    /**
+     * Whether a jump to [target] has arrived, rather than waiting for PdfView to
+     * measure the pages on the way. Seeing a part of the page is not enough: the
+     * next row often shows below the one the reader is on.
+     */
+    @JvmStatic
+    fun jumpArrived(
+        target: Int,
+        pagesPerRow: Int,
+        pageCount: Int,
+        pages: IntArray,
+        tops: FloatArray,
+        bottoms: FloatArray,
+        viewportHeight: Float,
+    ): Boolean {
+        val row = pages.indices.filter {
+            pages[it] / pagesPerRow == target / pagesPerRow &&
+                bottoms[it] > 0f && tops[it] < viewportHeight
+        }
+        if (row.isEmpty()) return false
+        val leads = mostVisiblePage(pages, tops, bottoms, viewportHeight, -1) / pagesPerRow ==
+            target / pagesPerRow
+        val middle = viewportHeight / 2f
+        return leads ||
+            row.any { tops[it] <= 1f || (tops[it] <= middle && bottoms[it] >= middle) } ||
+            // Nothing is left to scroll.
+            pages.indices.any {
+                pages[it] == pageCount - 1 && bottoms[it] <= viewportHeight + 1f
+            }
     }
 
     /**

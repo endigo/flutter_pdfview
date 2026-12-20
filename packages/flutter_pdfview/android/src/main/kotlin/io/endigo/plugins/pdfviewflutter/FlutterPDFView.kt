@@ -142,6 +142,12 @@ class FlutterPDFView(
      * page, which otherwise is the first of the pair.
      */
     private var pinnedPage: Int? = null
+
+    /**
+     * The page of a jump that has not arrived. PdfView first measures the pages
+     * on the way, and reports the ones it still shows until then.
+     */
+    private var jumpTarget: Int? = null
     private var changingPagesPerRow = false
     private var pageAlignment = getPageAlignment(params)
     private var minZoomFactor = getFloat(params, "minZoom", DEFAULT_MIN_ZOOM)
@@ -454,6 +460,7 @@ class FlutterPDFView(
             closeQuietly(previous, "onDocumentOpened")
         }
         pinnedPage = null
+        jumpTarget = null
         view.pagesPerRow = resolvePagesPerRow()
         view.pdfDocument = opened
         // After the document is attached: PdfView rejects highlight changes
@@ -522,6 +529,7 @@ class FlutterPDFView(
         firstContentLoaded = true
         if (defaultPage > 0 && pageCount > 0) {
             val page = defaultPage.coerceIn(0, pageCount - 1)
+            jumpTarget = page
             view.scrollToPage(page)
             pinnedPage = page
         }
@@ -674,6 +682,10 @@ class FlutterPDFView(
         var draggingSelectionHandle = false
         container.interceptor = { event ->
             tapDetector.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                // From here on the reader decides where to go.
+                jumpTarget = null
+            }
             if (enableSwipe) {
                 blockingSwipe = false
                 draggingSelectionHandle = false
@@ -753,7 +765,7 @@ class FlutterPDFView(
     ) {
         if (pageCount <= 0 || changingPagesPerRow) return
         val pairs = view.pagesPerRow == 2
-        var page = if (pairs) pinnedPage ?: firstVisiblePage else firstVisiblePage
+        var page = jumpTarget ?: if (pairs) pinnedPage ?: firstVisiblePage else firstVisiblePage
         if (pageLocations != null && pageLocations.size() > 0) {
             val n = pageLocations.size()
             val pages = IntArray(n)
@@ -766,6 +778,13 @@ class FlutterPDFView(
                 bottoms[i] = rect.bottom
             }
             val height = view.height.toFloat()
+            jumpTarget?.let { target ->
+                val arrived = ViewportMath.jumpArrived(
+                    target, view.pagesPerRow, pageCount, pages, tops, bottoms, height,
+                )
+                if (!arrived) return
+                jumpTarget = null
+            }
             page = if (pairs) {
                 ViewportMath.currentPageOfPairs(
                     pages, tops, bottoms, height, firstVisiblePage, pinnedPage,
@@ -1070,6 +1089,7 @@ class FlutterPDFView(
         }
         val x = call.argument<Number>("xPos")?.toFloat() ?: 0f
         val y = call.argument<Number>("yPos")?.toFloat() ?: 0f
+        jumpTarget = null
         view.scrollTo((-x * displayDensity).toInt(), (-y * displayDensity).toInt())
         result.success(true)
     }
@@ -1137,6 +1157,7 @@ class FlutterPDFView(
      */
     private inline fun jumpToPage(view: PdfView, page: Int, scroll: () -> Unit) {
         pinnedPage = page
+        jumpTarget = page
         scroll()
         if (view.pagesPerRow == 2) {
             // Reported here as well, because nothing scrolls when the page was on

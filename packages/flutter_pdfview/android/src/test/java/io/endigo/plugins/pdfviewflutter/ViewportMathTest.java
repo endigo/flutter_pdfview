@@ -154,6 +154,42 @@ public class ViewportMathTest {
         assertEquals(4, currentPageOfPairs(600f, 3));
     }
 
+    @Test
+    public void mostVisiblePage_ignoresRoundingInATie() {
+        // Positions from a phone: both rows are 602.19 px tall.
+        int[] pages = {0, 1, 2, 3};
+        float[] tops = {174f, 174f, 798.27f, 798.27f};
+        float[] bottoms = {776.18976f, 776.18976f, 1400.4598f, 1400.4598f};
+        assertEquals(0, ViewportMath.mostVisiblePage(pages, tops, bottoms, 2200f, 0));
+    }
+
+    /** The rows of {@link #currentPageOfPairs}, in a document of 7 pages. */
+    private static boolean jumpArrived(int target, float offset) {
+        int[] pages = {0, 1, 2, 3, 4, 5, 6};
+        float[] tops = new float[pages.length];
+        float[] bottoms = new float[pages.length];
+        for (int i = 0; i < pages.length; i++) {
+            tops[i] = (pages[i] / 2) * 408f - offset;
+            bottoms[i] = tops[i] + 400f;
+        }
+        return ViewportMath.jumpArrived(target, 2, 7, pages, tops, bottoms, 700f);
+    }
+
+    @Test
+    public void jumpArrived_waitsWhileTheTargetOnlyShowsBelow() {
+        // The row of pages 2 and 3 starts at 408 of 700 px.
+        assertFalse(jumpArrived(3, 0f));
+        assertFalse(jumpArrived(6, 0f));
+        assertTrue(jumpArrived(3, 408f));
+        assertTrue(jumpArrived(1, 0f));
+    }
+
+    @Test
+    public void jumpArrived_atTheEndOfTheDocument() {
+        // The last row ends at 1624, so it cannot get to the top.
+        assertTrue(jumpArrived(6, 924f));
+    }
+
     // ------------------------------------------------------------ text layer availability
 
     @Test
