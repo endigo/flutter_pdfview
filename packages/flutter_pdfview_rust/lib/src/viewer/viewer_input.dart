@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'page_layout.dart';
 import 'page_text.dart';
 import 'scroll_indicators.dart';
 import 'viewer_core.dart';
@@ -188,11 +189,9 @@ class ViewerInput implements ViewerGestureHandler {
     Offset target = viewport.offset + delta;
     if (viewport.layout!.paged) {
       // One drag turns at most one page.
-      final int last = viewport.layout!.pageCount - 1;
-      final double min = viewport.layout!.restRange(math.max(0, _startPage - 1), viewport.zoom).min;
-      final double max = viewport.layout!
-          .restRange(math.min(last, _startPage + 1), viewport.zoom)
-          .max;
+      final PageLayout layout = viewport.layout!;
+      final double min = layout.restRange(layout.neighbor(_startPage, -1), viewport.zoom).min;
+      final double max = layout.restRange(layout.neighbor(_startPage, 1), viewport.zoom).max;
       target = Offset(target.dx.clamp(min, max), target.dy);
     }
     viewport.scrollTo(target);
@@ -284,8 +283,10 @@ class ViewerInput implements ViewerGestureHandler {
       return;
     }
     if (!viewport.horizontal) return;
-    // A plain wheel has to work for pages that are side by side, too.
-    final double main = delta.dx != 0 ? delta.dx : delta.dy;
+    // A plain wheel has to work for pages that are side by side, too: down is
+    // always towards the end of the document.
+    final int direction = viewport.readingDirection;
+    final double main = delta.dx != 0 ? delta.dx : delta.dy * direction;
     if (!viewport.layout!.paged) {
       final Offset along = Offset(main, 0);
       if (core.navigator.offsetAfter(along) != viewport.offset) {
@@ -293,8 +294,8 @@ class ViewerInput implements ViewerGestureHandler {
       }
       return;
     }
-    final int page = viewport.currentPage + main.sign.toInt();
-    if (main == 0 || page < 0 || page >= viewport.layout!.pageCount) return;
+    final int turn = main.sign.toInt() * direction;
+    if (main == 0 || viewport.layout!.turn(viewport.currentPage, turn) == null) return;
     _register(event, () {
       // The rest of the same swipe must not turn more pages.
       if (core.motion.isActive) return;
@@ -302,7 +303,7 @@ class ViewerInput implements ViewerGestureHandler {
       _pageTurn += main;
       if (_pageTurn.abs() < 40) return;
       _pageTurn = 0;
-      core.navigator.turnPage(main.sign.toInt());
+      core.navigator.turnPage(turn);
     });
   }
 

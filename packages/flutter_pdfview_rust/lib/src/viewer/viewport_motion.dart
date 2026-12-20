@@ -53,7 +53,11 @@ class ViewportMotion {
     _start((double seconds) {
       final double t = math.min(1, seconds / length);
       if (t < 1) {
-        viewport.scrollTo(Offset.lerp(from, target, Curves.easeOutCubic.transform(t))!);
+        viewport.scrollTo(
+          Offset.lerp(from, target, Curves.easeOutCubic.transform(t))!,
+          page: page,
+          arrived: false,
+        );
         return false;
       }
       viewport.scrollTo(target, page: page);

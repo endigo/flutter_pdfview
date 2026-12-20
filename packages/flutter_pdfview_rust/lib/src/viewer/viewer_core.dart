@@ -231,6 +231,8 @@ class ViewerCore {
         paged: options.paged,
         alignment: options.pageAlignment,
         gap: options.pageGap,
+        pagesPerRow: options.pagesPerRow(_size.width),
+        rightToLeft: options.rightToLeft,
       ),
       alignTop: options.pageAlignment == PageAlignment.top,
     );
@@ -243,6 +245,14 @@ class ViewerCore {
 
   // -------------------------------------------------------------- settings
 
+  /// The updates that move the pages.
+  static const List<String> _layoutSettings = <String>[
+    'pageFling',
+    'pageAlignment',
+    'pageMode',
+    'rightToLeft',
+  ];
+
   /// Applies a runtime update. See [ViewerOptions.apply].
   void applySettings(Map<String, dynamic> updates) {
     if (_disposed) return;
@@ -252,7 +262,7 @@ class ViewerCore {
     // open.
     if (password is String) unawaited(unlock(password));
     if (!options.enableSwipe) motion.stop();
-    if (updates.containsKey('pageFling') || updates.containsKey('pageAlignment')) {
+    if (_layoutSettings.any(updates.containsKey)) {
       motion.stop();
       _configureLayout();
     }

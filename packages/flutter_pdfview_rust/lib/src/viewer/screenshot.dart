@@ -24,6 +24,7 @@ Future<Uint8List?> captureScene({
   // Read before anything is awaited, so that scrolling meanwhile cannot mix two
   // positions in one picture.
   final ui.Color background = scene.options.effectiveBackground;
+  final ui.ColorFilter? pageFilter = scene.options.pageFilter;
   final List<({ui.Rect area, PdfRenderRequest request})> parts =
       <({ui.Rect area, PdfRenderRequest request})>[];
   for (int page = pages.first; page <= pages.last; page++) {
@@ -63,7 +64,7 @@ Future<Uint8List?> captureScene({
       if (pixels == null) return null;
       final ui.Image image = await decodePixels(pixels, request.width, request.height);
       images.add(image);
-      canvas.drawImage(image, area.topLeft, ui.Paint());
+      canvas.drawImage(image, area.topLeft, ui.Paint()..colorFilter = pageFilter);
     }
     canvas.drawPicture(highlightPicture);
     picture = recorder.endRecording();

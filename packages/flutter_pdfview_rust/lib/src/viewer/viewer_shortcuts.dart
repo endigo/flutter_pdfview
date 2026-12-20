@@ -96,6 +96,8 @@ class ViewerShortcuts {
   void _arrow(Offset delta) {
     // Not animated: key repeat would restart the animation over and over.
     if (core.navigator.scrollBy(delta)) return;
-    if (core.viewport.horizontal && delta.dx != 0) core.navigator.turnPage(delta.dx.sign.toInt());
+    if (core.viewport.horizontal && delta.dx != 0) {
+      core.navigator.turnPage(delta.dx.sign.toInt() * core.viewport.readingDirection);
+    }
   }
 }

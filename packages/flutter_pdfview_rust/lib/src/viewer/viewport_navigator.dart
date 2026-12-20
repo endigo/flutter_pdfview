@@ -45,20 +45,24 @@ class ViewportNavigator {
     if (point == null) {
       goToPage(page, animate: true);
     } else {
-      _moveTo(viewport.pointOffset(page, point), animate: true);
+      _moveTo(viewport.pointOffset(page, point), page: _inPair(page), animate: true);
     }
   }
 
   /// Brings [rect] on [page] into view.
-  void reveal(int page, Rect rect) => _moveTo(viewport.revealOffset(page, rect), animate: true);
+  void reveal(int page, Rect rect) =>
+      _moveTo(viewport.revealOffset(page, rect), page: _inPair(page), animate: true);
 
-  /// Goes [pages] pages forward or, when negative, back.
+  /// [page] when two are shown, where the offset does not tell which is meant.
+  int? _inPair(int page) => viewport.layout!.pagesPerRow > 1 ? page : null;
+
+  /// Goes [rows] pages, or pairs of pages, forward or, when negative, back.
   ///
   /// Returns whether there is such a page.
-  bool turnPage(int pages) {
-    if (viewport.layout == null) return false;
-    final int target = viewport.currentPage + pages;
-    if (target < 0 || target >= _pageCount) return false;
+  bool turnPage(int rows) {
+    if (_pageCount == 0) return false;
+    final int? target = viewport.layout!.turn(viewport.currentPage, rows);
+    if (target == null) return false;
     goToPage(target, animate: true);
     return true;
   }
@@ -66,14 +70,15 @@ class ViewportNavigator {
   /// Goes to the start or the end of the document.
   void goToEdge({required bool end}) {
     if (_pageCount == 0) return;
+    final int page = end ? viewport.layout!.rowOf(_pageCount - 1).first : 0;
     if (!end || viewport.layout!.paged) {
-      goToPage(end ? _pageCount - 1 : 0, animate: true);
+      goToPage(page, animate: true);
     } else {
       _moveTo(
         viewport.horizontal
-            ? Offset(viewport.maxOffset.dx, viewport.offset.dy)
+            ? Offset(viewport.readingDirection < 0 ? 0 : viewport.maxOffset.dx, viewport.offset.dy)
             : Offset(viewport.offset.dx, viewport.maxOffset.dy),
-        page: _pageCount - 1,
+        page: page,
         animate: true,
       );
     }
