@@ -39,6 +39,9 @@ abstract class PdfViewPlatformController {
 
   /// Returns the current zoom scale of the document.
   ///
+  /// A fitted page has scale 1, except on iOS, where this is PDFKit's scale:
+  /// logical pixels per PDF point.
+  ///
   /// Implementations must let any pending [setScale] call settle first.
   Future<double> getScale();
 

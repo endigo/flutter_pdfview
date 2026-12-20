@@ -63,6 +63,9 @@ class PDFViewController {
 
   /// Returns the current zoom scale of the document.
   ///
+  /// A fitted page has scale 1, except on iOS, where this is PDFKit's scale:
+  /// logical pixels per PDF point.
+  ///
   /// Waits for any pending [setScale] calls to settle first, so the returned
   /// value always reflects the latest requested scale.
   Future<double> getScale() => _platform.getScale();
@@ -73,6 +76,8 @@ class PDFViewController {
 
   /// Zooms the document to [scale] and returns whether the native view accepted
   /// the new scale.
+  ///
+  /// [scale] means the same as the value of [getScale], so zoom by a factor of it.
   Future<bool> setScale(double scale) => _platform.setScale(scale);
 
   /// Sets the minimum, middle and maximum zoom levels of the native view.

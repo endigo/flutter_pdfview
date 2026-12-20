@@ -6,6 +6,7 @@
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview_example/src/display_settings.dart';
@@ -20,8 +21,10 @@ void main() {
   final List<int> viewIds = <int>[];
   final List<MethodCall> viewCalls = <MethodCall>[];
   List<Object?>? outline;
+  double scale = 1;
 
   setUp(() {
+    scale = 1;
     viewIds.clear();
     viewCalls.clear();
     outline = null;
@@ -42,7 +45,7 @@ void main() {
           'searchText' => <Object?>[],
           'isOutlineSupported' => outline != null,
           'getOutline' => outline,
-          'getScale' => 1.0,
+          'getScale' => scale,
           'setPage' || 'setScale' => true,
           _ => null,
         };
@@ -93,6 +96,32 @@ void main() {
       await tester.pump();
       expect(viewCalls.where((MethodCall c) => c.method == 'searchText'), hasLength(1));
     }, variant: iOS);
+
+    testWidgets(
+      'the zoom buttons go the right way from a fitted page',
+      (WidgetTester tester) async {
+        // On iOS the scale of a pair that fits can be well below 1.
+        final bool iOS = defaultTargetPlatform == TargetPlatform.iOS;
+        scale = iOS ? 0.5 : 1;
+        await pumpReader(tester);
+        await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+        await tester.pump();
+        for (final String button in <String>['Zoom in', 'Zoom out']) {
+          await tester.tap(find.byTooltip(button));
+          await tester.pump();
+        }
+        expect(
+          viewCalls
+              .where((MethodCall c) => c.method == 'setScale')
+              .map((MethodCall c) => (c.arguments as Map<Object?, Object?>)['scale']),
+          iOS ? <Matcher>[equals(0.75), closeTo(1 / 3, 1e-9)] : <double>[1.5, 1],
+        );
+      },
+      variant: const TargetPlatformVariant(<TargetPlatform>{
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
 
     Map<Object?, Object?> lastUpdate() =>
         viewCalls.lastWhere((MethodCall c) => c.method == 'updateSettings').arguments

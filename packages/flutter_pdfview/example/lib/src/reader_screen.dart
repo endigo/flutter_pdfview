@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 
@@ -159,7 +160,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
       return;
     }
     final double scale = await controller.getScale();
-    await controller.setScale((scale * factor).clamp(_minZoom, _maxZoom));
+    // On iOS a fitted page does not have scale 1, and PDFKit keeps the limits.
+    final bool relative = defaultTargetPlatform != TargetPlatform.iOS;
+    await controller.setScale(
+      relative ? (scale * factor).clamp(_minZoom, _maxZoom) : scale * factor,
+    );
   }
 
   Future<void> _screenshot() async {
