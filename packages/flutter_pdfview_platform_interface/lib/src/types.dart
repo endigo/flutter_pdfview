@@ -3,6 +3,8 @@
 // suppressed for this file instead.
 // ignore_for_file: constant_identifier_names
 
+import 'dart:ui' show Color;
+
 /// Signature for the callback that is invoked when the document has been
 /// rendered, reporting the number of [pages] it contains.
 typedef RenderCallback = void Function(int? pages);
@@ -66,6 +68,29 @@ enum FitPolicy {
   /// Scales each page so that it fits entirely inside the viewport.
   BOTH,
 }
+
+/// How many pages are shown side by side.
+///
+/// With two, pages are paired from the start of the document: pages 1 and 2,
+/// 3 and 4, and so on. An odd last page stands alone.
+enum PdfPageMode {
+  /// One page per row.
+  single,
+
+  /// Two pages per row.
+  double,
+
+  /// Two pages per row while the view is at least [kPdfDoublePageMinWidth]
+  /// logical pixels wide, one otherwise.
+  auto,
+}
+
+/// The width of the view, in logical pixels, from which [PdfPageMode.auto]
+/// shows two pages.
+const int kPdfDoublePageMinWidth = 600;
+
+/// The color white paper gets in [PdfColorMode.sepia].
+const Color kPdfSepiaPaper = Color(0xFFF4ECD8);
 
 /// How a document that is shorter than the viewport is placed inside it.
 ///
@@ -158,6 +183,7 @@ typedef SearchResultChangedCallback = void Function(int currentIndex, int total)
 ///
 /// - [light]: normal rendering (no inversion).
 /// - [dark]: luminance-preserving inversion (white↔black, hue kept).
+/// - [sepia]: warm paper tint (white becomes [kPdfSepiaPaper], black stays black).
 /// - [system]: follows the ambient app theme brightness. Resolved to [light] or
 ///   [dark] by the app-facing package before it reaches a platform
 ///   implementation, so implementations never observe this value.
@@ -167,6 +193,11 @@ enum PdfColorMode {
 
   /// Dark theme via luminance-preserving color inversion.
   dark,
+
+  /// Sepia: page colors are multiplied by [kPdfSepiaPaper].
+  ///
+  /// Never chosen by [system]. An implementation that predates it shows [light].
+  sepia,
 
   /// Follow the ambient app theme / platform brightness.
   system,

@@ -10,6 +10,8 @@ const Set<String> _expectedKeys = <String>{
   'pdfData',
   'enableSwipe',
   'swipeHorizontal',
+  'pageMode',
+  'rightToLeft',
   'showScrollIndicators',
   'password',
   'colorMode',
@@ -117,6 +119,8 @@ void main() {
           filePath: '/docs/demo.pdf',
           enableSwipe: false,
           swipeHorizontal: true,
+          pageMode: PdfPageMode.double,
+          rightToLeft: true,
           showScrollIndicators: true,
           password: 's3cret',
           colorMode: PdfColorMode.dark,
@@ -142,6 +146,8 @@ void main() {
       expect(params['password'], 's3cret');
       expect(params['enableSwipe'], isFalse);
       expect(params['swipeHorizontal'], isTrue);
+      expect(params['pageMode'], 'double');
+      expect(params['rightToLeft'], isTrue);
       expect(params['showScrollIndicators'], isTrue);
       expect(params['colorMode'], 'dark');
       expect(params['autoSpacing'], isFalse);
@@ -191,6 +197,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(created, hasLength(1));
       expect(created.single['colorMode'], 'light');
+    }, variant: _iOS);
+
+    testWidgets('sepia is not resolved from the theme', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(),
+          home: const Scaffold(
+            body: PDFView(filePath: 'a.pdf', colorMode: PdfColorMode.sepia),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(created.single['colorMode'], 'sepia');
     }, variant: _iOS);
 
     testWidgets('system colorMode resolves from ambient Theme brightness', (
@@ -244,6 +263,28 @@ void main() {
         'maxZoom': 6.0,
         'backgroundColor': 0xFF112233,
       });
+    }, variant: _iOS);
+
+    testWidgets('page mode and direction change without remounting', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: PDFView(filePath: 'a.pdf')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      viewCalls.clear();
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: PDFView(filePath: 'a.pdf', pageMode: PdfPageMode.auto, rightToLeft: true),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(created, hasLength(1));
+      expect(viewCalls.single.arguments, <String, Object?>{'pageMode': 'auto', 'rightToLeft': true});
     }, variant: _iOS);
 
     testWidgets('theme brightness change updates colorMode without remounting', (

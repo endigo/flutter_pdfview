@@ -38,6 +38,8 @@ class PDFView extends StatefulWidget {
     this.gestureRecognizers,
     this.enableSwipe = true,
     this.swipeHorizontal = false,
+    this.pageMode = PdfPageMode.single,
+    this.rightToLeft = false,
     this.showScrollIndicators = false,
     this.password,
     this.colorMode = PdfColorMode.system,
@@ -177,6 +179,33 @@ class PDFView extends StatefulWidget {
   /// [pageFling] and [pageSnap]. Every other platform supports it.
   final bool swipeHorizontal;
 
+  /// Whether one page or two pages side by side are shown.
+  ///
+  /// Defaults to [PdfPageMode.single]. [PdfPageMode.auto] shows two while the
+  /// view is at least 600 logical pixels wide, and follows resizing, rotation
+  /// and folding. Pages are paired from the start of the document, an odd last
+  /// page stands alone, and [fitPolicy] fits the pair.
+  ///
+  /// After scrolling or swiping, the current page is the first page of the pair.
+  /// [PDFViewController.setPage], [defaultPage] and search make the page they go
+  /// to current, until the reader moves to another pair.
+  ///
+  /// Not supported by `flutter_pdfview_android_pdfium`, which always shows one
+  /// page.
+  final PdfPageMode pageMode;
+
+  /// Whether pages run from right to left, as in Arabic, Hebrew or Japanese
+  /// books.
+  ///
+  /// Defaults to `false`, and does not follow the ambient [Directionality].
+  /// With [swipeHorizontal], the first page is at the right and the next one
+  /// comes in from the left. When two pages are shown, the earlier one is on the
+  /// right, also when scrolling vertically. Page indexes do not change.
+  ///
+  /// No effect on Android's default engine, nor with
+  /// `flutter_pdfview_android_pdfium`.
+  final bool rightToLeft;
+
   /// Indicates whether or not the PDF viewer should show scroll indicators - scroll handles on
   /// Android and scrollbars elsewhere.
   ///
@@ -195,12 +224,16 @@ class PDFView extends StatefulWidget {
 
   /// Color theme for page content and the gutter.
   ///
+  /// [PdfColorMode.sepia] tints pages like warm paper; it is never chosen by
+  /// [PdfColorMode.system].
+  ///
   /// Defaults to [PdfColorMode.system], which follows the app [Theme] brightness
   /// (or [MediaQuery] platform brightness when no [Theme] ancestor exists).
   /// [Theme] is `package:material_ui`'s; a `Theme` from the deprecated
   /// `package:flutter/material.dart` is a different type and is not seen, so an
   /// app that has not migrated gets the platform brightness.
-  /// Resolved in Dart to `light` or `dark` before being sent to the native view.
+  /// `system` is resolved in Dart to `light` or `dark` before being sent to the
+  /// native view.
   final PdfColorMode colorMode;
 
   /// Whether the viewer adds spacing (page breaks) between pages.
@@ -434,7 +467,8 @@ class _PDFViewState extends State<PDFView> {
     _prepareSource();
   }
 
-  /// Resolves [PDFView.colorMode] to [PdfColorMode.light] or [PdfColorMode.dark].
+  /// Resolves [PdfColorMode.system] to [PdfColorMode.light] or
+  /// [PdfColorMode.dark]; other modes are returned as they are.
   ///
   /// Called from [build] so [Theme]/[MediaQuery] dependencies stick. Also used
   /// when pushing settings updates after [didUpdateWidget]/[didChangeDependencies].

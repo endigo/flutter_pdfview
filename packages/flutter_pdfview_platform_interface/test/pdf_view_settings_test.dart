@@ -9,6 +9,8 @@ void main() {
       final PdfViewSettings settings = PdfViewSettings(
         enableSwipe: true,
         swipeHorizontal: false,
+        pageMode: PdfPageMode.auto,
+        rightToLeft: true,
         showScrollIndicators: true,
         password: 'hunter2',
         nightMode: false,
@@ -35,6 +37,8 @@ void main() {
       expect(settings.toMap(), <String, dynamic>{
         'enableSwipe': true,
         'swipeHorizontal': false,
+        'pageMode': 'auto',
+        'rightToLeft': true,
         'showScrollIndicators': true,
         'password': 'hunter2',
         'nightMode': false,
@@ -57,6 +61,12 @@ void main() {
         'enableTextSelection': false,
         'enableCopy': false,
       });
+    });
+
+    test('shows one page, left to right, unless told otherwise', () {
+      final Map<String, dynamic> map = PdfViewSettings().toMap();
+      expect(map['pageMode'], 'single');
+      expect(map['rightToLeft'], isFalse);
     });
 
     test('rejects an unresolved system color mode', () {
@@ -95,6 +105,19 @@ void main() {
       final PdfViewSettings a = PdfViewSettings(colorMode: PdfColorMode.light);
       final PdfViewSettings b = PdfViewSettings(colorMode: PdfColorMode.dark);
       expect(a.updatesMap(b), <String, dynamic>{'colorMode': 'dark'});
+    });
+
+    test('reports a changed page mode and direction', () {
+      final PdfViewSettings a = PdfViewSettings();
+      final PdfViewSettings b = PdfViewSettings(pageMode: PdfPageMode.double, rightToLeft: true);
+      expect(a.updatesMap(b), <String, dynamic>{'pageMode': 'double', 'rightToLeft': true});
+      expect(b.updatesMap(b), isEmpty);
+    });
+
+    test('serializes sepia by name', () {
+      final PdfViewSettings a = PdfViewSettings();
+      final PdfViewSettings b = PdfViewSettings(colorMode: PdfColorMode.sepia);
+      expect(a.updatesMap(b), <String, dynamic>{'colorMode': 'sepia'});
     });
 
     test('sends a new background color as ARGB32', () {

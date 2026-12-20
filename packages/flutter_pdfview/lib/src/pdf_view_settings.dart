@@ -2,8 +2,7 @@ part of '../flutter_pdfview.dart';
 
 /// Builds the settings snapshot the platform interface consumes from [widget].
 ///
-/// [resolvedColorMode] must already be [PdfColorMode.light] or
-/// [PdfColorMode.dark] (never [PdfColorMode.system]); see
+/// [resolvedColorMode] must never be [PdfColorMode.system]; see
 /// [_PDFViewState._resolveColorMode].
 PdfViewSettings _settingsFromWidget(PDFView widget, {required PdfColorMode resolvedColorMode}) {
   assert(
@@ -13,6 +12,8 @@ PdfViewSettings _settingsFromWidget(PDFView widget, {required PdfColorMode resol
   return PdfViewSettings(
     enableSwipe: widget.enableSwipe,
     swipeHorizontal: widget.swipeHorizontal,
+    pageMode: widget.pageMode,
+    rightToLeft: widget.rightToLeft,
     showScrollIndicators: widget.showScrollIndicators,
     password: widget.password,
     colorMode: resolvedColorMode,
