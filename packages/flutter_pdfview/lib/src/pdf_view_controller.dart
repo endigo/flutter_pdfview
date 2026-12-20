@@ -172,6 +172,29 @@ class PDFViewController {
   /// A no-op — never an error — where there is no text layer.
   Future<void> clearSelection() => _platform.clearSelection();
 
+  /// Whether this platform can read the outline of a document.
+  ///
+  /// `true` on iOS, web and desktop, and on Android with
+  /// `flutter_pdfview_android_rust` or `flutter_pdfview_android_pdfium`. `false`
+  /// on Android's default engine, which has no API for it.
+  Future<bool> isOutlineSupported() async => switch (_platform) {
+    final PdfOutlinePlatformController platform => platform.isOutlineSupported(),
+    _ => false,
+  };
+
+  /// Returns the outline of the document: its bookmarks, or table of contents.
+  ///
+  /// The list is empty when the document has none. Jump to an entry with
+  /// `setPage(entry.pageIndex!)`; a heading without a page has a null
+  /// `pageIndex`.
+  ///
+  /// Call it once the document is open, that is after [PDFView.onRender]. Throws
+  /// an [UnsupportedError] where [isOutlineSupported] is `false`.
+  Future<List<PdfOutlineEntry>> getOutline() async => switch (_platform) {
+    final PdfOutlinePlatformController platform => platform.getOutline(),
+    _ => throw UnsupportedError('This platform cannot read PDF outlines.'),
+  };
+
   Future<void> _updateWidget(PDFView widget, {required PdfColorMode resolvedColorMode}) async {
     // Refresh callbacks even when no setting changed, so the native view never
     // dispatches into closures from a previous build.

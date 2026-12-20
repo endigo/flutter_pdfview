@@ -476,6 +476,8 @@ class FlutterPDFView(
             "setPage" -> setPage(methodCall, result)
             "updateSettings" -> updateSettings(methodCall, result)
             "setZoomLimits" -> setZoomLimits(methodCall, result)
+            "isOutlineSupported" -> result.success(true)
+            "getOutline" -> getOutline(result)
             "isTextLayerSupported" -> result.success(false)
             // #137 / #285: AndroidPdfViewer 3.2.8 ships a libpdfium that exports
             // the FPDFText_* family, but PdfiumCore binds none of it in Java, so
@@ -511,6 +513,15 @@ class FlutterPDFView(
             return
         }
         result.success(view.pageCount)
+    }
+
+    private fun getOutline(result: Result) {
+        val view = pdfView
+        if (disposed || view == null || view.pageCount == 0) {
+            result.error("INVALID_STATE", "No document is open", null)
+            return
+        }
+        result.success(outlineEntries(view.tableOfContents))
     }
 
     fun getCurrentPageSize(result: Result) {

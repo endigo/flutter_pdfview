@@ -6,6 +6,8 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfOutlineEntry;
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +35,7 @@ void main() {
       'coast.pdf': 5,
       'demo-landscape.pdf': 3,
       'demo-link.pdf': 10,
+      'demo-outline.pdf': 6,
       'demo-rtl.pdf': 5,
       'demo-text.pdf': 3,
       'demo.pdf': 36,
@@ -119,6 +122,41 @@ void main() {
     expect(links.where((PdfPageLink link) => link.uri != null), isNotEmpty);
     expect(links.where((PdfPageLink link) => link.pageIndex != null), isNotEmpty);
     await linked.close();
+  });
+
+  test('reads the outline', () async {
+    final PdfEngineDocument document = await engine.open(fixture('demo-outline.pdf'));
+    expect(await document.outline(), const <PdfOutlineEntry>[
+      PdfOutlineEntry(title: 'Cover', pageIndex: 0),
+      PdfOutlineEntry(
+        title: 'Trees',
+        pageIndex: 1,
+        target: Offset.zero,
+        children: <PdfOutlineEntry>[
+          PdfOutlineEntry(title: 'Oak', pageIndex: 2, target: Offset.zero),
+          PdfOutlineEntry(title: 'Growth rings', pageIndex: 2, target: Offset(40, 300)),
+        ],
+      ),
+      PdfOutlineEntry(
+        title: 'Animals',
+        children: <PdfOutlineEntry>[
+          PdfOutlineEntry(
+            title: 'Birds',
+            pageIndex: 3,
+            children: <PdfOutlineEntry>[
+              PdfOutlineEntry(title: 'Owl', pageIndex: 4, target: Offset(50, 100)),
+            ],
+          ),
+        ],
+      ),
+      PdfOutlineEntry(title: 'Index 索引', pageIndex: 5),
+      PdfOutlineEntry(title: 'Website', uri: 'https://example.com/'),
+    ]);
+    await document.close();
+    await expectLater(document.outline(), failsWith(PdfEngineError.invalidArgument));
+    final PdfEngineDocument without = await engine.open(fixture('demo-text.pdf'));
+    expect(await without.outline(), isEmpty);
+    await without.close();
   });
 
   test('renders in parallel, and a cancelled render gives null', () async {

@@ -9,7 +9,7 @@ library;
 import 'dart:ffi';
 
 /// The ABI version these bindings are written for.
-const int kEngineAbiVersion = 1;
+const int kEngineAbiVersion = 2;
 
 /// Render flag: invert luminance, keep hue.
 const int kRenderDark = 1;
@@ -57,3 +57,6 @@ external int fpvPageText(int doc, int page, Pointer<Pointer<Uint8>> out, Pointer
   symbol: 'fpv_page_links',
 )
 external int fpvPageLinks(int doc, int page, Pointer<Pointer<Uint8>> out, Pointer<Size> outLen);
+
+@Native<Int32 Function(Int32, Pointer<Pointer<Uint8>>, Pointer<Size>)>(symbol: 'fpv_outline')
+external int fpvOutline(int doc, Pointer<Pointer<Uint8>> out, Pointer<Size> outLen);

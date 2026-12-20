@@ -6,7 +6,7 @@
 // views, so memory views are always re-created after every wasm call.
 'use strict';
 
-const EXPECTED_ABI_VERSION = 1;
+const EXPECTED_ABI_VERSION = 2;
 const ERR_ARGUMENT = -5;
 const MAX_RENDER_DIM = 8192;
 
@@ -21,6 +21,7 @@ const REQUIRED_EXPORTS = [
   'fpv_render',
   'fpv_page_text',
   'fpv_page_links',
+  'fpv_outline',
 ];
 
 const textEncoder = new TextEncoder();
@@ -378,6 +379,11 @@ self.onmessage = async (event) => {
         break;
       case 'pageLinks':
         outcome = handleJsonOut(msg, exports.fpv_page_links);
+        break;
+      case 'outline':
+        outcome = handleJsonOut(msg, (doc, _page, out, outLen) =>
+          exports.fpv_outline(doc, out, outLen),
+        );
         break;
       default:
         outcome = {

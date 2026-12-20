@@ -88,9 +88,25 @@ void main() {
     expect(viewer.engine.document.tasks.length, greaterThan(rendered));
   });
 
+  testWidgets('reads the outline', (WidgetTester tester) async {
+    const List<PdfOutlineEntry> outline = <PdfOutlineEntry>[
+      PdfOutlineEntry(title: 'One', pageIndex: 1),
+    ];
+    final ViewerTester viewer = ViewerTester(tester, engine: FakeEngine(outline: outline));
+    await viewer.pump();
+    final PdfOutlinePlatformController controller =
+        viewer.controller! as PdfOutlinePlatformController;
+    expect(await controller.isOutlineSupported(), isTrue);
+    expect(await controller.getOutline(), outline);
+  });
+
   testWidgets('has no page size before a document is open', (WidgetTester tester) async {
     final ViewerTester viewer = ViewerTester(tester, engine: FakeEngine(password: 'x'));
     await viewer.pump();
+    await expectLater(
+      (viewer.controller! as PdfOutlinePlatformController).getOutline(),
+      failsWith('INVALID_STATE'),
+    );
     await expectLater(viewer.controller!.getCurrentPageSize(), failsWith('INVALID_STATE'));
     expect(await viewer.controller!.searchText('x'), isEmpty);
   });

@@ -71,3 +71,11 @@ final int Function(int, int, Pointer<Pointer<Uint8>>, Pointer<Size>) fpvPageText
 /// `fpv_page_links`.
 final int Function(int, int, Pointer<Pointer<Uint8>>, Pointer<Size>) fpvPageLinks =
     _android?.lookupFunction<_PageJsonNative, _PageJson>('fpv_page_links') ?? native.fpvPageLinks;
+
+/// `fpv_outline`.
+final int Function(int, Pointer<Pointer<Uint8>>, Pointer<Size>) fpvOutline =
+    _android?.lookupFunction<
+      Int32 Function(Int32, Pointer<Pointer<Uint8>>, Pointer<Size>),
+      int Function(int, Pointer<Pointer<Uint8>>, Pointer<Size>)
+    >('fpv_outline') ??
+    native.fpvOutline;

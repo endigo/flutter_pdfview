@@ -76,6 +76,7 @@ class HomeScreen extends StatelessWidget {
             DemoDocuments.searchable,
             DemoDocuments.protected,
             DemoDocuments.links,
+            DemoDocuments.outline,
             DemoDocuments.landscape,
             DemoDocuments.corrupted,
           ])

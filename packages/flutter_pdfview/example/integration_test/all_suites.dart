@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'layout_test.dart' as layout;
+import 'outline_test.dart' as outline;
 import 'page_tap_test.dart' as page_tap;
 import 'paging_test.dart' as paging;
 import 'password_test.dart' as password;
@@ -10,6 +11,7 @@ import 'text_layer_test.dart' as text_layer;
 void main() {
   group('password', password.main);
   group('layout', layout.main);
+  group('outline', outline.main);
   group('page tap', page_tap.main);
   group('paging', paging.main);
   group('sources', sources.main);

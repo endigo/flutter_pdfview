@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfOutlineEntry;
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 
 /// Width and height of a character of [layOutText], in points.
@@ -40,6 +42,7 @@ class FakeEngine implements PdfEngine {
     List<ui.Size>? pageSizes,
     this.texts = const <int, String>{},
     this.links = const <int, List<PdfPageLink>>{},
+    this.outline = const <PdfOutlineEntry>[],
     this.password,
     this.openError,
   }) : pageSizes = pageSizes ?? List<ui.Size>.filled(5, const ui.Size(400, 600));
@@ -47,6 +50,7 @@ class FakeEngine implements PdfEngine {
   final List<ui.Size> pageSizes;
   final Map<int, String> texts;
   final Map<int, List<PdfPageLink>> links;
+  final List<PdfOutlineEntry> outline;
   final String? password;
   Exception? openError;
 
@@ -110,6 +114,12 @@ class FakeDocument implements PdfEngineDocument {
   Future<List<PdfPageLink>> pageLinks(int pageIndex) async {
     if (closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
     return engine.links[pageIndex] ?? const <PdfPageLink>[];
+  }
+
+  @override
+  Future<List<PdfOutlineEntry>> outline() async {
+    if (closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
+    return engine.outline;
   }
 
   @override

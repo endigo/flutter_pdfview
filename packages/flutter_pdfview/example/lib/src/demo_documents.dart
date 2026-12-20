@@ -44,6 +44,13 @@ abstract final class DemoDocuments {
     icon: Icons.link,
   );
 
+  static const DemoDocument outline = DemoDocument(
+    title: 'Document with contents',
+    description: 'Open the contents and jump to a chapter.',
+    asset: 'assets/demo-outline.pdf',
+    icon: Icons.toc,
+  );
+
   static const DemoDocument landscape = DemoDocument(
     title: 'Landscape pages',
     description: 'Wide pages: compare fit to width, height and both.',

@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect, Size;
 
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfOutlineEntry;
+
 /// Opens PDF documents. The viewer only talks to the engine through this file.
 ///
 /// All page geometry is in PDF points (1/72 inch) after page rotation, with
@@ -27,6 +30,9 @@ abstract interface class PdfEngineDocument {
 
   /// The links on the page at [pageIndex].
   Future<List<PdfPageLink>> pageLinks(int pageIndex);
+
+  /// The outline, empty when the document has none.
+  Future<List<PdfOutlineEntry>> outline();
 
   /// Releases the document. Idempotent.
   Future<void> close();

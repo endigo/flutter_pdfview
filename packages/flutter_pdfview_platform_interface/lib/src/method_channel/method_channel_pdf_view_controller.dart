@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../pdf_outline.dart';
 import '../pdf_view_callbacks.dart';
 import '../pdf_view_platform_controller.dart';
 import '../types.dart';
@@ -10,7 +11,8 @@ import '../types.dart';
 ///
 /// The channel name is `plugins.endigo.io/pdfview_<id>`, where `id` is the
 /// platform view id. Both bundled implementations register it.
-class MethodChannelPdfViewController implements PdfViewPlatformController {
+class MethodChannelPdfViewController
+    implements PdfViewPlatformController, PdfOutlinePlatformController {
   /// Connects to the view with the given platform view [id] and dispatches its
   /// events to [callbacks].
   MethodChannelPdfViewController(int id, PdfViewCallbacks callbacks)
@@ -284,6 +286,25 @@ class MethodChannelPdfViewController implements PdfViewPlatformController {
   Future<PdfTextMatch?> _activateMatch(String method, [Map<String, dynamic>? arguments]) async {
     final Object? raw = await _invokeTextMethod<Object?>(method, arguments);
     return raw is Map<Object?, Object?> ? PdfTextMatch.fromMap(raw) : null;
+  }
+
+  /// A native side that does not know the method cannot read outlines.
+  @override
+  Future<bool> isOutlineSupported() async {
+    try {
+      return await _channel.invokeMethod<bool>('isOutlineSupported') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
+  Future<List<PdfOutlineEntry>> getOutline() async {
+    try {
+      return PdfOutlineEntry.listFrom(await _channel.invokeMethod<Object?>('getOutline'));
+    } on MissingPluginException {
+      throw UnsupportedError('This PDF viewer cannot read outlines.');
+    }
   }
 
   /// Invokes a text-layer method, turning a platform that has no text layer into

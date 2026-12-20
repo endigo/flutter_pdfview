@@ -4,11 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 
+import 'contents_panel.dart';
 import 'display_settings.dart';
 
 /// A complete reader built from `PDFView` and `PDFViewController`: page slider
-/// and go-to-page, zoom, display settings, find in document, password prompting
-/// and screenshots. Tap the page to hide the controls.
+/// and go-to-page, contents, zoom, display settings, find in document, password
+/// prompting and screenshots. Tap the page to hide the controls.
 class ReaderScreen extends StatefulWidget {
   const ReaderScreen({
     super.key,
@@ -46,6 +47,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _controlsVisible = true;
   bool? _textLayer;
 
+  /// Null until it is read, and where the engine cannot read outlines.
+  List<PdfOutlineEntry>? _outline;
+
   DisplaySettings _display = const DisplaySettings();
 
   /// The page a reopened document starts at.
@@ -81,6 +85,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _error = null;
       _pages = pages ?? 0;
     });
+    _loadOutline();
+  }
+
+  Future<void> _loadOutline() async {
+    final PDFViewController? controller = _controller;
+    if (controller == null || !await controller.isOutlineSupported()) {
+      return;
+    }
+    final List<PdfOutlineEntry> outline = await controller.getOutline();
+    if (mounted) {
+      setState(() => _outline = outline);
+    }
   }
 
   void _onError(dynamic error) {
@@ -127,6 +143,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
     if (page != null) {
       await _goToPage(page);
+    }
+  }
+
+  Future<void> _openContents() async {
+    final PdfOutlineEntry? entry = await showContents(context, _outline!);
+    if (entry != null) {
+      await _goToPage(entry.pageIndex!);
     }
   }
 
@@ -263,6 +286,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
               : 'Find in document',
           icon: const Icon(Icons.search),
           onPressed: _textLayer == true && _rendered ? _openSearch : null,
+        ),
+        IconButton(
+          tooltip: switch (_outline) {
+            null => 'This engine cannot read contents',
+            [] => 'This document has no contents',
+            _ => 'Contents',
+          },
+          icon: const Icon(Icons.toc),
+          onPressed: _rendered && (_outline?.isNotEmpty ?? false) ? _openContents : null,
         ),
         IconButton(
           tooltip: 'Display settings',

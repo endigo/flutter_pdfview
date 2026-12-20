@@ -180,8 +180,10 @@ final class PDFViewController: NSObject, FlutterPlatformView {
             pdfView.unlock(call, result: result)
         case "getScreenshot":
             pdfView.getScreenshot(call, result: result)
-        case "isTextLayerSupported":
+        case "isTextLayerSupported", "isOutlineSupported":
             result(true)
+        case "getOutline":
+            pdfView.getOutline(result: result)
         case "searchText":
             pdfView.searchText(call, result: result)
         case "nextMatch":
@@ -1284,6 +1286,58 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             return
         }
         result(NSNumber(value: document.pageCount))
+    }
+
+    func getOutline(result: FlutterResult) {
+        guard let document = pdfView.document, !document.isLocked else {
+            result(FlutterError(code: "INVALID_STATE", message: "No document is open", details: nil))
+            return
+        }
+        var remaining = 100_000
+        result(document.outlineRoot.map { outlineEntries(below: $0, in: document, depth: 0, remaining: &remaining) } ?? [])
+    }
+
+    /// What `PdfOutlineEntry.fromMap` reads. `remaining` and the depth keep a
+    /// broken outline from growing without end.
+    private func outlineEntries(
+        below parent: PDFOutline, in document: PDFDocument, depth: Int, remaining: inout Int
+    ) -> [[String: Any]] {
+        var entries: [[String: Any]] = []
+        guard depth < 32 else { return entries }
+        for index in 0..<parent.numberOfChildren {
+            guard remaining > 0, let item = parent.child(at: index) else { break }
+            remaining -= 1
+            var entry: [String: Any] = ["title": item.label ?? ""]
+            if let destination = item.destination ?? (item.action as? PDFActionGoTo)?.destination,
+               let page = destination.page, document.index(for: page) != NSNotFound {
+                entry["pageIndex"] = document.index(for: page)
+                entry["target"] = displayedTarget(of: destination, on: page)
+            } else if let url = (item.action as? PDFActionURL)?.url {
+                entry["uri"] = url.absoluteString
+            }
+            entry["children"] = outlineEntries(
+                below: item, in: document, depth: depth + 1, remaining: &remaining
+            )
+            entries.append(entry)
+        }
+        return entries
+    }
+
+    /// The place `destination` names on its page as shown, or nil for the whole page.
+    private func displayedTarget(of destination: PDFDestination, on page: PDFPage) -> [Double]? {
+        let box = pdfView.displayBox
+        let bounds = page.bounds(for: box)
+        let hasX = destination.point.x != kPDFDestinationUnspecifiedValue
+        let hasY = destination.point.y != kPDFDestinationUnspecifiedValue
+        guard hasX || hasY else { return nil }
+        let point = Self.displayedPoint(
+            CGPoint(
+                x: hasX ? destination.point.x : bounds.minX,
+                y: hasY ? destination.point.y : bounds.maxY
+            ),
+            of: page, box: box
+        )
+        return [point.x, point.y]
     }
 
     func getCurrentPageSize(_: FlutterMethodCall, result: FlutterResult) {

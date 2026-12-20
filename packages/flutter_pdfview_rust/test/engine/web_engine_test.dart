@@ -6,8 +6,11 @@ import 'dart:js_interop';
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect, Size;
 
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfOutlineEntry;
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
+import 'package:flutter_pdfview_rust/src/engine/outline_codec.dart';
 import 'package:flutter_pdfview_rust/src/engine/web/abi_codec.dart';
 import 'package:flutter_pdfview_rust/src/engine/web/web_pdf_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -139,14 +142,14 @@ final Uint8List _demoLandscapePdf = base64Decode(
   'ZWYKMzYwNAolJUVPRgo=',
 );
 
-// Minimal valid 282-byte WebAssembly module implementing the fpv_* ABI whose
+// Minimal valid 296-byte WebAssembly module implementing the fpv_* ABI whose
 // fpv_render executes `unreachable`, triggering a real WebAssembly.RuntimeError.
 final Uint8List _trappingWasm = base64Decode(
-  'AGFzbQEAAAABMAdgAAF/YAF/AX9gAn9/AGAEf39/fwF/YAF/AGADf39/AX9gCn9/fX9/f39/f38B'
-  'fwMLCgABAgMEAQUGAwMFAwEAAQeaAQsGbWVtb3J5AgAPZnB2X2FiaV92ZXJzaW9uAAAJZnB2X2Fs'
-  'bG9jAAEIZnB2X2ZyZWUAAghmcHZfb3BlbgADCWZwdl9jbG9zZQAEDmZwdl9wYWdlX2NvdW50AAUO'
-  'ZnB2X3BhZ2Vfc2l6ZXMABgpmcHZfcmVuZGVyAAcNZnB2X3BhZ2VfdGV4dAAIDmZwdl9wYWdlX2xp'
-  'bmtzAAkKLwoEAEEBCwUAQcAACwIACwQAQQELAgALBABBAQsEAEECCwMAAAsEAEF7CwQAQXsL',
+  'AGFzbQEAAAABMAdgAAF/YAF/AX9gAn9/AGAEf39/fwF/YAF/AGADf39/AX9gCn9/fX9/f39/f38BfwML'
+  'CgABAgMEAQUGAwMFAwEAAQeoAQwGbWVtb3J5AgAPZnB2X2FiaV92ZXJzaW9uAAAJZnB2X2FsbG9jAAEI'
+  'ZnB2X2ZyZWUAAghmcHZfb3BlbgADCWZwdl9jbG9zZQAEDmZwdl9wYWdlX2NvdW50AAUOZnB2X3BhZ2Vf'
+  'c2l6ZXMABgpmcHZfcmVuZGVyAAcNZnB2X3BhZ2VfdGV4dAAIDmZwdl9wYWdlX2xpbmtzAAkLZnB2X291'
+  'dGxpbmUABgovCgQAQQILBQBBwAALAgALBABBAQsCAAsEAEEBCwQAQQILAwAACwQAQXsLBABBews=',
 );
 
 Matcher _isEngineError(PdfEngineError error) =>
@@ -356,6 +359,24 @@ void main() {
       expect(pixels![2], inInclusiveRange(155, 175));
     });
 
+    test('decodes an outline', () {
+      expect(
+        decodeOutlineJson(
+          '[{"title":"A","children":[{"title":"B","page":2,"target":[1,2.5]}]},'
+          '{"title":"C","uri":"https://example.com"}]',
+        ),
+        const <PdfOutlineEntry>[
+          PdfOutlineEntry(
+            title: 'A',
+            children: <PdfOutlineEntry>[
+              PdfOutlineEntry(title: 'B', pageIndex: 2, target: Offset(1, 2.5)),
+            ],
+          ),
+          PdfOutlineEntry(title: 'C', uri: 'https://example.com'),
+        ],
+      );
+    });
+
     test('decodes populated pageText and pageLinks JSON per C ABI', () {
       final text = decodePageTextJson('{"text":"Hi","boxes":[1,2,3,4,5.5,6.5,7.5,8.5]}');
       expect(text.text, 'Hi');
@@ -397,6 +418,7 @@ void main() {
     expect(page.text, 'Alpha searchable Beta');
     expect(page.boxes, hasLength(page.text.length));
     expect(await document.pageLinks(0), isEmpty);
+    expect(await document.outline(), isEmpty);
     await document.close();
   });
 

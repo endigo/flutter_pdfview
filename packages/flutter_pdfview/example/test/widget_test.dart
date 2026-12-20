@@ -19,10 +19,12 @@ void main() {
 
   final List<int> viewIds = <int>[];
   final List<MethodCall> viewCalls = <MethodCall>[];
+  List<Object?>? outline;
 
   setUp(() {
     viewIds.clear();
     viewCalls.clear();
+    outline = null;
     final TestDefaultBinaryMessenger messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (MethodCall call) async {
@@ -38,6 +40,8 @@ void main() {
         return switch (call.method) {
           'isTextLayerSupported' => true,
           'searchText' => <Object?>[],
+          'isOutlineSupported' => outline != null,
+          'getOutline' => outline,
           'getScale' => 1.0,
           'setPage' || 'setScale' => true,
           _ => null,
@@ -160,6 +164,41 @@ void main() {
       await tester.tap(find.byTooltip('Double'));
       expect(changes.single.pageMode, PdfPageMode.double);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('contents list the outline and jump to its pages', (WidgetTester tester) async {
+      outline = <Object?>[
+        const PdfOutlineEntry(
+          title: 'Animals',
+          children: <PdfOutlineEntry>[PdfOutlineEntry(title: 'Birds', pageIndex: 2)],
+        ).toMap(),
+      ];
+      await pumpReader(tester);
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Animals'));
+      await tester.pumpAndSettle();
+      expect(find.text('Birds'), findsOneWidget, reason: 'a heading without a page stays open');
+      await tester.tap(find.text('Birds'));
+      await tester.pumpAndSettle();
+      expect(find.text('Birds'), findsNothing);
+      final MethodCall setPage = viewCalls.lastWhere((MethodCall c) => c.method == 'setPage');
+      expect((setPage.arguments as Map<Object?, Object?>)['page'], 2);
+    }, variant: iOS);
+
+    testWidgets('contents tell a missing outline from a missing feature', (
+      WidgetTester tester,
+    ) async {
+      await pumpReader(tester);
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+      expect(find.byTooltip('This engine cannot read contents'), findsOneWidget);
+      outline = <Object?>[];
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+      expect(find.byTooltip('This document has no contents'), findsOneWidget);
+    }, variant: iOS);
 
     testWidgets('go to page rejects pages out of range', (WidgetTester tester) async {
       await pumpReader(tester);
