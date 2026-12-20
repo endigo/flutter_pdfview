@@ -273,7 +273,15 @@ class ViewportModel extends ChangeNotifier {
               ? range.max
               : (layout.rowStart(page) + layout.rowLength(page)) * _zoom - size.width)
         : (layout.paged ? range.min : layout.rowStart(page) * _zoom);
-    return _clamp(_besideNeighbor(page, withMain(main)), _zoom);
+    final Offset start = _besideNeighbor(page, withMain(main));
+    // A page that is shorter than its neighbors starts further down.
+    final double top = layout.pageRect(page).top * _zoom + _insetAt(_zoom).dy;
+    final double bottom = top + layout.pageRect(page).height * _zoom;
+    final double above = top - start.dy;
+    final double below = bottom - start.dy - size.height;
+    // Whole in view, or filling it.
+    final bool shown = above >= -0.01 ? below <= 0.01 : below >= -0.01;
+    return _clamp(shown ? start : Offset(start.dx, top), _zoom);
   }
 
   /// [offset], moved sideways if [page] is the part of a zoomed pair that it

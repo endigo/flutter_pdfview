@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 ViewportModel model({
   int pages = 5,
   Size page = const Size(400, 600),
+  List<Size>? pageSizes,
   Size viewport = const Size(400, 600),
   bool horizontal = false,
   bool paged = false,
@@ -16,19 +17,38 @@ ViewportModel model({
   bool rightToLeft = false,
 }) => ViewportModel()
   ..setLayout(
-    PageLayout(
-      pageSizes: List<Size>.filled(pages, page),
+    layoutOf(
+      pageSizes: pageSizes ?? List<Size>.filled(pages, page),
       viewport: viewport,
-      fitPolicy: FitPolicy.WIDTH,
       horizontal: horizontal,
       paged: paged,
       alignment: alignment,
-      gap: 8,
       pagesPerRow: pagesPerRow,
       rightToLeft: rightToLeft,
     ),
     alignTop: alignment == PageAlignment.top,
   );
+
+PageLayout layoutOf({
+  List<Size>? pageSizes,
+  Size viewport = const Size(400, 600),
+  FitPolicy fitPolicy = FitPolicy.WIDTH,
+  bool horizontal = false,
+  bool paged = false,
+  PageAlignment alignment = PageAlignment.center,
+  int pagesPerRow = 1,
+  bool rightToLeft = false,
+}) => PageLayout(
+  pageSizes: pageSizes ?? List<Size>.filled(5, const Size(400, 600)),
+  viewport: viewport,
+  fitPolicy: fitPolicy,
+  horizontal: horizontal,
+  paged: paged,
+  alignment: alignment,
+  gap: 8,
+  pagesPerRow: pagesPerRow,
+  rightToLeft: rightToLeft,
+);
 
 void main() {
   test('a short document sits in the middle or at the top', () {
@@ -206,6 +226,33 @@ void main() {
       expect(viewport.currentPage, 3);
       expect(viewport.offset.dy, closeTo(3 * 1220, 1e-6));
     });
+  });
+
+  test('a jump to the shorter page of a pair brings it into view', () {
+    // Page 1 sits halfway down page 0, 700 to 1100 pixels from the top.
+    final ViewportModel viewport = model(
+      pageSizes: const <Size>[Size(400, 1800), Size(400, 400), Size(400, 600)],
+      viewport: const Size(808, 600),
+      pagesPerRow: 2,
+    );
+    viewport.scrollTo(viewport.pageOffset(1), page: 1);
+    expect(viewport.pageRect(1).top, 0);
+    expect(viewport.currentPage, 1);
+    viewport.scrollTo(viewport.pageOffset(0), page: 0);
+    expect(viewport.offset, Offset.zero);
+
+    final ViewportModel paged = model(
+      pageSizes: const <Size>[Size(400, 1800), Size(400, 400)],
+      viewport: const Size(808, 600),
+      horizontal: true,
+      paged: true,
+      pagesPerRow: 2,
+    );
+    paged.scrollTo(paged.pageOffset(1), page: 1);
+    expect(paged.pageRect(1).top, 0);
+    // The tall page fills the view already.
+    paged.scrollTo(paged.pageOffset(0), page: 0);
+    expect(paged.offset.dy, 700);
   });
 
   group('right to left', () {
