@@ -14,6 +14,7 @@ import android.hardware.display.DisplayManager;
 import android.view.ContextThemeWrapper;
 import android.view.Display;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 
 import androidx.pdf.PdfDocument;
 import androidx.pdf.PdfPoint;
@@ -173,6 +174,31 @@ public class FlutterPDFViewLayoutTest {
             assertEquals(3, currentPage());
             view.dispose();
         }
+    }
+
+    @Test
+    public void resize_keepsACurrentPageBelowTheTopInView() throws Exception {
+        open(Collections.singletonMap("pageMode", "double"));
+        // All three pairs fit, so a jump does not scroll.
+        resize(400, 1200);
+        invoke("setPage", Collections.singletonMap("page", 3));
+        assertEquals(3, currentPage());
+
+        resize(800, 400);
+        assertEquals(3, currentPage());
+        assertEquals(0, topLeftOf(3).y, 1);
+
+        resize(400, 1200);
+        assertEquals(3, currentPage());
+        assertTrue(topLeftOf(0).y >= 0);
+    }
+
+    private void resize(int width, int height) {
+        ViewGroup container = (ViewGroup) view.getView();
+        container.setLayoutParams(new FrameLayout.LayoutParams(width, height));
+        ShadowLooper.idleMainLooper();
+        assertEquals(width, pdfView.getWidth());
+        assertEquals(height, pdfView.getHeight());
     }
 
     private int currentPage() {

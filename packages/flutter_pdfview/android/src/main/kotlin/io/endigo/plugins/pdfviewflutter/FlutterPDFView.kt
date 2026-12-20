@@ -189,7 +189,10 @@ class FlutterPDFView(
         View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
                 pdfView?.let {
-                    if (!applyPagesPerRow(it)) applyFitZoom(it)
+                    if (!applyPagesPerRow(it)) {
+                        applyFitZoom(it)
+                        showPinnedPage(it)
+                    }
                 }
                 if (oldRight - oldLeft <= 0 || oldBottom - oldTop <= 0) {
                     // First real size: give the load a fresh window to show content.
@@ -927,6 +930,19 @@ class FlutterPDFView(
             (corner.x + x * view.zoom - view.width / 2f).roundToInt(),
             (corner.y + y * view.zoom).roundToInt(),
         )
+    }
+
+    /**
+     * Scrolls to the pinned page when a smaller view no longer shows it: while all
+     * pages of a document fit, any of them can be current without being at the top.
+     */
+    private fun showPinnedPage(view: PdfView) {
+        val page = pinnedPage ?: return
+        val top = view.pdfToViewPoint(PdfPoint(page, 0f, 0f))?.y ?: return
+        val bottom = top + pageHeights[page] * view.zoom
+        if (top >= view.height / 2f || bottom <= view.height / 2f) {
+            view.scrollBy(0, top.roundToInt())
+        }
     }
 
     private fun applyFitZoom(view: PdfView) {
