@@ -196,10 +196,10 @@ class FlutterPDFView(
         if (pageMode != null && pageMode != "single") {
             Log.w(TAG, "pageMode: $pageMode is not supported by the PDFium engine; showing single pages.")
         }
-        if (getBoolean(settings, "rightToLeft")) {
+        if (getBoolean(settings, "rtl")) {
             Log.w(
                 TAG,
-                "rightToLeft is not supported by the PDFium engine; pages are shown from left to right.",
+                "rtl is not supported by the PDFium engine; pages are shown from left to right.",
             )
         }
     }

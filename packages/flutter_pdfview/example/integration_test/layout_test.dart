@@ -296,10 +296,7 @@ void main() {
     for (final bool horizontal in <bool>[false, true]) {
       final List<int?> pages = <int?>[];
       final List<PDFViewController> controllers = <PDFViewController>[];
-      Future<void> show({
-        PdfPageMode pageMode = PdfPageMode.single,
-        bool rightToLeft = false,
-      }) async {
+      Future<void> show({PdfPageMode pageMode = PdfPageMode.single, bool rtl = false}) async {
         await tester.pumpWidget(
           host(
             const Size(360, 500),
@@ -308,7 +305,7 @@ void main() {
               source: _story,
               swipeHorizontal: horizontal,
               pageMode: pageMode,
-              rightToLeft: rightToLeft,
+              rtl: rtl,
               defaultPage: 3,
               onViewCreated: controllers.add,
               onPageChanged: (int? page, _) => pages.add(page),
@@ -334,11 +331,11 @@ void main() {
       }
       await show();
       await expectPage(3);
-      await show(pageMode: PdfPageMode.double, rightToLeft: true);
+      await show(pageMode: PdfPageMode.double, rtl: true);
       await expectPage(3);
       await controllers.single.setPage(4);
       await expectPage(4);
-      await show(rightToLeft: true);
+      await show(rtl: true);
       await expectPage(4);
       await controllers.single.setPage(1);
       await expectPage(1);

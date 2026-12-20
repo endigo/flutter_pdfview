@@ -149,10 +149,10 @@ public class FlutterPDFViewColorModeTest {
     }
 
     @Test
-    public void pageModeAndRightToLeft_areIgnored() {
+    public void pageModeAndRtl_areIgnored() {
         Map<String, Object> params = new HashMap<>();
         params.put("pageMode", "double");
-        params.put("rightToLeft", true);
+        params.put("rtl", true);
         FlutterPDFView pdf = newView(params);
         updateSettings(pdf, params);
     }

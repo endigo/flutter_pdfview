@@ -40,7 +40,7 @@ class PDFView extends StatefulWidget {
     this.enableSwipe = true,
     this.swipeHorizontal = false,
     this.pageMode = PdfPageMode.single,
-    this.rightToLeft = false,
+    this.rtl = false,
     this.enableDoubleTap = true,
     this.animatePageChanges = true,
     this.showScrollIndicators = false,
@@ -216,7 +216,7 @@ class PDFView extends StatefulWidget {
   ///
   /// No effect on Android's default engine, nor with
   /// `flutter_pdfview_android_pdfium`.
-  final bool rightToLeft;
+  final bool rtl;
 
   /// Whether a double tap zooms in, and back out.
   ///

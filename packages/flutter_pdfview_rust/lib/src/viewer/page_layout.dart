@@ -14,7 +14,7 @@ class PageLayout {
   /// Arranges [pageSizes] (in points) for a [viewport].
   ///
   /// With [paged], every row gets a slot at least as long as the viewport, so
-  /// only one is visible at rest. [rightToLeft] mirrors the order of horizontal
+  /// only one is visible at rest. [rtl] mirrors the order of horizontal
   /// rows and of the two pages in a row.
   PageLayout({
     required List<Size> pageSizes,
@@ -25,7 +25,7 @@ class PageLayout {
     required PageAlignment alignment,
     required double gap,
     int pagesPerRow = 1,
-    this.rightToLeft = false,
+    this.rtl = false,
   }) : pageCount = pageSizes.length,
        // A single page has no neighbor to leave room for.
        pagesPerRow = pageSizes.length < 2 ? 1 : pagesPerRow,
@@ -86,7 +86,7 @@ class PageLayout {
   final bool paged;
 
   /// Whether pages run from right to left.
-  final bool rightToLeft;
+  final bool rtl;
 
   /// The number of pages.
   final int pageCount;
@@ -115,7 +115,7 @@ class PageLayout {
   static double _positive(double value) => value.isFinite && value > 0 ? value : 1;
 
   /// The way the document runs on the main axis: 1, or -1 when mirrored.
-  int get readingDirection => horizontal && rightToLeft ? -1 : 1;
+  int get readingDirection => horizontal && rtl ? -1 : 1;
 
   /// The row in [slot], or the slot of a row: mirroring is its own inverse.
   int _mirrored(int slot) => readingDirection < 0 ? _rowCount - 1 - slot : slot;
@@ -166,7 +166,7 @@ class PageLayout {
     if (pagesPerRow == 1) return row;
     final Size page = _pages[index];
     // A page on its own is as wide as its row, so either side will do.
-    final bool left = index.isEven != rightToLeft;
+    final bool left = index.isEven != rtl;
     return Offset(
           left ? row.left : row.right - page.width,
           _alignTop ? row.top : row.center.dy - page.height / 2,

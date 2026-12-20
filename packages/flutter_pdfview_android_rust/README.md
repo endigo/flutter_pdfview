@@ -11,7 +11,7 @@ rather than a platform view.
 Choose it over the default engine (`androidx.pdf`) if your app needs any of:
 
 - **Horizontal paging**: `swipeHorizontal`, `pageFling`, `pageSnap`
-- **Right-to-left reading** (`rightToLeft`) and the **contents** of a document (`getOutline`)
+- **Right-to-left reading** (`rtl`) and the **contents** of a document (`getOutline`)
 - **Android 7.0–8.1** (API 24–27)
 - **Text search, selection and password-protected PDFs on every device.** The default engine
   has them only on Android 15, or Android 11 and later with the PDF system update

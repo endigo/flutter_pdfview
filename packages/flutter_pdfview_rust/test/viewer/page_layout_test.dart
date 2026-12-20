@@ -14,7 +14,7 @@ PageLayout layOut(
   PageAlignment alignment = PageAlignment.center,
   double gap = 8,
   int pagesPerRow = 1,
-  bool rightToLeft = false,
+  bool rtl = false,
 }) => PageLayout(
   pageSizes: pages,
   viewport: viewport,
@@ -24,7 +24,7 @@ PageLayout layOut(
   alignment: alignment,
   gap: gap,
   pagesPerRow: pagesPerRow,
-  rightToLeft: rightToLeft,
+  rtl: rtl,
 );
 
 void main() {
@@ -170,7 +170,7 @@ void main() {
         fit: FitPolicy.BOTH,
         horizontal: true,
         paged: true,
-        rightToLeft: true,
+        rtl: true,
       );
       expect(layout.pageRect(0), const Rect.fromLTWH(866, 0, 300, 600));
       expect(layout.restRange(0, 1), (min: 816.0, max: 816.0));
@@ -188,7 +188,7 @@ void main() {
         fit: FitPolicy.HEIGHT,
         horizontal: true,
         gap: 0,
-        rightToLeft: true,
+        rtl: true,
       );
       expect(layout.mostVisiblePage(200, 600), 0);
     });
@@ -200,7 +200,7 @@ void main() {
           viewport: const Size(800, 600),
           horizontal: horizontal,
           pagesPerRow: 2,
-          rightToLeft: true,
+          rtl: true,
         );
         expect(layout.pageRect(0).left - layout.pageRect(1).left, 404);
         expect(layout.pageRect(2).left - layout.pageRect(3).left, 404);

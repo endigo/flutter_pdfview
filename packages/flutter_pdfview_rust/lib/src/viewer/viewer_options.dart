@@ -21,7 +21,7 @@ class ViewerOptions {
       preventLinkNavigation = settings.preventLinkNavigation ?? false,
       backgroundColor = settings.backgroundColor,
       pageMode = settings.pageMode,
-      rightToLeft = settings.rightToLeft,
+      rtl = settings.rtl,
       enableDoubleTap = settings.enableDoubleTap,
       animatePageChanges = settings.animatePageChanges,
       colorMode = settings.colorMode,
@@ -69,7 +69,7 @@ class ViewerOptions {
   PdfPageMode pageMode;
 
   /// Whether pages run from right to left.
-  bool rightToLeft;
+  bool rtl;
 
   /// Whether a double tap zooms.
   bool enableDoubleTap;
@@ -130,7 +130,7 @@ class ViewerOptions {
   /// a display setting and is handled by the viewer.
   void apply(Map<String, dynamic> updates) {
     enableSwipe = _bool(updates['enableSwipe']) ?? enableSwipe;
-    rightToLeft = _bool(updates['rightToLeft']) ?? rightToLeft;
+    rtl = _bool(updates['rtl']) ?? rtl;
     enableDoubleTap = _bool(updates['enableDoubleTap']) ?? enableDoubleTap;
     animatePageChanges = _bool(updates['animatePageChanges']) ?? animatePageChanges;
     pageFling = _bool(updates['pageFling']) ?? pageFling;

@@ -11,7 +11,7 @@ const Set<String> _expectedKeys = <String>{
   'enableSwipe',
   'swipeHorizontal',
   'pageMode',
-  'rightToLeft',
+  'rtl',
   'enableDoubleTap',
   'animatePageChanges',
   'showScrollIndicators',
@@ -122,7 +122,7 @@ void main() {
           enableSwipe: false,
           swipeHorizontal: true,
           pageMode: PdfPageMode.double,
-          rightToLeft: true,
+          rtl: true,
           enableDoubleTap: false,
           animatePageChanges: false,
           showScrollIndicators: true,
@@ -151,7 +151,7 @@ void main() {
       expect(params['enableSwipe'], isFalse);
       expect(params['swipeHorizontal'], isTrue);
       expect(params['pageMode'], 'double');
-      expect(params['rightToLeft'], isTrue);
+      expect(params['rtl'], isTrue);
       expect(params['enableDoubleTap'], isFalse);
       expect(params['animatePageChanges'], isFalse);
       expect(params['showScrollIndicators'], isTrue);
@@ -283,17 +283,14 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: PDFView(filePath: 'a.pdf', pageMode: PdfPageMode.auto, rightToLeft: true),
+            body: PDFView(filePath: 'a.pdf', pageMode: PdfPageMode.auto, rtl: true),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
       expect(created, hasLength(1));
-      expect(viewCalls.single.arguments, <String, Object?>{
-        'pageMode': 'auto',
-        'rightToLeft': true,
-      });
+      expect(viewCalls.single.arguments, <String, Object?>{'pageMode': 'auto', 'rtl': true});
     }, variant: _iOS);
 
     testWidgets('theme brightness change updates colorMode without remounting', (

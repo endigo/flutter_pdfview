@@ -9,28 +9,28 @@ class DisplaySettings {
   const DisplaySettings({
     this.pageMode = PdfPageMode.single,
     this.horizontal = false,
-    this.rightToLeft = false,
+    this.rtl = false,
     this.fitPolicy = FitPolicy.WIDTH,
     this.colorMode = PdfColorMode.system,
   });
 
   final PdfPageMode pageMode;
   final bool horizontal;
-  final bool rightToLeft;
+  final bool rtl;
   final FitPolicy fitPolicy;
   final PdfColorMode colorMode;
 
   DisplaySettings copyWith({
     PdfPageMode? pageMode,
     bool? horizontal,
-    bool? rightToLeft,
+    bool? rtl,
     FitPolicy? fitPolicy,
     PdfColorMode? colorMode,
   }) {
     return DisplaySettings(
       pageMode: pageMode ?? this.pageMode,
       horizontal: horizontal ?? this.horizontal,
-      rightToLeft: rightToLeft ?? this.rightToLeft,
+      rtl: rtl ?? this.rtl,
       fitPolicy: fitPolicy ?? this.fitPolicy,
       colorMode: colorMode ?? this.colorMode,
     );
@@ -108,11 +108,11 @@ class _DisplaySettingsPanelState extends State<DisplaySettingsPanel> {
             ),
             SwitchListTile(
               title: const Text('Right to left'),
-              subtitle: Text(EngineLimits.rightToLeft ?? 'For books that open from the right.'),
-              value: _settings.rightToLeft,
-              onChanged: EngineLimits.rightToLeft != null
+              subtitle: Text(EngineLimits.rtl ?? 'For books that open from the right.'),
+              value: _settings.rtl,
+              onChanged: EngineLimits.rtl != null
                   ? null
-                  : (bool rightToLeft) => _change(_settings.copyWith(rightToLeft: rightToLeft)),
+                  : (bool rtl) => _change(_settings.copyWith(rtl: rtl)),
             ),
             _Row<FitPolicy>(
               title: 'Page fit',

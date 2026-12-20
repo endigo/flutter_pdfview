@@ -156,7 +156,7 @@ void main() {
       await viewer.pump(
         settings: PdfViewSettings(
           pageMode: PdfPageMode.double,
-          rightToLeft: true,
+          rtl: true,
           swipeHorizontal: true,
           spacing: 0,
           autoSpacing: false,
@@ -225,11 +225,11 @@ void main() {
   });
 
   group('without animatePageChanges', () {
-    PdfViewSettings jumping({bool rightToLeft = false}) => PdfViewSettings(
+    PdfViewSettings jumping({bool rtl = false}) => PdfViewSettings(
       swipeHorizontal: true,
       pageFling: false,
       animatePageChanges: false,
-      rightToLeft: rightToLeft,
+      rtl: rtl,
     );
 
     testWidgets('a swipe shows the next page at its end, in one step', (WidgetTester tester) async {
@@ -278,9 +278,9 @@ void main() {
       expect(await viewer.scale(), 2);
     });
 
-    testWidgets('follows rightToLeft, the keyboard and the wheel', (WidgetTester tester) async {
+    testWidgets('follows rtl, the keyboard and the wheel', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);
-      await viewer.pump(settings: jumping(rightToLeft: true));
+      await viewer.pump(settings: jumping(rtl: true));
       await tester.flingFrom(center, const Offset(100, 0), 1000);
       await tester.pump();
       expect(await viewer.page(), 1);

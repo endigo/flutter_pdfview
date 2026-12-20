@@ -83,7 +83,7 @@ import kotlinx.coroutines.withContext
  *
  * Not available here, by design of `PdfView`: horizontal paging
  * (`swipeHorizontal`, `pageFling`, `pageSnap` are ignored), pages from right to
- * left (`rightToLeft` is ignored) and Android < 9.
+ * left (`rtl` is ignored) and Android < 9.
  */
 class FlutterPDFView(
     private val context: Context,
@@ -236,10 +236,10 @@ class FlutterPDFView(
             )
         }
 
-        if (getBoolean(params, "rightToLeft")) {
+        if (getBoolean(params, "rtl")) {
             Log.w(
                 TAG,
-                "rightToLeft is not supported by the androidx.pdf engine; pages are shown " +
+                "rtl is not supported by the androidx.pdf engine; pages are shown " +
                     "from left to right.",
             )
         }
@@ -1277,7 +1277,7 @@ class FlutterPDFView(
                 "enableCopy" -> enableCopy = getBoolean(settings, key, DEFAULT_ENABLE_COPY)
                 "enableDoubleTap" -> enableDoubleTap = getBoolean(settings, key, true)
                 // pageFling / pageSnap only apply to horizontal paging, which
-                // this engine does not have, as little as rightToLeft; anything
+                // this engine does not have, as little as rtl; anything
                 // unknown is ignored rather than failing the rebuild that sent it.
                 else -> Unit
             }

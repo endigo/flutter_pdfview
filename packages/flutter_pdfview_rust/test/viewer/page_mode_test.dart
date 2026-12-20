@@ -172,11 +172,11 @@ void main() {
 
   group('right to left', () {
     final PdfViewSettings horizontal = PdfViewSettings(swipeHorizontal: true);
-    final PdfViewSettings rightToLeft = PdfViewSettings(swipeHorizontal: true, rightToLeft: true);
+    final PdfViewSettings rtl = PdfViewSettings(swipeHorizontal: true, rtl: true);
 
     testWidgets('a swipe to the right turns to the next page', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);
-      await viewer.pump(settings: rightToLeft);
+      await viewer.pump(settings: rtl);
       expect(await viewer.page(), 0);
       await tester.flingFrom(center, const Offset(-150, 0), 1500);
       await tester.pumpAndSettle();
@@ -189,7 +189,7 @@ void main() {
 
     testWidgets('the left arrow and the wheel go forward', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);
-      await viewer.pump(settings: rightToLeft);
+      await viewer.pump(settings: rtl);
       await viewer.press(LogicalKeyboardKey.arrowLeft);
       expect(await viewer.page(), 1);
       await viewer.press(LogicalKeyboardKey.pageDown);
@@ -211,7 +211,7 @@ void main() {
       await viewer.pump(
         settings: PdfViewSettings(
           swipeHorizontal: true,
-          rightToLeft: true,
+          rtl: true,
           pageFling: false,
           pageSnap: false,
         ),
@@ -228,17 +228,17 @@ void main() {
       final ViewerTester viewer = ViewerTester(tester);
       await viewer.pump(settings: horizontal);
       await viewer.controller!.setPage(1);
-      await update(viewer, horizontal, rightToLeft);
+      await update(viewer, horizontal, rtl);
       expect(await viewer.page(), 1);
       expect((await viewer.position()).dx, -3 * 408);
-      await update(viewer, rightToLeft, horizontal);
+      await update(viewer, rtl, horizontal);
       expect((await viewer.position()).dx, -408);
     });
 
     testWidgets('assistive technology scrolls the way the pages run', (WidgetTester tester) async {
       final SemanticsHandle handle = tester.ensureSemantics();
       final ViewerTester viewer = ViewerTester(tester);
-      await viewer.pump(settings: rightToLeft);
+      await viewer.pump(settings: rtl);
       final int node = tester.semantics
           .find(find.byWidgetPredicate((Widget w) => w.runtimeType.toString() == 'PageSemantics'))
           .id;

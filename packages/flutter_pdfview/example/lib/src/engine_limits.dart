@@ -20,7 +20,7 @@ abstract final class EngineLimits {
   static String? get horizontal =>
       _is('androidx') ? 'Android’s default engine scrolls vertically only.' : null;
 
-  static String? get rightToLeft => _is('androidx') || _is('pdfium')
+  static String? get rtl => _is('androidx') || _is('pdfium')
       ? 'This Android engine shows pages from left to right.'
       : null;
 }

@@ -2,7 +2,7 @@
 
 For `flutter_pdfview` 2.2.0.
 
-- Two pages side by side (`pageMode`), right-to-left pages (`rightToLeft`), sepia pages, and page
+- Two pages side by side (`pageMode`), right-to-left pages (`rtl`), sepia pages, and page
   changes without sliding (`animatePageChanges`)
 - `getOutline` reads the contents of a document, `onPageTap` reports where a page was tapped, and
   `enableDoubleTap: false` turns off double-tap zoom

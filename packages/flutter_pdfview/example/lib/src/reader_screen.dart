@@ -242,7 +242,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               fitPolicy: _display.fitPolicy,
               swipeHorizontal: _display.horizontal,
               pageMode: _display.pageMode,
-              rightToLeft: _display.rightToLeft,
+              rtl: _display.rtl,
               colorMode: _display.colorMode,
               backgroundColor: colors.surfaceContainerHighest,
               minZoom: _minZoom,

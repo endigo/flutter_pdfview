@@ -18,7 +18,7 @@ class PdfViewSettings {
     this.enableSwipe,
     this.swipeHorizontal,
     this.pageMode = PdfPageMode.single,
-    this.rightToLeft = false,
+    this.rtl = false,
     this.enableDoubleTap = true,
     this.animatePageChanges = true,
     this.showScrollIndicators,
@@ -63,7 +63,7 @@ class PdfViewSettings {
   /// Mirrors the order of horizontal paging, and of the two pages of a pair.
   /// Page indexes stay those of the document. An implementation that cannot
   /// mirror its layout ignores it.
-  final bool rightToLeft;
+  final bool rtl;
 
   /// Whether a double tap zooms in, and back out.
   final bool enableDoubleTap;
@@ -148,7 +148,7 @@ class PdfViewSettings {
       'enableSwipe': enableSwipe,
       'swipeHorizontal': swipeHorizontal,
       'pageMode': pageMode.name,
-      'rightToLeft': rightToLeft,
+      'rtl': rtl,
       'enableDoubleTap': enableDoubleTap,
       'animatePageChanges': animatePageChanges,
       'showScrollIndicators': showScrollIndicators,
@@ -194,8 +194,8 @@ class PdfViewSettings {
     if (pageMode != newSettings.pageMode) {
       updates['pageMode'] = newSettings.pageMode.name;
     }
-    if (rightToLeft != newSettings.rightToLeft) {
-      updates['rightToLeft'] = newSettings.rightToLeft;
+    if (rtl != newSettings.rtl) {
+      updates['rtl'] = newSettings.rtl;
     }
     if (enableDoubleTap != newSettings.enableDoubleTap) {
       updates['enableDoubleTap'] = newSettings.enableDoubleTap;

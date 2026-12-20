@@ -195,7 +195,7 @@ flutter pub publish
 - **Navigation**: Page navigation (optional Android `setPage(withAnimation:)`), swipe,
   horizontal/vertical scrolling, page alignment, optional inter-page `spacing`
 - **Page layout**: `pageMode` (one page, two, or two from 600 logical pixels of width; not PDFium),
-  `rightToLeft` (iOS and Rust viewer), `animatePageChanges` (horizontal paging only)
+  `rtl` (iOS and Rust viewer), `animatePageChanges` (horizontal paging only)
 - **Rendering Options**: Color mode (light/dark/sepia/system), auto-spacing, page snap, fit policies
 - **Security**: Password-protected PDF support with `onPasswordRequired` / `unlock()`
 - **Text layer (iOS + Android default engine)**: find-in-document (`searchText` /

@@ -235,7 +235,7 @@ class ViewerCore {
         alignment: options.pageAlignment,
         gap: options.pageGap,
         pagesPerRow: options.pagesPerRow(_size.width),
-        rightToLeft: options.rightToLeft,
+        rtl: options.rtl,
       ),
       alignTop: options.pageAlignment == PageAlignment.top,
     );
@@ -255,7 +255,7 @@ class ViewerCore {
     'animatePageChanges',
     'pageAlignment',
     'pageMode',
-    'rightToLeft',
+    'rtl',
   ];
 
   /// Applies a runtime update. See [ViewerOptions.apply].

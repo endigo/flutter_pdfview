@@ -363,7 +363,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     private var pageFling = false
     private var swipeHorizontal = false
     private var pageMode: PageMode = .single
-    private var rightToLeft = false
+    private var rtl = false
     private var enableDoubleTap = true
     private var animatePageChanges = true
     /// Turns pages without sliding them; see `jumpsToPages`.
@@ -537,7 +537,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         pageAlignment = Self.pageAlignment(fromArguments: args)
         pageFling = args?.bool("pageFling") ?? false
         pageMode = (args?["pageMode"] as? String).flatMap(PageMode.init) ?? .single
-        rightToLeft = args?.bool("rightToLeft") ?? false
+        rtl = args?.bool("rtl") ?? false
         enableDoubleTap = args?.number("enableDoubleTap")?.boolValue ?? true
         animatePageChanges = args?.number("animatePageChanges")?.boolValue ?? true
         swipeEnabledAtCreation = args?.bool("enableSwipe") ?? false
@@ -647,7 +647,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
         let paging = derivedPagingConfiguration()
         useHorizontalPaging = paging.usePageViewController
-        pdfView.displaysRTL = rightToLeft
+        pdfView.displaysRTL = rtl
         pdfView.usePageViewController(useHorizontalPaging, withViewOptions: pageViewControllerOptions())
         pdfView.displayMode = paging.displayMode
         applyPageBreakMargins()
@@ -1704,8 +1704,8 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             pageMode = value
             pagingChanged = true
         }
-        if let value = settings.number("rightToLeft")?.boolValue {
-            rightToLeft = value
+        if let value = settings.number("rtl")?.boolValue {
+            rtl = value
             pagingChanged = true
         }
         if let value = settings.number("animatePageChanges")?.boolValue {
@@ -2092,7 +2092,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     private func derivedPagingConfiguration() -> (usePageViewController: Bool, displayMode: PDFDisplayMode) {
         let enableSwipe = isSwipeEnabled && !jumpsToPages
         let twoPages = wantsTwoPages
-        let paging = swipeHorizontal && enableSwipe && (pageFling || twoPages || rightToLeft)
+        let paging = swipeHorizontal && enableSwipe && (pageFling || twoPages || rtl)
         if enableSwipe, !paging {
             return (false, twoPages ? .twoUpContinuous : .singlePageContinuous)
         }
@@ -2117,9 +2117,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let paging = derivedPagingConfiguration()
         if !useHorizontalPaging, !showsTwoPages {
             // Nothing on screen depends on the direction.
-            pdfView.displaysRTL = rightToLeft
+            pdfView.displaysRTL = rtl
         }
-        let mirrors = pdfView.displaysRTL != rightToLeft
+        let mirrors = pdfView.displaysRTL != rtl
         guard paging.usePageViewController != useHorizontalPaging
             || paging.displayMode != pdfView.displayMode
             || mirrors
@@ -2144,7 +2144,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 useHorizontalPaging = false
             }
             if mirrors {
-                pdfView.displaysRTL = rightToLeft
+                pdfView.displaysRTL = rtl
             }
             pdfView.displayMode = paging.displayMode
             if paging.usePageViewController != useHorizontalPaging {
@@ -2878,7 +2878,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             else {
                 return
             }
-            let forward = (travel.x < 0) != rightToLeft
+            let forward = (travel.x < 0) != rtl
             // After the scroll view has started to coast, so that this ends it.
             DispatchQueue.main.async { [weak self] in
                 self?.turnPage(forward: forward)
@@ -2901,7 +2901,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // A zoomed page is entered at the side the reader comes from.
         pdfView.scaleFactor = lastFitScale * zoom
         pdfView.layoutIfNeeded()
-        scroll(to: CGPoint(x: forward != rightToLeft ? -.infinity : .infinity, y: top))
+        scroll(to: CGPoint(x: forward != rtl ? -.infinity : .infinity, y: top))
     }
 
     // MARK: - UIGestureRecognizerDelegate

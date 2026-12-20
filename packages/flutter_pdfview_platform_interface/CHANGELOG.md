@@ -2,7 +2,7 @@
 
 - Add `PdfPageMode`, `PdfColorMode.sepia` and the paper color `kPdfSepiaPaper`. A `switch` over
   `PdfColorMode` without a default needs the new value
-- Add the settings `pageMode`, `rightToLeft`, `enableDoubleTap` and `animatePageChanges`, which are
+- Add the settings `pageMode`, `rtl`, `enableDoubleTap` and `animatePageChanges`, which are
   also in the runtime diff. Their defaults keep the old behavior, and an implementation that does not
   know them can ignore them
 - Add `PdfViewCallbacks.onPageTap`

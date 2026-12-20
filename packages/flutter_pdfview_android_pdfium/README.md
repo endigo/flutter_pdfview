@@ -51,7 +51,7 @@ dependencyResolutionManagement {
 
 - No text layer: `searchText` and the other text-layer methods throw
   `UnsupportedError`, and `isTextLayerSupported()` returns `false`
-- One page at a time, from left to right: `pageMode` and `rightToLeft` have no effect
+- One page at a time, from left to right: `pageMode` and `rtl` have no effect
 - `getOutline` returns titles and pages, but no places on the page (`target`) and no web
   addresses (`uri`). It stops after 10,000 entries, 32 levels or a million characters of titles
 - With `animatePageChanges: false`, dragging a zoomed page can still move into the next one

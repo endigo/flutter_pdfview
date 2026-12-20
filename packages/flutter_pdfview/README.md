@@ -268,7 +268,7 @@ PDFView(
   of the document: 1 and 2, 3 and 4. `fitPolicy` fits the pair.
 - **The current page of a pair** is its first page after a swipe or scroll. After `setPage`
   or a search match it is the page you went to, until the reader moves to another pair.
-- **Right to left:** with `rightToLeft: true` and `swipeHorizontal`, page 1 is at the right
+- **Right to left:** with `rtl: true` and `swipeHorizontal`, page 1 is at the right
   and the next page comes in from the left. In a pair, the earlier page is on the right.
   Page indexes stay the same. The option does not follow `Directionality`.
 - **No sliding:** `animatePageChanges: false` shows the next page at once when the reader
@@ -343,7 +343,7 @@ Nothing else changes in your code, and other platforms are unaffected.
 | Password-protected PDFs | ✅ on Android 15+, or Android 11+ with the PDF system update; on Android 9–10 `onError` explains why it cannot open them | ✅ | ✅ |
 | Horizontal paging (`swipeHorizontal`, `pageFling`, `pageSnap`) | ❌ vertical only | ✅ | ✅ |
 | Two pages side by side (`pageMode`) | ✅ | ✅ | ❌ |
-| Right to left (`rightToLeft`) | ❌ | ✅ | ❌ |
+| Right to left (`rtl`) | ❌ | ✅ | ❌ |
 | Contents (`getOutline`) | ❌ (`UnsupportedError`) | ✅ | ✅ without `target` and `uri` |
 | `thumbnailRatio`, `useBestQuality`, `enableAntialiasing`, `enableRenderDuringScale` | Ignored (managed by Android) | Ignored | ✅ |
 | `setPage(withAnimation:)` | Ignored | ✅ | ✅ |
@@ -411,7 +411,7 @@ With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* colum
 | enableDoubleTap | ✅ | ✅ | ✅ | ✅ | `true` |
 | swipeHorizontal | ❌ | ✅ | ✅ | ✅ | `false` |
 | pageMode | ✅ | ❌ | ✅ | ✅ | `PdfPageMode.single` |
-| rightToLeft | ❌ | ❌ | ✅ | ✅ | `false` |
+| rtl | ❌ | ❌ | ✅ | ✅ | `false` |
 | animatePageChanges | ❌ | ✅ | ✅ | ✅ | `true` |
 | password | ✅¹ | ✅ | ✅ | ✅ | `null` |
 | colorMode | ✅ | ✅ | ✅ | ✅ | `PdfColorMode.system` |
@@ -434,7 +434,7 @@ With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* colum
 Notes:
 - Give exactly one of `source`, `filePath` and `pdfData` — see [Loading documents](#loading-documents). `placeholder` shows while a `PdfSource.network` document downloads.
 - `enableTextSelection` and `enableCopy` work everywhere except with the PDFium engine. With `flutter_pdfview_android_pdfium` there is no text layer, so they have no effect — see [Text layer](#text-layer), and always check `isTextLayerSupported()` before offering that UI.
-- `pageMode`, `rightToLeft` and `animatePageChanges` are explained in [Page layout](#page-layout). On iOS, two pages side by side and right-to-left pages always turn page by page when `swipeHorizontal` is set, also with `pageFling: false`. Before iOS 27, where PDFKit cannot slide pairs, the next pair appears at the end of the swipe, as with `animatePageChanges: false`. An engine that cannot do `pageMode` or `rightToLeft` ignores it and says so once in the log.
+- `pageMode`, `rtl` and `animatePageChanges` are explained in [Page layout](#page-layout). On iOS, two pages side by side and right-to-left pages always turn page by page when `swipeHorizontal` is set, also with `pageFling: false`. Before iOS 27, where PDFKit cannot slide pairs, the next pair appears at the end of the swipe, as with `animatePageChanges: false`. An engine that cannot do `pageMode` or `rtl` ignores it and says so once in the log.
 - `enableDoubleTap: false` turns off zooming with a double tap. On Android's default engine it also turns off zooming by dragging after a double tap. A double click with a mouse still selects a word.
 - `swipeHorizontal`, `pageFling` and `pageSnap` need `flutter_pdfview_android_rust` or `flutter_pdfview_android_pdfium` on Android: the default engine scrolls vertically only. `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio` are PDFium-engine settings and are ignored by every other engine. See [Android engines](#android-engines).
 - `colorMode` themes page content and the gutter on every platform. Values: `PdfColorMode.light`, `PdfColorMode.dark`, `PdfColorMode.sepia` (black on warm paper), `PdfColorMode.system` (default). `system` follows the app `Theme` brightness (or platform brightness when no `Theme` is present) and is resolved in Dart before being sent to the native view. That is the `Theme` from `package:material_ui`; an app still on the deprecated `package:flutter/material.dart` has a different `Theme` type, so `system` follows the platform brightness there — pass `light` or `dark` explicitly to follow such an app's theme. Dark mode uses a luminance-preserving inversion (hue kept; photos do not become pure negatives). Live updates apply without remounting the platform view.

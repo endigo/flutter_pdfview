@@ -322,7 +322,7 @@ class ViewportModel extends ChangeNotifier {
     final double left = rect.left * _zoom + inset;
     final double right = rect.right * _zoom + inset - size.width;
     if (left >= offset.dx - 0.01 && right <= offset.dx + 0.01) return offset;
-    double dx = layout.rightToLeft ? right : left;
+    double dx = layout.rtl ? right : left;
     if (layout.paged) {
       final (:double min, :double max) = layout.restRange(page, _zoom);
       dx = dx.clamp(min, max);

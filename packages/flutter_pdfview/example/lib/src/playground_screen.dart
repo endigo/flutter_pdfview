@@ -33,7 +33,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
 
   // Applied at runtime, without recreating the native view.
   PdfPageMode _pageMode = PdfPageMode.single;
-  bool _rightToLeft = false;
+  bool _rtl = false;
   bool _enableDoubleTap = true;
   PdfColorMode _colorMode = PdfColorMode.system;
   bool _enableSwipe = true;
@@ -163,7 +163,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       key: _viewKey,
       source: _document.source,
       pageMode: _pageMode,
-      rightToLeft: _rightToLeft,
+      rtl: _rtl,
       enableDoubleTap: _enableDoubleTap,
       colorMode: _colorMode,
       enableSwipe: _enableSwipe,
@@ -235,10 +235,10 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
           onChanged: (PdfPageMode mode) => setState(() => _pageMode = mode),
         ),
         _Switch(
-          'rightToLeft',
-          _rightToLeft,
-          (bool v) => setState(() => _rightToLeft = v),
-          enabled: EngineLimits.rightToLeft == null,
+          'rtl',
+          _rtl,
+          (bool v) => setState(() => _rtl = v),
+          enabled: EngineLimits.rtl == null,
           subtitle:
               'Horizontal paging and pairs of pages. Not on Android’s default engine or PDFium.',
         ),
@@ -375,7 +375,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
     }
 
     add(_pageMode != PdfPageMode.single, 'pageMode: PdfPageMode.${_pageMode.name}');
-    add(_rightToLeft, 'rightToLeft: true');
+    add(_rtl, 'rtl: true');
     add(_colorMode != PdfColorMode.system, 'colorMode: PdfColorMode.${_colorMode.name}');
     add(
       _pageAlignment != PageAlignment.center,

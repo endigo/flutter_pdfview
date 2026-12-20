@@ -54,7 +54,7 @@ Flutter animate page turns across engines and skip the animation when the
 device requests reduced motion.
 
 `PDFView` can do this by itself too: `pageMode` shows two pages side by side and
-`rightToLeft` reverses the pages. The readers above use Flutter's widgets because Android's
+`rtl` reverses the pages. The readers above use Flutter's widgets because Android's
 default engine cannot page sideways, and because they add a hinge, a cover on its own
 or a page flip.
 

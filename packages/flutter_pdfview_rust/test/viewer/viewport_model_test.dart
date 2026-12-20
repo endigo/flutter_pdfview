@@ -14,7 +14,7 @@ ViewportModel model({
   bool paged = false,
   PageAlignment alignment = PageAlignment.center,
   int pagesPerRow = 1,
-  bool rightToLeft = false,
+  bool rtl = false,
 }) => ViewportModel()
   ..setLayout(
     layoutOf(
@@ -24,7 +24,7 @@ ViewportModel model({
       paged: paged,
       alignment: alignment,
       pagesPerRow: pagesPerRow,
-      rightToLeft: rightToLeft,
+      rtl: rtl,
     ),
     alignTop: alignment == PageAlignment.top,
   );
@@ -37,7 +37,7 @@ PageLayout layoutOf({
   bool paged = false,
   PageAlignment alignment = PageAlignment.center,
   int pagesPerRow = 1,
-  bool rightToLeft = false,
+  bool rtl = false,
 }) => PageLayout(
   pageSizes: pageSizes ?? List<Size>.filled(5, const Size(400, 600)),
   viewport: viewport,
@@ -47,7 +47,7 @@ PageLayout layoutOf({
   alignment: alignment,
   gap: 8,
   pagesPerRow: pagesPerRow,
-  rightToLeft: rightToLeft,
+  rtl: rtl,
 );
 
 void main() {
@@ -148,12 +148,12 @@ void main() {
 
   group('two pages', () {
     // Each page is 400 x 600 here, and each row 808 wide.
-    ViewportModel pairs({bool horizontal = false, bool rightToLeft = false}) => model(
+    ViewportModel pairs({bool horizontal = false, bool rtl = false}) => model(
       viewport: const Size(808, 600),
       horizontal: horizontal,
       paged: horizontal,
       pagesPerRow: 2,
-      rightToLeft: rightToLeft,
+      rtl: rtl,
     );
 
     test('a hit test finds the page on its side', () {
@@ -162,7 +162,7 @@ void main() {
       expect(viewport.hitTest(const Offset(508, 50)), (page: 1, point: const Offset(100, 50)));
       expect(viewport.hitTest(const Offset(404, 50)), isNull);
       expect(viewport.nearestPage(const Offset(407, 50))!.page, 1);
-      expect(pairs(rightToLeft: true).hitTest(const Offset(100, 50)), (
+      expect(pairs(rtl: true).hitTest(const Offset(100, 50)), (
         page: 1,
         point: const Offset(100, 50),
       ));
@@ -270,7 +270,7 @@ void main() {
         viewport.scrollTo(viewport.pageOffset(0), page: 0);
         final PagePoint before = viewport.hitTest(const Offset(200, 10))!;
         viewport.setLayout(
-          layoutOf(pagesPerRow: 2, horizontal: horizontal, paged: horizontal, rightToLeft: true),
+          layoutOf(pagesPerRow: 2, horizontal: horizontal, paged: horizontal, rtl: true),
           alignTop: false,
         );
         final PagePoint after = viewport.hitTest(const Offset(200, 10))!;
@@ -317,7 +317,7 @@ void main() {
 
   group('right to left', () {
     test('starts at the right end and turns to the left', () {
-      final ViewportModel viewport = model(horizontal: true, paged: true, rightToLeft: true);
+      final ViewportModel viewport = model(horizontal: true, paged: true, rtl: true);
       viewport.scrollTo(viewport.pageOffset(0), page: 0);
       expect(viewport.offset.dx, 4 * 408);
       viewport.scrollTo(const Offset(4 * 408 - 60, 0));
@@ -329,7 +329,7 @@ void main() {
     });
 
     test('a zoomed page starts at its right edge', () {
-      final ViewportModel viewport = model(horizontal: true, paged: true, rightToLeft: true)
+      final ViewportModel viewport = model(horizontal: true, paged: true, rtl: true)
         ..zoomTo(2, Offset.zero);
       viewport.scrollTo(viewport.pageOffset(1), page: 1);
       expect(viewport.pageRect(1).right, closeTo(400, 1e-6));

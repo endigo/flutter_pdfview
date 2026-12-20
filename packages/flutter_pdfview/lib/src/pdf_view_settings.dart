@@ -13,7 +13,7 @@ PdfViewSettings _settingsFromWidget(PDFView widget, {required PdfColorMode resol
     enableSwipe: widget.enableSwipe,
     swipeHorizontal: widget.swipeHorizontal,
     pageMode: widget.pageMode,
-    rightToLeft: widget.rightToLeft,
+    rtl: widget.rtl,
     enableDoubleTap: widget.enableDoubleTap,
     animatePageChanges: widget.animatePageChanges,
     showScrollIndicators: widget.showScrollIndicators,

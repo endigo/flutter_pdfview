@@ -10,7 +10,7 @@ void main() {
         enableSwipe: true,
         swipeHorizontal: false,
         pageMode: PdfPageMode.auto,
-        rightToLeft: true,
+        rtl: true,
         enableDoubleTap: false,
         animatePageChanges: false,
         showScrollIndicators: true,
@@ -40,7 +40,7 @@ void main() {
         'enableSwipe': true,
         'swipeHorizontal': false,
         'pageMode': 'auto',
-        'rightToLeft': true,
+        'rtl': true,
         'enableDoubleTap': false,
         'animatePageChanges': false,
         'showScrollIndicators': true,
@@ -70,7 +70,7 @@ void main() {
     test('shows one page, left to right, unless told otherwise', () {
       final Map<String, dynamic> map = PdfViewSettings().toMap();
       expect(map['pageMode'], 'single');
-      expect(map['rightToLeft'], isFalse);
+      expect(map['rtl'], isFalse);
       expect(map['enableDoubleTap'], isTrue);
       expect(map['animatePageChanges'], isTrue);
     });
@@ -115,8 +115,8 @@ void main() {
 
     test('reports a changed page mode and direction', () {
       final PdfViewSettings a = PdfViewSettings();
-      final PdfViewSettings b = PdfViewSettings(pageMode: PdfPageMode.double, rightToLeft: true);
-      expect(a.updatesMap(b), <String, dynamic>{'pageMode': 'double', 'rightToLeft': true});
+      final PdfViewSettings b = PdfViewSettings(pageMode: PdfPageMode.double, rtl: true);
+      expect(a.updatesMap(b), <String, dynamic>{'pageMode': 'double', 'rtl': true});
       expect(b.updatesMap(b), isEmpty);
     });
 

@@ -149,7 +149,7 @@ void main() {
       expect(find.text('Double'), findsOneWidget, reason: 'the current choice is named');
       await tester.tap(find.text('Right to left'));
       await tester.pumpAndSettle();
-      expect(lastUpdate(), <String, Object?>{'rightToLeft': true});
+      expect(lastUpdate(), <String, Object?>{'rtl': true});
       await tester.tap(find.byTooltip('Sepia'));
       await tester.pumpAndSettle();
       expect(lastUpdate(), <String, Object?>{'colorMode': 'sepia'});
@@ -166,7 +166,7 @@ void main() {
       final PDFView view = tester.widget<PDFView>(find.byType(PDFView));
       expect(view.swipeHorizontal, isTrue);
       expect(view.defaultPage, 2);
-      expect((view.pageMode, view.rightToLeft), (PdfPageMode.double, true));
+      expect((view.pageMode, view.rtl), (PdfPageMode.double, true));
       await _nativeCallback(tester, viewIds.last, 'onRender', <String, Object?>{'pages': 3});
       await tester.pumpAndSettle();
       expect(find.text('Page 3 of 3'), findsOneWidget);
