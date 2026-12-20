@@ -174,6 +174,91 @@ void main() {
     });
   });
 
+  group('without animatePageChanges', () {
+    PdfViewSettings jumping({bool rightToLeft = false}) => PdfViewSettings(
+      swipeHorizontal: true,
+      pageFling: false,
+      animatePageChanges: false,
+      rightToLeft: rightToLeft,
+    );
+
+    testWidgets('a swipe shows the next page at its end, in one step', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: jumping());
+      final TestGesture finger = await tester.startGesture(center);
+      for (int i = 0; i < 10; i++) {
+        await finger.moveBy(const Offset(-15, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(await viewer.position(), Offset.zero);
+      viewer.draws.clear();
+      await finger.up();
+      expect(await viewer.position(), const Offset(-408, 0));
+      await tester.pumpAndSettle();
+      expect(viewer.draws.map((d) => d.$1).toSet(), <double>{-408});
+      expect(viewer.events.last, 'page 1/5');
+    });
+
+    testWidgets('a short or vertical drag stays on the page', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: jumping());
+      await tester.timedDragFrom(center, const Offset(-45, 0), const Duration(seconds: 2));
+      await tester.timedDragFrom(center, const Offset(-60, 100), const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 0);
+    });
+
+    testWidgets('a zoomed page is panned, and turns at its edge', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: jumping());
+      await viewer.controller!.setScale(2);
+      await viewer.controller!.setPosition(Offset.zero);
+      await tester.timedDragFrom(center, const Offset(-150, 0), const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 0);
+      expect((await viewer.position()).dx, lessThan(-100));
+      await tester.flingFrom(center, const Offset(-190, 0), 2000);
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 0);
+      expect((await viewer.position()).dx, -400);
+      await tester.flingFrom(center, const Offset(-190, 0), 2000);
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 1);
+      expect((await viewer.position()).dx, -816);
+      expect(await viewer.scale(), 2);
+    });
+
+    testWidgets('follows rightToLeft, the keyboard and the wheel', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: jumping(rightToLeft: true));
+      await tester.flingFrom(center, const Offset(100, 0), 1000);
+      await tester.pump();
+      expect(await viewer.page(), 1);
+      await viewer.press(LogicalKeyboardKey.arrowLeft);
+      expect(await viewer.page(), 2);
+      for (int i = 0; i < 10; i++) {
+        await tester.sendEventToBinding(
+          const PointerScrollEvent(position: center, scrollDelta: Offset(0, 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(await viewer.page(), 3);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('can be turned on and off on the same page', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: paged());
+      await viewer.controller!.setPage(2);
+      await viewer.controller!.updateSettings(<String, dynamic>{'animatePageChanges': false});
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 2);
+      await tester.flingFrom(center, const Offset(-100, 0), 1000);
+      await tester.pump();
+      expect(await viewer.position(), const Offset(-3 * 408, 0));
+    });
+  });
+
   group('wheel', () {
     testWidgets('scrolls, and zooms at the pointer with ctrl', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);

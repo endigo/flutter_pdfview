@@ -248,6 +248,7 @@ class ViewerCore {
   /// The updates that move the pages.
   static const List<String> _layoutSettings = <String>[
     'pageFling',
+    'animatePageChanges',
     'pageAlignment',
     'pageMode',
     'rightToLeft',

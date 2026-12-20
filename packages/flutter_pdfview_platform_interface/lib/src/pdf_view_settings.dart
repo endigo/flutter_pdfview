@@ -20,6 +20,7 @@ class PdfViewSettings {
     this.pageMode = PdfPageMode.single,
     this.rightToLeft = false,
     this.enableDoubleTap = true,
+    this.animatePageChanges = true,
     this.showScrollIndicators,
     this.password,
     this.nightMode,
@@ -66,6 +67,12 @@ class PdfViewSettings {
 
   /// Whether a double tap zooms in, and back out.
   final bool enableDoubleTap;
+
+  /// Whether pages slide when the reader swipes to another one horizontally.
+  ///
+  /// When `false`, the next page replaces the current one at the end of the
+  /// swipe. An implementation that only scrolls vertically ignores it.
+  final bool animatePageChanges;
 
   /// Whether the native viewer shows scroll indicators.
   final bool? showScrollIndicators;
@@ -143,6 +150,7 @@ class PdfViewSettings {
       'pageMode': pageMode.name,
       'rightToLeft': rightToLeft,
       'enableDoubleTap': enableDoubleTap,
+      'animatePageChanges': animatePageChanges,
       'showScrollIndicators': showScrollIndicators,
       'password': password,
       // Kept for older native builds that only understand nightMode.
@@ -191,6 +199,9 @@ class PdfViewSettings {
     }
     if (enableDoubleTap != newSettings.enableDoubleTap) {
       updates['enableDoubleTap'] = newSettings.enableDoubleTap;
+    }
+    if (animatePageChanges != newSettings.animatePageChanges) {
+      updates['animatePageChanges'] = newSettings.animatePageChanges;
     }
     if (pageFling != newSettings.pageFling) {
       updates['pageFling'] = newSettings.pageFling;

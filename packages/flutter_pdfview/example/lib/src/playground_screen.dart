@@ -50,6 +50,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
   bool _enableCopy = true;
   bool _pageFling = true;
   bool _pageSnap = true;
+  bool _animatePageChanges = true;
 
   // Applied when the native view is created.
   FitPolicy _fitPolicy = FitPolicy.WIDTH;
@@ -175,6 +176,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       enableCopy: _enableCopy,
       pageFling: _pageFling,
       pageSnap: _pageSnap,
+      animatePageChanges: _animatePageChanges,
       fitPolicy: _fitPolicy,
       autoSpacing: _autoSpacing,
       spacing: _spacing,
@@ -306,6 +308,13 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
           (bool v) => setState(() => _pageSnap = v),
           subtitle: 'Everywhere but iOS and the default Android engine.',
         ),
+        _Switch(
+          'animatePageChanges',
+          _animatePageChanges,
+          (bool v) => setState(() => _animatePageChanges = v),
+          enabled: EngineLimits.horizontal == null,
+          subtitle: 'With swipeHorizontal. Off: the next page is just there.',
+        ),
         const _GroupHeader(
           title: 'On creation',
           subtitle: 'Changing these recreates the native view (watch the counter).',
@@ -383,6 +392,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
     add(_preventLinkNavigation, 'onLinkHandler: (uri) => openMyWay(uri)');
     add(!_pageFling, 'pageFling: false');
     add(!_pageSnap, 'pageSnap: false');
+    add(!_animatePageChanges, 'animatePageChanges: false');
     add(_fitPolicy != FitPolicy.WIDTH, 'fitPolicy: FitPolicy.${_fitPolicy.name}');
     add(!_autoSpacing, 'autoSpacing: false');
     add(_spacing != null, 'spacing: $_spacing');

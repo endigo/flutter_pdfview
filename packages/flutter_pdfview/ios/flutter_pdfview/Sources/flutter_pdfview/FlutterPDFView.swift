@@ -348,6 +348,11 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     private var pageMode: PageMode = .single
     private var rightToLeft = false
     private var enableDoubleTap = true
+    private var animatePageChanges = true
+    /// Turns pages without sliding them; see `jumpsToPages`.
+    private let pageSwipeRecognizer = UIPanGestureRecognizer()
+    /// Whether the page could not be panned further when a swipe began.
+    private var swipeStartedAtEdge = (left: false, right: false)
     /// The page a jump was aimed at. While its pair is shown it is the current
     /// page, which otherwise is the first of the pair.
     private var pinnedPage: Int?
@@ -517,6 +522,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         pageMode = (args?["pageMode"] as? String).flatMap(PageMode.init) ?? .single
         rightToLeft = args?.bool("rightToLeft") ?? false
         enableDoubleTap = args?.number("enableDoubleTap")?.boolValue ?? true
+        animatePageChanges = args?.number("animatePageChanges")?.boolValue ?? true
         swipeEnabledAtCreation = args?.bool("enableSwipe") ?? false
         preventLinkNavigation = args?.bool("preventLinkNavigation") ?? false
         // Default to true when the key is absent, matching Dart.
@@ -676,6 +682,13 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // reported as two taps.
         singleTapGestureRecognizer.require(toFail: doubleTapGestureRecognizer)
         pdfView.addGestureRecognizer(singleTapGestureRecognizer)
+
+        pageSwipeRecognizer.addTarget(self, action: #selector(onPageSwipe(_:)))
+        pageSwipeRecognizer.maximumNumberOfTouches = 1
+        pageSwipeRecognizer.cancelsTouchesInView = false
+        pageSwipeRecognizer.delegate = self
+        pageSwipeRecognizer.isEnabled = jumpsToPages
+        pdfView.addGestureRecognizer(pageSwipeRecognizer)
         addSubview(pdfView)
 
         if document.isLocked {
@@ -1527,7 +1540,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
         // The gap between the two pages of a pair.
         let side = showsTwoPages ? (spacing ?? 8) / 2 : 0
-        if swipeHorizontal {
+        if jumpsToPages {
+            // Nothing is ever shown beside the page, or the pair.
+            pdfView.pageBreakMargins = UIEdgeInsets(top: 0, left: side, bottom: 0, right: side)
+        } else if swipeHorizontal {
             let half = (spacing ?? 8) / 2
             pdfView.pageBreakMargins = UIEdgeInsets(top: 0, left: half, bottom: 0, right: half)
         } else if pageAlignment == .top {
@@ -1623,6 +1639,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
         if let value = settings.number("rightToLeft")?.boolValue {
             rightToLeft = value
+            pagingChanged = true
+        }
+        if let value = settings.number("animatePageChanges")?.boolValue {
+            animatePageChanges = value
             pagingChanged = true
         }
         if pagingChanged {
@@ -2003,7 +2023,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     /// direction, and ignores `displaysRTL` in `.singlePageContinuous`. So both
     /// use it without `pageFling`, too.
     private func derivedPagingConfiguration() -> (usePageViewController: Bool, displayMode: PDFDisplayMode) {
-        let enableSwipe = isSwipeEnabled
+        let enableSwipe = isSwipeEnabled && !jumpsToPages
         let twoPages = wantsTwoPages
         let paging = swipeHorizontal && enableSwipe && (pageFling || twoPages || rightToLeft)
         if enableSwipe, !paging {
@@ -2023,6 +2043,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // state, so there is nothing to re-apply yet.
         guard pdfView.document != nil else { return }
 
+        if pageSwipeRecognizer.isEnabled != jumpsToPages {
+            pageSwipeRecognizer.isEnabled = jumpsToPages
+            applyPageBreakMargins()
+        }
         let paging = derivedPagingConfiguration()
         if !useHorizontalPaging, !showsTwoPages {
             // Nothing on screen depends on the direction.
@@ -2495,7 +2519,14 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         if !enableTextSelection || !enableCopy {
             applyTextInteractionSettings()
         }
-        if useHorizontalPaging {
+        if fitsPageOnEveryJump {
+            // A jump leaves PDFKit's own fit; anything else is the reader's zoom.
+            if abs(pdfView.scaleFactor - pdfView.scaleFactorForSizeToFit) < 0.001 {
+                lastFitScale = resolvedFitScale()
+                applyZoomLimits(minZoom: minScaleFactor, maxZoom: maxScaleFactor)
+                pdfView.scaleFactor = lastFitScale
+            }
+        } else if useHorizontalPaging {
             let fitScale = fitScaleForCurrentPolicy()
             if fitScale.isFinite, fitScale > 0 {
                 let minScale = fitScale * minScaleFactor
@@ -2628,7 +2659,11 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                     )
                     UIView.animate(withDuration: 0.2) {
                         self.pdfView.scaleFactor = fitScale * 2
-                        self.pdfView.go(to: destination)
+                        if self.fitsPageOnEveryJump {
+                            self.center(pdfPoint, of: page)
+                        } else {
+                            self.pdfView.go(to: destination)
+                        }
                     }
                 }
             } else {
@@ -2642,6 +2677,103 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
     }
 
+    /// Whether the reader turns pages with `onPageSwipe`, for
+    /// `animatePageChanges: false`. PDFKit then shows one page (or pair) as when
+    /// swiping is off; its page view controller always slides.
+    private var jumpsToPages: Bool {
+        swipeHorizontal && isSwipeEnabled && !animatePageChanges
+    }
+
+    /// Whether PDFKit goes back to its own fitted scale with every `go(to:)`, as
+    /// it does for a single page without the page view controller.
+    private var fitsPageOnEveryJump: Bool {
+        !useHorizontalPaging && (pdfView.displayMode == .singlePage || pdfView.displayMode == .twoUp)
+    }
+
+    /// Scrolls `point` of `page` to the middle of the view.
+    private func center(_ point: CGPoint, of page: PDFPage) {
+        guard let scrollView else { return }
+        pdfView.layoutIfNeeded()
+        let position = scrollView.convert(pdfView.convert(point, from: page), from: pdfView)
+        scroll(
+            to: CGPoint(
+                x: position.x - scrollView.bounds.width / 2,
+                y: position.y - scrollView.bounds.height / 2
+            )
+        )
+    }
+
+    /// Scrolls to `offset`, or as close to it as the content allows.
+    private func scroll(to offset: CGPoint) {
+        guard let scrollView else { return }
+        let inset = scrollView.adjustedContentInset
+        let end = CGPoint(
+            x: scrollView.contentSize.width + inset.right - scrollView.bounds.width,
+            y: scrollView.contentSize.height + inset.bottom - scrollView.bounds.height
+        )
+        scrollView.setContentOffset(
+            CGPoint(
+                x: max(-inset.left, min(offset.x, end.x)),
+                y: max(-inset.top, min(offset.y, end.y))
+            ),
+            animated: false
+        )
+    }
+
+    private var isAtFitScale: Bool {
+        abs(pdfView.scaleFactor - lastFitScale) <= max(0.02, lastFitScale * 0.02)
+    }
+
+    @objc private func onPageSwipe(_ recognizer: UIPanGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            guard let scrollView, !isAtFitScale else {
+                swipeStartedAtEdge = (true, true)
+                return
+            }
+            let inset = scrollView.adjustedContentInset
+            let offset = scrollView.contentOffset.x
+            let end = scrollView.contentSize.width + inset.right - scrollView.bounds.width
+            swipeStartedAtEdge = (left: offset <= 1 - inset.left, right: offset >= end - 1)
+        case .changed:
+            // What follows a pinch is not a swipe.
+            if scrollView?.isZooming == true {
+                swipeStartedAtEdge = (false, false)
+            }
+        case .ended:
+            let travel = recognizer.translation(in: pdfView)
+            let speed = recognizer.velocity(in: pdfView).x * (travel.x < 0 ? -1 : 1)
+            guard abs(travel.x) > abs(travel.y), abs(travel.x) >= 50 || speed >= 300,
+                  travel.x < 0 ? swipeStartedAtEdge.right : swipeStartedAtEdge.left
+            else {
+                return
+            }
+            let forward = (travel.x < 0) != rightToLeft
+            // After the scroll view has started to coast, so that this ends it.
+            DispatchQueue.main.async { [weak self] in
+                self?.turnPage(forward: forward)
+            }
+        default:
+            break
+        }
+    }
+
+    private func turnPage(forward: Bool) {
+        guard let document = pdfView.document, let current = currentPageIndex else { return }
+        let step = showsTwoPages ? 2 : 1
+        let target = current - current % step + (forward ? step : -step)
+        guard target >= 0, let page = document.page(at: target) else { return }
+        let zoom = isAtFitScale ? 1 : pdfView.scaleFactor / lastFitScale
+        let top = scrollView?.contentOffset.y ?? 0
+        pinnedPage = nil
+        pdfView.go(to: page)
+        guard zoom != 1 else { return }
+        // A zoomed page is entered at the side the reader comes from.
+        pdfView.scaleFactor = lastFitScale * zoom
+        pdfView.layoutIfNeeded()
+        scroll(to: CGPoint(x: forward != rightToLeft ? -.infinity : .infinity, y: top))
+    }
+
     // MARK: - UIGestureRecognizerDelegate
 
     func gestureRecognizer(
@@ -2651,6 +2783,11 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // Allow double-tap to work with scroll gestures. Also allow PDF scroll
         // gestures to compete with a parent Flutter ScrollView (#265) — the
         // Flutter-side EagerGestureRecognizer (if set) still owns claim priority.
+        if gestureRecognizer === pageSwipeRecognizer || otherGestureRecognizer === pageSwipeRecognizer {
+            // Not while text is being selected.
+            return otherGestureRecognizer === scrollView?.panGestureRecognizer
+                || gestureRecognizer === scrollView?.panGestureRecognizer
+        }
         if gestureRecognizer is UITapGestureRecognizer {
             return true
         }

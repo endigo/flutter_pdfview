@@ -41,6 +41,7 @@ class PDFView extends StatefulWidget {
     this.pageMode = PdfPageMode.single,
     this.rightToLeft = false,
     this.enableDoubleTap = true,
+    this.animatePageChanges = true,
     this.showScrollIndicators = false,
     this.password,
     this.colorMode = PdfColorMode.system,
@@ -213,6 +214,17 @@ class PDFView extends StatefulWidget {
   /// zooms, and double-clicking with a mouse still selects a word on the web and
   /// desktop.
   final bool enableDoubleTap;
+
+  /// Whether pages slide when the reader swipes to another one.
+  ///
+  /// Defaults to `true`. When `false`, the next page replaces the current one at
+  /// the end of the swipe, one page (or pair of pages) per swipe, whatever
+  /// [pageFling] says. A zoomed page can still be panned, and turns once it is
+  /// swiped at its edge.
+  ///
+  /// Only for [swipeHorizontal], and so without effect on Android's default
+  /// engine. [PDFViewController.setPage] has its own `withAnimation`.
+  final bool animatePageChanges;
 
   /// Indicates whether or not the PDF viewer should show scroll indicators - scroll handles on
   /// Android and scrollbars elsewhere.

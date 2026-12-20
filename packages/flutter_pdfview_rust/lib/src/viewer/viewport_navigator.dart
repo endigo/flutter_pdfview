@@ -63,7 +63,29 @@ class ViewportNavigator {
     if (_pageCount == 0) return false;
     final int? target = viewport.layout!.turn(viewport.currentPage, rows);
     if (target == null) return false;
-    goToPage(target, animate: true);
+    goToPage(target, animate: options.animatePageChanges);
+    return true;
+  }
+
+  /// Shows the page that a swipe by [travel], which ended with [velocity],
+  /// turned to from the scroll offset [start], at once.
+  ///
+  /// Returns whether it turned one: a short or vertical swipe does not, nor does
+  /// one that still had some of a zoomed page to show.
+  bool swipeToPage({required Offset start, required Offset travel, required Offset velocity}) {
+    if (travel.dx.abs() <= travel.dy.abs()) return false;
+    final double direction = travel.dx.sign;
+    if (travel.dx.abs() < 50 && velocity.dx * direction < 300) return false;
+    final int from = viewport.currentPage;
+    final ({double min, double max}) range = viewport.layout!.restRange(from, viewport.zoom);
+    if (direction > 0 ? start.dx < range.max - 1 : start.dx > range.min + 1) return false;
+    final int page = viewport.layout!.neighbor(from, direction.toInt());
+    if (page == from) return false;
+    final ({double min, double max}) rest = viewport.layout!.restRange(page, viewport.zoom);
+    _moveTo(
+      viewport.clampOffset(viewport.withMain(viewport.mainOffset.clamp(rest.min, rest.max))),
+      animate: false,
+    );
     return true;
   }
 
@@ -136,7 +158,8 @@ class ViewportNavigator {
     final double main = viewport.horizontal ? velocity.dx : velocity.dy;
     final double? rest = viewport.restTarget(
       startPage: startPage,
-      velocity: main,
+      // Without a slide, `swipeToPage` has turned the page or nothing does.
+      velocity: options.swipeJumps ? 0 : main,
       snap: options.pageSnap,
     );
     if (rest != null) {

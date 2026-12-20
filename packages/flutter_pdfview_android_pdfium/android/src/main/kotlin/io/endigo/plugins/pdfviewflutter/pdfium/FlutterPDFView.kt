@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.Window
@@ -116,8 +117,14 @@ class FlutterPDFView(
     private var assetTempFile: File? = null
     private val viewId: Int = id
 
+    /** `animatePageChanges: false` (#295). */
+    private val pageSwipe = PageSwipe(context, ::jumpsToPages, ::turnPage)
+
     init {
-        val view = PDFView(context, null)
+        val view = object : PDFView(context, null) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+                pageSwipe.onTouchEvent(event) { super.dispatchTouchEvent(it) }
+        }
         pdfView = view
         // Stay invisible until first successful render so transitions / first
         // layout do not flash an empty or wrongly-fitted surface (#40, #127).
@@ -900,6 +907,23 @@ class FlutterPDFView(
         }
     }
 
+    /** Whether a swipe shows the next page without dragging it in. */
+    private fun jumpsToPages(): Boolean {
+        val view = pdfView ?: return false
+        return !getBoolean(params, "animatePageChanges", true) &&
+            !view.isSwipeVertical && view.isSwipeEnabled && view.pageCount > 0 && isAtDefaultZoom(view)
+    }
+
+    private fun turnPage(direction: Int) {
+        val view = pdfView ?: return
+        val page = view.currentPage + direction
+        if (disposed || page < 0 || page >= view.pageCount) return
+        view.jumpTo(page, false)
+        applyPagePlacement(view)
+        view.loadPages()
+        view.invalidate()
+    }
+
     /**
      * Re-centers the secondary axis (#197) and optionally pins the primary axis
      * to the start for [PageAlignment.TOP] when the document is shorter than the
@@ -1030,6 +1054,7 @@ class FlutterPDFView(
                     configurator?.pageFling(enabled)
                     view.setPageFling(enabled)
                 }
+                "animatePageChanges" -> params[key] = getBoolean(settings, key, true)
                 "enableDoubleTap" -> {
                     val enabled = getBoolean(settings, key, true)
                     params[key] = enabled

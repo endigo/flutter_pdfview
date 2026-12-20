@@ -41,10 +41,16 @@ class ViewerInput implements ViewerGestureHandler {
 
   _Drag _drag = _Drag.none;
   int _startPage = 0;
+  Offset _startOffset = Offset.zero;
+
+  /// How far the fingers have scrolled since the drag began, or null once they
+  /// have zoomed: what follows a pinch is not a swipe.
+  Offset? _travel;
   Offset _pointer = Offset.zero;
   Offset? _hover;
   bool _stoppedMotion = false;
   double _pageTurn = 0;
+  Timer? _pageTurnPause;
 
   // -------------------------------------------------------------- gestures
 
@@ -143,6 +149,8 @@ class ViewerInput implements ViewerGestureHandler {
   void onDragStart(Offset origin, PointerDeviceKind kind) {
     focusNode.requestFocus();
     _startPage = core.viewport.layout == null ? 0 : core.viewport.currentPage;
+    _startOffset = core.viewport.offset;
+    _travel = Offset.zero;
     _drag = _Drag.pan;
     dragging.value = true;
     if (kind != PointerDeviceKind.mouse) return;
@@ -179,6 +187,7 @@ class ViewerInput implements ViewerGestureHandler {
           viewport.offset + ScrollIndicators(viewport).scrollDelta(delta, vertical: vertical),
         );
       case _Drag.pan:
+        _travel = scale == 1 && _travel != null ? _travel! - delta : null;
         if (scale != 1) viewport.zoomTo(viewport.zoom * scale, position);
         if (core.options.enableSwipe) _pan(-delta);
     }
@@ -188,10 +197,11 @@ class ViewerInput implements ViewerGestureHandler {
     final ViewportModel viewport = core.viewport;
     Offset target = viewport.offset + delta;
     if (viewport.layout!.paged) {
-      // One drag turns at most one page.
+      // One drag turns at most one page, or none if it only jumps at the end.
       final PageLayout layout = viewport.layout!;
-      final double min = layout.restRange(layout.neighbor(_startPage, -1), viewport.zoom).min;
-      final double max = layout.restRange(layout.neighbor(_startPage, 1), viewport.zoom).max;
+      final int reach = core.options.swipeJumps ? 0 : 1;
+      final double min = layout.restRange(layout.neighbor(_startPage, -reach), viewport.zoom).min;
+      final double max = layout.restRange(layout.neighbor(_startPage, reach), viewport.zoom).max;
       target = Offset(target.dx.clamp(min, max), target.dy);
     }
     viewport.scrollTo(target);
@@ -200,7 +210,13 @@ class ViewerInput implements ViewerGestureHandler {
   @override
   void onDragEnd(Offset velocity) {
     if (_drag == _Drag.pan && core.options.enableSwipe) {
-      core.navigator.release(startPage: _startPage, velocity: -velocity);
+      final Offset? travel = _travel;
+      final bool jumped =
+          core.options.swipeJumps &&
+          travel != null &&
+          core.viewport.layout != null &&
+          core.navigator.swipeToPage(start: _startOffset, travel: travel, velocity: -velocity);
+      if (!jumped) core.navigator.release(startPage: _startPage, velocity: -velocity);
     }
     _endDrag();
   }
@@ -298,12 +314,16 @@ class ViewerInput implements ViewerGestureHandler {
     if (main == 0 || viewport.layout!.turn(viewport.currentPage, turn) == null) return;
     _register(event, () {
       // The rest of the same swipe must not turn more pages.
-      if (core.motion.isActive) return;
+      if (core.motion.isActive || (_pageTurnPause?.isActive ?? false)) return;
       if (_pageTurn.sign != main.sign) _pageTurn = 0;
       _pageTurn += main;
       if (_pageTurn.abs() < 40) return;
       _pageTurn = 0;
       core.navigator.turnPage(turn);
+      // As long as the slide would take, which is not there to wait for.
+      if (!core.motion.isActive) {
+        _pageTurnPause = Timer(const Duration(milliseconds: 300), () {});
+      }
     });
   }
 
@@ -346,6 +366,7 @@ class ViewerInput implements ViewerGestureHandler {
   void dispose() {
     core.viewport.removeListener(_updateCursor);
     core.content.removeListener(_updateCursor);
+    _pageTurnPause?.cancel();
     cursor.dispose();
     menu.dispose();
     dragging.dispose();

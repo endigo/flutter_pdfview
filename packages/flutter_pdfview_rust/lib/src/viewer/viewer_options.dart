@@ -23,6 +23,7 @@ class ViewerOptions {
       pageMode = settings.pageMode,
       rightToLeft = settings.rightToLeft,
       enableDoubleTap = settings.enableDoubleTap,
+      animatePageChanges = settings.animatePageChanges,
       colorMode = settings.colorMode,
       enableTextSelection = settings.enableTextSelection ?? true,
       enableCopy = settings.enableCopy ?? true,
@@ -73,6 +74,9 @@ class ViewerOptions {
   /// Whether a double tap zooms.
   bool enableDoubleTap;
 
+  /// Whether pages slide when the reader turns them.
+  bool animatePageChanges;
+
   /// The resolved color mode.
   PdfColorMode colorMode;
 
@@ -89,7 +93,10 @@ class ViewerOptions {
   double maxZoom;
 
   /// Whether one page is shown at a time, as iOS does for horizontal flinging.
-  bool get paged => swipeHorizontal && pageFling;
+  bool get paged => swipeHorizontal && (pageFling || !animatePageChanges);
+
+  /// Whether a swipe shows the next page at its end, without dragging it in.
+  bool get swipeJumps => swipeHorizontal && !animatePageChanges;
 
   /// The number of pages side by side in a view of [width] logical pixels.
   int pagesPerRow(double width) => switch (pageMode) {
@@ -125,6 +132,7 @@ class ViewerOptions {
     enableSwipe = _bool(updates['enableSwipe']) ?? enableSwipe;
     rightToLeft = _bool(updates['rightToLeft']) ?? rightToLeft;
     enableDoubleTap = _bool(updates['enableDoubleTap']) ?? enableDoubleTap;
+    animatePageChanges = _bool(updates['animatePageChanges']) ?? animatePageChanges;
     pageFling = _bool(updates['pageFling']) ?? pageFling;
     pageSnap = _bool(updates['pageSnap']) ?? pageSnap;
     preventLinkNavigation = _bool(updates['preventLinkNavigation']) ?? preventLinkNavigation;

@@ -1,5 +1,5 @@
 // How pages are laid out and colored: fitting after a resize, two pages side by
-// side, right to left, and sepia.
+// side, right to left, page changes without a slide, and sepia.
 //
 //   flutter test integration_test/layout_test.dart
 
@@ -141,6 +141,56 @@ void main() {
       for (int i = 1; i < pages.length; i++) {
         expect(pages[i], isNot(pages[i - 1]), reason: 'reported twice in $pages');
       }
+      expect(controllers, hasLength(1), reason: 'the view was created again');
+    }
+  });
+
+  testWidgets('page changes without a slide keep the page and the fit', (
+    WidgetTester tester,
+  ) async {
+    for (final PdfPageMode pageMode in <PdfPageMode>[PdfPageMode.single, PdfPageMode.double]) {
+      final List<int?> pages = <int?>[];
+      final List<PDFViewController> controllers = <PDFViewController>[];
+      Future<void> show({required bool animate}) async {
+        await tester.pumpWidget(
+          host(
+            const Size(360, 500),
+            PDFView(
+              key: ValueKey<PdfPageMode>(pageMode),
+              source: _story,
+              swipeHorizontal: true,
+              animatePageChanges: animate,
+              pageMode: pageMode,
+              defaultPage: 2,
+              onViewCreated: controllers.add,
+              onPageChanged: (int? page, _) => pages.add(page),
+            ),
+          ),
+        );
+        await settle(tester);
+      }
+
+      Future<void> expectPage(int page) => until(
+        tester,
+        () async => await controllers.last.getCurrentPage() == page && pages.last == page,
+        reason: () => 'expected page $page, got $pages ($pageMode)',
+      );
+
+      await show(animate: false);
+      await until(tester, () async => pages.isNotEmpty);
+      await expectPage(2);
+      final double scale = await controllers.single.getScale();
+      // The last page of the story has no partner, and still fits like a pair.
+      for (final int page in <int>[4, 0, 1]) {
+        expect(await controllers.single.setPage(page), isTrue);
+        await expectPage(page);
+        await settle(tester);
+        expect(await controllers.single.getScale(), closeTo(scale, scale * 0.01));
+      }
+      await show(animate: true);
+      await expectPage(1);
+      await show(animate: false);
+      await expectPage(1);
       expect(controllers, hasLength(1), reason: 'the view was created again');
     }
   });
