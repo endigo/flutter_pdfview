@@ -1047,6 +1047,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let minScale = fitScale * minScaleFactor
         let maxScale = fitScale * maxScaleFactor
         guard minScale.isFinite, maxScale.isFinite else { return false }
+        // Read before the limits change: PDFKit moves scaleFactor into them, so a
+        // fitted page in a grown view would look like one the user zoomed.
+        let currentScale = pdfView.scaleFactor
         pdfView.minScaleFactor = minScale
         pdfView.maxScaleFactor = max(maxScale, minScale)
 
@@ -1060,7 +1063,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let sizeChanged = abs(boundsSize.width - lastLayoutSize.width) > 0.5 ||
             abs(boundsSize.height - lastLayoutSize.height) > 0.5
         let nearPreviousFit = lastFitScale > 0 &&
-            abs(pdfView.scaleFactor - lastFitScale) <= max(0.02, lastFitScale * 0.02)
+            abs(currentScale - lastFitScale) <= max(0.02, lastFitScale * 0.02)
 
         var targetScale = fitScale
         var shouldSetScale = false
@@ -1069,7 +1072,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         } else if sizeChanged {
             shouldSetScale = true
             if !nearPreviousFit, lastFitScale > 0 {
-                let relative = pdfView.scaleFactor / lastFitScale
+                let relative = currentScale / lastFitScale
                 if relative.isFinite, relative > 0 {
                     targetScale = fitScale * relative
                 }
@@ -2299,13 +2302,14 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 let minScale = fitScale * minScaleFactor
                 let maxScale = max(fitScale * maxScaleFactor, minScale)
                 if minScale.isFinite, maxScale.isFinite {
+                    let currentScale = pdfView.scaleFactor
                     pdfView.minScaleFactor = minScale
                     pdfView.maxScaleFactor = maxScale
                     let nearFit = lastFitScale <= 0
-                        || abs(pdfView.scaleFactor - lastFitScale) <= max(0.02, lastFitScale * 0.02)
+                        || abs(currentScale - lastFitScale) <= max(0.02, lastFitScale * 0.02)
                     let target = nearFit
                         ? fitScale
-                        : fitScale * (pdfView.scaleFactor / lastFitScale)
+                        : fitScale * (currentScale / lastFitScale)
                     if target.isFinite, target > 0 {
                         pdfView.scaleFactor = min(max(target, minScale), maxScale)
                     }
