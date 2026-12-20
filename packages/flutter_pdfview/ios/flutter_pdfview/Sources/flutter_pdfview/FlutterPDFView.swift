@@ -1033,29 +1033,27 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         pdfView.displayMode == .twoUp || pdfView.displayMode == .twoUpContinuous
     }
 
-    /// The size, at scale 1, of the pair `page` belongs to with the margins
-    /// PDFKit adds. A last page on its own is measured like the pair before it,
-    /// so it does not change size.
+    /// The size, at scale 1, of the row of pages `page` is in, with the margins
+    /// PDFKit adds.
     private func pairSize(of page: PDFPage) -> CGSize? {
         guard let document = pdfView.document, pdfView.scaleFactor > 0 else { return nil }
         let index = document.index(for: page)
         guard index != NSNotFound else { return nil }
-        var first = index - index % 2
-        if first + 1 >= document.pageCount { first -= 2 }
-        guard first >= 0, let left = document.page(at: first), let right = document.page(at: first + 1) else {
-            return nil
-        }
+        // A last page on its own is measured like the pair before it.
+        let first = index % 2 == 0 && index == document.pageCount - 1 ? index - 2 : index - index % 2
+        guard let left = document.page(at: first), let right = document.page(at: first + 1) else { return nil }
         let sizes = [left, right].map { Self.rotatedSize(of: $0, box: pdfView.displayBox) }
-        let pages = CGSize(
-            width: sizes[0].width + sizes[1].width,
-            height: max(sizes[0].height, sizes[1].height)
-        )
-        let row = pdfView.rowSize(for: left)
+        let height = max(sizes[0].height, sizes[1].height)
+        if pdfView.displayMode == .twoUpContinuous {
+            // All rows are as wide as the widest pages of the document need.
+            return CGSize(width: pdfView.rowSize(for: left).width / pdfView.scaleFactor, height: height)
+        }
+        let margins = pdfView.pageBreakMargins
+        // Without the page view controller, the outer margins are twice as wide.
+        let sides: CGFloat = useHorizontalPaging ? 2 : 3
         return CGSize(
-            width: max(pages.width, row.width / pdfView.scaleFactor),
-            height: useHorizontalPaging || pdfView.displayMode == .twoUp
-                ? max(pages.height, row.height / pdfView.scaleFactor)
-                : pages.height
+            width: sizes[0].width + sizes[1].width + sides * (margins.left + margins.right),
+            height: height + 2 * (margins.top + margins.bottom)
         )
     }
 
@@ -2132,6 +2130,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 }
                 pdfView.displaysRTL = rightToLeft
             }
+            pdfView.displayMode = paging.displayMode
             if paging.usePageViewController != useHorizontalPaging {
                 useHorizontalPaging = paging.usePageViewController
                 pdfView.usePageViewController(
@@ -2139,10 +2138,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                     withViewOptions: pageViewControllerOptions()
                 )
             }
-            pdfView.displayMode = paging.displayMode
             rebindScrollView()
 
-            guard showsTwoPages != wasShowingTwoPages else {
+            guard showsTwoPages || wasShowingTwoPages else {
                 // Mirrored, the destination is not where it was.
                 restoreViewport(
                     scale: savedScale,
@@ -2151,17 +2149,25 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 )
                 return
             }
-            // One page and a pair fit at different scales, so the zoom is kept
-            // relative to that. The reader stays on their page, also when it
-            // becomes the second of a pair.
+            // One page and a pair fit at different scales, and a pair has other
+            // margins in each layout, so the zoom is kept relative to the fit.
+            // The reader stays on their page, also when it becomes the second of
+            // a pair.
             applyPageBreakMargins()
             pinnedPage = savedIndex
             if let savedPage {
                 pdfView.go(to: savedPage)
             }
+            // `rowSize(for:)` has the old value until then.
+            pdfView.layoutDocumentView()
             let fit = resolvedFitScale()
             if savedFit > 0, fit.isFinite, fit > 0 {
-                restoreViewport(scale: savedScale / savedFit * fit, destination: nil, page: savedPage)
+                let keepsRows = showsTwoPages == wasShowingTwoPages && !mirrors
+                restoreViewport(
+                    scale: savedScale / savedFit * fit,
+                    destination: keepsRows ? savedDestination : nil,
+                    page: savedPage
+                )
                 lastFitScale = fit
             } else {
                 applyZoomLimits(minZoom: minScaleFactor, maxZoom: maxScaleFactor)
