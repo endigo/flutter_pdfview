@@ -235,6 +235,19 @@ final class FPVPDFView: PDFView {
 
     var enableCopy = true
 
+    /// Set with the page view controller. PDFKit's own property for it cannot be
+    /// read yet when UIKit asks for the safe area in `init`.
+    var fillsWidth = false
+
+    /// The page view controller starts the pages at the safe area, beside the
+    /// notch of a phone in landscape. They are fitted to the whole width, as in
+    /// the other layouts, so their end was cut off.
+    override var safeAreaInsets: UIEdgeInsets {
+        let insets = super.safeAreaInsets
+        guard fillsWidth else { return insets }
+        return UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+    }
+
     override func copy(_ sender: Any?) {
         guard enableCopy else { return }
         super.copy(sender)
@@ -342,7 +355,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     /// Creation arguments the deferred setup needs once the document unlocks.
     private var defaultPageIndex = 0
     private var showScrollIndicators = false
-    private var useHorizontalPaging = false
+    private var useHorizontalPaging = false {
+        didSet { pdfView.fillsWidth = useHorizontalPaging }
+    }
     /// Creation-time paging inputs, kept so a runtime `enableSwipe` update can
     /// re-derive the display mode exactly like `loadDocument` does.
     private var pageFling = false

@@ -12,6 +12,7 @@ Two pages side by side, right-to-left reading, sepia pages, contents and tap pos
 - **iOS fixes**:
   - A double tap zooms again. PDFKit undid the zoom at once
   - Pages are fitted again after the view grows, for example when an iPad is turned to landscape. They came out slightly too large
+  - Horizontal paging uses the whole width of a phone in landscape. Pages started beside the notch and were cut off at the other end
   - Pages of different sizes are each fitted when paging horizontally. A narrow page after a wide one was up to twice too large
   - `getScreenshot` draws dark pages as they look on screen. Colorful pages came out light. Screenshots of dark and sepia pages leave out search and selection highlights
 - **README**: how to lay out pages, and what to do about "Trying to create a platform view of unregistered type" on Android ([#178](https://github.com/endigo/flutter_pdfview/issues/178))

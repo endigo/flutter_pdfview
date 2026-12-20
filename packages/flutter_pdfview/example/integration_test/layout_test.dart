@@ -5,10 +5,10 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -187,6 +187,43 @@ void main() {
       }
     }
   }, skip: Platform.isAndroid);
+
+  testWidgets('pages use the whole width of a phone in landscape', (WidgetTester tester) async {
+    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+      DeviceOrientation.landscapeLeft,
+    ]);
+    // An iPad may stay as it is, and has no safe area at the sides.
+    await settle(tester);
+    final Uint8List data = _coloredPages(List<Size>.filled(4, const Size(400, 600)));
+    for (final PdfPageMode pageMode in <PdfPageMode>[PdfPageMode.single, PdfPageMode.double]) {
+      PDFViewController? controller;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PDFView(
+            key: ValueKey<PdfPageMode>(pageMode),
+            pdfData: data,
+            swipeHorizontal: true,
+            pageMode: pageMode,
+            onViewCreated: (PDFViewController c) => controller = c,
+          ),
+        ),
+      );
+      await until(tester, () async => controller != null);
+      await settle(tester);
+      for (final int page in <int>[0, 2]) {
+        await controller!.setPage(page);
+        await settle(tester);
+        final Size size = tester.getSize(find.byType(PDFView));
+        final List<({double left, double right})> shown = await pagesShown(controller!, size);
+        final String reason = '$pageMode, page $page of $size: $shown';
+        expect(shown, hasLength(pageMode == PdfPageMode.single ? 1 : 2), reason: reason);
+        expect(shown.first.left, lessThan(6), reason: reason);
+        expect(shown.last.right, greaterThan(size.width - 6), reason: reason);
+      }
+    }
+    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
+    await settle(tester);
+  }, skip: !Platform.isIOS);
 
   testWidgets('a fitted page still fits after the view grows', (WidgetTester tester) async {
     Future<double> scaleOf(Key key, List<Size> sizes) async {
