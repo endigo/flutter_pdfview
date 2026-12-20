@@ -191,10 +191,10 @@ typedef SearchResultChangedCallback = void Function(int currentIndex, int total)
 ///
 /// - [light]: normal rendering (no inversion).
 /// - [dark]: luminance-preserving inversion (white↔black, hue kept).
-/// - [sepia]: warm paper tint (white becomes [kPdfSepiaPaper], black stays black).
 /// - [system]: follows the ambient app theme brightness. Resolved to [light] or
 ///   [dark] by the app-facing package before it reaches a platform
 ///   implementation, so implementations never observe this value.
+/// - [sepia]: warm paper tint (white becomes [kPdfSepiaPaper], black stays black).
 enum PdfColorMode {
   /// Normal light rendering.
   light,
@@ -202,11 +202,11 @@ enum PdfColorMode {
   /// Dark theme via luminance-preserving color inversion.
   dark,
 
+  /// Follow the ambient app theme / platform brightness.
+  system,
+
   /// Sepia: page colors are multiplied by [kPdfSepiaPaper].
   ///
   /// Never chosen by [system]. An implementation that predates it shows [light].
   sepia,
-
-  /// Follow the ambient app theme / platform brightness.
-  system,
 }

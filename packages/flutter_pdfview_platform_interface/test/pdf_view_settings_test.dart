@@ -133,6 +133,15 @@ void main() {
       });
     });
 
+    test('color modes keep their index, which apps may have stored', () {
+      expect(PdfColorMode.values, <PdfColorMode>[
+        PdfColorMode.light,
+        PdfColorMode.dark,
+        PdfColorMode.system,
+        PdfColorMode.sepia,
+      ]);
+    });
+
     test('serializes sepia by name', () {
       final PdfViewSettings a = PdfViewSettings();
       final PdfViewSettings b = PdfViewSettings(colorMode: PdfColorMode.sepia);
