@@ -7,6 +7,7 @@ import 'paging_test.dart' as paging;
 import 'password_test.dart' as password;
 import 'sources_test.dart' as sources;
 import 'text_layer_test.dart' as text_layer;
+import 'zoom_test.dart' as zoom;
 
 void main() {
   group('password', password.main);
@@ -16,4 +17,5 @@ void main() {
   group('paging', paging.main);
   group('sources', sources.main);
   group('text layer', text_layer.main);
+  group('zoom', zoom.main);
 }

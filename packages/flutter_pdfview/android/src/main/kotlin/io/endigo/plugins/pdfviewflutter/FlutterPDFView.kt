@@ -148,7 +148,7 @@ class FlutterPDFView(
      * on the way, and reports the ones it still shows until then.
      */
     private var jumpTarget: Int? = null
-    private var changingPagesPerRow = false
+    private var changingLayout = false
     private var pageAlignment = getPageAlignment(params)
     private var minZoomFactor = getFloat(params, "minZoom", DEFAULT_MIN_ZOOM)
     private var maxZoomFactor = getFloat(params, "maxZoom", DEFAULT_MAX_ZOOM)
@@ -763,7 +763,14 @@ class FlutterPDFView(
         pageLocations: SparseArray<RectF>? = null,
         force: Boolean = false,
     ) {
-        if (pageCount <= 0 || changingPagesPerRow) return
+        if (pageCount <= 0 || changingLayout) return
+        // After a resize PdfView changes its zoom before its scroll position, and
+        // reports pages in between. The pages are fitted to the new size next.
+        if (hasAppliedInitialFit &&
+            (container.width != lastFitWidth || container.height != lastFitHeight)
+        ) {
+            return
+        }
         val pairs = view.pagesPerRow == 2
         var page = jumpTarget ?: if (pairs) pinnedPage ?: firstVisiblePage else firstVisiblePage
         if (pageLocations != null && pageLocations.size() > 0) {
@@ -848,6 +855,31 @@ class FlutterPDFView(
         }
     }
 
+    /**
+     * Runs [change] and scrolls so that the middle of the view stays the same:
+     * setting PdfView's zoom leaves its scroll position in pixels, which is then
+     * another place in the document. With [keepTop], a view at the top stays there.
+     */
+    private inline fun keepingPlace(view: PdfView, keepTop: Boolean, change: () -> Unit) {
+        val zoom = view.zoom
+        val x = view.scrollX
+        val y = view.scrollY
+        val wasChanging = changingLayout
+        // The pages seen between the two steps are not where the reader is.
+        changingLayout = true
+        try {
+            change()
+        } finally {
+            changingLayout = wasChanging
+        }
+        val ratio = view.zoom / zoom
+        if (!firstContentLoaded || ratio == 1f) return
+        view.scrollTo(
+            ViewportMath.scrollAfterZoom(x, view.width, ratio),
+            if (keepTop && y <= 0) y else ViewportMath.scrollAfterZoom(y, view.height, ratio),
+        )
+    }
+
     private fun clampRelativeScale(scale: Float): Float =
         scale.coerceIn(minZoomFactor.coerceAtMost(maxZoomFactor), maxZoomFactor)
 
@@ -866,14 +898,14 @@ class FlutterPDFView(
         val page = currentPage
         val scale = lastRelativeScale
         val place = placeOnPage(view, page)
-        changingPagesPerRow = true
+        changingLayout = true
         try {
             withApplyingFitZoom { view.pagesPerRow = pagesPerRow }
             lastRelativeScale = scale
             applyFitZoom(view)
             place?.let { scrollToPlace(view, page, it) }
         } finally {
-            changingPagesPerRow = false
+            changingLayout = false
         }
         pinnedPage = page.takeIf { it >= 0 }
         return true
@@ -912,9 +944,11 @@ class FlutterPDFView(
         lastRelativeScale = relative
         lastFitWidth = width
         lastFitHeight = height
-        withApplyingFitZoom {
-            applyZoomLimits(view)
-            view.zoom = ViewportMath.toViewZoom(relative, fitZoom)
+        keepingPlace(view, keepTop = true) {
+            withApplyingFitZoom {
+                applyZoomLimits(view)
+                view.zoom = ViewportMath.toViewZoom(relative, fitZoom)
+            }
         }
         hasAppliedInitialFit = true
     }
@@ -930,8 +964,8 @@ class FlutterPDFView(
         view.maxZoom = maxOf(max, view.minZoom)
         val clampedZoom = view.zoom.coerceIn(min, max)
         if (clampedZoom != view.zoom) {
-            withApplyingFitZoom {
-                view.zoom = clampedZoom
+            keepingPlace(view, keepTop = false) {
+                withApplyingFitZoom { view.zoom = clampedZoom }
             }
         }
     }
@@ -1107,8 +1141,10 @@ class FlutterPDFView(
         val clamped = clampRelativeScale(scale)
         lastRelativeScale = clamped
         if (fitZoom > 0f) {
-            withApplyingFitZoom {
-                view.zoom = ViewportMath.toViewZoom(clamped, fitZoom)
+            keepingPlace(view, keepTop = false) {
+                withApplyingFitZoom {
+                    view.zoom = ViewportMath.toViewZoom(clamped, fitZoom)
+                }
             }
         }
         result.success(true)

@@ -11,6 +11,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.PointF
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -589,7 +590,8 @@ class FlutterPDFView(
         }
         val zoom = call.argument<Number>("scale")?.toFloat() ?: 1f
 
-        view.zoomTo(zoom)
+        // zoomTo alone keeps the offset in pixels, which is then another page.
+        view.zoomCenteredTo(zoom, PointF(view.width / 2f, view.height / 2f))
         view.loadPages()
         result.success(true)
     }

@@ -155,6 +155,14 @@ public class ViewportMathTest {
     }
 
     @Test
+    public void scrollAfterZoom_keepsTheMiddle() {
+        // 100 px scrolled in a view of 200 px: the middle is at 200 px, then at 500.
+        assertEquals(400, ViewportMath.scrollAfterZoom(100, 200, 2.5f));
+        assertEquals(100, ViewportMath.scrollAfterZoom(400, 200, 1 / 2.5f));
+        assertEquals(7, ViewportMath.scrollAfterZoom(7, 200, 1f));
+    }
+
+    @Test
     public void mostVisiblePage_ignoresRoundingInATie() {
         // Positions from a phone: both rows are 602.19 px tall.
         int[] pages = {0, 1, 2, 3};

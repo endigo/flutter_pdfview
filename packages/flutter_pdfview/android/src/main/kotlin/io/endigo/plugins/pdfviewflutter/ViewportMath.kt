@@ -1,5 +1,7 @@
 package io.endigo.plugins.pdfviewflutter
 
+import kotlin.math.roundToInt
+
 /** Mirrors Dart `PdfPageMode`. */
 enum class PageMode {
     SINGLE,
@@ -124,6 +126,14 @@ object ViewportMath {
         }
         return best
     }
+
+    /**
+     * The scroll position that keeps the content in the middle of a view of
+     * [viewSize] pixels there, when the zoom becomes [ratio] times as large.
+     */
+    @JvmStatic
+    fun scrollAfterZoom(scroll: Int, viewSize: Int, ratio: Float): Int =
+        ((scroll + viewSize / 2f) * ratio - viewSize / 2f).roundToInt()
 
     /**
      * Whether a jump to [target] has arrived, rather than waiting for PdfView to
