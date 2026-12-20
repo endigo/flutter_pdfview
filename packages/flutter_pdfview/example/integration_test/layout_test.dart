@@ -170,6 +170,19 @@ void main() {
             // Nothing but the gaps is left over.
             expect(width, greaterThan((size.width - 3 * spacing) / 2 - 2), reason: reason);
           }
+          if (!horizontal) continue;
+
+          await controller!.setPage(4);
+          await settle(tester);
+          final double scale = await controller!.getScale();
+          final List<({double left, double right})> last = await pagesShown(controller!, size);
+          expect(last, hasLength(1), reason: '$reason: $last');
+          expect(last.single.left, closeTo(size.width - last.single.right, 2), reason: reason);
+          if (Platform.isIOS) {
+            // As wide as one page of a pair of its own size.
+            final double widthOfPair = 1600 + (animate ? 2 : 3) * spacing.toDouble();
+            expect(scale, closeTo(size.width / widthOfPair, 0.002), reason: reason);
+          }
         }
       }
     }

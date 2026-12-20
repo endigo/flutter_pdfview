@@ -1038,10 +1038,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     private func pairSize(of page: PDFPage) -> CGSize? {
         guard let document = pdfView.document, pdfView.scaleFactor > 0 else { return nil }
         let index = document.index(for: page)
-        guard index != NSNotFound else { return nil }
-        // A last page on its own is measured like the pair before it.
-        let first = index % 2 == 0 && index == document.pageCount - 1 ? index - 2 : index - index % 2
-        guard let left = document.page(at: first), let right = document.page(at: first + 1) else { return nil }
+        guard index != NSNotFound, let left = document.page(at: index - index % 2) else { return nil }
+        // A last page on its own is measured as if it had a partner of its own
+        // size, so it does not become larger than the pages of a pair.
+        let right = document.page(at: index - index % 2 + 1) ?? left
         let sizes = [left, right].map { Self.rotatedSize(of: $0, box: pdfView.displayBox) }
         let height = max(sizes[0].height, sizes[1].height)
         if pdfView.displayMode == .twoUpContinuous {
