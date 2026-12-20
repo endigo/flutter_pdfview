@@ -245,7 +245,8 @@ Android has a Robolectric/JUnit suite run via `melos run test:android` (wraps
 `scripts/run_android_unit_tests.sh`; set `ANDROID_MODULE=packages/flutter_pdfview_android_pdfium/android`
 for the PDFium package, whose suite includes `FlutterPDFViewTextLayerTest` for the
 unsupported-path codes, or `packages/flutter_pdfview_android_rust/android` for the Rust
-package). Keep all green.
+package). It needs Java 21: with Java 17, `FlutterPDFViewLayoutTest`, which lays out a real `PdfView`,
+is skipped. Keep all green.
 
 `flutter_pdfview_rust` has three suites:
 

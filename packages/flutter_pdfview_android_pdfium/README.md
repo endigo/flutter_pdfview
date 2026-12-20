@@ -53,7 +53,7 @@ dependencyResolutionManagement {
   `UnsupportedError`, and `isTextLayerSupported()` returns `false`
 - One page at a time, from left to right: `pageMode` and `rightToLeft` have no effect
 - `getOutline` returns titles and pages, but no places on the page (`target`) and no web
-  addresses (`uri`)
+  addresses (`uri`). It stops after 10,000 entries, 32 levels or a million characters of titles
 - With `animatePageChanges: false`, dragging a zoomed page can still move into the next one
 - In sepia, a `backgroundColor` lighter than the paper comes out as the paper color
 - Adds the PDFium native libraries (several MB per CPU architecture) to your app

@@ -302,7 +302,8 @@ default engine, which cannot read outlines, `isOutlineSupported()` is `false` an
 `pageIndex` is null for a heading that only groups its `children`, and for a web link, which has
 a `uri`. `target` is the place on the page, if the document names one, in the same
 coordinates as [`onPageTap`](#detecting-taps-ontap). The PDFium engine gives neither `uri` nor
-`target`. The example app's
+`target`. A very large outline is cut short, after 10,000 entries with PDFium and 100,000 with
+the Rust engine. The example app's
 [`contents_panel.dart`](example/lib/src/contents_panel.dart) shows the tree in a sheet.
 
 ## Android engines
