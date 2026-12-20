@@ -21,7 +21,8 @@ it draws them with a [renderer written in Rust](#web-and-desktop), which Android
 ### Reader examples
 
 The [example app](example/) includes a picture book with timed page turns,
-a reader with thumbnail previews and bookmarks, and an Arabic edition with
+a reader with thumbnail previews and bookmarks, a two-page reader for tablets
+and foldables, a book with a page flip animation, and an Arabic edition with
 right-to-left swipes. Tap the code icon in each reader to see how it works.
 
 <table>

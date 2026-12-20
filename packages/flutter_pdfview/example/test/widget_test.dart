@@ -3,6 +3,8 @@
 // layer, so the Flutter side of each screen can be driven here. The real
 // viewers are covered by integration_test/.
 
+import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -221,6 +223,196 @@ void main() {
         <String, Object?>{'page': 0, 'withAnimation': false},
       );
       expect(viewIds, hasLength(1));
+    }, variant: iOS);
+
+    Future<void> openSpread(
+      WidgetTester tester,
+      Size size, {
+      ReaderShowcase demo = ReaderShowcase.spread,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(home: ShowcaseScreen(demo: demo)));
+      await tester.pumpAndSettle();
+    }
+
+    List<int> shownPages(WidgetTester tester) => tester
+        .widgetList<PDFView>(find.byType(PDFView))
+        .map((PDFView view) => view.defaultPage)
+        .toList();
+
+    testWidgets('a tablet shows two pages, and folding keeps the place', (
+      WidgetTester tester,
+    ) async {
+      await openSpread(tester, const Size(1280, 800));
+      expect(shownPages(tester), <int>[0], reason: 'the cover is on its own');
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[1, 2]);
+      expect(find.text('Pages 2–3 of 5'), findsOneWidget);
+      final Rect left = tester.getRect(find.byType(PDFView).first);
+      final Rect right = tester.getRect(find.byType(PDFView).last);
+      expect((left.right, right.left), (634, 646), reason: 'a small space in the middle');
+      expect(left.width, moreOrLessEquals(right.width));
+      expect(left.height, moreOrLessEquals(right.height));
+
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[1]);
+      await tester.drag(find.byType(PageView), const Offset(-380, 0));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[2]);
+
+      tester.view.physicalSize = const Size(1280, 800);
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[1, 2], reason: 'page 3 is still in view');
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[3, 4]);
+      expect(tester.widget<IconButton>(_iconButton('Next')).onPressed, isNull);
+
+      await tester.tap(find.byTooltip('Pair the cover with page 2'));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[2, 3]);
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[4]);
+      expect(tester.takeException(), isNull);
+    }, variant: iOS);
+
+    testWidgets('pages stay clear of a hinge, also off center', (WidgetTester tester) async {
+      const Rect hinge = Rect.fromLTWH(260, 0, 30, 720);
+      tester.view.displayFeatures = const <DisplayFeature>[
+        DisplayFeature(
+          bounds: Rect.fromLTWH(270, 0, 20, 20),
+          type: DisplayFeatureType.cutout,
+          state: DisplayFeatureState.unknown,
+        ),
+        DisplayFeature(
+          bounds: hinge,
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+      await openSpread(tester, const Size(560, 720));
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[1, 2], reason: 'narrow, but split in two');
+      final Rect left = tester.getRect(find.byType(PDFView).first);
+      final Rect right = tester.getRect(find.byType(PDFView).last);
+      expect((left.right, right.left), (hinge.left, hinge.right));
+      expect(
+        left.width,
+        moreOrLessEquals(right.width),
+        reason: 'the sides differ, the pages do not',
+      );
+    }, variant: iOS);
+
+    testWidgets('pages stay clear of an inset on one side', (WidgetTester tester) async {
+      // The status bar of a foldable iPhone is in the top right corner.
+      tester.view.padding = const FakeViewPadding(right: 84);
+      await openSpread(tester, const Size(466, 678));
+      final Rect page = tester.getRect(find.byType(PDFView));
+      expect(page.right, lessThanOrEqualTo(466 - 84));
+      expect(tester.getCenter(find.text('Page 1 of 5')).dx, moreOrLessEquals(page.center.dx));
+
+      tester.view.physicalSize = const Size(669, 951);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pumpAndSettle();
+      final Rect left = tester.getRect(find.byType(PDFView).first);
+      final Rect right = tester.getRect(find.byType(PDFView).last);
+      expect((left.right, right.left), (328.5, 340.5));
+      expect(right.right, lessThanOrEqualTo(669 - 84));
+      expect(left.width, moreOrLessEquals(right.width));
+      expect(tester.getCenter(find.text('Pages 2–3 of 5')).dx, moreOrLessEquals(334.5));
+    }, variant: iOS);
+
+    testWidgets('a horizontal fold or a cutout does not split a phone', (
+      WidgetTester tester,
+    ) async {
+      tester.view.displayFeatures = const <DisplayFeature>[
+        DisplayFeature(
+          bounds: Rect.fromLTWH(0, 422, 390, 0),
+          type: DisplayFeatureType.fold,
+          state: DisplayFeatureState.postureFlat,
+        ),
+        DisplayFeature(
+          bounds: Rect.fromLTWH(180, 0, 30, 30),
+          type: DisplayFeatureType.cutout,
+          state: DisplayFeatureState.unknown,
+        ),
+      ];
+      await openSpread(tester, const Size(390, 844));
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[1]);
+    }, variant: iOS);
+
+    testWidgets('a page flips by button, tap and drag, and the PDF pages come back', (
+      WidgetTester tester,
+    ) async {
+      await openSpread(tester, const Size(1280, 800), demo: ReaderShowcase.flip);
+      expect(shownPages(tester), <int>[0]);
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(shownPages(tester), isEmpty, reason: 'pictures stand in during a turn');
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[1, 2]);
+      expect(find.text('Pages 2–3 of 5'), findsOneWidget);
+
+      await tester.timedDragFrom(
+        const Offset(900, 400),
+        const Offset(-200, 0),
+        const Duration(seconds: 2),
+      );
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[1, 2], reason: 'a short, slow drag falls back');
+      await tester.flingFrom(const Offset(900, 400), const Offset(-200, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[3, 4]);
+      expect(tester.widget<IconButton>(_iconButton('Next')).onPressed, isNull);
+
+      await tester.tapAt(const Offset(1000, 400));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[3, 4], reason: 'there is no page after the last');
+      await tester.tapAt(const Offset(300, 400));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[1, 2]);
+
+      // A second tap during a turn counts too.
+      await tester.tapAt(const Offset(300, 400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tapAt(const Offset(1000, 400));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tapAt(const Offset(1000, 400));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[3, 4]);
+      await tester.tap(find.byTooltip('Previous'));
+      await tester.pumpAndSettle();
+
+      // Folding in the middle of a turn opens the page it was going to.
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[3]);
+      await tester.drag(find.byType(GestureDetector).first, const Offset(300, 0));
+      await tester.pumpAndSettle();
+      expect(shownPages(tester), <int>[2]);
+      expect(tester.takeException(), isNull);
+    }, variant: iOS);
+
+    testWidgets('reduced motion opens the next page at once', (WidgetTester tester) async {
+      await open(tester, ReaderShowcase.flip, reducedMotion: true);
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pump();
+      expect(shownPages(tester), isNot(contains(0)));
+      expect(shownPages(tester), contains(1));
     }, variant: iOS);
 
     testWidgets('one page disables navigation and controls fit a narrow phone', (
