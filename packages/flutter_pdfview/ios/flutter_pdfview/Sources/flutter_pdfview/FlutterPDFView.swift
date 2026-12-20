@@ -2657,6 +2657,19 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         return false
     }
 
+    /// PDFKit has a double tap of its own, which zooms by another factor. Both
+    /// would act on one double tap, and ours would undo what PDFKit just did.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        isDoubleTap(gestureRecognizer) && isDoubleTap(otherGestureRecognizer)
+    }
+
+    private func isDoubleTap(_ recognizer: UIGestureRecognizer) -> Bool {
+        (recognizer as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
+    }
+
     // `UIView` already implements this, so this is an override rather than a
     // plain `UIGestureRecognizerDelegate` conformance — same as Objective-C.
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
