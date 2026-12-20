@@ -1,3 +1,12 @@
+## 2.1.1
+
+Example app and documentation only. No changes to the plugin's API or native code.
+
+- **Example app**: two new readers, each with a copyable snippet:
+  - **Two-page reader**: two pages side by side on tablets, unfolded phones and wide windows, and one page elsewhere. It keeps clear of a hinge and keeps your place when the device is folded or turned ([#89](https://github.com/endigo/flutter_pdfview/issues/89))
+  - **Page flip reader**: drag, tap or use the arrows to turn the pages like a printed book
+- **Custom controls** zooms out to 50%, with `minZoom: 0.5`
+
 ## 2.1.0
 
 Web, macOS, Windows and Linux support, and the same engine as an option on Android.
