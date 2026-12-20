@@ -19,7 +19,7 @@ Two pages side by side, right-to-left reading, sepia pages, contents and tap pos
   - `setScale` and `setZoomLimits` keep the middle of the view where it is. Zooming in on page 20 used to show page 8
   - The default engine keeps the page when the view is resized or the device is turned. It could end on another page, or with the pages partly out of view
   - The default engine no longer reports other pages while it opens a document on `defaultPage`
-- **README**: how to lay out pages, and what to do about "Trying to create a platform view of unregistered type" on Android ([#178](https://github.com/endigo/flutter_pdfview/issues/178))
+- **README**: how to lay out pages, how the Android engines compare in speed, memory and size, and what to do about "Trying to create a platform view of unregistered type" on Android ([#178](https://github.com/endigo/flutter_pdfview/issues/178))
 - **Example app**: display settings and contents in the Reader, and all new options in the Playground
 - Depends on `flutter_pdfview_platform_interface ^1.2.0` and `flutter_pdfview_rust ^0.1.1`
 
