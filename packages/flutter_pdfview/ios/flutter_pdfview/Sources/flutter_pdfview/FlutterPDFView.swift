@@ -2535,7 +2535,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                     let currentScale = pdfView.scaleFactor
                     pdfView.minScaleFactor = minScale
                     pdfView.maxScaleFactor = maxScale
+                    // PDFKit may have fitted a page of another size by itself.
                     let nearFit = lastFitScale <= 0
+                        || abs(currentScale - pdfView.scaleFactorForSizeToFit) < 0.001
                         || abs(currentScale - lastFitScale) <= max(0.02, lastFitScale * 0.02)
                     let target = nearFit
                         ? fitScale

@@ -84,6 +84,32 @@ void main() {
     expect(shrunk, closeTo(freshSmall, freshSmall * 0.005));
   });
 
+  testWidgets('pages of different sizes are each fitted', (WidgetTester tester) async {
+    for (final bool animate in <bool>[true, false]) {
+      PDFViewController? controller;
+      await tester.pumpWidget(
+        host(
+          const Size(360, 500),
+          PDFView(
+            key: ValueKey<bool>(animate),
+            source: const PdfSource.asset('assets/demo-outline.pdf'),
+            swipeHorizontal: true,
+            animatePageChanges: animate,
+            onViewCreated: (PDFViewController c) => controller = c,
+          ),
+        ),
+      );
+      await until(tester, () async => controller != null);
+      await settle(tester);
+      // Pages 3 and 4 are 600 and 300 points wide, the others 400.
+      for (final (int page, double width) in <(int, double)>[(3, 600), (4, 300), (1, 400)]) {
+        await controller!.setPage(page);
+        await settle(tester);
+        expect(await controller!.getScale(), closeTo(360 / width, 0.02), reason: 'page $page');
+      }
+    }
+  }, skip: !Platform.isIOS);
+
   testWidgets('page mode and direction change in place and keep the page', (
     WidgetTester tester,
   ) async {
