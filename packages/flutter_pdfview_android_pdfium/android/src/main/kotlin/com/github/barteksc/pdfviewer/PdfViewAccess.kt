@@ -36,6 +36,8 @@ internal fun PDFView.pagePointAt(x: Float, y: Float): PagePoint? {
     } catch (_: PageRenderingException) {
         return null
     }
+    // Only the first attempt throws. Measuring a page that is not open does too.
+    if (file.pageHasError(page)) return null
     // The library only tells page sizes in pixels, so measure how large a square
     // of 1000 points comes out on a page drawn at MEASURE by MEASURE pixels.
     val square = file.mapRectToDevice(page, 0, 0, MEASURE, MEASURE, RectF(0f, 0f, 1000f, 1000f))

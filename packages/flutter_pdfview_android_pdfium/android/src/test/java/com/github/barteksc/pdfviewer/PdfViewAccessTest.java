@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import android.graphics.RectF;
 
+import com.github.barteksc.pdfviewer.exception.PageRenderingException;
 import com.shockwave.pdfium.util.SizeF;
 
 import org.junit.Before;
@@ -68,6 +69,22 @@ public class PdfViewAccessTest {
         when(view.getCurrentYOffset()).thenReturn(-100f);
         assertPoint(0, 0, PdfViewAccessKt.pagePointAt(view, 100, 0));
         assertPoint(50, 100, PdfViewAccessKt.pagePointAt(view, 300, 400));
+    }
+
+    /** The library throws when a page that could not be opened is measured. */
+    @Test
+    public void damagedPage_isNull() throws Exception {
+        when(view.isSwipeVertical()).thenReturn(true);
+        when(view.getCurrentYOffset()).thenReturn(-1900f);
+        // As for every tap after the first one, which makes openPage throw.
+        when(file.openPage(1)).thenReturn(false);
+        when(file.pageHasError(1)).thenReturn(true);
+        when(file.mapRectToDevice(eq(1), anyInt(), anyInt(), anyInt(), anyInt(), any(RectF.class)))
+                .thenThrow(new NullPointerException());
+        assertNull(PdfViewAccessKt.pagePointAt(view, 400, 300));
+
+        when(file.openPage(1)).thenThrow(new PageRenderingException(1, new RuntimeException()));
+        assertNull(PdfViewAccessKt.pagePointAt(view, 400, 300));
     }
 
     @Test
