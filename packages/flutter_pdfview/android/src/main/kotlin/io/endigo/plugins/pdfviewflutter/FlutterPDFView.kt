@@ -886,11 +886,13 @@ class FlutterPDFView(
     private fun applyZoomLimits(view: PdfView) {
         lastRelativeScale = clampRelativeScale(lastRelativeScale)
         if (fitZoom <= 0f) return
-        val min = minZoomFactor.coerceAtMost(maxZoomFactor)
-        val max = maxZoomFactor
-        view.minZoom = ViewportMath.toViewZoom(min, fitZoom)
-        view.maxZoom = ViewportMath.toViewZoom(max, fitZoom)
-        val clampedZoom = view.zoom.coerceIn(view.minZoom, view.maxZoom)
+        val min = ViewportMath.toViewZoom(minZoomFactor.coerceAtMost(maxZoomFactor), fitZoom)
+        val max = ViewportMath.toViewZoom(maxZoomFactor, fitZoom)
+        view.minZoom = min
+        // PdfView raises a minimum below 0.5, and throws on the next pinch or
+        // double tap if its maximum is then smaller.
+        view.maxZoom = maxOf(max, view.minZoom)
+        val clampedZoom = view.zoom.coerceIn(min, max)
         if (clampedZoom != view.zoom) {
             withApplyingFitZoom {
                 view.zoom = clampedZoom

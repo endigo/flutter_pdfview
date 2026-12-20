@@ -11,19 +11,24 @@ MODULE="${ANDROID_MODULE:-packages/flutter_pdfview/android}"
 cd "$ROOT/$MODULE"
 
 if [[ -z "${JAVA_HOME:-}" ]]; then
-  if [[ -d /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ]]; then
-    export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-  elif [[ -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]]; then
-    export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-  fi
+  # Java 21 first: tests that lay out pairs of pages are skipped below Java 18.
+  for home in \
+    /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+    "/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
+    /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home; do
+    if [[ -d "$home" ]]; then
+      export JAVA_HOME="$home"
+      break
+    fi
+  done
 fi
 if [[ -n "${JAVA_HOME:-}" ]]; then
   export PATH="$JAVA_HOME/bin:$PATH"
 fi
 
 if ! command -v java >/dev/null || ! java -version >/dev/null 2>&1; then
-  echo "No working JRE found. Install with: brew install openjdk@17" >&2
-  echo "Then: export JAVA_HOME=\"/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home\"" >&2
+  echo "No working JRE found. Install with: brew install openjdk@21" >&2
+  echo "Then: export JAVA_HOME=\"/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home\"" >&2
   exit 1
 fi
 

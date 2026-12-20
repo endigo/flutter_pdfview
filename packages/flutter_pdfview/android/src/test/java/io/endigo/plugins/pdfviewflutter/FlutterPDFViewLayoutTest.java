@@ -1,0 +1,153 @@
+package io.endigo.plugins.pdfviewflutter;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.PointF;
+import android.hardware.display.DisplayManager;
+import android.view.ContextThemeWrapper;
+import android.view.Display;
+import android.view.ViewGroup;
+
+import androidx.pdf.PdfDocument;
+import androidx.pdf.PdfPoint;
+import androidx.pdf.view.PdfView;
+
+import org.junit.BeforeClass;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import io.flutter.plugin.common.BinaryMessenger;
+import io.flutter.plugin.common.MethodCall;
+import io.flutter.plugin.common.MethodChannel;
+
+/**
+ * Zoom and scroll position of a real {@code PdfView}, 400 x 600 pixels large,
+ * with a document of five pages of 400 x 600 points whose content never loads.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+public class FlutterPDFViewLayoutTest {
+
+    private FlutterPDFView view;
+    private PdfView pdfView;
+
+    @BeforeClass
+    public static void needsJava18() {
+        // For Math.ceilDiv, which androidx.pdf lays out pairs with.
+        assumeTrue(Integer.parseInt(System.getProperty("java.specification.version")) >= 18);
+    }
+
+    private static PdfDocument.PageInfo pageInfo(int page) {
+        return new PdfDocument.PageInfo(page, 600, 400, Collections.emptyList());
+    }
+
+    private static PdfDocument document() {
+        return (PdfDocument) Proxy.newProxyInstance(
+                FlutterPDFViewLayoutTest.class.getClassLoader(),
+                new Class<?>[] {PdfDocument.class},
+                (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "getPageCount":
+                            return 5;
+                        case "getPageInfo":
+                            return pageInfo((Integer) args[0]);
+                        case "getPageBitmapSource":
+                            return mock(PdfDocument.BitmapSource.class);
+                        case "getPageLinks":
+                            return new PdfDocument.PdfPageLinks(
+                                    Collections.emptyList(), Collections.emptyList());
+                        case "equals":
+                            return proxy == args[0];
+                        case "hashCode":
+                            return 1;
+                        default:
+                            Class<?> type = method.getReturnType();
+                            if (type == boolean.class) return false;
+                            return type == int.class ? 0 : null;
+                    }
+                });
+    }
+
+    private void open(Map<String, Object> params) throws Exception {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        // Robolectric's activity has no display of its own.
+        Context context = new ContextThemeWrapper(activity, android.R.style.Theme_Light_NoTitleBar) {
+            @Override
+            public Display getDisplay() {
+                return getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+            }
+        };
+        view = new FlutterPDFView(context, mock(BinaryMessenger.class), 47, params);
+        ViewGroup container = (ViewGroup) view.getView();
+        pdfView = (PdfView) container.getChildAt(0);
+        activity.setContentView(container, new ViewGroup.LayoutParams(400, 600));
+        ShadowLooper.idleMainLooper();
+        List<PdfDocument.PageInfo> infos = new ArrayList<>();
+        for (int page = 0; page < 5; page++) infos.add(pageInfo(page));
+        call("onDocumentOpened", new Class<?>[] {PdfDocument.class, List.class}, document(), infos);
+        for (int i = 0; i < 20; i++) {
+            Thread.sleep(10);
+            ShadowLooper.idleMainLooper();
+        }
+        call("onFirstContentLoad", new Class<?>[0]);
+        pdfView = (PdfView) container.getChildAt(0);
+    }
+
+    private void call(String name, Class<?>[] types, Object... args) throws Exception {
+        Method method = FlutterPDFView.class.getDeclaredMethod(name, types);
+        method.setAccessible(true);
+        method.invoke(view, args);
+    }
+
+    private void invoke(String method, Object arguments) {
+        MethodChannel.Result result = mock(MethodChannel.Result.class);
+        view.onMethodCall(new MethodCall(method, arguments), result);
+        verify(result).success(any());
+    }
+
+    private void set(String key, Object value) {
+        MethodChannel.Result result = mock(MethodChannel.Result.class);
+        view.onMethodCall(new MethodCall("updateSettings", Collections.singletonMap(key, value)), result);
+    }
+
+    private PointF topLeftOf(int page) {
+        return pdfView.pdfToViewPoint(new PdfPoint(page, 0f, 0f));
+    }
+
+    @Test
+    public void zoomLimits_stayInOrderWhenAPairFitsBelowThePdfViewMinimum() throws Exception {
+        Map<String, Object> params = new HashMap<>();
+        params.put("pageMode", "double");
+        params.put("maxZoom", 1.0);
+        open(params);
+        assertEquals(400 / 808f, pdfView.getZoom(), 1e-4);
+        assertEquals(0.5f, pdfView.getMinZoom(), 0);
+        assertEquals(0.5f, pdfView.getMaxZoom(), 0);
+
+        Map<String, Object> limits = new HashMap<>();
+        limits.put("minZoom", 1.0);
+        limits.put("maxZoom", 0.5);
+        for (Map.Entry<String, Object> limit : limits.entrySet()) set(limit.getKey(), limit.getValue());
+        assertTrue(pdfView.getMaxZoom() >= pdfView.getMinZoom());
+    }
+}

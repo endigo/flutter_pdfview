@@ -160,7 +160,8 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          # The unit tests need Java 18 or newer, as androidx.pdf does off device.
+          java-version: '21'
           # Caches ~/.gradle so dependencies are not downloaded on every run.
           cache: gradle
       - uses: subosito/flutter-action@v2
