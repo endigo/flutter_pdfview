@@ -90,6 +90,59 @@ public class ViewportMathTest {
                 new int[0], new float[0], new float[0], 1000f, 7));
     }
 
+    // ------------------------------------------------------------ two pages
+
+    @Test
+    public void pagesPerRow_followsTheMode() {
+        assertEquals(1, ViewportMath.pagesPerRow(PageMode.SINGLE, 5, 4000, 2f));
+        assertEquals(2, ViewportMath.pagesPerRow(PageMode.DOUBLE, 5, 100, 2f));
+        // 600 dp at density 2 is 1200 pixels.
+        assertEquals(1, ViewportMath.pagesPerRow(PageMode.AUTO, 5, 1199, 2f));
+        assertEquals(2, ViewportMath.pagesPerRow(PageMode.AUTO, 5, 1200, 2f));
+    }
+
+    @Test
+    public void pagesPerRow_onePage_isOne() {
+        assertEquals(1, ViewportMath.pagesPerRow(PageMode.DOUBLE, 1, 4000, 2f));
+    }
+
+    @Test
+    public void rowWidth_isTheWidestPageOfEachColumnAndTheGap() {
+        float[] widths = {400f, 300f, 200f, 500f, 450f};
+        assertEquals(500f, ViewportMath.rowWidth(widths, 1, 8f), EPS);
+        assertEquals(450f + 8f + 500f, ViewportMath.rowWidth(widths, 2, 8f), EPS);
+        assertEquals(0f, ViewportMath.rowWidth(new float[0], 1, 8f), EPS);
+    }
+
+    /** Rows of 400 px with gaps of 8 px, scrolled by `offset` in a 1000 px view. */
+    private static int currentPageOfPairs(float offset, Integer pinned) {
+        int[] pages = {0, 1, 2, 3, 4, 5, 6};
+        float[] tops = new float[pages.length];
+        float[] bottoms = new float[pages.length];
+        for (int i = 0; i < pages.length; i++) {
+            tops[i] = (pages[i] / 2) * 408f - offset;
+            bottoms[i] = tops[i] + 400f;
+        }
+        return ViewportMath.currentPageOfPairs(pages, tops, bottoms, 1000f, 0, pinned);
+    }
+
+    @Test
+    public void currentPageOfPairs_isTheFirstOfTheMostVisiblePair() {
+        assertEquals(0, currentPageOfPairs(0f, null));
+        assertEquals(2, currentPageOfPairs(200f, null));
+        assertEquals(4, currentPageOfPairs(600f, null));
+    }
+
+    @Test
+    public void currentPageOfPairs_keepsThePinnedPageWhileItsPairIsShown() {
+        assertEquals(1, currentPageOfPairs(0f, 1));
+        // Another pair comes first, but all of the pinned one is visible.
+        assertEquals(3, currentPageOfPairs(0f, 3));
+        // Scrolled away from the pinned pair.
+        assertEquals(2, currentPageOfPairs(200f, 1));
+        assertEquals(4, currentPageOfPairs(600f, 3));
+    }
+
     // ------------------------------------------------------------ text layer availability
 
     @Test

@@ -14,6 +14,7 @@ import static org.mockito.Mockito.verify;
 
 import android.content.Context;
 import android.content.res.TypedArray;
+import android.graphics.drawable.ColorDrawable;
 import android.view.ContextThemeWrapper;
 import android.view.ViewGroup;
 
@@ -102,6 +103,45 @@ public class FlutterPDFViewLifecycleTest {
 
         view.dispose();
         assertEquals(0, container.getChildCount());
+    }
+
+    private static int backgroundOf(android.view.View view) {
+        return ((ColorDrawable) view.getBackground()).getColor();
+    }
+
+    @Test
+    public void sepia_drawsTheBackgroundOutsideTheFilteredLayer() {
+        Map<String, Object> params = new HashMap<>();
+        params.put("colorMode", "sepia");
+        params.put("backgroundColor", 0xFFFFFFFF);
+        FlutterPDFView view = new FlutterPDFView(
+                RuntimeEnvironment.getApplication(), mock(BinaryMessenger.class), 44, params);
+        ViewGroup container = (ViewGroup) view.getView();
+
+        assertEquals(android.view.View.LAYER_TYPE_HARDWARE, container.getChildAt(0).getLayerType());
+        assertEquals(0xFFFFFFFF, backgroundOf(container));
+        assertEquals(0x00000000, backgroundOf(container.getChildAt(0)));
+
+        Map<String, Object> settings = new HashMap<>();
+        settings.put("colorMode", "light");
+        view.onMethodCall(new MethodCall("updateSettings", settings), mock(MethodChannel.Result.class));
+        assertEquals(android.view.View.LAYER_TYPE_NONE, container.getChildAt(0).getLayerType());
+        assertEquals(0x00000000, backgroundOf(container));
+        assertEquals(0xFFFFFFFF, backgroundOf(container.getChildAt(0)));
+
+        view.dispose();
+    }
+
+    @Test
+    public void sepia_withoutBackground_isTheColorOfThePaper() {
+        Map<String, Object> params = new HashMap<>();
+        params.put("colorMode", "sepia");
+        FlutterPDFView view = new FlutterPDFView(
+                RuntimeEnvironment.getApplication(), mock(BinaryMessenger.class), 45, params);
+
+        assertEquals(PdfColorMatrix.SEPIA_PAPER, backgroundOf(view.getView()));
+
+        view.dispose();
     }
 
     @Test
