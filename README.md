@@ -50,7 +50,6 @@ packages do not carry their own. Run `melos bootstrap` after changing any
 ## Contributing
 
 Issues and pull requests: <https://github.com/endigo/flutter_pdfview/issues>.
-The project is [looking for maintainers][maintainers].
 
 [androidx-pdf]: https://developer.android.com/jetpack/androidx/releases/pdf
 [apv]: https://github.com/marain87/AndroidPdfViewer
@@ -62,4 +61,3 @@ The project is [looking for maintainers][maintainers].
 [federated]: https://docs.flutter.dev/packages-and-plugins/developing-packages#federated-plugins
 [workspace]: https://dart.dev/tools/pub/workspaces
 [melos]: https://melos.invertase.dev
-[maintainers]: https://github.com/endigo/flutter_pdfview/issues/270
