@@ -126,6 +126,50 @@ void main() {
     });
   });
 
+  group('a change of the layout during a move', () {
+    Future<void> resize(ViewerTester viewer, Size size) async {
+      viewer.tester.view.physicalSize = size;
+      await viewer.tester.pumpAndSettle();
+    }
+
+    testWidgets('an animated setPage still ends on its page', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await viewer.controller!.setPage(3, withAnimation: true);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+      await resize(viewer, const Size(800, 600));
+      expect(await viewer.page(), 3);
+      expect(await viewer.position(), const Offset(0, -3 * 1208));
+    });
+
+    testWidgets('a page turned by a swipe is not shown halfway', (WidgetTester tester) async {
+      for (final bool pageFling in <bool>[true, false]) {
+        final ViewerTester viewer = ViewerTester(tester);
+        await viewer.pump(settings: PdfViewSettings(swipeHorizontal: true, pageFling: pageFling));
+        await tester.flingFrom(center, const Offset(-250, 0), 1500);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 50));
+        await resize(viewer, const Size(500, 600));
+        final int page = (await viewer.page())!;
+        expect((await viewer.position()).dx, page * -508, reason: 'pageFling: $pageFling');
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('a jump survives a new page mode', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      final PdfViewSettings single = PdfViewSettings();
+      await viewer.pump(settings: single);
+      await viewer.controller!.setPage(2, withAnimation: true);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+      await update(viewer, single, PdfViewSettings(pageMode: PdfPageMode.double));
+      expect(await viewer.page(), 2);
+      expect(await viewer.position(), const Offset(0, -298));
+    });
+  });
+
   group('right to left', () {
     final PdfViewSettings horizontal = PdfViewSettings(swipeHorizontal: true);
     final PdfViewSettings rightToLeft = PdfViewSettings(swipeHorizontal: true, rightToLeft: true);

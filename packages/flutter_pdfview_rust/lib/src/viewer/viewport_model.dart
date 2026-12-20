@@ -148,13 +148,14 @@ class ViewportModel extends ChangeNotifier {
   Offset withMain(double target) => _fromAxes(target, _crossOfOffset(_offset));
 
   /// Scrolls to [target]. [page] names the page a jump was aimed at; pass false
-  /// for [arrived] while it is still on its way there.
-  void scrollTo(Offset target, {int? page, bool arrived = true}) {
+  /// for [arrived] while it is still on its way there, and false for [notify]
+  /// while the widget tree is being laid out.
+  void scrollTo(Offset target, {int? page, bool arrived = true, bool notify = true}) {
     final Offset from = _offset;
     final int? pinned = _pinnedPage;
     _offset = _clamp(target, _zoom);
     _pinnedPage = arrived && page != null ? page : _ifShown(page) ?? _ifShown(pinned);
-    if (_offset != from || _pinnedPage != pinned) notifyListeners();
+    if (notify && (_offset != from || _pinnedPage != pinned)) notifyListeners();
   }
 
   /// [page] while its pair is the one the reader is on, null otherwise.

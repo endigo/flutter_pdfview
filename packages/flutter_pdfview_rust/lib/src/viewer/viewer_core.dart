@@ -239,6 +239,7 @@ class ViewerCore {
       ),
       alignTop: options.pageAlignment == PageAlignment.top,
     );
+    motion.layoutChanged();
     final int? page = _initialPage;
     if (page != null) {
       _initialPage = null;
@@ -266,10 +267,7 @@ class ViewerCore {
     // open.
     if (password is String) unawaited(unlock(password));
     if (!options.enableSwipe) motion.stop();
-    if (_layoutSettings.any(updates.containsKey)) {
-      motion.stop();
-      _configureLayout();
-    }
+    if (_layoutSettings.any(updates.containsKey)) _configureLayout();
     if (updates.containsKey('minZoom') || updates.containsKey('maxZoom')) {
       setZoomLimits(options.minZoom, options.maxZoom);
     }

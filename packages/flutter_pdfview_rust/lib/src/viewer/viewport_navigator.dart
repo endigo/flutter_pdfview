@@ -26,18 +26,29 @@ class ViewportNavigator {
 
   int get _pageCount => viewport.layout?.pageCount ?? 0;
 
-  void _moveTo(Offset target, {int? page, required bool animate}) {
+  void _moveTo(Offset target, {int? page, required bool animate, Offset? Function()? again}) {
     if (animate && !disableAnimations) {
-      motion.scrollTo(target, page: page);
+      motion.scrollTo(target, page: page, again: again);
     } else {
       motion.stop();
       viewport.scrollTo(target, page: page);
     }
   }
 
+  /// Animates to what [target] returns, also if the layout changes on the way.
+  void _slideTo(Offset Function() target, {int? page}) =>
+      _moveTo(target(), page: page, animate: true, again: target);
+
   /// Shows the start of [page], which must exist.
-  void goToPage(int page, {bool animate = false}) =>
-      _moveTo(viewport.pageOffset(page), page: page, animate: animate);
+  void goToPage(int page, {bool animate = false}) => animate
+      ? _slideTo(() => viewport.pageOffset(page), page: page)
+      : _moveTo(viewport.pageOffset(page), page: page, animate: false);
+
+  /// The scroll offset nearest to the current one at which [page] is at rest.
+  Offset _restingOn(int page) {
+    final (:double min, :double max) = viewport.layout!.restRange(page, viewport.zoom);
+    return viewport.clampOffset(viewport.withMain(viewport.mainOffset.clamp(min, max)));
+  }
 
   /// Shows [point] on [page], or its start without one.
   void goToPoint(int page, Offset? point) {
@@ -45,13 +56,13 @@ class ViewportNavigator {
     if (point == null) {
       goToPage(page, animate: true);
     } else {
-      _moveTo(viewport.pointOffset(page, point), page: _inPair(page), animate: true);
+      _slideTo(() => viewport.pointOffset(page, point), page: _inPair(page));
     }
   }
 
   /// Brings [rect] on [page] into view.
   void reveal(int page, Rect rect) =>
-      _moveTo(viewport.revealOffset(page, rect), page: _inPair(page), animate: true);
+      _slideTo(() => viewport.revealOffset(page, rect), page: _inPair(page));
 
   /// [page] when two are shown, where the offset does not tell which is meant.
   int? _inPair(int page) => viewport.layout!.pagesPerRow > 1 ? page : null;
@@ -81,11 +92,7 @@ class ViewportNavigator {
     if (direction > 0 ? start.dx < range.max - 1 : start.dx > range.min + 1) return false;
     final int page = viewport.layout!.neighbor(from, direction.toInt());
     if (page == from) return false;
-    final ({double min, double max}) rest = viewport.layout!.restRange(page, viewport.zoom);
-    _moveTo(
-      viewport.clampOffset(viewport.withMain(viewport.mainOffset.clamp(rest.min, rest.max))),
-      animate: false,
-    );
+    _moveTo(_restingOn(page), animate: false);
     return true;
   }
 
@@ -96,12 +103,11 @@ class ViewportNavigator {
     if (!end || viewport.layout!.paged) {
       goToPage(page, animate: true);
     } else {
-      _moveTo(
-        viewport.horizontal
+      _slideTo(
+        () => viewport.horizontal
             ? Offset(viewport.readingDirection < 0 ? 0 : viewport.maxOffset.dx, viewport.offset.dy)
             : Offset(viewport.offset.dx, viewport.maxOffset.dy),
         page: page,
-        animate: true,
       );
     }
   }
@@ -165,7 +171,8 @@ class ViewportNavigator {
     if (rest != null) {
       final Offset target = viewport.clampOffset(viewport.withMain(rest));
       if ((target - viewport.offset).distance > 0.5) {
-        _moveTo(target, animate: true);
+        final int page = viewport.layout!.pageAt((rest + viewport.size.width / 2) / viewport.zoom);
+        _moveTo(target, animate: true, again: () => _restingOn(page));
         return;
       }
     }
@@ -177,11 +184,13 @@ class ViewportNavigator {
       max = offsetAfter(Offset.infinite);
     }
     if (velocity.distance < 50) return;
+    final bool snaps = viewport.horizontal && options.pageSnap;
     motion.coast(
       velocity,
       min: min,
       max: max,
-      onEnd: viewport.horizontal && options.pageSnap ? _snap : null,
+      onEnd: snaps ? _snap : null,
+      again: snaps ? () => _restingOn(viewport.currentPage) : null,
     );
   }
 
@@ -192,6 +201,11 @@ class ViewportNavigator {
       velocity: 0,
       snap: true,
     );
-    if (rest != null) _moveTo(viewport.clampOffset(viewport.withMain(rest)), animate: true);
+    if (rest == null) return;
+    _moveTo(
+      viewport.clampOffset(viewport.withMain(rest)),
+      animate: true,
+      again: () => _restingOn(viewport.currentPage),
+    );
   }
 }
