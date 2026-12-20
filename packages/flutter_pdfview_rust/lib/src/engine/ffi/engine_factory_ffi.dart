@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'dart:ui' show Size;
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfOutlineEntry;
 
 import '../engine.dart';
 import 'jobs.dart';
@@ -79,6 +81,9 @@ final class _FfiDocument implements PdfEngineDocument {
 
   @override
   Future<List<PdfPageLink>> pageLinks(int pageIndex) => _query(LinksJob(_handle, pageIndex));
+
+  @override
+  Future<List<PdfOutlineEntry>> outline() => _query(OutlineJob(_handle));
 
   @override
   Future<void> close() => _closing ??= _close();

@@ -6,9 +6,12 @@ import 'dart:ui' show Size;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfOutlineEntry;
 import 'package:web/web.dart' as web;
 
 import '../engine.dart';
+import '../outline_codec.dart';
 import 'abi_codec.dart';
 
 const int _fpvRenderDark = 1;
@@ -629,6 +632,25 @@ final class _WebPdfDocument implements PdfEngineDocument {
       throw const PdfEngineException(PdfEngineError.internal, 'Missing page links payload.');
     }
     return decodePageLinksJson(json);
+  }
+
+  @override
+  Future<List<PdfOutlineEntry>> outline() async {
+    final unusable = _checkUsable();
+    if (unusable != null) {
+      throw unusable;
+    }
+    final reply = await _engine._enqueue(
+      generation: _generation,
+      docHandle: _handle,
+      buildMessage: (id) =>
+          _WorkerRequest.pageQuery(id: id, type: 'outline', doc: _handle, page: 0),
+    );
+    final json = reply.json;
+    if (json == null) {
+      throw const PdfEngineException(PdfEngineError.internal, 'Missing outline payload.');
+    }
+    return decodeOutlineJson(json);
   }
 
   @override

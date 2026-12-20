@@ -15,7 +15,7 @@ package io.endigo.plugins.pdfviewflutter.pdfium
  * (worst case ~#00FFFF); realistic gutter colors are safe.
  *
  * Store the matrix (`FloatArray?`, null = light) rather than a boolean so a
- * future sepia/soft-dark mode is a new constant, not an API change.
+ * new mode is a new constant, not an API change.
  */
 object PdfColorMatrix {
 
@@ -39,6 +39,31 @@ object PdfColorMatrix {
         NEG_TWO_THIRDS, NEG_TWO_THIRDS, ONE_THIRD, 0f, 255f,
         0f, 0f, 0f, 1f, 0f
     )
+
+    /** The color white paper gets in sepia, the same as `kPdfSepiaPaper` in Dart. */
+    const val SEPIA_PAPER: Int = 0xFFF4ECD8.toInt()
+
+    /** Sepia: every color multiplied by [SEPIA_PAPER], so black stays black. */
+    @JvmField
+    val SEPIA: FloatArray = floatArrayOf(
+        0xF4 / 255f, 0f, 0f, 0f, 0f,
+        0f, 0xEC / 255f, 0f, 0f, 0f,
+        0f, 0f, 0xD8 / 255f, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f
+    )
+
+    /**
+     * The color that [SEPIA] turns into [argb], or the lightest one where none
+     * does: nothing comes out lighter than [SEPIA_PAPER].
+     */
+    @JvmStatic
+    fun beforeSepia(argb: Int): Int {
+        fun channel(shift: Int): Int {
+            val paper = (SEPIA_PAPER ushr shift) and 0xFF
+            return clamp255(((argb ushr shift) and 0xFF) * 255f / paper) shl shift
+        }
+        return (argb and 0xFF000000.toInt()) or channel(16) or channel(8) or channel(0)
+    }
 
     /**
      * Apply a 4×5 color matrix to an ARGB packed color (components 0–255).

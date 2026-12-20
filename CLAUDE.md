@@ -45,7 +45,7 @@ with `packages/`. Run `melos bootstrap` (or `flutter pub get` at the root) after
 resolve.
 
 The plugin is **federated**. `flutter_pdfview` depends on
-`flutter_pdfview_platform_interface: ^1.0.0`, which resolves to the local package inside this
+`flutter_pdfview_platform_interface`, which resolves to the local package inside this
 workspace and to the published one on pub.dev — so the interface must be **published first**.
 The Android and iOS implementations still live inside the app-facing package. The other platforms
 are implemented by `flutter_pdfview_rust`, which extends `FlutterPdfViewPlatform` and is listed as
@@ -155,7 +155,7 @@ flutter pub publish
    - `ViewportMath.kt` - Pure fit/scale/page/search math (relative scale ↔ PdfView's absolute zoom)
    - `TouchInterceptLayout.kt` - Container that sees touches first (onTap, enableSwipe: false)
    - `PDFViewFactory.kt` - Factory for creating platform views
-   - `PdfColorMatrix.kt` - Luminance-preserving inversion for dark mode
+   - `PdfColorMatrix.kt` - Luminance-preserving inversion for dark mode, and the sepia tint
    - The PDFium engine (`packages/flutter_pdfview_android_pdfium/android/`, Kotlin package
      `io.endigo.plugins.pdfviewflutter.pdfium`) keeps `PDFLinkHandler.kt` and the 1.x behaviour
 
@@ -194,14 +194,17 @@ flutter pub publish
   bytes, network URL. `filePath` / `pdfData` still work
 - **Navigation**: Page navigation (optional Android `setPage(withAnimation:)`), swipe,
   horizontal/vertical scrolling, page alignment, optional inter-page `spacing`
-- **Rendering Options**: Color mode (light/dark/system), auto-spacing, page snap, fit policies
+- **Page layout**: `pageMode` (one page, two, or two from 600 logical pixels of width; not PDFium),
+  `rtl` (iOS and Rust viewer), `animatePageChanges` (horizontal paging only)
+- **Rendering Options**: Color mode (light/dark/sepia/system), auto-spacing, page snap, fit policies
 - **Security**: Password-protected PDF support with `onPasswordRequired` / `unlock()`
 - **Text layer (iOS + Android default engine)**: find-in-document (`searchText` /
   next/previous match), selection, and `enableCopy` to suppress the copy path (#137 #285 #108).
   The PDFium package has no text layer — `isTextLayerSupported()` is `false` and query methods
   throw `UnsupportedError` (check first; never treat empty results as “unsupported”)
-- **Callbacks**: Page change, render complete, error handling, link handling, tap, search /
-  selection (iOS)
+- **Outline**: `getOutline()`, behind `isOutlineSupported()` (not on Android's default engine)
+- **Callbacks**: Page change, render complete, error handling, link handling, tap (`onTap`, and
+  `onPageTap` with the position in PDF points), search / selection (iOS)
 - **Controller Methods**: `getPageCount()`, `getCurrentPage()`, `setPage()`, `setZoomLimits()`,
   `getScreenshot()`, `unlock()`, plus text-layer methods when supported
 
@@ -242,7 +245,8 @@ Android has a Robolectric/JUnit suite run via `melos run test:android` (wraps
 `scripts/run_android_unit_tests.sh`; set `ANDROID_MODULE=packages/flutter_pdfview_android_pdfium/android`
 for the PDFium package, whose suite includes `FlutterPDFViewTextLayerTest` for the
 unsupported-path codes, or `packages/flutter_pdfview_android_rust/android` for the Rust
-package). Keep all green.
+package). It needs Java 21: with Java 17, `FlutterPDFViewLayoutTest`, which lays out a real `PdfView`,
+is skipped. Keep all green.
 
 `flutter_pdfview_rust` has three suites:
 
@@ -254,12 +258,15 @@ tool/build_wasm.sh && flutter test --platform chrome test/engine/web_engine_test
 ```
 
 `example/integration_test/` drives the real native viewers end to end (`password_test.dart`,
-`text_layer_test.dart`). Text fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`.
+`text_layer_test.dart`, `layout_test.dart`, `page_tap_test.dart`, `outline_test.dart`); `all_suites.dart`
+runs them all, so add new files there. Fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`,
+`scripts/make_outline_pdf.py` → `assets/demo-outline.pdf` (outline, rotated, cropped and wide pages).
 
 The example app is a showcase, one screen per file under `example/lib/src/`:
-- `reader_screen.dart`: the full reader (slider, go to page, zoom, page colors, fit,
-  search, password prompt, screenshots, error state). The feature demos open it with
-  different `demo_documents.dart` entries (text, protected, links, landscape, corrupted)
+- `reader_screen.dart`: the full reader (slider, go to page, contents, zoom, display
+  settings, search, password prompt, screenshots, error state). The feature demos open it with
+  different `demo_documents.dart` entries (text, protected, links, contents,
+  landscape, corrupted). `engine_limits.dart` says what the engine cannot do
 - `sources_screen.dart`: every `PdfSource`, each with copyable code
 - `playground_screen.dart`: every option live (runtime vs creation-time), an event log
   of every callback, and generated `PDFView(...)` code
@@ -272,7 +279,9 @@ The example app is a showcase, one screen per file under `example/lib/src/`:
 1. If it crosses the platform boundary (a new setting, controller method, or callback), add it to
    `packages/flutter_pdfview_platform_interface/` first — `PdfViewSettings`, `PdfViewCallbacks`, or
    `PdfViewPlatformController` plus its `MethodChannel*` implementation. New interface members need
-   a default implementation so existing implementations do not break.
+   a default implementation so existing implementations do not break. Do not add members to
+   `PdfViewPlatformController`: published implementations `implement` it. Put new operations in a
+   class of their own, like `PdfOutlinePlatformController`, and test for it with `is`.
 2. Surface it in the Dart API under `lib/src/` (add a `part` directive if you add a file)
 3. Implement in Android (`android/src/main/kotlin/`)
 4. Implement in iOS (`ios/flutter_pdfview/Sources/`)

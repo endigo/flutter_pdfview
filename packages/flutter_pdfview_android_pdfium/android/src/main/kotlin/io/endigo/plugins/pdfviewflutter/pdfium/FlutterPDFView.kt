@@ -11,12 +11,14 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.PointF
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.Window
@@ -25,7 +27,10 @@ import androidx.annotation.VisibleForTesting
 
 import com.github.barteksc.pdfviewer.PDFView
 import com.github.barteksc.pdfviewer.PDFView.Configurator
+import com.github.barteksc.pdfviewer.PdfBookmarks
+import com.github.barteksc.pdfviewer.pagePointAt
 import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
+import com.github.barteksc.pdfviewer.setDoubleTapEnabled
 import com.github.barteksc.pdfviewer.source.DocumentSource
 import com.github.barteksc.pdfviewer.source.FileSource
 import com.github.barteksc.pdfviewer.util.Constants
@@ -78,7 +83,7 @@ class FlutterPDFView(
 
     /**
      * Active color transform, or null for light mode. Stored as the matrix
-     * (not a boolean) so sepia/soft-dark is a one-constant addition later.
+     * (not a boolean) so another mode is one more constant.
      */
     private var colorMatrix: FloatArray? = null
 
@@ -115,8 +120,14 @@ class FlutterPDFView(
     private var assetTempFile: File? = null
     private val viewId: Int = id
 
+    /** `animatePageChanges: false` (#295). */
+    private val pageSwipe = PageSwipe(context, ::jumpsToPages, ::turnPage)
+
     init {
-        val view = PDFView(context, null)
+        val view = object : PDFView(context, null) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+                pageSwipe.onTouchEvent(event) { super.dispatchTouchEvent(it) }
+        }
         pdfView = view
         // Stay invisible until first successful render so transitions / first
         // layout do not flash an empty or wrongly-fitted surface (#40, #127).
@@ -139,6 +150,8 @@ class FlutterPDFView(
             getBoolean(params, "enableRenderDuringScale", DEFAULT_ENABLE_RENDER_DURING_SCALE)
         )
         applyDisplayQualityDefaults(displayDensity, params)
+
+        logUnsupportedSettings(params)
 
         requestedBackgroundColor = (params["backgroundColor"] as? Number)?.toInt()
         colorMatrix = matrixForColorMode(params["colorMode"] as? String)
@@ -174,6 +187,20 @@ class FlutterPDFView(
                 currentView.removeOnLayoutChangeListener(initialLayoutListener)
                 loadDocument()
             }
+        }
+    }
+
+    /** AndroidPdfViewer shows one page at a time, the first one at the left. */
+    private fun logUnsupportedSettings(settings: Map<String, Any?>) {
+        val pageMode = settings["pageMode"]
+        if (pageMode != null && pageMode != "single") {
+            Log.w(TAG, "pageMode: $pageMode is not supported by the PDFium engine; showing single pages.")
+        }
+        if (getBoolean(settings, "rtl")) {
+            Log.w(
+                TAG,
+                "rtl is not supported by the PDFium engine; pages are shown from left to right.",
+            )
         }
     }
 
@@ -321,13 +348,14 @@ class FlutterPDFView(
                 .enableAntialiasing(
                     getBoolean(params, "enableAntialiasing", DEFAULT_ENABLE_ANTIALIASING)
                 )
-                .enableDoubletap(true)
+                .enableDoubletap(getBoolean(params, "enableDoubleTap", true))
                 .defaultPage(getInt(params, "defaultPage"))
                 // First-class tap callback (#133). Return false so links and
                 // double-tap zoom still receive the event.
-                .onTap { _ ->
+                .onTap { event ->
                     if (!disposed) {
                         methodChannel.invokeMethod("onTap", null)
+                        reportPageTap(event)
                     }
                     false
                 }
@@ -450,6 +478,8 @@ class FlutterPDFView(
             "setPage" -> setPage(methodCall, result)
             "updateSettings" -> updateSettings(methodCall, result)
             "setZoomLimits" -> setZoomLimits(methodCall, result)
+            "isOutlineSupported" -> result.success(PdfBookmarks.areReadable)
+            "getOutline" -> getOutline(result)
             "isTextLayerSupported" -> result.success(false)
             // #137 / #285: AndroidPdfViewer 3.2.8 ships a libpdfium that exports
             // the FPDFText_* family, but PdfiumCore binds none of it in Java, so
@@ -485,6 +515,19 @@ class FlutterPDFView(
             return
         }
         result.success(view.pageCount)
+    }
+
+    private fun getOutline(result: Result) {
+        val view = pdfView
+        if (disposed || view == null || view.pageCount == 0) {
+            result.error("INVALID_STATE", "No document is open", null)
+            return
+        }
+        if (!PdfBookmarks.areReadable) {
+            result.notImplemented()
+            return
+        }
+        result.success(PdfBookmarks.read(view, ::outlineEntries).orEmpty())
     }
 
     fun getCurrentPageSize(result: Result) {
@@ -547,7 +590,8 @@ class FlutterPDFView(
         }
         val zoom = call.argument<Number>("scale")?.toFloat() ?: 1f
 
-        view.zoomTo(zoom)
+        // zoomTo alone keeps the offset in pixels, which is then another page.
+        view.zoomCenteredTo(zoom, PointF(view.width / 2f, view.height / 2f))
         view.loadPages()
         result.success(true)
     }
@@ -883,6 +927,31 @@ class FlutterPDFView(
         }
     }
 
+    private fun reportPageTap(event: MotionEvent) {
+        val point = pdfView?.pagePointAt(event.x, event.y) ?: return
+        methodChannel.invokeMethod(
+            "onPageTap",
+            mapOf("page" to point.page, "x" to point.x.toDouble(), "y" to point.y.toDouble()),
+        )
+    }
+
+    /** Whether a swipe shows the next page without dragging it in. */
+    private fun jumpsToPages(): Boolean {
+        val view = pdfView ?: return false
+        return !getBoolean(params, "animatePageChanges", true) &&
+            !view.isSwipeVertical && view.isSwipeEnabled && view.pageCount > 0 && isAtDefaultZoom(view)
+    }
+
+    private fun turnPage(direction: Int) {
+        val view = pdfView ?: return
+        val page = view.currentPage + direction
+        if (disposed || page < 0 || page >= view.pageCount) return
+        view.jumpTo(page, false)
+        applyPagePlacement(view)
+        view.loadPages()
+        view.invalidate()
+    }
+
     /**
      * Re-centers the secondary axis (#197) and optionally pins the primary axis
      * to the start for [PageAlignment.TOP] when the document is shorter than the
@@ -987,6 +1056,7 @@ class FlutterPDFView(
         if (disposed || view == null) {
             return
         }
+        logUnsupportedSettings(settings)
         var colorThemeDirty = false
         var zoomLimitsDirty = false
         for (key in settings.keys) {
@@ -1011,6 +1081,13 @@ class FlutterPDFView(
                     params[key] = enabled
                     configurator?.pageFling(enabled)
                     view.setPageFling(enabled)
+                }
+                "animatePageChanges" -> params[key] = getBoolean(settings, key, true)
+                "enableDoubleTap" -> {
+                    val enabled = getBoolean(settings, key, true)
+                    params[key] = enabled
+                    configurator?.enableDoubletap(enabled)
+                    view.setDoubleTapEnabled(enabled)
                 }
                 "pageSnap" -> {
                     val enabled = getBoolean(settings, key, true)
@@ -1070,7 +1147,8 @@ class FlutterPDFView(
      *
      * Because M is an involution, dark mode sets the view background to
      * `M(requestedBackgroundColor)` so the layer renders the color Dart asked
-     * for. Background is always `null` (never TRANSPARENT): AndroidPdfViewer
+     * for. Sepia can only darken, so a background lighter than its paper comes
+     * out as the paper. Background is always `null` (never TRANSPARENT): AndroidPdfViewer
      * self-fills only when `getBackground() == null`; with a dark layer that
      * fill becomes black.
      */
@@ -1086,7 +1164,11 @@ class FlutterPDFView(
             view.setLayerType(View.LAYER_TYPE_NONE, null)
         }
         val bg = requestedBackgroundColor?.let {
-            if (matrix != null) PdfColorMatrix.transformColor(it, matrix) else it
+            when {
+                matrix === PdfColorMatrix.SEPIA -> PdfColorMatrix.beforeSepia(it)
+                matrix != null -> PdfColorMatrix.transformColor(it, matrix)
+                else -> it
+            }
         }
         if (bg != null) {
             view.setBackgroundColor(bg)
@@ -1132,6 +1214,7 @@ class FlutterPDFView(
     private fun matrixForColorMode(mode: String?): FloatArray? {
         return when (mode) {
             "dark" -> PdfColorMatrix.LUMINANCE_INVERT
+            "sepia" -> PdfColorMatrix.SEPIA
             else -> null // "light", null, or unknown → light
         }
     }

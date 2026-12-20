@@ -81,16 +81,14 @@ class ScenePainter extends CustomPainter {
     final double target = renderer.targetScale(viewport, page);
     canvas.save();
     canvas.clipRect(rect, doAntiAlias: false);
-    canvas.drawColor(
-      options.dark ? const Color(0xFF000000) : const Color(0xFFFFFFFF),
-      BlendMode.src,
-    );
+    canvas.drawColor(options.paperColor, BlendMode.src);
     // Previews first, then sharper and sharper tiles on top of them, with the
     // ones for the current zoom last.
     final List<Tile> tiles = renderer.cache.tilesOf(page).toList()
       ..sort((Tile a, Tile b) => _order(a, target).compareTo(_order(b, target)));
     final Paint paint = Paint()
       ..isAntiAlias = false
+      ..colorFilter = options.pageFilter
       ..filterQuality = FilterQuality.medium;
     for (final Tile tile in tiles) {
       final Rect region = tile.region;

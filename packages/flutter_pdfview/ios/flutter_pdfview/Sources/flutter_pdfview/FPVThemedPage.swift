@@ -9,6 +9,8 @@ import UIKit
 enum FPVColorMode {
     case light
     case dark
+    /// White paper becomes ``FPVColorMatrix/sepiaPaper``, black stays black.
+    case sepia
     /// Follow the app's theme. Dart resolves this before it reaches the native
     /// side; it is only handled here so a caller that sends it verbatim gets the
     /// system appearance rather than an unconditional light page.
@@ -33,9 +35,11 @@ enum FPVColorMode {
 /// compensate its inverted gutter with the same matrix. iOS transforms only page
 /// content, so the gutter is set to the requested color directly.
 ///
-/// Kept as a constant rather than inlined so a future sepia / soft-dark mode is a
-/// new constant instead of an API change.
+/// Sepia needs no matrix of its own: it multiplies every color by `sepiaPaper`.
 enum FPVColorMatrix {
+    /// The same color on every platform (`kPdfSepiaPaper` in Dart).
+    static let sepiaPaper = UIColor(red: 0xF4 / 255, green: 0xEC / 255, blue: 0xD8 / 255, alpha: 1)
+
     private static let diagonal: CGFloat = 0.333
     private static let offDiagonal: CGFloat = -0.667
 
@@ -50,17 +54,18 @@ enum FPVColorMatrix {
 /// Non-UIKit `PDFDocumentDelegate` so background render threads never retain `FlutterPDFView`.
 final class FPVDocumentThemeBridge: NSObject, PDFDocumentDelegate {
     private let lock = NSLock()
-    private var storedIsDarkMode = false
+    private var storedColorMode = FPVColorMode.light
 
-    var isDarkMode: Bool {
+    /// The resolved mode, never `.system`.
+    var colorMode: FPVColorMode {
         get {
             lock.lock()
             defer { lock.unlock() }
-            return storedIsDarkMode
+            return storedColorMode
         }
         set {
             lock.lock()
-            storedIsDarkMode = newValue
+            storedColorMode = newValue
             lock.unlock()
         }
     }
@@ -95,7 +100,7 @@ final class FPVPDFDocument: PDFDocument {
 
 // MARK: - Themed page
 
-/// A `PDFPage` that renders itself through ``FPVColorMatrix`` in dark mode.
+/// A `PDFPage` that renders itself in the color mode of its document.
 ///
 /// `FlutterPDFView` installs this class **unconditionally** through
 /// `PDFDocumentDelegate.classForPage()`, in every color mode: the mode is read at
@@ -129,16 +134,17 @@ final class FPVThemedPage: PDFPage {
     }()
 
     override func draw(with box: PDFDisplayBox, to context: CGContext) {
-        guard let bridge = document?.delegate as? FPVDocumentThemeBridge, bridge.isDarkMode else {
+        let mode = (document?.delegate as? FPVDocumentThemeBridge)?.colorMode ?? .light
+        guard mode != .light else {
             super.draw(with: box, to: context)
             return
         }
 
         var didDrawThemed = false
         catchingNSException {
-            didDrawThemed = drawInverted(with: box, to: context)
+            didDrawThemed = drawThemed(mode, with: box, to: context)
         } onException: { error in
-            NSLog("Warning: Dark-mode page render failed: %@", error.pdfExceptionReason)
+            NSLog("Warning: Themed page render failed: %@", error.pdfExceptionReason)
             didDrawThemed = false
         }
 
@@ -149,12 +155,12 @@ final class FPVThemedPage: PDFPage {
         }
     }
 
-    /// Renders `super.draw` into an offscreen bitmap, runs the color matrix over
-    /// it and draws the result into `context`.
+    /// Renders `super.draw` into an offscreen bitmap, changes its colors to
+    /// `mode` and draws the result into `context`.
     ///
     /// - Returns: `true` when the themed image was drawn, `false` when the caller
     ///   should fall back to a plain `super.draw`.
-    private func drawInverted(with box: PDFDisplayBox, to context: CGContext) -> Bool {
+    private func drawThemed(_ mode: FPVColorMode, with box: PDFDisplayBox, to context: CGContext) -> Bool {
         // Size to the clip, not to the page: `PDFView` tiles large or zoomed pages
         // and calls this once per tile, so a page-sized offscreen would scale with
         // the zoom factor.
@@ -205,8 +211,14 @@ final class FPVThemedPage: PDFPage {
         offscreen.concatenate(ctm)
         super.draw(with: box, to: offscreen)
 
+        if mode == .sepia {
+            offscreen.setBlendMode(.multiply)
+            offscreen.setFillColor(FPVColorMatrix.sepiaPaper.cgColor)
+            offscreen.fill(clipRect)
+        }
+
         guard let rendered = offscreen.makeImage(),
-              let inverted = Self.applyLuminanceInversion(to: rendered)
+              let themed = mode == .dark ? Self.applyLuminanceInversion(to: rendered) : rendered
         else { return false }
 
         context.saveGState()
@@ -214,7 +226,7 @@ final class FPVThemedPage: PDFPage {
         // back 1:1 instead of re-deriving the rect in user space.
         context.concatenate(ctm.inverted())
         context.interpolationQuality = .none
-        context.draw(inverted, in: deviceRect)
+        context.draw(themed, in: deviceRect)
         context.restoreGState()
         return true
     }

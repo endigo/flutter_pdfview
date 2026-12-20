@@ -6,8 +6,10 @@
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_pdfview_example/src/display_settings.dart';
 import 'package:flutter_pdfview_example/src/playground_screen.dart';
 import 'package:flutter_pdfview_example/src/reader_screen.dart';
 import 'package:flutter_pdfview_example/src/showcase_screen.dart';
@@ -18,10 +20,14 @@ void main() {
 
   final List<int> viewIds = <int>[];
   final List<MethodCall> viewCalls = <MethodCall>[];
+  List<Object?>? outline;
+  double scale = 1;
 
   setUp(() {
+    scale = 1;
     viewIds.clear();
     viewCalls.clear();
+    outline = null;
     final TestDefaultBinaryMessenger messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (MethodCall call) async {
@@ -37,7 +43,9 @@ void main() {
         return switch (call.method) {
           'isTextLayerSupported' => true,
           'searchText' => <Object?>[],
-          'getScale' => 1.0,
+          'isOutlineSupported' => outline != null,
+          'getOutline' => outline,
+          'getScale' => scale,
           'setPage' || 'setScale' => true,
           _ => null,
         };
@@ -89,21 +97,136 @@ void main() {
       expect(viewCalls.where((MethodCall c) => c.method == 'searchText'), hasLength(1));
     }, variant: iOS);
 
-    testWidgets('choosing the current fit keeps the document and its controls', (
+    testWidgets(
+      'the zoom buttons go the right way from a fitted page',
+      (WidgetTester tester) async {
+        // On iOS the scale of a pair that fits can be well below 1.
+        final bool iOS = defaultTargetPlatform == TargetPlatform.iOS;
+        scale = iOS ? 0.5 : 1;
+        await pumpReader(tester);
+        await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+        await tester.pump();
+        for (final String button in <String>['Zoom in', 'Zoom out']) {
+          await tester.tap(find.byTooltip(button));
+          await tester.pump();
+        }
+        expect(
+          viewCalls
+              .where((MethodCall c) => c.method == 'setScale')
+              .map((MethodCall c) => (c.arguments as Map<Object?, Object?>)['scale']),
+          iOS ? <Matcher>[equals(0.75), closeTo(1 / 3, 1e-9)] : <double>[1.5, 1],
+        );
+      },
+      variant: const TargetPlatformVariant(<TargetPlatform>{
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
+
+    Map<Object?, Object?> lastUpdate() =>
+        viewCalls.lastWhere((MethodCall c) => c.method == 'updateSettings').arguments
+            as Map<Object?, Object?>;
+
+    testWidgets('display settings change in place, and keep the page when they cannot', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpReader(tester);
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await _nativeCallback(tester, viewIds.single, 'onPageChanged', <String, Object?>{
+        'page': 2,
+        'total': 3,
+      });
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Display settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Double'));
+      await tester.pumpAndSettle();
+      expect(lastUpdate(), <String, Object?>{'pageMode': 'double'});
+      expect(find.text('Double'), findsOneWidget, reason: 'the current choice is named');
+      await tester.tap(find.text('Right to left'));
+      await tester.pumpAndSettle();
+      expect(lastUpdate(), <String, Object?>{'rtl': true});
+      await tester.tap(find.byTooltip('Sepia'));
+      await tester.pumpAndSettle();
+      expect(lastUpdate(), <String, Object?>{'colorMode': 'sepia'});
+      await tester.tap(find.byTooltip('Width'));
+      await tester.pumpAndSettle();
+      expect(viewIds, hasLength(1), reason: 'none of these recreates the view');
+      expect(find.byType(Slider), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Horizontal'));
+      // The reader shows a spinner until the document is open again.
+      await tester.pump();
+      await tester.pump();
+      expect(viewIds, hasLength(2));
+      final PDFView view = tester.widget<PDFView>(find.byType(PDFView));
+      expect(view.swipeHorizontal, isTrue);
+      expect(view.defaultPage, 2);
+      expect((view.pageMode, view.rtl), (PdfPageMode.double, true));
+      await _nativeCallback(tester, viewIds.last, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pumpAndSettle();
+      expect(find.text('Page 3 of 3'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: iOS);
+
+    testWidgets('display settings the engine does not have are disabled, with the reason', (
+      WidgetTester tester,
+    ) async {
+      final List<DisplaySettings> changes = <DisplaySettings>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DisplaySettingsPanel(settings: const DisplaySettings(), onChanged: changes.add),
+          ),
+        ),
+      );
+      expect(find.text('Android’s default engine scrolls vertically only.'), findsOneWidget);
+      expect(find.text('This Android engine shows pages from left to right.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Horizontal'));
+      await tester.tap(find.text('Right to left'));
+      await tester.pumpAndSettle();
+      expect(changes, isEmpty);
+      await tester.tap(find.byTooltip('Double'));
+      expect(changes.single.pageMode, PdfPageMode.double);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('contents list the outline and jump to its pages', (WidgetTester tester) async {
+      outline = <Object?>[
+        const PdfOutlineEntry(
+          title: 'Animals',
+          children: <PdfOutlineEntry>[PdfOutlineEntry(title: 'Birds', pageIndex: 2)],
+        ).toMap(),
+      ];
+      await pumpReader(tester);
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Animals'));
+      await tester.pumpAndSettle();
+      expect(find.text('Birds'), findsOneWidget, reason: 'a heading without a page stays open');
+      await tester.tap(find.text('Birds'));
+      await tester.pumpAndSettle();
+      expect(find.text('Birds'), findsNothing);
+      final MethodCall setPage = viewCalls.lastWhere((MethodCall c) => c.method == 'setPage');
+      expect((setPage.arguments as Map<Object?, Object?>)['page'], 2);
+    }, variant: iOS);
+
+    testWidgets('contents tell a missing outline from a missing feature', (
       WidgetTester tester,
     ) async {
       await pumpReader(tester);
       await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
       await tester.pump();
-
-      await tester.tap(find.byTooltip('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Fit width'));
-      await tester.pumpAndSettle();
-
-      expect(viewIds, hasLength(1), reason: 'the same fit must not recreate the view');
-      expect(find.byType(Slider), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byTooltip('This engine cannot read contents'), findsOneWidget);
+      outline = <Object?>[];
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+      expect(find.byTooltip('This document has no contents'), findsOneWidget);
     }, variant: iOS);
 
     testWidgets('go to page rejects pages out of range', (WidgetTester tester) async {
@@ -430,34 +553,10 @@ void main() {
   });
 
   group('playground', () {
-    testWidgets('going back to the default background recreates the view', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(const MaterialApp(home: PlaygroundScreen()));
-      await tester.pump();
-
-      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Black'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Black'));
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('Native view created 1×'), findsOneWidget, reason: 'a color is live');
-
-      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Default'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Default'));
-      await tester.pump();
-      await tester.pump();
-      // Clearing backgroundColor at runtime would keep black on screen.
-      expect(find.text('Native view created 2×'), findsOneWidget);
-    }, variant: iOS);
-
-    testWidgets('creation-time options recreate the view', (WidgetTester tester) async {
-      await tester.pumpWidget(const MaterialApp(home: PlaygroundScreen()));
-      await tester.pump();
-
+    Future<void> tapChip(WidgetTester tester, String label) async {
+      final Finder chip = find.widgetWithText(ChoiceChip, label);
       await tester.scrollUntilVisible(
-        find.widgetWithText(ChoiceChip, 'BOTH'),
+        chip,
         100,
         // The options list, not the tab view or the chips around it.
         scrollable: find
@@ -467,11 +566,32 @@ void main() {
             )
             .first,
       );
-      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'BOTH'));
+      await tester.ensureVisible(chip);
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'BOTH'));
+      await tester.tap(chip);
       await tester.pump();
       await tester.pump();
+    }
+
+    testWidgets('going back to the default background recreates the view', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(const MaterialApp(home: PlaygroundScreen()));
+      await tester.pump();
+
+      await tapChip(tester, 'Black');
+      expect(find.text('Native view created 1×'), findsOneWidget, reason: 'a color is live');
+
+      await tapChip(tester, 'Default');
+      // Clearing backgroundColor at runtime would keep black on screen.
+      expect(find.text('Native view created 2×'), findsOneWidget);
+    }, variant: iOS);
+
+    testWidgets('creation-time options recreate the view', (WidgetTester tester) async {
+      await tester.pumpWidget(const MaterialApp(home: PlaygroundScreen()));
+      await tester.pump();
+
+      await tapChip(tester, 'BOTH');
 
       expect(find.text('Native view created 2×'), findsOneWidget);
     }, variant: iOS);

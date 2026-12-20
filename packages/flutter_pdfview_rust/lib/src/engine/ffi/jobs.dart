@@ -5,8 +5,11 @@ import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfOutlineEntry;
 
 import '../engine.dart';
+import '../outline_codec.dart';
 import 'library.dart';
 import 'worker_pool.dart';
 
@@ -145,13 +148,16 @@ final class RenderJob extends WorkerJob<int> {
   }
 }
 
-Object? _json(int Function(Pointer<Pointer<Uint8>> out, Pointer<ffi.Size> length) call) {
+Object? _json(int Function(Pointer<Pointer<Uint8>> out, Pointer<ffi.Size> length) call) =>
+    jsonDecode(_jsonSource(call));
+
+String _jsonSource(int Function(Pointer<Pointer<Uint8>> out, Pointer<ffi.Size> length) call) {
   return using((Arena arena) {
     final Pointer<Pointer<Uint8>> out = arena<Pointer<Uint8>>();
     final Pointer<ffi.Size> length = arena<ffi.Size>();
     _check(call(out, length));
     try {
-      return jsonDecode(utf8.decode(out.value.asTypedList(length.value)));
+      return utf8.decode(out.value.asTypedList(length.value));
     } finally {
       fpvFree(out.value, length.value);
     }
@@ -224,4 +230,20 @@ final class LinksJob extends WorkerJob<List<PdfPageLink>> {
           ),
     ];
   }
+}
+
+/// Reads the outline of a document.
+final class OutlineJob extends WorkerJob<List<PdfOutlineEntry>> {
+  /// Reads the outline of the document [handle].
+  const OutlineJob(this.handle);
+
+  /// The document.
+  final int handle;
+
+  @override
+  List<PdfOutlineEntry> run() => decodeOutlineJson(
+    _jsonSource((Pointer<Pointer<Uint8>> out, Pointer<ffi.Size> length) {
+      return fpvOutline(handle, out, length);
+    }),
+  );
 }

@@ -12,7 +12,7 @@ import 'screenshot.dart';
 import 'viewer_core.dart';
 
 /// Controls one viewer on behalf of the app.
-class RustPdfViewController implements PdfViewPlatformController {
+class RustPdfViewController implements PdfViewPlatformController, PdfOutlinePlatformController {
   /// Creates the controller of [core].
   ///
   /// [createPainter] draws the current scene for a screenshot, and
@@ -160,6 +160,22 @@ class RustPdfViewController implements PdfViewPlatformController {
 
   @override
   Future<void> updateSettings(Map<String, dynamic> updates) async => core.applySettings(updates);
+
+  @override
+  Future<bool> isOutlineSupported() async => true;
+
+  @override
+  Future<List<PdfOutlineEntry>> getOutline() async {
+    final PdfEngineDocument? document = core.document;
+    if (document == null) {
+      throw PlatformException(code: 'INVALID_STATE', message: 'No document is open');
+    }
+    try {
+      return await document.outline();
+    } on PdfEngineException catch (error) {
+      throw PlatformException(code: 'FAIL', message: 'Failed to read the outline: $error');
+    }
+  }
 
   @override
   Future<bool> isTextLayerSupported() async => true;

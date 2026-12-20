@@ -154,6 +154,7 @@ void main() {
       int? loadedPages;
       List<double>? drawn;
       bool tapped = false;
+      (int, Offset)? pageTap;
 
       final MethodChannelPdfViewController controller = MethodChannelPdfViewController(
         _viewId,
@@ -170,6 +171,7 @@ void main() {
           onLoadComplete: (int? pages) => loadedPages = pages,
           onDraw: (double x, double y, double scale) => drawn = <double>[x, y, scale],
           onTap: () => tapped = true,
+          onPageTap: (int page, Offset position) => pageTap = (page, position),
         ),
       );
       addTearDown(controller.dispose);
@@ -187,6 +189,7 @@ void main() {
         'pdfScale': 3.0,
       });
       await emit('onTap');
+      await emit('onPageTap', <String, dynamic>{'page': 4, 'x': 12, 'y': 34.5});
 
       expect(renderedPages, 9);
       expect(changedPage, 2);
@@ -198,6 +201,7 @@ void main() {
       expect(loadedPages, 9);
       expect(drawn, <double>[1, 2, 3]);
       expect(tapped, isTrue);
+      expect(pageTap, (4, const Offset(12, 34.5)));
     });
 
     test('a missing incorrect flag reports a missing password', () async {

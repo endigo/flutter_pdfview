@@ -18,6 +18,9 @@ cd packages/flutter_pdfview/example
 flutter run
 ```
 
+With an optional Android engine, tell the app which one it is, so that it offers what the engine can do:
+`flutter run --dart-define=PDFVIEW_ENGINE=rust` (or `pdfium`).
+
 ## What's inside
 
 | Screen | File | Shows |
@@ -27,11 +30,12 @@ flutter run
 | **Two-page reader** | [spread_reader.dart](lib/src/spread_reader.dart) | See two pages at once on tablets, unfolded phones and wide windows. The pages stay clear of the hinge, and folding or turning the device keeps your place. Show the cover on its own or pair it with page 2. |
 | **Page flip reader** | [flip_reader.dart](lib/src/flip_reader.dart) | Drag, tap or use the arrows to turn the pages like a printed book, two at a time where there is room. The turning page is drawn from pictures, and the PDF pages come back when it lands. |
 | **RTL reader** | [story_reader.dart](lib/src/story_reader.dart) | Swipe right to advance through the Arabic edition. The buttons, progress bar and thumbnail grid follow the reading direction. |
-| **Reader** | `lib/src/reader_screen.dart` | A full reader: page slider, go to page, zoom buttons, light/dark/system pages, fit width/height/page, find in document with match navigation, screenshots, tap to hide the controls, an error state and a password prompt with retry |
+| **Reader** | `lib/src/reader_screen.dart` | A full reader: page slider, go to page, zoom buttons, contents, find in document with match navigation, screenshots, tap to hide the controls, an error state and a password prompt with retry. **Display settings** switches between one and two pages, scroll direction, reading direction, fit, and light, dark and sepia pages, and turns off what the engine cannot do |
 | **Open from anywhere** | `lib/src/sources_screen.dart` | `PdfSource.asset`, `.network` (any URL you paste), `.file`, `.uri` and `.bytes`, each with the code to copy |
 | **Searchable text** | Reader + `assets/demo-text.pdf` | Search, selection, and the copy controls. Search is offered only where `isTextLayerSupported()` is `true` |
 | **Password-protected** | Reader + `assets/demo-protected.pdf` | `onPasswordRequired`, `unlock()`, retrying a wrong password. The demo password is `hunter2` |
 | **Document with links** | Reader + `assets/demo-link.pdf` | Links opening in the browser |
+| **Document with contents** | Reader + `assets/demo-outline.pdf` | `getOutline()` in [contents_panel.dart](lib/src/contents_panel.dart): tap an entry to jump to its page |
 | **Landscape pages** | Reader + `assets/demo-landscape.pdf` | The fit modes on wide pages |
 | **Broken file** | Reader + `assets/corrupted.pdf` | `onError` and an error screen instead of a blank view |
 | **Playground** | `lib/src/playground_screen.dart` | Every `PDFView` option as a live control, grouped into "live" and "on creation", with a counter showing when the native view is recreated; a log of every callback; and the `PDFView(...)` code for the current settings |
@@ -49,11 +53,16 @@ RTL reverses the swipe while preserving PDF page indices. This also lets
 Flutter animate page turns across engines and skip the animation when the
 device requests reduced motion.
 
+`PDFView` can do this by itself too: `pageMode` shows two pages side by side and
+`rtl` reverses the pages. The readers above use Flutter's widgets because Android's
+default engine cannot page sideways, and because they add a hinge, a cover on its own
+or a page flip.
+
 For a long document, pinch zoom or text selection, follow **Custom controls**.
 One native view handles scrolling, and `onPageChanged` keeps the slider and
 bookmarks in sync. The thumbnails are bundled previews of this book. Supply
-matching previews if you change the document. Only the optional Android Pdfium
-engine supports choosing animated scrolling with `setPage(withAnimation: true)`.
+matching previews if you change the document. `setPage(withAnimation: true)` animates on the web, desktop and the optional
+Android engines.
 
 ### Patterns worth copying
 
@@ -63,6 +72,8 @@ engine supports choosing animated scrolling with `setPage(withAnimation: true)`.
   no text layer.
 - **Keep the PDF view's size stable.** Controls fade over the page instead of
   resizing it, so the native view never has to re-fit while reading.
+- **Gate contents the same way.** `isOutlineSupported()` tells an engine that cannot
+  read contents from a document that has none.
 - **Recreate the view for creation-time options.** `fitPolicy` (and spacing,
   horizontal paging, scroll indicators) apply when the native view is created,
   so the reader puts them in the `PDFView`'s `key`.
@@ -79,11 +90,19 @@ flutter test
 flutter test integration_test/sources_test.dart
 flutter test integration_test/password_test.dart
 flutter test integration_test/text_layer_test.dart
+flutter test integration_test/layout_test.dart   # two pages, right to left, fit
+flutter test integration_test/page_tap_test.dart
+flutter test integration_test/outline_test.dart
+
+# All of them in one build, as CI does
+flutter test integration_test/all_suites.dart
 ```
 
 Fixtures:
 
 - `assets/demo-protected.pdf`: built with `scripts/make_protected_pdf.py`
+- `assets/demo-outline.pdf`: built with `scripts/make_outline_pdf.py` (contents, and rotated,
+  cropped and wide pages)
 - `assets/demo-text.pdf`: built with `scripts/make_text_pdf.py` (known pages and words)
 - The two editions and their thumbnails are bundled with the app. To regenerate
   them on macOS, run `uv run scripts/make_story.py` from the repository root.

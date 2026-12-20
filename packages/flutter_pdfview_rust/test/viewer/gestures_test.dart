@@ -91,12 +91,82 @@ void main() {
       expect(await viewer.scale(), 3);
     });
 
+    testWidgets('a double tap does nothing without enableDoubleTap', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      final PdfViewSettings off = PdfViewSettings(enableDoubleTap: false);
+      await viewer.pump(settings: off);
+      Future<void> doubleTap() async {
+        await tester.tapAt(center);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tapAt(center);
+        await tester.pumpAndSettle();
+        await viewer.waitForDoubleTap();
+      }
+
+      await doubleTap();
+      expect(await viewer.scale(), 1);
+      expect(viewer.events, isNot(contains('tap')));
+      await viewer.controller!.updateSettings(off.updatesMap(PdfViewSettings()));
+      await doubleTap();
+      expect(await viewer.scale(), 2);
+    });
+
     testWidgets('a tap is reported once', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);
       await viewer.pump();
       await tester.tapAt(center);
       await viewer.waitForDoubleTap();
       expect(viewer.events.where((String event) => event == 'tap'), hasLength(1));
+    });
+
+    testWidgets('a tap on a page tells where on it', (WidgetTester tester) async {
+      // Page 1 is half as wide, so it is shown twice as large.
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        engine: FakeEngine(pageSizes: const <Size>[Size(400, 600), Size(200, 300), Size(400, 600)]),
+      );
+      Future<void> expectTap(Offset at, (int, Offset)? expected) async {
+        viewer.events.clear();
+        viewer.pageTaps.clear();
+        await tester.tapAt(at);
+        await viewer.waitForDoubleTap();
+        expect(viewer.events, contains('tap'));
+        if (expected == null) {
+          expect(viewer.pageTaps, isEmpty);
+          return;
+        }
+        final (int page, Offset point) = viewer.pageTaps.single;
+        expect(page, expected.$1);
+        expect((point - expected.$2).distance, lessThan(0.01), reason: '$point');
+      }
+
+      await viewer.pump();
+      await expectTap(const Offset(50, 80), (0, const Offset(50, 80)));
+      await viewer.controller!.setPage(1);
+      await tester.pumpAndSettle();
+      await expectTap(const Offset(50, 80), (1, const Offset(25, 40)));
+      await viewer.controller!.setPage(0);
+      await viewer.controller!.setScale(2);
+      await viewer.controller!.setPosition(const Offset(-100, -300));
+      await tester.pumpAndSettle();
+      await expectTap(const Offset(50, 80), (0, const Offset(75, 190)));
+
+      // Pairs: 400 and 200 points wide at one scale, page 0 on the right.
+      await tester.pumpWidget(const SizedBox());
+      await viewer.pump(
+        settings: PdfViewSettings(
+          pageMode: PdfPageMode.double,
+          rtl: true,
+          swipeHorizontal: true,
+          spacing: 0,
+          autoSpacing: false,
+        ),
+      );
+      final double scale = await viewer.scale() * 400 / 600;
+      final double top = 300 - 300 * scale;
+      await expectTap(Offset(400 - 390 * scale, top + 20 * scale), (0, const Offset(10, 20)));
+      await expectTap(Offset(200 * scale - 10, 300), (1, Offset(200 - 10 / scale, 150)));
+      await expectTap(const Offset(200, 20), null);
     });
 
     testWidgets('a long press selects a word and extends it', (WidgetTester tester) async {
@@ -151,6 +221,91 @@ void main() {
       expect(await viewer.page(), 1);
       await viewer.scroll(const Offset(0, -100));
       expect(await viewer.page(), 0);
+    });
+  });
+
+  group('without animatePageChanges', () {
+    PdfViewSettings jumping({bool rtl = false}) => PdfViewSettings(
+      swipeHorizontal: true,
+      pageFling: false,
+      animatePageChanges: false,
+      rtl: rtl,
+    );
+
+    testWidgets('a swipe shows the next page at its end, in one step', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: jumping());
+      final TestGesture finger = await tester.startGesture(center);
+      for (int i = 0; i < 10; i++) {
+        await finger.moveBy(const Offset(-15, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(await viewer.position(), Offset.zero);
+      viewer.draws.clear();
+      await finger.up();
+      expect(await viewer.position(), const Offset(-408, 0));
+      await tester.pumpAndSettle();
+      expect(viewer.draws.map((d) => d.$1).toSet(), <double>{-408});
+      expect(viewer.events.last, 'page 1/5');
+    });
+
+    testWidgets('a short or vertical drag stays on the page', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: jumping());
+      await tester.timedDragFrom(center, const Offset(-45, 0), const Duration(seconds: 2));
+      await tester.timedDragFrom(center, const Offset(-60, 100), const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 0);
+    });
+
+    testWidgets('a zoomed page is panned, and turns at its edge', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: jumping());
+      await viewer.controller!.setScale(2);
+      await viewer.controller!.setPosition(Offset.zero);
+      await tester.timedDragFrom(center, const Offset(-150, 0), const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 0);
+      expect((await viewer.position()).dx, lessThan(-100));
+      await tester.flingFrom(center, const Offset(-190, 0), 2000);
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 0);
+      expect((await viewer.position()).dx, -400);
+      await tester.flingFrom(center, const Offset(-190, 0), 2000);
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 1);
+      expect((await viewer.position()).dx, -816);
+      expect(await viewer.scale(), 2);
+    });
+
+    testWidgets('follows rtl, the keyboard and the wheel', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: jumping(rtl: true));
+      await tester.flingFrom(center, const Offset(100, 0), 1000);
+      await tester.pump();
+      expect(await viewer.page(), 1);
+      await viewer.press(LogicalKeyboardKey.arrowLeft);
+      expect(await viewer.page(), 2);
+      for (int i = 0; i < 10; i++) {
+        await tester.sendEventToBinding(
+          const PointerScrollEvent(position: center, scrollDelta: Offset(0, 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(await viewer.page(), 3);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('can be turned on and off on the same page', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump(settings: paged());
+      await viewer.controller!.setPage(2);
+      await viewer.controller!.updateSettings(<String, dynamic>{'animatePageChanges': false});
+      await tester.pumpAndSettle();
+      expect(await viewer.page(), 2);
+      await tester.flingFrom(center, const Offset(-100, 0), 1000);
+      await tester.pump();
+      expect(await viewer.position(), const Offset(-3 * 408, 0));
     });
   });
 

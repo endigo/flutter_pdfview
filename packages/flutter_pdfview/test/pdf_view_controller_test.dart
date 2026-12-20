@@ -1,8 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
 const int _viewId = 7001;
 const String _channelName = 'plugins.endigo.io/pdfview_$_viewId';
@@ -123,6 +127,7 @@ void main() {
         onLoadComplete: (int? pages) => events.add('onLoadComplete($pages)'),
         onDraw: (double x, double y, double scale) => events.add('onDraw($x,$y,$scale)'),
         onTap: () => events.add('onTap'),
+        onPageTap: (int page, Offset position) => events.add('onPageTap($page,$position)'),
       );
       controller = PDFViewController.test(_viewId, view);
     });
@@ -174,9 +179,81 @@ void main() {
       expect(events, <String>['onDraw(1.5,2.5,3.5)']);
     });
 
+    test('onPageTap receives the page and the place on it', () async {
+      await _emit(
+        const MethodCall('onPageTap', <String, Object?>{'page': 2, 'x': 10.5, 'y': 20.0}),
+      );
+      expect(events, <String>['onPageTap(2,Offset(10.5, 20.0))']);
+    });
+
     test('onTap is delivered with null arguments', () async {
       await _emit(const MethodCall('onTap'));
       expect(events, <String>['onTap']);
     });
   });
+
+  group('outline', () {
+    test('reads the outline from the native view', () async {
+      _mock(
+        (MethodCall call) async => switch (call.method) {
+          'isOutlineSupported' => true,
+          'getOutline' => <Object?>[
+            <String, Object?>{'title': 'One', 'pageIndex': 1, 'children': <Object?>[]},
+          ],
+          _ => null,
+        },
+      );
+      final PDFViewController controller = PDFViewController.test(
+        _viewId,
+        const PDFView(filePath: 'test.pdf'),
+      );
+      addTearDown(() {
+        controller.dispose();
+        _mock(null);
+      });
+      expect(await controller.isOutlineSupported(), isTrue);
+      expect(await controller.getOutline(), const <PdfOutlineEntry>[
+        PdfOutlineEntry(title: 'One', pageIndex: 1),
+      ]);
+    });
+
+    testWidgets('a platform from before outlines is unsupported', (WidgetTester tester) async {
+      final FlutterPdfViewPlatform initial = FlutterPdfViewPlatform.instance;
+      FlutterPdfViewPlatform.instance = _PlatformWithoutOutline();
+      addTearDown(() => FlutterPdfViewPlatform.instance = initial);
+      PDFViewController? controller;
+      await tester.pumpWidget(
+        PDFView(filePath: 'test.pdf', onViewCreated: (PDFViewController c) => controller = c),
+      );
+      await tester.pumpAndSettle();
+      expect(await controller!.isOutlineSupported(), isFalse);
+      await expectLater(controller!.getOutline(), throwsUnsupportedError);
+    });
+  });
+}
+
+class _PlatformWithoutOutline extends FlutterPdfViewPlatform {
+  @override
+  Widget buildView({
+    Key? key,
+    required PdfViewCreationParams creationParams,
+    required PdfViewCallbacks callbacks,
+    required void Function(PdfViewPlatformController controller) onPlatformViewCreated,
+    Set<Factory<OneSequenceGestureRecognizer>>? gestureRecognizers,
+    TextDirection layoutDirection = TextDirection.ltr,
+  }) {
+    onPlatformViewCreated(_ControllerWithoutOutline());
+    return SizedBox(key: key);
+  }
+}
+
+class _ControllerWithoutOutline implements PdfViewPlatformController {
+  @override
+  void dispose() {}
+
+  @override
+  void updateCallbacks(PdfViewCallbacks callbacks) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => Future<void>.value();
 }

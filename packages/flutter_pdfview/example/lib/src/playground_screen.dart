@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 
 import 'demo_documents.dart';
+import 'engine_limits.dart';
 import 'widgets.dart';
 
 /// Every `PDFView` option as a live control, the callbacks it fires, and the
@@ -31,6 +32,9 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
   DemoDocument _document = DemoDocuments.guide;
 
   // Applied at runtime, without recreating the native view.
+  PdfPageMode _pageMode = PdfPageMode.single;
+  bool _rtl = false;
+  bool _enableDoubleTap = true;
   PdfColorMode _colorMode = PdfColorMode.system;
   bool _enableSwipe = true;
   PageAlignment _pageAlignment = PageAlignment.center;
@@ -46,6 +50,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
   bool _enableCopy = true;
   bool _pageFling = true;
   bool _pageSnap = true;
+  bool _animatePageChanges = true;
 
   // Applied when the native view is created.
   FitPolicy _fitPolicy = FitPolicy.WIDTH;
@@ -157,6 +162,9 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
     return PDFView(
       key: _viewKey,
       source: _document.source,
+      pageMode: _pageMode,
+      rtl: _rtl,
+      enableDoubleTap: _enableDoubleTap,
       colorMode: _colorMode,
       enableSwipe: _enableSwipe,
       pageAlignment: _pageAlignment,
@@ -168,6 +176,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       enableCopy: _enableCopy,
       pageFling: _pageFling,
       pageSnap: _pageSnap,
+      animatePageChanges: _animatePageChanges,
       fitPolicy: _fitPolicy,
       autoSpacing: _autoSpacing,
       spacing: _spacing,
@@ -185,6 +194,10 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       onPasswordRequired: (PDFPasswordFailure failure) => _log('onPasswordRequired', failure.name),
       onLinkHandler: (String? uri) => _log('onLinkHandler', uri ?? ''),
       onTap: () => _log('onTap'),
+      onPageTap: (int page, Offset position) => _log(
+        'onPageTap',
+        'page $page at ${position.dx.toStringAsFixed(0)}, ${position.dy.toStringAsFixed(0)}',
+      ),
       onTextSelectionChanged: (String? text) => _log('onTextSelectionChanged', text ?? '(cleared)'),
       onSearchResultChanged: (int index, int total) =>
           _log('onSearchResultChanged', 'match $index of $total'),
@@ -211,6 +224,23 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
         const _GroupHeader(
           title: 'Live',
           subtitle: 'Applied to the open document; the view is not recreated.',
+        ),
+        _Choice<PdfPageMode>(
+          label: 'pageMode',
+          value: _pageMode,
+          values: PdfPageMode.values,
+          name: (PdfPageMode mode) => mode.name,
+          enabled: EngineLimits.twoPages == null,
+          note: 'Everywhere but the PDFium engine.',
+          onChanged: (PdfPageMode mode) => setState(() => _pageMode = mode),
+        ),
+        _Switch(
+          'rtl',
+          _rtl,
+          (bool v) => setState(() => _rtl = v),
+          enabled: EngineLimits.rtl == null,
+          subtitle:
+              'Horizontal paging and pairs of pages. Not on Android’s default engine or PDFium.',
         ),
         _Choice<PdfColorMode>(
           label: 'colorMode',
@@ -253,6 +283,12 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
         ),
         _Switch('enableSwipe', _enableSwipe, (bool v) => setState(() => _enableSwipe = v)),
         _Switch(
+          'enableDoubleTap',
+          _enableDoubleTap,
+          (bool v) => setState(() => _enableDoubleTap = v),
+          subtitle: 'Double tap to zoom.',
+        ),
+        _Switch(
           'enableTextSelection',
           _enableTextSelection,
           (bool v) => setState(() => _enableTextSelection = v),
@@ -275,6 +311,13 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
           _pageSnap,
           (bool v) => setState(() => _pageSnap = v),
           subtitle: 'Everywhere but iOS and the default Android engine.',
+        ),
+        _Switch(
+          'animatePageChanges',
+          _animatePageChanges,
+          (bool v) => setState(() => _animatePageChanges = v),
+          enabled: EngineLimits.horizontal == null,
+          subtitle: 'With swipeHorizontal. Off: the next page is just there.',
         ),
         const _GroupHeader(
           title: 'On creation',
@@ -303,6 +346,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
           'swipeHorizontal',
           _swipeHorizontal,
           (bool v) => setState(() => _swipeHorizontal = v),
+          enabled: EngineLimits.horizontal == null,
           subtitle: 'Everywhere but the default Android engine.',
         ),
         _Switch(
@@ -330,6 +374,8 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       }
     }
 
+    add(_pageMode != PdfPageMode.single, 'pageMode: PdfPageMode.${_pageMode.name}');
+    add(_rtl, 'rtl: true');
     add(_colorMode != PdfColorMode.system, 'colorMode: PdfColorMode.${_colorMode.name}');
     add(
       _pageAlignment != PageAlignment.center,
@@ -343,12 +389,14 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
     add(_zoom.start != 1, 'minZoom: ${_zoom.start}');
     add(_zoom.end != 4, 'maxZoom: ${_zoom.end}');
     add(!_enableSwipe, 'enableSwipe: false');
+    add(!_enableDoubleTap, 'enableDoubleTap: false');
     add(!_enableTextSelection, 'enableTextSelection: false');
     add(!_enableCopy, 'enableCopy: false');
     add(_preventLinkNavigation, 'preventLinkNavigation: true');
     add(_preventLinkNavigation, 'onLinkHandler: (uri) => openMyWay(uri)');
     add(!_pageFling, 'pageFling: false');
     add(!_pageSnap, 'pageSnap: false');
+    add(!_animatePageChanges, 'animatePageChanges: false');
     add(_fitPolicy != FitPolicy.WIDTH, 'fitPolicy: FitPolicy.${_fitPolicy.name}');
     add(!_autoSpacing, 'autoSpacing: false');
     add(_spacing != null, 'spacing: $_spacing');
@@ -384,12 +432,15 @@ class _GroupHeader extends StatelessWidget {
 }
 
 class _Switch extends StatelessWidget {
-  const _Switch(this.label, this.value, this.onChanged, {this.subtitle});
+  const _Switch(this.label, this.value, this.onChanged, {this.subtitle, this.enabled = true});
 
   final String label;
   final bool value;
   final ValueChanged<bool> onChanged;
   final String? subtitle;
+
+  /// Whether the current engine has this option.
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -398,7 +449,7 @@ class _Switch extends StatelessWidget {
       title: Text(label, style: const TextStyle(fontFamily: 'monospace')),
       subtitle: subtitle == null ? null : Text(subtitle!),
       value: value,
-      onChanged: onChanged,
+      onChanged: enabled ? onChanged : null,
     );
   }
 }
@@ -410,6 +461,8 @@ class _Choice<T> extends StatelessWidget {
     required this.values,
     required this.name,
     required this.onChanged,
+    this.note,
+    this.enabled = true,
   });
 
   final String label;
@@ -417,6 +470,10 @@ class _Choice<T> extends StatelessWidget {
   final List<T> values;
   final String Function(T) name;
   final ValueChanged<T> onChanged;
+  final String? note;
+
+  /// Whether the current engine has this option.
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -430,8 +487,9 @@ class _Choice<T> extends StatelessWidget {
             ChoiceChip(
               label: Text(name(option)),
               selected: option == value,
-              onSelected: (_) => onChanged(option),
+              onSelected: enabled ? (_) => onChanged(option) : null,
             ),
+          if (note != null) Text(note!),
         ],
       ),
     );

@@ -11,6 +11,7 @@ rather than a platform view.
 Choose it over the default engine (`androidx.pdf`) if your app needs any of:
 
 - **Horizontal paging**: `swipeHorizontal`, `pageFling`, `pageSnap`
+- **Right-to-left reading** (`rtl`) and the **contents** of a document (`getOutline`)
 - **Android 7.0–8.1** (API 24–27)
 - **Text search, selection and password-protected PDFs on every device.** The default engine
   has them only on Android 15, or Android 11 and later with the PDF system update
@@ -26,8 +27,8 @@ the default Android engine:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.1.0
-  flutter_pdfview_android_rust: ^0.1.0
+  flutter_pdfview: ^2.2.0
+  flutter_pdfview_android_rust: ^0.1.1
 ```
 
 Keep importing `package:flutter_pdfview/flutter_pdfview.dart`; this package has no API of its

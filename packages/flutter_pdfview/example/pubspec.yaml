@@ -47,5 +47,6 @@ flutter:
     - assets/corrupted.pdf
     - assets/demo-link.pdf
     - assets/demo-landscape.pdf
+    - assets/demo-outline.pdf
     - assets/demo-protected.pdf
     - assets/demo-text.pdf

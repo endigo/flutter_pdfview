@@ -1,8 +1,10 @@
-"""Checks that every library in prebuilt.json is in its GitHub release, intact."""
+"""Checks that prebuilt.json is for the engine in rust/, and that every library in it
+is in its GitHub release, intact."""
 
 import hashlib
 import json
 import pathlib
+import re
 import sys
 import urllib.request
 
@@ -18,8 +20,13 @@ EXTENSIONS = {
 }
 BASE = "https://github.com/endigo/flutter_pdfview/releases/download"
 
-manifest = json.loads((pathlib.Path(__file__).parents[1] / "prebuilt.json").read_text())
-failed = False
+package = pathlib.Path(__file__).parents[1]
+manifest = json.loads((package / "prebuilt.json").read_text())
+cargo = (package / "rust" / "Cargo.toml").read_text()
+engine = re.search(r'^version = "(.+)"$', cargo, re.MULTILINE).group(1)
+failed = manifest["release"] != f"flutter_pdfview_rust-engine-v{engine}"
+if failed:
+    print(f"prebuilt.json is for {manifest['release']}, rust/Cargo.toml says {engine}")
 for target, extension in EXTENSIONS.items():
     expected = manifest["sha256"].get(target)
     problem = None

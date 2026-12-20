@@ -1,3 +1,12 @@
+## 1.1.0
+
+For `flutter_pdfview` 2.2.0.
+
+- Add sepia pages, `onPageTap`, `enableDoubleTap`, `animatePageChanges` and `getOutline`
+- `setScale` keeps the middle of the view where it is. It used to end on another page
+- `pageMode` and `rtl` have no effect: AndroidPdfViewer shows one page at a time, from left
+  to right. The log says so once
+
 ## 1.0.0
 
 Stable 1.0.0 release of the opt-in PDFium Android engine for `flutter_pdfview ^2.0.0`.

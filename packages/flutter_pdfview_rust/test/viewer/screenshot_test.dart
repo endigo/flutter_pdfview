@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_engine.dart';
@@ -42,6 +43,26 @@ void main() {
       await expectLater(viewer.controller!.getScreenshot('a.png'), failsWith('FAIL', 'directory'));
     });
     expect(viewer.decoder.alive, alive);
+  });
+
+  testWidgets('a sepia screenshot is tinted like the screen', (WidgetTester tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    await viewer.pump(settings: PdfViewSettings(colorMode: PdfColorMode.sepia));
+    await viewer.controller!.setPosition(const Offset(0, -300));
+    await tester.pumpAndSettle();
+    viewer.decoder.realSize = true;
+    final Directory directory = Directory.systemTemp.createTempSync('pdfview_test');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    await tester.runAsync(() async {
+      final String path = await viewer.controller!.getScreenshot('${directory.path}/a.png');
+      final ui.Codec codec = await ui.instantiateImageCodec(File(path).readAsBytesSync());
+      final ui.Image image = (await codec.getNextFrame()).image;
+      final ByteData pixels = (await image.toByteData())!;
+      expect(pixels.getUint32(4 * (400 * 100 + 200)), 0x00EC00FF);
+      expect(pixels.getUint32(4 * (400 * 304 + 200)), 0xF4ECD8FF);
+      image.dispose();
+      codec.dispose();
+    });
   });
 
   testWidgets('cannot take one before a document is open', (WidgetTester tester) async {

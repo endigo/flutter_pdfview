@@ -17,8 +17,8 @@ class ViewportModel extends ChangeNotifier {
   double _maxZoom = 4;
   bool _alignTop = false;
 
-  /// Set by a jump to a page that cannot reach the top of the viewport, which
-  /// "most visible" would report as an earlier page.
+  /// Set by a jump to a page that "most visible" would not report: one that
+  /// cannot reach the top of the viewport, or the second of a pair.
   int? _pinnedPage;
 
   /// The current arrangement, or null before a document and a size are known.
@@ -72,28 +72,60 @@ class ViewportModel extends ChangeNotifier {
       _offset = _clamp(_offset, _zoom);
       return;
     }
-    final int page = layout.paged ? currentPage : old.pageAt(mainOffset / _zoom);
-    final double within = (mainOffset / _zoom - old.pageStart(page)) / old.pageLength(page);
-    final double crossCenter =
-        (_crossOfOffset(_offset) + _crossOf(old.viewport, old.horizontal) / 2) /
-        (_crossOf(old.contentSize, old.horizontal) * _zoom);
+    final bool rearranged =
+        old.pagesPerRow != layout.pagesPerRow || old.readingDirection != layout.readingDirection;
+    final int page = layout.paged || rearranged || _pinnedPage != null
+        ? currentPage
+        : old.pageAt(mainOffset / _zoom);
+    // The reader stays on their page, also when it becomes the second of a pair.
+    if (rearranged) _pinnedPage = page;
+    final Rect before = pageRect(page);
+    final bool wasShown = before.overlaps(Offset.zero & old.viewport);
+    // Reading down a document, the top of the view stays where it is on the
+    // page. Otherwise its center does.
+    final Offset anchor = Offset(0.5, old.horizontal ? 0.5 : 0);
+    final Offset from = anchor.scale(old.viewport.width, old.viewport.height) - before.topLeft;
+    final Offset place = from.scale(1 / before.width, 1 / before.height);
     _layout = layout;
-    double main = (layout.pageStart(page) + within * layout.pageLength(page)) * _zoom;
+    _offset = _offsetAt(page, place, anchor, inside: rearranged);
+    if (rearranged && layout.horizontal) {
+      final (:double min, :double max) = layout.restRange(page, _zoom);
+      _offset = _clamp(withMain(mainOffset.clamp(min, max)), _zoom);
+    }
+    if (wasShown && !pageRect(page).overlaps(Offset.zero & size)) {
+      _offset = _offsetAt(page, place, anchor, inside: true);
+    }
+  }
+
+  /// The scroll offset that brings `place` on [page], as a fraction of its size,
+  /// to `anchor`, a fraction of the viewport. With [inside], as close to that as
+  /// leaves a good part of the page in view.
+  Offset _offsetAt(int page, Offset place, Offset anchor, {required bool inside}) {
+    final PageLayout layout = _layout!;
+    final Rect rect =
+        (layout.pageRect(page).topLeft * _zoom) & (layout.pageRect(page).size * _zoom);
+    double x = place.dx;
+    double y = place.dy;
+    if (inside) {
+      x = x.clamp(0, 1);
+      // From the top of the view, half a page or half a view must remain.
+      y = y.clamp(0, anchor.dy > 0 ? 1 : 1 - math.min(1, size.height / rect.height) / 2);
+    }
+    Offset offset =
+        rect.topLeft +
+        Offset(x * rect.width, y * rect.height) -
+        anchor.scale(size.width, size.height) +
+        _insetAt(_zoom);
     if (layout.paged) {
       final (:double min, :double max) = layout.restRange(page, _zoom);
-      main = main.clamp(min, max);
+      offset = _fromAxes(_mainOf(offset).clamp(min, max), _crossOfOffset(offset));
     }
-    final double cross =
-        crossCenter * _crossOf(layout.contentSize, layout.horizontal) * _zoom -
-        _crossOf(layout.viewport, layout.horizontal) / 2;
-    _offset = _clamp(_fromAxes(main, cross), _zoom);
+    return _clamp(offset, _zoom);
   }
 
   double _mainOf(Offset value) => horizontal ? value.dx : value.dy;
 
   double _crossOfOffset(Offset value) => horizontal ? value.dy : value.dx;
-
-  static double _crossOf(Size value, bool horizontal) => horizontal ? value.height : value.width;
 
   Offset _fromAxes(double main, double cross) =>
       horizontal ? Offset(main, cross) : Offset(cross, main);
@@ -115,13 +147,22 @@ class ViewportModel extends ChangeNotifier {
   /// The current scroll offset with its main-axis component replaced.
   Offset withMain(double target) => _fromAxes(target, _crossOfOffset(_offset));
 
-  /// Scrolls to [target]. [page] names the page a jump was aimed at.
-  void scrollTo(Offset target, {int? page}) {
-    final Offset clamped = _clamp(target, _zoom);
-    if (clamped == _offset && _pinnedPage == page) return;
-    _offset = clamped;
-    _pinnedPage = page;
-    notifyListeners();
+  /// Scrolls to [target]. [page] names the page a jump was aimed at; pass false
+  /// for [arrived] while it is still on its way there, and false for [notify]
+  /// while the widget tree is being laid out.
+  void scrollTo(Offset target, {int? page, bool arrived = true, bool notify = true}) {
+    final Offset from = _offset;
+    final int? pinned = _pinnedPage;
+    _offset = _clamp(target, _zoom);
+    _pinnedPage = arrived && page != null ? page : _ifShown(page) ?? _ifShown(pinned);
+    if (notify && (_offset != from || _pinnedPage != pinned)) notifyListeners();
+  }
+
+  /// [page] while its pair is the one the reader is on, null otherwise.
+  int? _ifShown(int? page) {
+    final PageLayout? layout = _layout;
+    if (page == null || layout == null || layout.pagesPerRow == 1) return null;
+    return layout.rowOf(page).first == _mostVisiblePage ? page : null;
   }
 
   /// Sets the allowed zoom range and brings the current zoom into it.
@@ -174,9 +215,16 @@ class ViewportModel extends ChangeNotifier {
     if (layout == null || layout.pageCount == 0) return 0;
     final int? pinned = _pinnedPage;
     if (pinned != null && pinned < layout.pageCount) return pinned;
-    final (double from, double to) = _visibleMain(0);
-    return layout.mostVisiblePage(from, to);
+    return _mostVisiblePage;
   }
+
+  int get _mostVisiblePage {
+    final (double from, double to) = _visibleMain(0);
+    return _layout!.mostVisiblePage(from, to);
+  }
+
+  /// The way the document runs on the main axis: 1, or -1 from right to left.
+  int get readingDirection => _layout?.readingDirection ?? 1;
 
   (double, double) _visibleMain(double margin) {
     final double start = mainOffset - _mainOf(_insetAt(_zoom));
@@ -223,12 +271,13 @@ class ViewportModel extends ChangeNotifier {
     if (layout == null || layout.pageCount == 0) return null;
     final double main = (_mainOf(position) + mainOffset - _mainOf(_insetAt(_zoom))) / _zoom;
     int page = layout.pageAt(main);
-    final double end = layout.pageStart(page) + layout.pageLength(page);
-    if (main > end &&
-        page + 1 < layout.pageCount &&
-        layout.pageStart(page + 1) - main < main - end) {
-      page++;
-    }
+    final double end = layout.rowStart(page) + layout.rowLength(page);
+    final int next = layout.neighbor(page, 1);
+    if (main > end && layout.rowStart(next) - main < main - end) page = next;
+    final (:int first, :int last) = layout.rowOf(page);
+    page = _distance(pageRect(first), position) <= _distance(pageRect(last), position)
+        ? first
+        : last;
     final Rect rect = pageRect(page);
     final Offset inside = Offset(
       position.dx.clamp(rect.left, rect.right) - rect.left,
@@ -237,22 +286,59 @@ class ViewportModel extends ChangeNotifier {
     return (page: page, point: inside / pageScale(page));
   }
 
+  static double _distance(Rect rect, Offset position) {
+    final double dx = math.max(rect.left - position.dx, position.dx - rect.right);
+    final double dy = math.max(rect.top - position.dy, position.dy - rect.bottom);
+    return Offset(math.max(0, dx), math.max(0, dy)).distance;
+  }
+
   /// The scroll offset that shows the start of [page].
   Offset pageOffset(int page) {
     final PageLayout layout = _layout!;
-    final double main = layout.paged
-        ? layout.restRange(page, _zoom).min
-        : layout.pageStart(page) * _zoom;
-    return _clamp(withMain(main), _zoom);
+    final ({double min, double max}) range = layout.restRange(page, _zoom);
+    final double main = layout.readingDirection < 0
+        ? (layout.paged
+              ? range.max
+              : (layout.rowStart(page) + layout.rowLength(page)) * _zoom - size.width)
+        : (layout.paged ? range.min : layout.rowStart(page) * _zoom);
+    final Offset start = _besideNeighbor(page, withMain(main));
+    // A page that is shorter than its neighbors starts further down.
+    final double top = layout.pageRect(page).top * _zoom + _insetAt(_zoom).dy;
+    final double bottom = top + layout.pageRect(page).height * _zoom;
+    final double above = top - start.dy;
+    final double below = bottom - start.dy - size.height;
+    // Whole in view, or filling it.
+    final bool shown = above >= -0.01 ? below <= 0.01 : below >= -0.01;
+    return _clamp(shown ? start : Offset(start.dx, top), _zoom);
+  }
+
+  /// [offset], moved sideways if [page] is the part of a zoomed pair that it
+  /// leaves out.
+  Offset _besideNeighbor(int page, Offset offset) {
+    final PageLayout layout = _layout!;
+    if (layout.pagesPerRow == 1) return offset;
+    final Rect rect = layout.pageRect(page);
+    final double inset = _insetAt(_zoom).dx;
+    final double left = rect.left * _zoom + inset;
+    final double right = rect.right * _zoom + inset - size.width;
+    if (left >= offset.dx - 0.01 && right <= offset.dx + 0.01) return offset;
+    double dx = layout.rtl ? right : left;
+    if (layout.paged) {
+      final (:double min, :double max) = layout.restRange(page, _zoom);
+      dx = dx.clamp(min, max);
+    }
+    return Offset(dx, offset.dy);
   }
 
   /// The scroll offset that puts [point] on [page] at the top of the viewport.
   Offset pointOffset(int page, Offset point) {
     final PageLayout layout = _layout!;
     final Offset content = (layout.pageRect(page).topLeft + point * layout.fitScale(page)) * _zoom;
-    if (!layout.horizontal) return _clamp(Offset(_offset.dx, content.dy), _zoom);
+    if (!layout.horizontal) {
+      return _clamp(_besideNeighbor(page, Offset(_offset.dx, content.dy)), _zoom);
+    }
     final (:double min, :double max) = layout.restRange(page, _zoom);
-    final double main = layout.paged ? content.dx.clamp(min, max) : layout.pageStart(page) * _zoom;
+    final double main = layout.paged ? content.dx.clamp(min, max) : pageOffset(page).dx;
     return _clamp(Offset(main, content.dy), _zoom);
   }
 
@@ -299,9 +385,8 @@ class ViewportModel extends ChangeNotifier {
     if (layout.paged && velocity.abs() >= minimumFling) {
       final ({double min, double max}) start = layout.restRange(startPage, _zoom);
       int page = startPage;
-      if (velocity > 0 && here > start.max - 0.5) page++;
-      if (velocity < 0 && here < start.min + 0.5) page--;
-      page = page.clamp(0, layout.pageCount - 1);
+      if (velocity > 0 && here > start.max - 0.5) page = layout.neighbor(startPage, 1);
+      if (velocity < 0 && here < start.min + 0.5) page = layout.neighbor(startPage, -1);
       final ({double min, double max}) rest = layout.restRange(page, _zoom);
       return here.clamp(rest.min, rest.max);
     }

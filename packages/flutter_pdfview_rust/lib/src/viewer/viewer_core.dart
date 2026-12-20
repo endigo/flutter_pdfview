@@ -166,8 +166,11 @@ class ViewerCore {
   void _onPageError(int page, Object error) =>
       _callbacks?.onPageError?.call(page, error.toString());
 
-  /// Reports a tap that is not part of a double tap.
-  void reportTap() => _callbacks?.onTap?.call();
+  /// Reports a tap that is not part of a double tap, at the place [at] on a page.
+  void reportTap(PagePoint? at) {
+    _callbacks?.onTap?.call();
+    if (at != null) _callbacks?.onPageTap?.call(at.page, at.point);
+  }
 
   /// Tries [password]. A document that is already open only starts over, as on
   /// iOS, whatever the password is.
@@ -231,9 +234,12 @@ class ViewerCore {
         paged: options.paged,
         alignment: options.pageAlignment,
         gap: options.pageGap,
+        pagesPerRow: options.pagesPerRow(_size.width),
+        rtl: options.rtl,
       ),
       alignTop: options.pageAlignment == PageAlignment.top,
     );
+    motion.layoutChanged();
     final int? page = _initialPage;
     if (page != null) {
       _initialPage = null;
@@ -242,6 +248,15 @@ class ViewerCore {
   }
 
   // -------------------------------------------------------------- settings
+
+  /// The updates that move the pages.
+  static const List<String> _layoutSettings = <String>[
+    'pageFling',
+    'animatePageChanges',
+    'pageAlignment',
+    'pageMode',
+    'rtl',
+  ];
 
   /// Applies a runtime update. See [ViewerOptions.apply].
   void applySettings(Map<String, dynamic> updates) {
@@ -252,10 +267,7 @@ class ViewerCore {
     // open.
     if (password is String) unawaited(unlock(password));
     if (!options.enableSwipe) motion.stop();
-    if (updates.containsKey('pageFling') || updates.containsKey('pageAlignment')) {
-      motion.stop();
-      _configureLayout();
-    }
+    if (_layoutSettings.any(updates.containsKey)) _configureLayout();
     if (updates.containsKey('minZoom') || updates.containsKey('maxZoom')) {
       setZoomLimits(options.minZoom, options.maxZoom);
     }

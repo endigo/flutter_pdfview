@@ -9,6 +9,10 @@ void main() {
       final PdfViewSettings settings = PdfViewSettings(
         enableSwipe: true,
         swipeHorizontal: false,
+        pageMode: PdfPageMode.auto,
+        rtl: true,
+        enableDoubleTap: false,
+        animatePageChanges: false,
         showScrollIndicators: true,
         password: 'hunter2',
         nightMode: false,
@@ -35,6 +39,10 @@ void main() {
       expect(settings.toMap(), <String, dynamic>{
         'enableSwipe': true,
         'swipeHorizontal': false,
+        'pageMode': 'auto',
+        'rtl': true,
+        'enableDoubleTap': false,
+        'animatePageChanges': false,
         'showScrollIndicators': true,
         'password': 'hunter2',
         'nightMode': false,
@@ -57,6 +65,14 @@ void main() {
         'enableTextSelection': false,
         'enableCopy': false,
       });
+    });
+
+    test('shows one page, left to right, unless told otherwise', () {
+      final Map<String, dynamic> map = PdfViewSettings().toMap();
+      expect(map['pageMode'], 'single');
+      expect(map['rtl'], isFalse);
+      expect(map['enableDoubleTap'], isTrue);
+      expect(map['animatePageChanges'], isTrue);
     });
 
     test('rejects an unresolved system color mode', () {
@@ -95,6 +111,41 @@ void main() {
       final PdfViewSettings a = PdfViewSettings(colorMode: PdfColorMode.light);
       final PdfViewSettings b = PdfViewSettings(colorMode: PdfColorMode.dark);
       expect(a.updatesMap(b), <String, dynamic>{'colorMode': 'dark'});
+    });
+
+    test('reports a changed page mode and direction', () {
+      final PdfViewSettings a = PdfViewSettings();
+      final PdfViewSettings b = PdfViewSettings(pageMode: PdfPageMode.double, rtl: true);
+      expect(a.updatesMap(b), <String, dynamic>{'pageMode': 'double', 'rtl': true});
+      expect(b.updatesMap(b), isEmpty);
+    });
+
+    test('sends enableDoubleTap and animatePageChanges when they change', () {
+      final PdfViewSettings a = PdfViewSettings();
+      final PdfViewSettings b = PdfViewSettings(enableDoubleTap: false, animatePageChanges: false);
+      expect(a.updatesMap(b), <String, dynamic>{
+        'enableDoubleTap': false,
+        'animatePageChanges': false,
+      });
+      expect(b.updatesMap(a), <String, dynamic>{
+        'enableDoubleTap': true,
+        'animatePageChanges': true,
+      });
+    });
+
+    test('color modes keep their index, which apps may have stored', () {
+      expect(PdfColorMode.values, <PdfColorMode>[
+        PdfColorMode.light,
+        PdfColorMode.dark,
+        PdfColorMode.system,
+        PdfColorMode.sepia,
+      ]);
+    });
+
+    test('serializes sepia by name', () {
+      final PdfViewSettings a = PdfViewSettings();
+      final PdfViewSettings b = PdfViewSettings(colorMode: PdfColorMode.sepia);
+      expect(a.updatesMap(b), <String, dynamic>{'colorMode': 'sepia'});
     });
 
     test('sends a new background color as ARGB32', () {

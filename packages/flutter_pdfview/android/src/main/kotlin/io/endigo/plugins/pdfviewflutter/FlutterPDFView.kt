@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
@@ -81,7 +82,8 @@ import kotlinx.coroutines.withContext
  * package) and speaks the same method-channel contract, plus the text layer.
  *
  * Not available here, by design of `PdfView`: horizontal paging
- * (`swipeHorizontal`, `pageFling`, `pageSnap` are ignored) and Android < 9.
+ * (`swipeHorizontal`, `pageFling`, `pageSnap` are ignored), pages from right to
+ * left (`rtl` is ignored) and Android < 9.
  */
 class FlutterPDFView(
     private val context: Context,
@@ -114,7 +116,6 @@ class FlutterPDFView(
     private var pageCount = 0
     private var pageWidths = FloatArray(0)
     private var pageHeights = FloatArray(0)
-    private var maxPageWidth = 0f
     private var maxPageHeight = 0f
 
     /**
@@ -134,6 +135,20 @@ class FlutterPDFView(
 
     // ---------------------------------------------------------------- layout
     private val fitPolicy = getFitPolicy(params)
+    private var pageMode = getPageMode(params)
+
+    /**
+     * The page a jump was aimed at. While its pair is shown it is the current
+     * page, which otherwise is the first of the pair.
+     */
+    private var pinnedPage: Int? = null
+
+    /**
+     * The page of a jump that has not arrived. PdfView first measures the pages
+     * on the way, and reports the ones it still shows until then.
+     */
+    private var jumpTarget: Int? = null
+    private var changingLayout = false
     private var pageAlignment = getPageAlignment(params)
     private var minZoomFactor = getFloat(params, "minZoom", DEFAULT_MIN_ZOOM)
     private var maxZoomFactor = getFloat(params, "maxZoom", DEFAULT_MAX_ZOOM)
@@ -160,6 +175,7 @@ class FlutterPDFView(
     private var enableTextSelection =
         getBoolean(params, "enableTextSelection", DEFAULT_ENABLE_TEXT_SELECTION)
     private var enableCopy = getBoolean(params, "enableCopy", DEFAULT_ENABLE_COPY)
+    private var enableDoubleTap = getBoolean(params, "enableDoubleTap", true)
 
     private val containerAttachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
@@ -172,7 +188,12 @@ class FlutterPDFView(
     private val containerLayoutListener =
         View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
-                pdfView?.let { applyFitZoom(it) }
+                pdfView?.let {
+                    if (!applyPagesPerRow(it)) {
+                        applyFitZoom(it)
+                        showPinnedPage(it)
+                    }
+                }
                 if (oldRight - oldLeft <= 0 || oldBottom - oldTop <= 0) {
                     // First real size: give the load a fresh window to show content.
                     scheduleStallCheck()
@@ -212,6 +233,14 @@ class FlutterPDFView(
                 TAG,
                 "swipeHorizontal is not supported by the androidx.pdf engine; pages scroll " +
                     "vertically. Add flutter_pdfview_android_pdfium for horizontal paging.",
+            )
+        }
+
+        if (getBoolean(params, "rtl")) {
+            Log.w(
+                TAG,
+                "rtl is not supported by the androidx.pdf engine; pages are shown " +
+                    "from left to right.",
             )
         }
 
@@ -416,7 +445,6 @@ class FlutterPDFView(
                 pageHeights[info.pageNum] = info.height.toFloat()
             }
         }
-        maxPageWidth = pageWidths.maxOrNull() ?: 0f
         maxPageHeight = pageHeights.maxOrNull() ?: 0f
 
         firstContentLoaded = false
@@ -434,6 +462,9 @@ class FlutterPDFView(
             view = replacePdfView()
             closeQuietly(previous, "onDocumentOpened")
         }
+        pinnedPage = null
+        jumpTarget = null
+        view.pagesPerRow = resolvePagesPerRow()
         view.pdfDocument = opened
         // After the document is attached: PdfView rejects highlight changes
         // while it has none.
@@ -484,6 +515,7 @@ class FlutterPDFView(
         // PdfView.setPdfDocument(null) is a no-op; recreate the view to restart rendering.
         val replacement = replacePdfView()
         hasAppliedInitialFit = false
+        replacement.pagesPerRow = resolvePagesPerRow()
         replacement.pdfDocument = doc
         applyFitZoom(replacement)
         replacement.invalidate()
@@ -499,9 +531,16 @@ class FlutterPDFView(
         applyFitZoom(view)
         firstContentLoaded = true
         if (defaultPage > 0 && pageCount > 0) {
-            view.scrollToPage(defaultPage.coerceIn(0, pageCount - 1))
+            val page = defaultPage.coerceIn(0, pageCount - 1)
+            jumpTarget = page
+            pinnedPage = page
+            // Before the scroll, which may arrive at once: the page before this one
+            // can still show above it, and is then the first visible page.
+            updateCurrentPage(view, force = true)
+            view.scrollToPage(page)
+        } else {
+            updateCurrentPage(view, force = true)
         }
-        updateCurrentPage(view, force = true)
         methodChannel.invokeMethod("onRender", mapOf("pages" to pageCount))
     }
 
@@ -611,6 +650,16 @@ class FlutterPDFView(
         }
     }
 
+    private fun reportPageTap(event: MotionEvent) {
+        val view = pdfView ?: return
+        // PdfView counts in points of the page as shown, from its top left.
+        val point = view.viewToPdfPoint(event.x - view.left, event.y - view.top) ?: return
+        methodChannel.invokeMethod(
+            "onPageTap",
+            mapOf("page" to point.pageNum, "x" to point.x.toDouble(), "y" to point.y.toDouble()),
+        )
+    }
+
     private fun installContainerListeners() {
         val tapDetector = GestureDetector(
             context,
@@ -618,6 +667,16 @@ class FlutterPDFView(
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                     if (!disposed) {
                         methodChannel.invokeMethod("onTap", null)
+                        reportPageTap(e)
+                    }
+                    return false
+                }
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (!enableDoubleTap) {
+                        // PdfView has no switch for it. Without its first tap,
+                        // the second one is the start of a new gesture.
+                        cancelPdfViewTouch(e)
                     }
                     return false
                 }
@@ -630,6 +689,10 @@ class FlutterPDFView(
         var draggingSelectionHandle = false
         container.interceptor = { event ->
             tapDetector.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                // From here on the reader decides where to go.
+                jumpTarget = null
+            }
             if (enableSwipe) {
                 blockingSwipe = false
                 draggingSelectionHandle = false
@@ -668,14 +731,7 @@ class FlutterPDFView(
                             kotlin.math.abs(event.y - swipeDownY) > touchSlop
                         ) {
                             blockingSwipe = true
-                            val cancel = MotionEvent.obtain(event).apply {
-                                action = MotionEvent.ACTION_CANCEL
-                            }
-                            try {
-                                pdfView?.dispatchTouchEvent(cancel)
-                            } finally {
-                                cancel.recycle()
-                            }
+                            cancelPdfViewTouch(event)
                             true
                         } else {
                             false
@@ -696,14 +752,34 @@ class FlutterPDFView(
         container.addOnLayoutChangeListener(containerLayoutListener)
     }
 
+    /** Ends the gesture the `PdfView` is following, without its effect. */
+    private fun cancelPdfViewTouch(event: MotionEvent) {
+        val cancel = MotionEvent.obtain(event).apply {
+            action = MotionEvent.ACTION_CANCEL
+        }
+        try {
+            pdfView?.dispatchTouchEvent(cancel)
+        } finally {
+            cancel.recycle()
+        }
+    }
+
     private fun updateCurrentPage(
         view: PdfView,
         firstVisiblePage: Int = view.firstVisiblePage,
         pageLocations: SparseArray<RectF>? = null,
         force: Boolean = false,
     ) {
-        if (pageCount <= 0) return
-        var page = firstVisiblePage
+        if (pageCount <= 0 || changingLayout) return
+        // After a resize PdfView changes its zoom before its scroll position, and
+        // reports pages in between. The pages are fitted to the new size next.
+        if (hasAppliedInitialFit &&
+            (container.width != lastFitWidth || container.height != lastFitHeight)
+        ) {
+            return
+        }
+        val pairs = view.pagesPerRow == 2
+        var page = jumpTarget ?: if (pairs) pinnedPage ?: firstVisiblePage else firstVisiblePage
         if (pageLocations != null && pageLocations.size() > 0) {
             val n = pageLocations.size()
             val pages = IntArray(n)
@@ -715,11 +791,26 @@ class FlutterPDFView(
                 tops[i] = rect.top
                 bottoms[i] = rect.bottom
             }
-            page = ViewportMath.mostVisiblePage(
-                pages, tops, bottoms, view.height.toFloat(), firstVisiblePage,
-            )
+            val height = view.height.toFloat()
+            jumpTarget?.let { target ->
+                val arrived = ViewportMath.jumpArrived(
+                    target, view.pagesPerRow, pageCount, pages, tops, bottoms, height,
+                )
+                if (!arrived) return
+                jumpTarget = null
+            }
+            page = if (pairs) {
+                ViewportMath.currentPageOfPairs(
+                    pages, tops, bottoms, height, firstVisiblePage, pinnedPage,
+                )
+            } else {
+                ViewportMath.mostVisiblePage(pages, tops, bottoms, height, firstVisiblePage)
+            }
         }
         page = page.coerceIn(0, pageCount - 1)
+        if (page != pinnedPage) {
+            pinnedPage = null
+        }
         if ((page != currentPage || force) && firstContentLoaded) {
             currentPage = page
             methodChannel.invokeMethod(
@@ -771,13 +862,100 @@ class FlutterPDFView(
         }
     }
 
+    /**
+     * Runs [change] and scrolls so that the middle of the view stays the same:
+     * setting PdfView's zoom leaves its scroll position in pixels, which is then
+     * another place in the document. With [keepTop], a view at the top stays there.
+     */
+    private inline fun keepingPlace(view: PdfView, keepTop: Boolean, change: () -> Unit) {
+        val zoom = view.zoom
+        val x = view.scrollX
+        val y = view.scrollY
+        val wasChanging = changingLayout
+        // The pages seen between the two steps are not where the reader is.
+        changingLayout = true
+        try {
+            change()
+        } finally {
+            changingLayout = wasChanging
+        }
+        val ratio = view.zoom / zoom
+        if (!firstContentLoaded || ratio == 1f) return
+        view.scrollTo(
+            ViewportMath.scrollAfterZoom(x, view.width, ratio),
+            if (keepTop && y <= 0) y else ViewportMath.scrollAfterZoom(y, view.height, ratio),
+        )
+    }
+
     private fun clampRelativeScale(scale: Float): Float =
         scale.coerceIn(minZoomFactor.coerceAtMost(maxZoomFactor), maxZoomFactor)
+
+    private fun resolvePagesPerRow(): Int =
+        ViewportMath.pagesPerRow(pageMode, pageCount, container.width, displayDensity)
+
+    /**
+     * Shows one or two pages side by side, after [pageMode] or the width of the
+     * view changed. The current page stays current, what was at the top of the
+     * view stays there, and the zoom stays the same relative to the fitted size.
+     * Returns whether anything changed.
+     */
+    private fun applyPagesPerRow(view: PdfView): Boolean {
+        val pagesPerRow = resolvePagesPerRow()
+        if (pagesPerRow == view.pagesPerRow) return false
+        val page = currentPage
+        val scale = lastRelativeScale
+        val place = placeOnPage(view, page)
+        changingLayout = true
+        try {
+            withApplyingFitZoom { view.pagesPerRow = pagesPerRow }
+            lastRelativeScale = scale
+            applyFitZoom(view)
+            place?.let { scrollToPlace(view, page, it) }
+        } finally {
+            changingLayout = false
+        }
+        pinnedPage = page.takeIf { it >= 0 }
+        return true
+    }
+
+    /** The place on [page], in points, at the middle of the top of the view. */
+    private fun placeOnPage(view: PdfView, page: Int): PointF? {
+        if (!firstContentLoaded || page < 0) return null
+        val corner = view.pdfToViewPoint(PdfPoint(page, 0f, 0f)) ?: return null
+        return PointF((view.width / 2f - corner.x) / view.zoom, -corner.y / view.zoom)
+    }
+
+    /** Undoes [placeOnPage] at another zoom, keeping the page in view. */
+    private fun scrollToPlace(view: PdfView, page: Int, place: PointF) {
+        val corner = view.pdfToViewPoint(PdfPoint(page, 0f, 0f)) ?: return
+        val x = place.x.coerceIn(0f, pageWidths[page])
+        val y = ViewportMath.topInside(place.y, pageHeights[page], view.height / view.zoom)
+        view.scrollBy(
+            (corner.x + x * view.zoom - view.width / 2f).roundToInt(),
+            (corner.y + y * view.zoom).roundToInt(),
+        )
+    }
+
+    /**
+     * Scrolls to the pinned page when a smaller view no longer shows it: while all
+     * pages of a document fit, any of them can be current without being at the top.
+     */
+    private fun showPinnedPage(view: PdfView) {
+        val page = pinnedPage ?: return
+        val top = view.pdfToViewPoint(PdfPoint(page, 0f, 0f))?.y ?: return
+        val bottom = top + pageHeights[page] * view.zoom
+        if (top >= view.height / 2f || bottom <= view.height / 2f) {
+            view.scrollBy(0, top.roundToInt())
+        }
+    }
 
     private fun applyFitZoom(view: PdfView) {
         val width = container.width
         val height = container.height
-        val newFit = ViewportMath.fitZoom(fitPolicy, width, height, maxPageWidth, maxPageHeight)
+        val rowWidth = ViewportMath.rowWidth(
+            pageWidths, view.pagesPerRow, view.horizontalPageSpacing.toFloat(),
+        )
+        val newFit = ViewportMath.fitZoom(fitPolicy, width, height, rowWidth, maxPageHeight)
         if (newFit <= 0f) return
         val relative = clampRelativeScale(
             if (lastRelativeScale.isFinite() && lastRelativeScale > 0f) lastRelativeScale else 1f,
@@ -786,9 +964,11 @@ class FlutterPDFView(
         lastRelativeScale = relative
         lastFitWidth = width
         lastFitHeight = height
-        withApplyingFitZoom {
-            applyZoomLimits(view)
-            view.zoom = ViewportMath.toViewZoom(relative, fitZoom)
+        keepingPlace(view, keepTop = true) {
+            withApplyingFitZoom {
+                applyZoomLimits(view)
+                view.zoom = ViewportMath.toViewZoom(relative, fitZoom)
+            }
         }
         hasAppliedInitialFit = true
     }
@@ -796,14 +976,16 @@ class FlutterPDFView(
     private fun applyZoomLimits(view: PdfView) {
         lastRelativeScale = clampRelativeScale(lastRelativeScale)
         if (fitZoom <= 0f) return
-        val min = minZoomFactor.coerceAtMost(maxZoomFactor)
-        val max = maxZoomFactor
-        view.minZoom = ViewportMath.toViewZoom(min, fitZoom)
-        view.maxZoom = ViewportMath.toViewZoom(max, fitZoom)
-        val clampedZoom = view.zoom.coerceIn(view.minZoom, view.maxZoom)
+        val min = ViewportMath.toViewZoom(minZoomFactor.coerceAtMost(maxZoomFactor), fitZoom)
+        val max = ViewportMath.toViewZoom(maxZoomFactor, fitZoom)
+        view.minZoom = min
+        // PdfView raises a minimum below 0.5, and throws on the next pinch or
+        // double tap if its maximum is then smaller.
+        view.maxZoom = maxOf(max, view.minZoom)
+        val clampedZoom = view.zoom.coerceIn(min, max)
         if (clampedZoom != view.zoom) {
-            withApplyingFitZoom {
-                view.zoom = clampedZoom
+            keepingPlace(view, keepTop = false) {
+                withApplyingFitZoom { view.zoom = clampedZoom }
             }
         }
     }
@@ -820,6 +1002,7 @@ class FlutterPDFView(
         )
         if (spacingDp != null) {
             view.verticalPageSpacing = (spacingDp * displayDensity).toInt()
+            view.horizontalPageSpacing = view.verticalPageSpacing
         }
     }
 
@@ -834,14 +1017,22 @@ class FlutterPDFView(
      * Applies [colorMatrix] as a hardware-layer color filter, compensating the
      * gutter background so it still shows the color Dart asked for (the matrix is
      * an involution). Same approach as the PDFium engine.
+     *
+     * Sepia can only darken, so there the background is drawn by the container,
+     * outside the filtered layer. Without one it is the color of the paper.
      */
     private fun applyColorTheme(target: PdfView? = pdfView) {
         val view = target ?: return
         val matrix = colorMatrix
+        val sepia = matrix === PdfColorMatrix.SEPIA
+        container.setBackgroundColor(
+            if (sepia) requestedBackgroundColor ?: PdfColorMatrix.SEPIA_PAPER else Color.TRANSPARENT,
+        )
         if (matrix != null) {
             view.setLayerType(View.LAYER_TYPE_HARDWARE, colorFilterPaint(matrix))
             view.setBackgroundColor(
-                requestedBackgroundColor?.let { PdfColorMatrix.transformColor(it, matrix) }
+                requestedBackgroundColor?.takeIf { !sepia }
+                    ?.let { PdfColorMatrix.transformColor(it, matrix) }
                     ?: Color.TRANSPARENT,
             )
         } else {
@@ -857,7 +1048,11 @@ class FlutterPDFView(
     }
 
     private fun matrixForColorMode(mode: String?): FloatArray? =
-        if (mode == "dark") PdfColorMatrix.LUMINANCE_INVERT else null
+        when (mode) {
+            "dark" -> PdfColorMatrix.LUMINANCE_INVERT
+            "sepia" -> PdfColorMatrix.SEPIA
+            else -> null
+        }
 
     // ================================================================ method channel
 
@@ -948,6 +1143,7 @@ class FlutterPDFView(
         }
         val x = call.argument<Number>("xPos")?.toFloat() ?: 0f
         val y = call.argument<Number>("yPos")?.toFloat() ?: 0f
+        jumpTarget = null
         view.scrollTo((-x * displayDensity).toInt(), (-y * displayDensity).toInt())
         result.success(true)
     }
@@ -965,8 +1161,10 @@ class FlutterPDFView(
         val clamped = clampRelativeScale(scale)
         lastRelativeScale = clamped
         if (fitZoom > 0f) {
-            withApplyingFitZoom {
-                view.zoom = ViewportMath.toViewZoom(clamped, fitZoom)
+            keepingPlace(view, keepTop = false) {
+                withApplyingFitZoom {
+                    view.zoom = ViewportMath.toViewZoom(clamped, fitZoom)
+                }
             }
         }
         result.success(true)
@@ -1004,8 +1202,25 @@ class FlutterPDFView(
             return
         }
         // PdfView has no instant/animated choice; withAnimation is accepted.
-        view.scrollToPage(page.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
+        val target = page.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        jumpToPage(view, target) { view.scrollToPage(target) }
         result.success(true)
+    }
+
+    /**
+     * Runs [scroll], which brings [page] into view. Of two pages shown side by
+     * side, that one becomes current.
+     */
+    private inline fun jumpToPage(view: PdfView, page: Int, scroll: () -> Unit) {
+        pinnedPage = page
+        jumpTarget = page
+        scroll()
+        if (view.pagesPerRow == 2) {
+            // Reported here as well, because nothing scrolls when the page was on
+            // screen already.
+            pinnedPage = page
+            updateCurrentPage(view)
+        }
     }
 
     private fun unlock(call: MethodCall, result: Result) {
@@ -1034,7 +1249,7 @@ class FlutterPDFView(
                 "enableSwipe" -> enableSwipe = getBoolean(settings, key, true)
                 "colorMode" -> {
                     colorMatrix = matrixForColorMode(value as? String)
-                    pdfContext = themedPdfContext(context, isDarkMode = colorMatrix != null)
+                    pdfContext = themedPdfContext(context, isDarkMode = value == "dark")
                     colorThemeDirty = true
                 }
                 "backgroundColor" -> {
@@ -1045,6 +1260,10 @@ class FlutterPDFView(
                 "pageAlignment" -> {
                     pageAlignment = getPageAlignment(settings)
                     applyPagePlacement(view)
+                }
+                "pageMode" -> {
+                    pageMode = getPageMode(settings)
+                    applyPagesPerRow(view)
                 }
                 "maxZoom" -> maxZoomFactor = getFloat(settings, key, DEFAULT_MAX_ZOOM)
                 "minZoom" -> minZoomFactor = getFloat(settings, key, DEFAULT_MIN_ZOOM)
@@ -1060,9 +1279,10 @@ class FlutterPDFView(
                     }
                 }
                 "enableCopy" -> enableCopy = getBoolean(settings, key, DEFAULT_ENABLE_COPY)
+                "enableDoubleTap" -> enableDoubleTap = getBoolean(settings, key, true)
                 // pageFling / pageSnap only apply to horizontal paging, which
-                // this engine does not have; anything unknown is ignored rather
-                // than failing the rebuild that sent it.
+                // this engine does not have, as little as rtl; anything
+                // unknown is ignored rather than failing the rebuild that sent it.
                 else -> Unit
             }
         }
@@ -1169,10 +1389,12 @@ class FlutterPDFView(
         applyHighlights(highlights)
         val target = searchMatches[index]
         val first = target.bounds.firstOrNull()
-        if (first != null) {
-            view.scrollToPosition(PdfPoint(target.page, first.left, first.top))
-        } else {
-            view.scrollToPage(target.page)
+        jumpToPage(view, target.page) {
+            if (first != null) {
+                view.scrollToPosition(PdfPoint(target.page, first.left, first.top))
+            } else {
+                view.scrollToPage(target.page)
+            }
         }
         reportSearchResultChanged(index, searchMatches.size)
         return matchMap(index)
@@ -1319,11 +1541,18 @@ class FlutterPDFView(
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val matrix = colorMatrix
-        canvas.drawColor(requestedBackgroundColor ?: if (matrix != null) Color.BLACK else Color.WHITE)
+        canvas.drawColor(
+            requestedBackgroundColor ?: when {
+                matrix === PdfColorMatrix.SEPIA -> PdfColorMatrix.SEPIA_PAPER
+                matrix != null -> Color.BLACK
+                else -> Color.WHITE
+            },
+        )
         if (matrix != null) {
-            // View.draw bypasses the hardware layer paint, so apply the theme here.
+            // View.draw bypasses the hardware layer paint, so apply the theme here,
+            // to the PdfView only: the container draws the background in sepia.
             canvas.saveLayer(null, colorFilterPaint(matrix))
-            target.draw(canvas)
+            (pdfView ?: target).draw(canvas)
             canvas.restore()
         } else {
             target.draw(canvas)
@@ -1506,6 +1735,15 @@ class FlutterPDFView(
         fun getBoolean(params: Map<String, Any?>, key: String, defaultValue: Boolean): Boolean {
             return params[key] as Boolean? ?: defaultValue
         }
+
+        @JvmStatic
+        @VisibleForTesting
+        fun getPageMode(params: Map<String, Any?>): PageMode =
+            when (params["pageMode"]) {
+                "double" -> PageMode.DOUBLE
+                "auto" -> PageMode.AUTO
+                else -> PageMode.SINGLE
+            }
 
         @JvmStatic
         @VisibleForTesting

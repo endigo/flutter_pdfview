@@ -1,5 +1,14 @@
 package io.endigo.plugins.pdfviewflutter
 
+import kotlin.math.roundToInt
+
+/** Mirrors Dart `PdfPageMode`. */
+enum class PageMode {
+    SINGLE,
+    DOUBLE,
+    AUTO,
+}
+
 /** Mirrors Dart `FitPolicy`. */
 enum class FitPolicy {
     WIDTH,
@@ -19,9 +28,41 @@ enum class FitPolicy {
  */
 object ViewportMath {
 
+    /** Pixels by which a later page must show more than an earlier one. */
+    private const val TIE = 0.5f
+
+    /** Width in dp from which [PageMode.AUTO] shows two pages. */
+    const val DOUBLE_PAGE_MIN_WIDTH_DP = 600
+
+    /** How many pages are shown side by side in a view [viewWidth] pixels wide. */
+    @JvmStatic
+    fun pagesPerRow(mode: PageMode, pageCount: Int, viewWidth: Int, density: Float): Int {
+        val twoPages = when (mode) {
+            PageMode.SINGLE -> false
+            PageMode.DOUBLE -> true
+            PageMode.AUTO -> viewWidth >= DOUBLE_PAGE_MIN_WIDTH_DP * density
+        }
+        return if (twoPages && pageCount > 1) 2 else 1
+    }
+
     /**
-     * The absolute `PdfView.zoom` at which the widest (or tallest) page fits
-     * the view, or 0 when the view or the document has not been measured yet.
+     * The width `PdfView` gives a row, in its content coordinates: the widest
+     * page, or the widest page of each of the two columns and the [gap] between
+     * them.
+     */
+    @JvmStatic
+    fun rowWidth(pageWidths: FloatArray, pagesPerRow: Int, gap: Float): Float {
+        val columns = FloatArray(pagesPerRow)
+        for ((page, width) in pageWidths.withIndex()) {
+            columns[page % pagesPerRow] = maxOf(columns[page % pagesPerRow], width)
+        }
+        return columns.sum() + gap * (pagesPerRow - 1)
+    }
+
+    /**
+     * The absolute `PdfView.zoom` at which the widest row (or tallest page)
+     * fits the view, or 0 when the view or the document has not been measured
+     * yet.
      */
     @JvmStatic
     fun fitZoom(
@@ -53,9 +94,18 @@ object ViewportMath {
     fun toViewZoom(scale: Float, fitZoom: Float): Float = scale * fitZoom
 
     /**
+     * [top], the place on a page at the top of the view, moved as little as
+     * needed for half of the page, or half a view of it, to be visible.
+     */
+    @JvmStatic
+    fun topInside(top: Float, pageHeight: Float, viewHeight: Float): Float =
+        top.coerceIn(0f, pageHeight - minOf(pageHeight, viewHeight) / 2f)
+
+    /**
      * The page that occupies the most of a viewport of [viewportHeight]
      * pixels, given each visible page's on-screen [tops] and [bottoms]. Ties go
-     * to the earlier page; returns [fallback] when nothing is visible.
+     * to the earlier page, also when rounding makes the later one a little
+     * taller; returns [fallback] when nothing is visible.
      */
     @JvmStatic
     fun mostVisiblePage(
@@ -69,12 +119,74 @@ object ViewportMath {
         var bestVisible = 0f
         for (i in pages.indices) {
             val visible = minOf(bottoms[i], viewportHeight) - maxOf(tops[i], 0f)
-            if (visible > bestVisible) {
+            if (visible > bestVisible + TIE) {
                 bestVisible = visible
                 best = pages[i]
             }
         }
         return best
+    }
+
+    /**
+     * The scroll position that keeps the content in the middle of a view of
+     * [viewSize] pixels there, when the zoom becomes [ratio] times as large.
+     */
+    @JvmStatic
+    fun scrollAfterZoom(scroll: Int, viewSize: Int, ratio: Float): Int =
+        ((scroll + viewSize / 2f) * ratio - viewSize / 2f).roundToInt()
+
+    /**
+     * Whether a jump to [target] has arrived, rather than waiting for PdfView to
+     * measure the pages on the way. Seeing a part of the page is not enough: the
+     * next row often shows below the one the reader is on.
+     */
+    @JvmStatic
+    fun jumpArrived(
+        target: Int,
+        pagesPerRow: Int,
+        pageCount: Int,
+        pages: IntArray,
+        tops: FloatArray,
+        bottoms: FloatArray,
+        viewportHeight: Float,
+    ): Boolean {
+        val row = pages.indices.filter {
+            pages[it] / pagesPerRow == target / pagesPerRow &&
+                bottoms[it] > 0f && tops[it] < viewportHeight
+        }
+        if (row.isEmpty()) return false
+        val leads = mostVisiblePage(pages, tops, bottoms, viewportHeight, -1) / pagesPerRow ==
+            target / pagesPerRow
+        val middle = viewportHeight / 2f
+        return leads ||
+            row.any { tops[it] <= 1f || (tops[it] <= middle && bottoms[it] >= middle) } ||
+            // Nothing is left to scroll.
+            pages.indices.any {
+                pages[it] == pageCount - 1 && bottoms[it] <= viewportHeight + 1f
+            }
+    }
+
+    /**
+     * The current page when pages are shown in pairs: the [pinned] page, which
+     * a jump was aimed at, while all of its pair is visible or that pair takes
+     * up most of the view, or else the first page of the pair that does.
+     */
+    @JvmStatic
+    fun currentPageOfPairs(
+        pages: IntArray,
+        tops: FloatArray,
+        bottoms: FloatArray,
+        viewportHeight: Float,
+        fallback: Int,
+        pinned: Int?,
+    ): Int {
+        val mostVisible = mostVisiblePage(pages, tops, bottoms, viewportHeight, fallback)
+        val first = mostVisible - mostVisible % 2
+        if (pinned == null || pinned / 2 == first / 2) return pinned ?: first
+        val pair = pages.indices.filter { pages[it] / 2 == pinned / 2 }
+        val allVisible = pair.isNotEmpty() &&
+            pair.all { tops[it] > -1f && bottoms[it] < viewportHeight + 1f }
+        return if (allVisible) pinned else first
     }
 
     /**

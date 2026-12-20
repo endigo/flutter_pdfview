@@ -1,12 +1,16 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 
+import 'contents_panel.dart';
+import 'display_settings.dart';
+
 /// A complete reader built from `PDFView` and `PDFViewController`: page slider
-/// and go-to-page, zoom, light/dark pages, fit modes, find in document,
-/// password prompting and screenshots. Tap the page to hide the controls.
+/// and go-to-page, contents, zoom, display settings, find in document, password
+/// prompting and screenshots. Tap the page to hide the controls.
 class ReaderScreen extends StatefulWidget {
   const ReaderScreen({
     super.key,
@@ -44,8 +48,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _controlsVisible = true;
   bool? _textLayer;
 
-  PdfColorMode _colorMode = PdfColorMode.system;
-  FitPolicy _fitPolicy = FitPolicy.WIDTH;
+  /// Null until it is read, and where the engine cannot read outlines.
+  List<PdfOutlineEntry>? _outline;
+
+  DisplaySettings _display = const DisplaySettings();
+
+  /// The page a reopened document starts at.
+  int _openAt = 0;
 
   bool _searching = false;
   late final TextEditingController _query = TextEditingController(text: widget.searchHint);
@@ -77,6 +86,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _error = null;
       _pages = pages ?? 0;
     });
+    _loadOutline();
+  }
+
+  Future<void> _loadOutline() async {
+    final PDFViewController? controller = _controller;
+    if (controller == null || !await controller.isOutlineSupported()) {
+      return;
+    }
+    final List<PdfOutlineEntry> outline = await controller.getOutline();
+    if (mounted) {
+      setState(() => _outline = outline);
+    }
   }
 
   void _onError(dynamic error) {
@@ -126,13 +147,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
   }
 
+  Future<void> _openContents() async {
+    final PdfOutlineEntry? entry = await showContents(context, _outline!);
+    if (entry != null) {
+      await _goToPage(entry.pageIndex!);
+    }
+  }
+
   Future<void> _zoomBy(double factor) async {
     final PDFViewController? controller = _controller;
     if (controller == null) {
       return;
     }
     final double scale = await controller.getScale();
-    await controller.setScale((scale * factor).clamp(_minZoom, _maxZoom));
+    // On iOS a fitted page does not have scale 1, and PDFKit keeps the limits.
+    final bool relative = defaultTargetPlatform != TargetPlatform.iOS;
+    await controller.setScale(
+      relative ? (scale * factor).clamp(_minZoom, _maxZoom) : scale * factor,
+    );
   }
 
   Future<void> _screenshot() async {
@@ -158,18 +190,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  void _setFitPolicy(FitPolicy policy) {
-    // Same policy: the key below would not change, so nothing reopens.
-    if (policy == _fitPolicy) {
-      return;
-    }
-    // fitPolicy is applied when the native view is created: the ValueKey on
-    // PDFView changes with it, so the document reopens with the new fit.
+  void _setDisplay(DisplaySettings display) {
     setState(() {
-      _fitPolicy = policy;
-      _rendered = false;
-      _pages = 0;
-      _page = 0;
+      // The fit and the scroll direction are applied when the native view is
+      // created: the ValueKey on PDFView changes with them, so the document
+      // reopens, at the same page. Everything else changes in place.
+      if (display.fitPolicy != _display.fitPolicy || display.horizontal != _display.horizontal) {
+        _openAt = _page;
+        _rendered = false;
+        _pages = 0;
+      }
+      _display = display;
     });
   }
 
@@ -205,10 +236,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
         children: <Widget>[
           Positioned.fill(
             child: PDFView(
-              key: ValueKey<FitPolicy>(_fitPolicy),
+              key: ValueKey<(FitPolicy, bool)>((_display.fitPolicy, _display.horizontal)),
               source: widget.source,
-              fitPolicy: _fitPolicy,
-              colorMode: _colorMode,
+              defaultPage: _openAt,
+              fitPolicy: _display.fitPolicy,
+              swipeHorizontal: _display.horizontal,
+              pageMode: _display.pageMode,
+              rtl: _display.rtl,
+              colorMode: _display.colorMode,
               backgroundColor: colors.surfaceContainerHighest,
               minZoom: _minZoom,
               maxZoom: _maxZoom,
@@ -257,19 +292,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
           icon: const Icon(Icons.search),
           onPressed: _textLayer == true && _rendered ? _openSearch : null,
         ),
-        PopupMenuButton<PdfColorMode>(
-          tooltip: 'Page colors',
-          icon: const Icon(Icons.contrast),
-          initialValue: _colorMode,
-          onSelected: (PdfColorMode mode) => setState(() => _colorMode = mode),
-          itemBuilder: (BuildContext context) => const <PopupMenuEntry<PdfColorMode>>[
-            PopupMenuItem<PdfColorMode>(
-              value: PdfColorMode.system,
-              child: Text('Follow app theme'),
-            ),
-            PopupMenuItem<PdfColorMode>(value: PdfColorMode.light, child: Text('Light pages')),
-            PopupMenuItem<PdfColorMode>(value: PdfColorMode.dark, child: Text('Dark pages')),
-          ],
+        IconButton(
+          tooltip: switch (_outline) {
+            null => 'This engine cannot read contents',
+            [] => 'This document has no contents',
+            _ => 'Contents',
+          },
+          icon: const Icon(Icons.toc),
+          onPressed: _rendered && (_outline?.isNotEmpty ?? false) ? _openContents : null,
+        ),
+        IconButton(
+          tooltip: 'Display settings',
+          icon: const Icon(Icons.tune),
+          onPressed: () => showDisplaySettings(context, settings: _display, onChanged: _setDisplay),
         ),
         PopupMenuButton<String>(
           tooltip: 'More',
@@ -279,12 +314,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 _askForPage();
               case 'shot':
                 _screenshot();
-              case 'width':
-                _setFitPolicy(FitPolicy.WIDTH);
-              case 'height':
-                _setFitPolicy(FitPolicy.HEIGHT);
-              case 'both':
-                _setFitPolicy(FitPolicy.BOTH);
             }
           },
           itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
@@ -297,22 +326,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
               value: 'shot',
               enabled: _rendered,
               child: const Text('Screenshot'),
-            ),
-            const PopupMenuDivider(),
-            CheckedPopupMenuItem<String>(
-              value: 'width',
-              checked: _fitPolicy == FitPolicy.WIDTH,
-              child: const Text('Fit width'),
-            ),
-            CheckedPopupMenuItem<String>(
-              value: 'height',
-              checked: _fitPolicy == FitPolicy.HEIGHT,
-              child: const Text('Fit height'),
-            ),
-            CheckedPopupMenuItem<String>(
-              value: 'both',
-              checked: _fitPolicy == FitPolicy.BOTH,
-              child: const Text('Fit page'),
             ),
           ],
         ),

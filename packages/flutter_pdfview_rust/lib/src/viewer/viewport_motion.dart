@@ -22,6 +22,9 @@ class ViewportMotion {
   bool Function(double seconds)? _step;
   VoidCallback? _onEnd;
 
+  /// Where a motion between two scroll offsets leads in another layout.
+  ({Offset? Function()? target, int? page})? _elsewhere;
+
   /// Whether something is moving.
   bool get isActive => _ticker.isActive;
 
@@ -29,6 +32,7 @@ class ViewportMotion {
   void stop() {
     _step = null;
     _onEnd = null;
+    _elsewhere = null;
     if (_ticker.isActive) _ticker.stop();
   }
 
@@ -39,6 +43,17 @@ class ViewportMotion {
     _ticker.start();
   }
 
+  /// Ends a motion between two scroll offsets, which mean nothing in a new layout,
+  /// and goes to where it was heading at once. Runs while the widget tree is
+  /// being laid out.
+  void layoutChanged() {
+    final ({Offset? Function()? target, int? page})? elsewhere = _elsewhere;
+    if (elsewhere == null) return;
+    stop();
+    final Offset? target = elsewhere.target?.call();
+    if (target != null) viewport.scrollTo(target, page: elsewhere.page, notify: false);
+  }
+
   void _tick(Duration elapsed) {
     if (!(_step?.call(elapsed.inMicroseconds / Duration.microsecondsPerSecond) ?? true)) return;
     final VoidCallback? onEnd = _onEnd;
@@ -47,18 +62,31 @@ class ViewportMotion {
   }
 
   /// Scrolls to [target]. [page] names the page a jump is aimed at.
-  void scrollTo(Offset target, {int? page, Duration duration = const Duration(milliseconds: 300)}) {
+  ///
+  /// If the layout changes on the way, [again] tells the target in the new one.
+  /// Without it, the motion ends.
+  void scrollTo(
+    Offset target, {
+    int? page,
+    Offset? Function()? again,
+    Duration duration = const Duration(milliseconds: 300),
+  }) {
     final Offset from = viewport.offset;
     final double length = duration.inMicroseconds / Duration.microsecondsPerSecond;
     _start((double seconds) {
       final double t = math.min(1, seconds / length);
       if (t < 1) {
-        viewport.scrollTo(Offset.lerp(from, target, Curves.easeOutCubic.transform(t))!);
+        viewport.scrollTo(
+          Offset.lerp(from, target, Curves.easeOutCubic.transform(t))!,
+          page: page,
+          arrived: false,
+        );
         return false;
       }
       viewport.scrollTo(target, page: page);
       return true;
     });
+    _elsewhere = (target: again, page: page);
   }
 
   /// Zooms to [target] around [focal].
@@ -80,7 +108,15 @@ class ViewportMotion {
   }
 
   /// Continues a drag that ended with [velocity], between [min] and [max].
-  void coast(Offset velocity, {required Offset min, required Offset max, VoidCallback? onEnd}) {
+  ///
+  /// See [scrollTo] for [again].
+  void coast(
+    Offset velocity, {
+    required Offset min,
+    required Offset max,
+    VoidCallback? onEnd,
+    Offset? Function()? again,
+  }) {
     const double drag = 0.135;
     const Tolerance tolerance = Tolerance(velocity: 15, distance: 0.5);
     final FrictionSimulation x = FrictionSimulation(
@@ -105,6 +141,7 @@ class ViewportMotion {
       final bool yDone = y.isDone(seconds) || target.dy != y.x(seconds);
       return xDone && yDone;
     }, onEnd);
+    _elsewhere = (target: again, page: null);
   }
 
   /// Scrolls by [velocity] per second until it is zero, calling [onScroll]

@@ -28,17 +28,26 @@ enum Link {
     },
 }
 
+/// Where a link or an outline entry leads.
+pub(super) enum Target {
+    Uri(String),
+    GoTo {
+        page: usize,
+        point: Option<[f32; 2]>,
+    },
+}
+
 type NameTree<'a> = HashMap<Vec<u8>, MaybeRef<Object<'a>>>;
 
-struct Destinations<'a> {
+pub(super) struct Destinations<'a> {
     pdf: &'a Pdf,
     pages: HashMap<ObjectIdentifier, usize>,
-    catalog: Dict<'a>,
+    pub(super) catalog: Dict<'a>,
     names: OnceLock<NameTree<'a>>,
 }
 
 impl<'a> Destinations<'a> {
-    fn new(pdf: &'a Pdf) -> Self {
+    pub(super) fn new(pdf: &'a Pdf) -> Self {
         let pages = pdf
             .pages()
             .iter()
@@ -105,7 +114,8 @@ impl<'a> Destinations<'a> {
         names
     }
 
-    fn object(&self, raw: MaybeRef<Object<'a>>) -> Option<Object<'a>> {
+    /// Resolves `raw` without a trace of where it was found.
+    pub(super) fn object(&self, raw: MaybeRef<Object<'a>>) -> Option<Object<'a>> {
         match raw {
             MaybeRef::Ref(id) => self.pdf.xref().get(id.into()),
             MaybeRef::NotRef(o) => Some(o),
@@ -139,8 +149,9 @@ impl<'a> Destinations<'a> {
         None
     }
 
-    fn link(&self, annot: Dict<'a>, rect: [f32; 4]) -> Option<Link> {
-        let dest = if let Some(action) = annot.get::<Dict<'_>>(b"A") {
+    /// Follows the action or destination of `source`.
+    pub(super) fn target(&self, source: &Dict<'a>) -> Option<Target> {
+        let dest = if let Some(action) = source.get::<Dict<'_>>(b"A") {
             match &*action.get::<Name<'_>>(b"S")? {
                 b"URI" => {
                     let value = action.get::<object::String<'_>>(b"URI")?;
@@ -158,13 +169,13 @@ impl<'a> Destinations<'a> {
                     } else {
                         std::str::from_utf8(&value).ok()?.to_owned()
                     };
-                    return Some(Link::Uri { rect, uri });
+                    return Some(Target::Uri(uri));
                 }
                 b"GoTo" => action.get(b"D")?,
                 _ => return None,
             }
         } else {
-            annot.get(b"Dest")?
+            source.get(b"Dest")?
         };
         let array = self.resolve(dest)?;
         let mut raw = array.raw_iter();
@@ -194,10 +205,10 @@ impl<'a> Destinations<'a> {
             b"Fit" | b"FitB" => None,
             _ => return None,
         };
-        let target = point.and_then(|p| {
+        let point = point.and_then(|p| {
             (p.x.abs() <= 1e8 && p.y.abs() <= 1e8).then_some([p.x as f32, p.y as f32])
         });
-        Some(Link::GoTo { rect, page, target })
+        Some(Target::GoTo { page, point })
     }
 }
 
@@ -228,16 +239,23 @@ pub(super) fn extract(pdf: &Pdf, index: usize) -> Result<Vec<u8>, i32> {
         let r = r.intersect(bounds);
         if r.width() > 0.
             && r.height() > 0.
-            && let Some(link) =
-                destinations.link(annot, [r.x0 as f32, r.y0 as f32, r.x1 as f32, r.y1 as f32])
+            && let Some(target) = destinations.target(&annot)
         {
-            if let Link::Uri { uri, .. } = &link {
-                uri_bytes += uri.len();
-                if uri_bytes > 4 << 20 {
-                    break;
+            let rect = [r.x0 as f32, r.y0 as f32, r.x1 as f32, r.y1 as f32];
+            links.push(match target {
+                Target::Uri(uri) => {
+                    uri_bytes += uri.len();
+                    if uri_bytes > 4 << 20 {
+                        break;
+                    }
+                    Link::Uri { rect, uri }
                 }
-            }
-            links.push(link);
+                Target::GoTo { page, point } => Link::GoTo {
+                    rect,
+                    page,
+                    target: point,
+                },
+            });
         }
     }
     serde_json::to_vec(&links).map_err(|_| ERR_INTERNAL)

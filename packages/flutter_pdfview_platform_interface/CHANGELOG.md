@@ -1,3 +1,15 @@
+## 1.2.0
+
+- Add `PdfPageMode`, `PdfColorMode.sepia` and the paper color `kPdfSepiaPaper`. A `switch` over
+  `PdfColorMode` without a default needs the new value
+- Add the settings `pageMode`, `rtl`, `enableDoubleTap` and `animatePageChanges`, which are
+  also in the runtime diff. Their defaults keep the old behavior, and an implementation that does not
+  know them can ignore them
+- Add `PdfViewCallbacks.onPageTap`
+- Add `PdfOutlineEntry` and `PdfOutlinePlatformController`, an optional class for controllers that can
+  read the outline of a document. `PdfViewPlatformController` has no new members, so existing
+  implementations keep compiling
+
 ## 1.1.1
 
 - Safely decode numeric/nullable values in `MethodChannelPdfViewController` (`getCurrentPageSize`, `getPosition`, `getScale`, `onDraw`)

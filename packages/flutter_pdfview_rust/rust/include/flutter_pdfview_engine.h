@@ -1,4 +1,4 @@
-/* C ABI of flutter_pdfview_engine, version 1.
+/* C ABI of flutter_pdfview_engine, version 2.
  *
  * The same functions are exported by the native libraries and, unmangled and
  * without any imports, by the WebAssembly module (size_t is 32 bits there).
@@ -42,13 +42,16 @@ int32_t fpv_page_sizes(int32_t doc, float *out, size_t capacity);
 int32_t fpv_render(int32_t doc, int32_t page, float scale, int32_t x, int32_t y,
                    int32_t width, int32_t height, uint32_t flags, uint8_t *out, size_t out_len);
 
-/* Both write a UTF-8 JSON buffer to free with fpv_free(*out, *out_len).
+/* These write a UTF-8 JSON buffer to free with fpv_free(*out, *out_len).
  *
  * text:  {"text": "...", "boxes": [l, t, r, b, ...]}
  *        four numbers per UTF-16 code unit of text; see PdfPageText in Dart.
  * links: [{"rect": [l, t, r, b], "uri": "..."},
- *         {"rect": [l, t, r, b], "page": 3, "target": [x, y]}]  target optional */
+ *         {"rect": [l, t, r, b], "page": 3, "target": [x, y]}]  target optional
+ * outline: [{"title": "...", "page": 3, "target": [x, y], "uri": "...",
+ *            "children": [...]}]  all but title optional */
 int32_t fpv_page_text(int32_t doc, int32_t page, uint8_t **out, size_t *out_len);
 int32_t fpv_page_links(int32_t doc, int32_t page, uint8_t **out, size_t *out_len);
+int32_t fpv_outline(int32_t doc, uint8_t **out, size_t *out_len);
 
 #endif

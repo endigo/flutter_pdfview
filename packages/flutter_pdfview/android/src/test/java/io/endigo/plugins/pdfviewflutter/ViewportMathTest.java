@@ -42,6 +42,17 @@ public class ViewportMathTest {
         assertEquals(0f, ViewportMath.fitZoom(FitPolicy.WIDTH, 1080, 1920, 0f, 800f), EPS);
     }
 
+    // ------------------------------------------------------------ page mode
+
+    @Test
+    public void topInside_keepsHalfOfThePageOrTheView() {
+        assertEquals(100f, ViewportMath.topInside(100f, 600f, 300f), EPS);
+        // Above the page, as for a last page that cannot reach the top.
+        assertEquals(0f, ViewportMath.topInside(-200f, 600f, 300f), EPS);
+        assertEquals(450f, ViewportMath.topInside(590f, 600f, 300f), EPS);
+        assertEquals(300f, ViewportMath.topInside(590f, 600f, 2000f), EPS);
+    }
+
     // ------------------------------------------------------------ scale conversion
 
     @Test
@@ -88,6 +99,103 @@ public class ViewportMathTest {
     public void mostVisiblePage_nothingVisible_returnsFallback() {
         assertEquals(7, ViewportMath.mostVisiblePage(
                 new int[0], new float[0], new float[0], 1000f, 7));
+    }
+
+    // ------------------------------------------------------------ two pages
+
+    @Test
+    public void pagesPerRow_followsTheMode() {
+        assertEquals(1, ViewportMath.pagesPerRow(PageMode.SINGLE, 5, 4000, 2f));
+        assertEquals(2, ViewportMath.pagesPerRow(PageMode.DOUBLE, 5, 100, 2f));
+        // 600 dp at density 2 is 1200 pixels.
+        assertEquals(1, ViewportMath.pagesPerRow(PageMode.AUTO, 5, 1199, 2f));
+        assertEquals(2, ViewportMath.pagesPerRow(PageMode.AUTO, 5, 1200, 2f));
+    }
+
+    @Test
+    public void pagesPerRow_onePage_isOne() {
+        assertEquals(1, ViewportMath.pagesPerRow(PageMode.DOUBLE, 1, 4000, 2f));
+    }
+
+    @Test
+    public void rowWidth_isTheWidestPageOfEachColumnAndTheGap() {
+        float[] widths = {400f, 300f, 200f, 500f, 450f};
+        assertEquals(500f, ViewportMath.rowWidth(widths, 1, 8f), EPS);
+        assertEquals(450f + 8f + 500f, ViewportMath.rowWidth(widths, 2, 8f), EPS);
+        assertEquals(0f, ViewportMath.rowWidth(new float[0], 1, 8f), EPS);
+    }
+
+    /** Rows of 400 px with gaps of 8 px, scrolled by `offset` in a 1000 px view. */
+    private static int currentPageOfPairs(float offset, Integer pinned) {
+        int[] pages = {0, 1, 2, 3, 4, 5, 6};
+        float[] tops = new float[pages.length];
+        float[] bottoms = new float[pages.length];
+        for (int i = 0; i < pages.length; i++) {
+            tops[i] = (pages[i] / 2) * 408f - offset;
+            bottoms[i] = tops[i] + 400f;
+        }
+        return ViewportMath.currentPageOfPairs(pages, tops, bottoms, 1000f, 0, pinned);
+    }
+
+    @Test
+    public void currentPageOfPairs_isTheFirstOfTheMostVisiblePair() {
+        assertEquals(0, currentPageOfPairs(0f, null));
+        assertEquals(2, currentPageOfPairs(200f, null));
+        assertEquals(4, currentPageOfPairs(600f, null));
+    }
+
+    @Test
+    public void currentPageOfPairs_keepsThePinnedPageWhileItsPairIsShown() {
+        assertEquals(1, currentPageOfPairs(0f, 1));
+        // Another pair comes first, but all of the pinned one is visible.
+        assertEquals(3, currentPageOfPairs(0f, 3));
+        // Scrolled away from the pinned pair.
+        assertEquals(2, currentPageOfPairs(200f, 1));
+        assertEquals(4, currentPageOfPairs(600f, 3));
+    }
+
+    @Test
+    public void scrollAfterZoom_keepsTheMiddle() {
+        // 100 px scrolled in a view of 200 px: the middle is at 200 px, then at 500.
+        assertEquals(400, ViewportMath.scrollAfterZoom(100, 200, 2.5f));
+        assertEquals(100, ViewportMath.scrollAfterZoom(400, 200, 1 / 2.5f));
+        assertEquals(7, ViewportMath.scrollAfterZoom(7, 200, 1f));
+    }
+
+    @Test
+    public void mostVisiblePage_ignoresRoundingInATie() {
+        // Positions from a phone: both rows are 602.19 px tall.
+        int[] pages = {0, 1, 2, 3};
+        float[] tops = {174f, 174f, 798.27f, 798.27f};
+        float[] bottoms = {776.18976f, 776.18976f, 1400.4598f, 1400.4598f};
+        assertEquals(0, ViewportMath.mostVisiblePage(pages, tops, bottoms, 2200f, 0));
+    }
+
+    /** The rows of {@link #currentPageOfPairs}, in a document of 7 pages. */
+    private static boolean jumpArrived(int target, float offset) {
+        int[] pages = {0, 1, 2, 3, 4, 5, 6};
+        float[] tops = new float[pages.length];
+        float[] bottoms = new float[pages.length];
+        for (int i = 0; i < pages.length; i++) {
+            tops[i] = (pages[i] / 2) * 408f - offset;
+            bottoms[i] = tops[i] + 400f;
+        }
+        return ViewportMath.jumpArrived(target, 2, 7, pages, tops, bottoms, 700f);
+    }
+
+    @Test
+    public void jumpArrived_waitsWhileTheTargetOnlyShowsBelow() {
+        // The row of pages 2 and 3 starts at 408 of 700 px.
+        assertFalse(jumpArrived(3, 0f));
+        assertFalse(jumpArrived(6, 0f));
+        assertTrue(jumpArrived(3, 408f));
+        assertTrue(jumpArrived(1, 0f));
+    }
+
+    @Test
+    public void jumpArrived_atTheEndOfTheDocument() {
+        // The last row ends at 1624, so it cannot get to the top.
+        assertTrue(jumpArrived(6, 924f));
     }
 
     // ------------------------------------------------------------ text layer availability

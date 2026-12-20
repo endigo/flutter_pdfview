@@ -51,6 +51,7 @@ class _PageSemanticsState extends State<PageSemantics> {
         if (core.viewport.layout == null) return const SizedBox.expand();
         final ({int first, int last}) pages = core.viewport.visiblePages();
         final bool horizontal = core.viewport.horizontal;
+        final bool mirrored = core.viewport.readingDirection < 0;
         final bool canScroll = core.options.enableSwipe;
         void forward() => _move(1);
         void back() => _move(-1);
@@ -59,8 +60,8 @@ class _PageSemanticsState extends State<PageSemantics> {
           explicitChildNodes: true,
           onScrollUp: canScroll && !horizontal ? forward : null,
           onScrollDown: canScroll && !horizontal ? back : null,
-          onScrollLeft: canScroll && horizontal ? forward : null,
-          onScrollRight: canScroll && horizontal ? back : null,
+          onScrollLeft: canScroll && horizontal ? (mirrored ? back : forward) : null,
+          onScrollRight: canScroll && horizontal ? (mirrored ? forward : back) : null,
           child: Stack(
             children: <Widget>[
               for (int page = pages.first; page <= pages.last; page++) _buildPage(core, page),

@@ -7,7 +7,7 @@ const module = new WebAssembly.Module(
 );
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const api = new WebAssembly.Instance(module).exports;
-assert.equal(api.fpv_abi_version(), 1);
+assert.equal(api.fpv_abi_version(), 2);
 assert.equal(api.fpv_open(api.memory.buffer.byteLength, 10, 0, 0), -5);
 
 function copy(bytes) {
@@ -22,8 +22,8 @@ const outputs = api.fpv_alloc(8);
 const tileSize = 128 * 128 * 4;
 const tile = api.fpv_alloc(tileSize);
 
-function json(call, doc, page) {
-  assert.equal(call(doc, page, outputs, outputs + 4), 0);
+function json(call, ...args) {
+  assert.equal(call(...args, outputs, outputs + 4), 0);
   const [ptr, len] = new Uint32Array(api.memory.buffer, outputs, 2);
   const value = JSON.parse(new TextDecoder().decode(new Uint8Array(api.memory.buffer, ptr, len)));
   api.fpv_free(ptr, len);
@@ -76,6 +76,9 @@ for (const file of readdirSync(assets).filter(name => name.endsWith('.pdf'))) {
   const sizes = api.fpv_alloc(count * 8);
   assert.equal(api.fpv_page_sizes(doc, sizes, count * 2), count * 2);
   api.fpv_free(sizes, count * 8);
+  const outline = json(api.fpv_outline, doc);
+  assert.ok(Array.isArray(outline));
+  if (file === 'demo-outline.pdf') assert.equal(outline[1].children[1].title, 'Growth rings');
   for (let page = 0; page < count; page++) {
     const { text, boxes } = json(api.fpv_page_text, doc, page);
     assert.equal(boxes.length, text.length * 4);

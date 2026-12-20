@@ -1,4 +1,4 @@
-import 'dart:ui' show Color;
+import 'dart:ui' show BlendMode, Color, ColorFilter;
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
@@ -20,7 +20,11 @@ class ViewerOptions {
       pageAlignment = settings.pageAlignment ?? PageAlignment.center,
       preventLinkNavigation = settings.preventLinkNavigation ?? false,
       backgroundColor = settings.backgroundColor,
-      dark = settings.colorMode == PdfColorMode.dark,
+      pageMode = settings.pageMode,
+      rtl = settings.rtl,
+      enableDoubleTap = settings.enableDoubleTap,
+      animatePageChanges = settings.animatePageChanges,
+      colorMode = settings.colorMode,
       enableTextSelection = settings.enableTextSelection ?? true,
       enableCopy = settings.enableCopy ?? true,
       minZoom = _validZoom(settings.minZoom) ?? 1,
@@ -61,8 +65,20 @@ class ViewerOptions {
   /// The requested color behind the pages, if any.
   Color? backgroundColor;
 
-  /// Whether pages are drawn inverted.
-  bool dark;
+  /// How many pages are shown side by side.
+  PdfPageMode pageMode;
+
+  /// Whether pages run from right to left.
+  bool rtl;
+
+  /// Whether a double tap zooms.
+  bool enableDoubleTap;
+
+  /// Whether pages slide when the reader turns them.
+  bool animatePageChanges;
+
+  /// The resolved color mode.
+  PdfColorMode colorMode;
 
   /// Whether the user can select text.
   bool enableTextSelection;
@@ -77,11 +93,35 @@ class ViewerOptions {
   double maxZoom;
 
   /// Whether one page is shown at a time, as iOS does for horizontal flinging.
-  bool get paged => swipeHorizontal && pageFling;
+  bool get paged => swipeHorizontal && (pageFling || !animatePageChanges);
+
+  /// Whether a swipe shows the next page at its end, without dragging it in.
+  bool get swipeJumps => swipeHorizontal && !animatePageChanges;
+
+  /// The number of pages side by side in a view of [width] logical pixels.
+  int pagesPerRow(double width) => switch (pageMode) {
+    PdfPageMode.single => 1,
+    PdfPageMode.double => 2,
+    PdfPageMode.auto => width >= kPdfDoublePageMinWidth ? 2 : 1,
+  };
+
+  /// Whether the engine draws pages inverted.
+  bool get dark => colorMode == PdfColorMode.dark;
+
+  /// The color of an empty page.
+  Color get paperColor => switch (colorMode) {
+    PdfColorMode.dark => const Color(0xFF000000),
+    PdfColorMode.sepia => kPdfSepiaPaper,
+    PdfColorMode.light || PdfColorMode.system => const Color(0xFFFFFFFF),
+  };
+
+  /// Tints what the engine drew, which is always light or dark.
+  ColorFilter? get pageFilter => colorMode == PdfColorMode.sepia
+      ? const ColorFilter.mode(kPdfSepiaPaper, BlendMode.modulate)
+      : null;
 
   /// The color drawn behind the pages.
-  Color get effectiveBackground =>
-      backgroundColor ?? (dark ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
+  Color get effectiveBackground => backgroundColor ?? paperColor;
 
   /// Applies a runtime update keyed like `PdfViewSettings.updatesMap`.
   ///
@@ -90,13 +130,19 @@ class ViewerOptions {
   /// a display setting and is handled by the viewer.
   void apply(Map<String, dynamic> updates) {
     enableSwipe = _bool(updates['enableSwipe']) ?? enableSwipe;
+    rtl = _bool(updates['rtl']) ?? rtl;
+    enableDoubleTap = _bool(updates['enableDoubleTap']) ?? enableDoubleTap;
+    animatePageChanges = _bool(updates['animatePageChanges']) ?? animatePageChanges;
     pageFling = _bool(updates['pageFling']) ?? pageFling;
     pageSnap = _bool(updates['pageSnap']) ?? pageSnap;
     preventLinkNavigation = _bool(updates['preventLinkNavigation']) ?? preventLinkNavigation;
     enableTextSelection = _bool(updates['enableTextSelection']) ?? enableTextSelection;
     enableCopy = _bool(updates['enableCopy']) ?? enableCopy;
     if (updates['colorMode'] case final String mode) {
-      dark = mode.split('.').last == PdfColorMode.dark.name;
+      colorMode = PdfColorMode.values.asNameMap()[mode.split('.').last] ?? PdfColorMode.light;
+    }
+    if (updates['pageMode'] case final String mode) {
+      pageMode = PdfPageMode.values.asNameMap()[mode] ?? pageMode;
     }
     if (updates['pageAlignment'] case final String alignment) {
       pageAlignment = alignment.split('.').last == PageAlignment.top.name

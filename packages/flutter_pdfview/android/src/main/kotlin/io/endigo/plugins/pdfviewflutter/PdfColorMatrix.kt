@@ -15,7 +15,7 @@ package io.endigo.plugins.pdfviewflutter
  * (worst case ~#00FFFF); realistic gutter colors are safe.
  *
  * Store the matrix (`FloatArray?`, null = light) rather than a boolean so a
- * future sepia/soft-dark mode is a new constant, not an API change.
+ * new mode is a new constant, not an API change.
  */
 object PdfColorMatrix {
 
@@ -37,6 +37,18 @@ object PdfColorMatrix {
         ONE_THIRD, NEG_TWO_THIRDS, NEG_TWO_THIRDS, 0f, 255f,
         NEG_TWO_THIRDS, ONE_THIRD, NEG_TWO_THIRDS, 0f, 255f,
         NEG_TWO_THIRDS, NEG_TWO_THIRDS, ONE_THIRD, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f
+    )
+
+    /** The color white paper gets in sepia, the same as `kPdfSepiaPaper` in Dart. */
+    const val SEPIA_PAPER: Int = 0xFFF4ECD8.toInt()
+
+    /** Sepia: every color multiplied by [SEPIA_PAPER], so black stays black. */
+    @JvmField
+    val SEPIA: FloatArray = floatArrayOf(
+        0xF4 / 255f, 0f, 0f, 0f, 0f,
+        0f, 0xEC / 255f, 0f, 0f, 0f,
+        0f, 0f, 0xD8 / 255f, 0f, 0f,
         0f, 0f, 0f, 1f, 0f
     )
 

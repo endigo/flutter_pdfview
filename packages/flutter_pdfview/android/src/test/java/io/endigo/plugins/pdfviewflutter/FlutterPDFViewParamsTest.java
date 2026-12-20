@@ -55,6 +55,17 @@ public class FlutterPDFViewParamsTest {
         assertEquals(0, FlutterPDFView.getInt(empty(), "defaultPage"));
     }
 
+    // --------------------------------------------------------------- getPageMode
+
+    @Test
+    public void getPageMode_readsTheDartNames() {
+        assertEquals(PageMode.SINGLE, FlutterPDFView.getPageMode(params("pageMode", "single")));
+        assertEquals(PageMode.DOUBLE, FlutterPDFView.getPageMode(params("pageMode", "double")));
+        assertEquals(PageMode.AUTO, FlutterPDFView.getPageMode(params("pageMode", "auto")));
+        assertEquals(PageMode.SINGLE, FlutterPDFView.getPageMode(empty()));
+        assertEquals(PageMode.SINGLE, FlutterPDFView.getPageMode(params("pageMode", "cover")));
+    }
+
     // ------------------------------------------------------------------ getFloat
 
     @Test

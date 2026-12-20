@@ -7,3 +7,9 @@
     private float currentXOffset;
     private float currentYOffset;
 }
+
+# PdfBookmarks reads these, and private members of com.shockwave.pdfium (kept above).
+-keepclassmembers class com.github.barteksc.pdfviewer.PdfFile {
+    private com.shockwave.pdfium.PdfDocument pdfDocument;
+    private com.shockwave.pdfium.PdfiumCore pdfiumCore;
+}

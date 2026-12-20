@@ -9,14 +9,18 @@ import 'types.dart';
 /// different settings. The key names produced by [toMap] and [updatesMap] are the
 /// wire format shared by every platform implementation.
 ///
-/// [colorMode] is always the **resolved** mode ([PdfColorMode.light] or
-/// [PdfColorMode.dark]); [PdfColorMode.system] is resolved by the app-facing
-/// package from the ambient theme before a settings snapshot is taken.
+/// [colorMode] is always a **resolved** mode, never [PdfColorMode.system]: the
+/// app-facing package resolves that one from the ambient theme before a
+/// settings snapshot is taken.
 class PdfViewSettings {
   /// Creates a settings snapshot.
   PdfViewSettings({
     this.enableSwipe,
     this.swipeHorizontal,
+    this.pageMode = PdfPageMode.single,
+    this.rtl = false,
+    this.enableDoubleTap = true,
+    this.animatePageChanges = true,
     this.showScrollIndicators,
     this.password,
     this.nightMode,
@@ -49,6 +53,27 @@ class PdfViewSettings {
   /// Whether swiping changes pages horizontally rather than vertically.
   final bool? swipeHorizontal;
 
+  /// How many pages are shown side by side.
+  ///
+  /// An implementation that can show only one page ignores it.
+  final PdfPageMode pageMode;
+
+  /// Whether pages run from right to left.
+  ///
+  /// Mirrors the order of horizontal paging, and of the two pages of a pair.
+  /// Page indexes stay those of the document. An implementation that cannot
+  /// mirror its layout ignores it.
+  final bool rtl;
+
+  /// Whether a double tap zooms in, and back out.
+  final bool enableDoubleTap;
+
+  /// Whether pages slide when the reader swipes to another one horizontally.
+  ///
+  /// When `false`, the next page replaces the current one at the end of the
+  /// swipe. An implementation that only scrolls vertically ignores it.
+  final bool animatePageChanges;
+
   /// Whether the native viewer shows scroll indicators.
   final bool? showScrollIndicators;
 
@@ -58,7 +83,7 @@ class PdfViewSettings {
   /// Legacy night-mode flag, kept for native builds that predate [colorMode].
   final bool? nightMode;
 
-  /// Resolved color mode ([PdfColorMode.light] or [PdfColorMode.dark]).
+  /// Resolved color mode; never [PdfColorMode.system].
   final PdfColorMode colorMode;
 
   /// Whether the viewer adds spacing (page breaks) between pages.
@@ -122,6 +147,10 @@ class PdfViewSettings {
     return <String, dynamic>{
       'enableSwipe': enableSwipe,
       'swipeHorizontal': swipeHorizontal,
+      'pageMode': pageMode.name,
+      'rtl': rtl,
+      'enableDoubleTap': enableDoubleTap,
+      'animatePageChanges': animatePageChanges,
       'showScrollIndicators': showScrollIndicators,
       'password': password,
       // Kept for older native builds that only understand nightMode.
@@ -161,6 +190,18 @@ class PdfViewSettings {
     }
     if (colorMode != newSettings.colorMode) {
       updates['colorMode'] = newSettings.colorMode.name;
+    }
+    if (pageMode != newSettings.pageMode) {
+      updates['pageMode'] = newSettings.pageMode.name;
+    }
+    if (rtl != newSettings.rtl) {
+      updates['rtl'] = newSettings.rtl;
+    }
+    if (enableDoubleTap != newSettings.enableDoubleTap) {
+      updates['enableDoubleTap'] = newSettings.enableDoubleTap;
+    }
+    if (animatePageChanges != newSettings.animatePageChanges) {
+      updates['animatePageChanges'] = newSettings.animatePageChanges;
     }
     if (pageFling != newSettings.pageFling) {
       updates['pageFling'] = newSettings.pageFling;

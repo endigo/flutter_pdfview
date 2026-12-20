@@ -180,8 +180,10 @@ final class PDFViewController: NSObject, FlutterPlatformView {
             pdfView.unlock(call, result: result)
         case "getScreenshot":
             pdfView.getScreenshot(call, result: result)
-        case "isTextLayerSupported":
+        case "isTextLayerSupported", "isOutlineSupported":
             result(true)
+        case "getOutline":
+            pdfView.getOutline(result: result)
         case "searchText":
             pdfView.searchText(call, result: result)
         case "nextMatch":
@@ -232,6 +234,19 @@ final class FPVPDFView: PDFView {
     private static let blockedMenuKeywords = ["copy", "cut"] + blockedActionKeywords
 
     var enableCopy = true
+
+    /// Set with the page view controller. PDFKit's own property for it cannot be
+    /// read yet when UIKit asks for the safe area in `init`.
+    var fillsWidth = false
+
+    /// The page view controller starts the pages at the safe area, beside the
+    /// notch of a phone in landscape. They are fitted to the whole width, as in
+    /// the other layouts, so their end was cut off.
+    override var safeAreaInsets: UIEdgeInsets {
+        let insets = super.safeAreaInsets
+        guard fillsWidth else { return insets }
+        return UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+    }
 
     override func copy(_ sender: Any?) {
         guard enableCopy else { return }
@@ -289,6 +304,16 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         case both
     }
 
+    /// How many pages are shown side by side (mirrors Dart [PdfPageMode]).
+    private enum PageMode: String {
+        case single
+        case double
+        case auto
+    }
+
+    /// The width from which `PageMode.auto` shows two pages.
+    private static let doublePageMinWidth: CGFloat = 600
+
     /// How short documents sit in free space (mirrors Dart [PageAlignment]).
     private enum PageAlignment {
         case center
@@ -330,11 +355,28 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     /// Creation arguments the deferred setup needs once the document unlocks.
     private var defaultPageIndex = 0
     private var showScrollIndicators = false
-    private var useHorizontalPaging = false
+    private var useHorizontalPaging = false {
+        didSet { pdfView.fillsWidth = useHorizontalPaging }
+    }
     /// Creation-time paging inputs, kept so a runtime `enableSwipe` update can
     /// re-derive the display mode exactly like `loadDocument` does.
     private var pageFling = false
     private var swipeHorizontal = false
+    private var pageMode: PageMode = .single
+    private var rtl = false
+    private var enableDoubleTap = true
+    private var animatePageChanges = true
+    /// Turns pages without sliding them; see `jumpsToPages`.
+    private let pageSwipeRecognizer = UIPanGestureRecognizer()
+    /// Whether the page could not be panned further when a swipe began.
+    private var swipeStartedAtEdge = (left: false, right: false)
+    /// The page a jump was aimed at. While its pair is shown it is the current
+    /// page, which otherwise is the first of the pair.
+    private var pinnedPage: Int?
+    /// Last page reported through `onPageChanged`, to suppress repeats.
+    private var lastReportedPage: Int?
+    /// The `backgroundColor` the app asked for, if any.
+    private var requestedBackground: UIColor?
     /// `enableSwipe` from the creation args, superseded by
     /// [swipeEnabledOverride] once Dart pushes an update.
     private var swipeEnabledAtCreation = false
@@ -349,10 +391,6 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     /// Hide until first successful fit so callers do not see a flash of wrong
     /// scale or an empty surface during transitions (#40).
     private var isContentRevealed = false
-    private(set) var isDarkMode: Bool {
-        get { documentThemeBridge.isDarkMode }
-        set { documentThemeBridge.isDarkMode = newValue }
-    }
     /// Set while `rerenderPreservingPosition()` swaps the document out and back,
     /// so the page churn that causes is not reported to Dart as a page change.
     private var isRerendering = false
@@ -498,6 +536,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         fitPolicy = Self.fitPolicy(fromArguments: args)
         pageAlignment = Self.pageAlignment(fromArguments: args)
         pageFling = args?.bool("pageFling") ?? false
+        pageMode = (args?["pageMode"] as? String).flatMap(PageMode.init) ?? .single
+        rtl = args?.bool("rtl") ?? false
+        enableDoubleTap = args?.number("enableDoubleTap")?.boolValue ?? true
+        animatePageChanges = args?.number("animatePageChanges")?.boolValue ?? true
         swipeEnabledAtCreation = args?.bool("enableSwipe") ?? false
         preventLinkNavigation = args?.bool("preventLinkNavigation") ?? false
         // Default to true when the key is absent, matching Dart.
@@ -583,9 +625,8 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         pdfView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         // #204: Prefer explicit backgroundColor from Flutter; otherwise white
         // (grey 0.95 made continuous pages look non-continuous vs Android).
-        let background = args?.color("backgroundColor") ?? .white
-        pdfView.backgroundColor = background
-        backgroundColor = background
+        requestedBackground = args?.color("backgroundColor")
+        applyBackground()
 
         swipeHorizontal = args?.bool("swipeHorizontal") ?? false
         pdfView.displayDirection = swipeHorizontal ? .horizontal : .vertical
@@ -606,6 +647,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
         let paging = derivedPagingConfiguration()
         useHorizontalPaging = paging.usePageViewController
+        pdfView.displaysRTL = rtl
         pdfView.usePageViewController(useHorizontalPaging, withViewOptions: pageViewControllerOptions())
         pdfView.displayMode = paging.displayMode
         applyPageBreakMargins()
@@ -657,6 +699,13 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // reported as two taps.
         singleTapGestureRecognizer.require(toFail: doubleTapGestureRecognizer)
         pdfView.addGestureRecognizer(singleTapGestureRecognizer)
+
+        pageSwipeRecognizer.addTarget(self, action: #selector(onPageSwipe(_:)))
+        pageSwipeRecognizer.maximumNumberOfTouches = 1
+        pageSwipeRecognizer.cancelsTouchesInView = false
+        pageSwipeRecognizer.delegate = self
+        pageSwipeRecognizer.isEnabled = jumpsToPages
+        pdfView.addGestureRecognizer(pageSwipeRecognizer)
         addSubview(pdfView)
 
         if document.isLocked {
@@ -696,6 +745,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
 
         defaultPage = document.page(at: defaultPageIndex)
+        // The number of pages, which decides whether there are pairs, is only
+        // known once the document is unlocked.
+        applyPagingConfiguration()
 
         scheduleTextInteractionSettings()
 
@@ -900,7 +952,11 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             let oldOffset = change.oldValue ?? .zero
             guard newOffset != oldOffset else { return }
             DispatchQueue.main.async { [weak self] in
-                self?.handleOnDraw()
+                guard let self else { return }
+                if pdfView.displayMode == .twoUpContinuous, !isRerendering {
+                    handleReaderMoved()
+                }
+                handleOnDraw()
             }
         }
     }
@@ -978,7 +1034,46 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
     }
 
-    /// Scale that fits the current (or default) page per `fitPolicy`.
+    /// Whether pages are shown in pairs, as far as the view is wide enough.
+    private var wantsTwoPages: Bool {
+        guard let document, document.pageCount > 1 else { return false }
+        switch pageMode {
+        case .single: return false
+        case .double: return true
+        case .auto: return bounds.width >= Self.doublePageMinWidth
+        }
+    }
+
+    private var showsTwoPages: Bool {
+        pdfView.displayMode == .twoUp || pdfView.displayMode == .twoUpContinuous
+    }
+
+    /// The size, at scale 1, of the row of pages `page` is in, with the margins
+    /// PDFKit adds.
+    private func pairSize(of page: PDFPage) -> CGSize? {
+        guard let document = pdfView.document, pdfView.scaleFactor > 0 else { return nil }
+        let index = document.index(for: page)
+        guard index != NSNotFound, let left = document.page(at: index - index % 2) else { return nil }
+        // A last page on its own is measured as if it had a partner of its own
+        // size, so it does not become larger than the pages of a pair.
+        let right = document.page(at: index - index % 2 + 1) ?? left
+        let sizes = [left, right].map { Self.rotatedSize(of: $0, box: pdfView.displayBox) }
+        let height = max(sizes[0].height, sizes[1].height)
+        if pdfView.displayMode == .twoUpContinuous {
+            // All rows are as wide as the widest pages of the document need.
+            return CGSize(width: pdfView.rowSize(for: left).width / pdfView.scaleFactor, height: height)
+        }
+        let margins = pdfView.pageBreakMargins
+        // Without the page view controller, the outer margins are twice as wide.
+        let sides: CGFloat = useHorizontalPaging ? 2 : 3
+        return CGSize(
+            width: sizes[0].width + sizes[1].width + sides * (margins.left + margins.right),
+            height: height + 2 * (margins.top + margins.bottom)
+        )
+    }
+
+    /// Scale that fits the current (or default) page, or its pair, per
+    /// `fitPolicy`.
     private func fitScaleForCurrentPolicy() -> CGFloat {
         guard pdfView.document != nil else { return 0 }
 
@@ -1004,12 +1099,20 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             swap(&pageWidth, &pageHeight)
         }
 
+        let pair = showsTwoPages ? pairSize(of: page) : nil
+        if let pair {
+            pageWidth = pair.width
+            pageHeight = pair.height
+        }
+
         let scaleWidth = viewSize.width / pageWidth
         let scaleHeight = viewSize.height / pageHeight
         let scale: CGFloat
         switch fitPolicy {
         case .height:
             scale = scaleHeight
+        case .both where pair != nil:
+            scale = min(scaleWidth, scaleHeight)
         case .both:
             // scaleFactorForSizeToFit is fit-width in continuous modes (PDFView.h),
             // but best-fit (including margins/insets) in non-continuous modes.
@@ -1037,9 +1140,12 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // Need a page to compute WIDTH/HEIGHT fit; BOTH can use PDFKit helper.
         guard pdfView.document != nil else { return false }
         if !defaultPageSet, let defaultPage {
+            pinnedPage = defaultPageIndex
             pdfView.go(to: defaultPage)
             defaultPageSet = true
         }
+        // `PageMode.auto` depends on the width.
+        applyPagingConfiguration()
 
         let fitScale = fitScaleForCurrentPolicy()
         // Fit scale can be 0/NaN before the document lays out.
@@ -1047,6 +1153,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let minScale = fitScale * minScaleFactor
         let maxScale = fitScale * maxScaleFactor
         guard minScale.isFinite, maxScale.isFinite else { return false }
+        // Read before the limits change: PDFKit moves scaleFactor into them, so a
+        // fitted page in a grown view would look like one the user zoomed.
+        let currentScale = pdfView.scaleFactor
         pdfView.minScaleFactor = minScale
         pdfView.maxScaleFactor = max(maxScale, minScale)
 
@@ -1060,7 +1169,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let sizeChanged = abs(boundsSize.width - lastLayoutSize.width) > 0.5 ||
             abs(boundsSize.height - lastLayoutSize.height) > 0.5
         let nearPreviousFit = lastFitScale > 0 &&
-            abs(pdfView.scaleFactor - lastFitScale) <= max(0.02, lastFitScale * 0.02)
+            abs(currentScale - lastFitScale) <= max(0.02, lastFitScale * 0.02)
 
         var targetScale = fitScale
         var shouldSetScale = false
@@ -1069,7 +1178,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         } else if sizeChanged {
             shouldSetScale = true
             if !nearPreviousFit, lastFitScale > 0 {
-                let relative = pdfView.scaleFactor / lastFitScale
+                let relative = currentScale / lastFitScale
                 if relative.isFinite, relative > 0 {
                     targetScale = fitScale * relative
                 }
@@ -1092,20 +1201,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             revealContentIfNeeded()
         }
 
-        if !hasSentInitialPage, defaultPageSet,
-           let document = pdfView.document, let currentPage = pdfView.currentPage
-        {
+        if !hasSentInitialPage, defaultPageSet, currentPageIndex != nil {
             hasSentInitialPage = true
-            let currentPageIndex = document.index(for: currentPage)
-            let totalPages = document.pageCount
             DispatchQueue.main.async { [weak self] in
-                self?.controller?.invokeChannelMethod(
-                    "onPageChanged",
-                    arguments: [
-                        "page": NSNumber(value: currentPageIndex),
-                        "total": NSNumber(value: totalPages),
-                    ]
-                )
+                self?.reportCurrentPage()
             }
         }
 
@@ -1202,8 +1301,60 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         result(NSNumber(value: document.pageCount))
     }
 
+    func getOutline(result: FlutterResult) {
+        guard let document = pdfView.document, !document.isLocked else {
+            result(FlutterError(code: "INVALID_STATE", message: "No document is open", details: nil))
+            return
+        }
+        var remaining = 100_000
+        result(document.outlineRoot.map { outlineEntries(below: $0, in: document, depth: 0, remaining: &remaining) } ?? [])
+    }
+
+    /// What `PdfOutlineEntry.fromMap` reads. `remaining` and the depth keep a
+    /// broken outline from growing without end.
+    private func outlineEntries(
+        below parent: PDFOutline, in document: PDFDocument, depth: Int, remaining: inout Int
+    ) -> [[String: Any]] {
+        var entries: [[String: Any]] = []
+        guard depth < 32 else { return entries }
+        for index in 0..<parent.numberOfChildren {
+            guard remaining > 0, let item = parent.child(at: index) else { break }
+            remaining -= 1
+            var entry: [String: Any] = ["title": item.label ?? ""]
+            if let destination = item.destination ?? (item.action as? PDFActionGoTo)?.destination,
+               let page = destination.page, document.index(for: page) != NSNotFound {
+                entry["pageIndex"] = document.index(for: page)
+                entry["target"] = displayedTarget(of: destination, on: page)
+            } else if let url = (item.action as? PDFActionURL)?.url {
+                entry["uri"] = url.absoluteString
+            }
+            entry["children"] = outlineEntries(
+                below: item, in: document, depth: depth + 1, remaining: &remaining
+            )
+            entries.append(entry)
+        }
+        return entries
+    }
+
+    /// The place `destination` names on its page as shown, or nil for the whole page.
+    private func displayedTarget(of destination: PDFDestination, on page: PDFPage) -> [Double]? {
+        let box = pdfView.displayBox
+        let bounds = page.bounds(for: box)
+        let hasX = destination.point.x != kPDFDestinationUnspecifiedValue
+        let hasY = destination.point.y != kPDFDestinationUnspecifiedValue
+        guard hasX || hasY else { return nil }
+        let point = Self.displayedPoint(
+            CGPoint(
+                x: hasX ? destination.point.x : bounds.minX,
+                y: hasY ? destination.point.y : bounds.maxY
+            ),
+            of: page, box: box
+        )
+        return [point.x, point.y]
+    }
+
     func getCurrentPageSize(_: FlutterMethodCall, result: FlutterResult) {
-        guard let currentPage = pdfView.currentPage else {
+        guard let currentPage = currentPageIndex.flatMap({ pdfView.document?.page(at: $0) }) else {
             result(FlutterError(code: "INVALID_STATE", message: "No page loaded", details: nil))
             return
         }
@@ -1288,16 +1439,58 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     }
 
     func getCurrentPage(_: FlutterMethodCall, result: FlutterResult) {
-        guard let document = pdfView.document, let currentPage = pdfView.currentPage else {
-            result(nil)
+        result(currentPageIndex.map(NSNumber.init(value:)))
+    }
+
+    /// The page the reader is on. Of two pages, PDFKit reports whichever it
+    /// considers current; here it is the one a jump was aimed at, or the first.
+    private var currentPageIndex: Int? {
+        guard let document = pdfView.document, let currentPage = pdfView.currentPage else { return nil }
+        let index = document.index(for: currentPage)
+        guard index != NSNotFound else { return nil }
+        guard showsTwoPages else { return index }
+        let first = pdfView.displayMode == .twoUpContinuous
+            ? mostVisiblePair(of: document) ?? index - index % 2
+            : index - index % 2
+        if let pinnedPage, pinnedPage - pinnedPage % 2 == first { return pinnedPage }
+        return first
+    }
+
+    /// The first page of the pair that takes up most of the view, or of the one
+    /// a jump was aimed at while all of it is visible. PDFKit goes by the middle
+    /// of the view, which in a short document is not the pair it was opened at.
+    private func mostVisiblePair(of document: PDFDocument) -> Int? {
+        var best: (first: Int, height: CGFloat)?
+        for page in pdfView.visiblePages {
+            let index = document.index(for: page)
+            guard index != NSNotFound else { continue }
+            let first = index - index % 2
+            let frame = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
+            let visible = frame.intersection(pdfView.bounds).height
+            if let pinnedPage, pinnedPage - pinnedPage % 2 == first, visible > frame.height - 1 {
+                return first
+            }
+            // The earlier pair wins unless the later one is clearly taller.
+            if visible > (best?.height ?? 0) + 1 || (best.map { first < $0.first && visible > $0.height - 1 } ?? false) {
+                best = (first, visible)
+            }
+        }
+        return best?.first
+    }
+
+    /// Reports the current page to Dart if it changed.
+    private func reportCurrentPage() {
+        guard let document = pdfView.document, let page = currentPageIndex, page != lastReportedPage else {
             return
         }
-        let pageIndex = document.index(for: currentPage)
-        if pageIndex == NSNotFound {
-            result(nil)
-            return
-        }
-        result(NSNumber(value: pageIndex))
+        lastReportedPage = page
+        controller?.invokeChannelMethod(
+            "onPageChanged",
+            arguments: [
+                "page": NSNumber(value: page),
+                "total": NSNumber(value: document.pageCount),
+            ]
+        )
     }
 
     func unlock(_ call: FlutterMethodCall, result: FlutterResult) {
@@ -1387,9 +1580,16 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             return
         }
 
+        pinnedPage = Int(requestedPage)
         pdfView.go(to: page)
+        pdfView.layoutIfNeeded()
         if pageAlignment == .top {
             pinContentToTop(animated: false, forceScrollToTop: true)
+        }
+        // PDFKit is silent when the page was on screen already, as the second
+        // page of a pair.
+        if showsTwoPages {
+            reportCurrentPage()
         }
         result(NSNumber(value: true))
     }
@@ -1405,15 +1605,20 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             pdfView.pageBreakMargins = .zero
             return
         }
-        if swipeHorizontal {
+        // The gap between the two pages of a pair.
+        let side = showsTwoPages ? (spacing ?? 8) / 2 : 0
+        if jumpsToPages {
+            // Nothing is ever shown beside the page, or the pair.
+            pdfView.pageBreakMargins = UIEdgeInsets(top: 0, left: side, bottom: 0, right: side)
+        } else if swipeHorizontal {
             let half = (spacing ?? 8) / 2
             pdfView.pageBreakMargins = UIEdgeInsets(top: 0, left: half, bottom: 0, right: half)
         } else if pageAlignment == .top {
             let gap = spacing ?? 8
-            pdfView.pageBreakMargins = UIEdgeInsets(top: 0, left: 0, bottom: gap, right: 0)
+            pdfView.pageBreakMargins = UIEdgeInsets(top: 0, left: side, bottom: gap, right: side)
         } else {
             let half = (spacing ?? 8) / 2
-            pdfView.pageBreakMargins = UIEdgeInsets(top: half, left: 0, bottom: half, right: 0)
+            pdfView.pageBreakMargins = UIEdgeInsets(top: half, left: side, bottom: half, right: side)
         }
     }
 
@@ -1470,14 +1675,15 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
            let mode = Self.colorMode(fromSettings: settings)
         {
             needsRerender = setColorMode(mode)
+            applyBackground()
         }
 
         if settings.keys.contains("backgroundColor"), let color = settings.color("backgroundColor") {
             // Only pages go through the color matrix on iOS, so the gutter is set
             // to exactly what Dart asked for. A present-but-null value keeps the
             // current color (documented: clearing back to null is not supported).
-            pdfView.backgroundColor = color
-            backgroundColor = color
+            requestedBackground = color
+            applyBackground()
         }
 
         if let value = settings.number("preventLinkNavigation")?.boolValue {
@@ -1494,8 +1700,23 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             pageFling = value
             pagingChanged = true
         }
+        if let value = (settings["pageMode"] as? String).flatMap(PageMode.init) {
+            pageMode = value
+            pagingChanged = true
+        }
+        if let value = settings.number("rtl")?.boolValue {
+            rtl = value
+            pagingChanged = true
+        }
+        if let value = settings.number("animatePageChanges")?.boolValue {
+            animatePageChanges = value
+            pagingChanged = true
+        }
         if pagingChanged {
             applyPagingConfiguration()
+        }
+        if let value = settings.number("enableDoubleTap")?.boolValue {
+            enableDoubleTap = value
         }
 
         if settings.keys.contains("minZoom") || settings.keys.contains("maxZoom") {
@@ -1654,7 +1875,13 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         pdfView.highlightedSelections = searchSelections
         searchOwnedSelection = selection
         pdfView.setCurrentSelection(selection, animate: animate)
+        if let page = selection.pages.first, let document = pdfView.document {
+            pinnedPage = document.index(for: page)
+        }
         pdfView.go(to: selection)
+        if showsTwoPages {
+            reportCurrentPage()
+        }
         let map = matchMap(at: index)
         reportSearchResultChanged(currentIndex: index, total: searchSelections.count)
         return map
@@ -1855,16 +2082,25 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     ///
     /// UIPageViewController flips one page at a time — only match the API for
     /// horizontal book-style paging. Vertical layouts scroll continuously so iOS
-    /// behaves like Android (#204). With swiping off, a single page is shown and
-    /// the neighbouring pages stay out of reach.
+    /// behaves like Android (#204). With swiping off, a single page (or pair) is
+    /// shown and the neighbouring pages stay out of reach.
+    ///
+    /// Only the page view controller can page horizontally through pairs or from
+    /// right to left: PDFKit scrolls `.twoUpContinuous` vertically whatever the
+    /// direction, and ignores `displaysRTL` in `.singlePageContinuous`. So both
+    /// use it without `pageFling`, too.
     private func derivedPagingConfiguration() -> (usePageViewController: Bool, displayMode: PDFDisplayMode) {
-        let enableSwipe = isSwipeEnabled
-        let paging = pageFling && swipeHorizontal && enableSwipe
-        return (paging, (enableSwipe && !paging) ? .singlePageContinuous : .singlePage)
+        let enableSwipe = isSwipeEnabled && !jumpsToPages
+        let twoPages = wantsTwoPages
+        let paging = swipeHorizontal && enableSwipe && (pageFling || twoPages || rtl)
+        if enableSwipe, !paging {
+            return (false, twoPages ? .twoUpContinuous : .singlePageContinuous)
+        }
+        return (paging, twoPages ? .twoUp : .singlePage)
     }
 
-    /// Re-applies [derivedPagingConfiguration] after `enableSwipe` changed at
-    /// runtime, keeping the reader's page and zoom.
+    /// Re-applies [derivedPagingConfiguration] after a setting it depends on, or
+    /// the width of the view, changed, keeping the reader's page and zoom.
     ///
     /// PDFKit rebuilds its view hierarchy for either change — and
     /// `usePageViewController` replaces the scroll view outright — so the
@@ -1874,20 +2110,43 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // state, so there is nothing to re-apply yet.
         guard pdfView.document != nil else { return }
 
+        if pageSwipeRecognizer.isEnabled != jumpsToPages {
+            pageSwipeRecognizer.isEnabled = jumpsToPages
+            applyPageBreakMargins()
+        }
         let paging = derivedPagingConfiguration()
+        if !useHorizontalPaging, !showsTwoPages {
+            // Nothing on screen depends on the direction.
+            pdfView.displaysRTL = rtl
+        }
+        let mirrors = pdfView.displaysRTL != rtl
         guard paging.usePageViewController != useHorizontalPaging
             || paging.displayMode != pdfView.displayMode
+            || mirrors
         else {
             return
         }
 
         let savedScale = pdfView.scaleFactor
+        let savedFit = lastFitScale
         let savedDestination = pdfView.currentDestination
-        let savedPage = pdfView.currentPage
+        let savedIndex = currentPageIndex
+        let savedPage = savedIndex.flatMap { pdfView.document?.page(at: $0) }
+        let wasShowingTwoPages = showsTwoPages
 
         // The page churn a rebuild causes is not a page change for Dart.
         isRerendering = true
         catchingNSException {
+            if useHorizontalPaging {
+                // The page view controller keeps the direction it started with,
+                // and the number of pages until the next one is turned.
+                pdfView.usePageViewController(false)
+                useHorizontalPaging = false
+            }
+            if mirrors {
+                pdfView.displaysRTL = rtl
+            }
+            pdfView.displayMode = paging.displayMode
             if paging.usePageViewController != useHorizontalPaging {
                 useHorizontalPaging = paging.usePageViewController
                 pdfView.usePageViewController(
@@ -1895,10 +2154,40 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                     withViewOptions: pageViewControllerOptions()
                 )
             }
-            pdfView.displayMode = paging.displayMode
             rebindScrollView()
 
-            restoreViewport(scale: savedScale, destination: savedDestination, page: savedPage)
+            guard showsTwoPages || wasShowingTwoPages else {
+                // Mirrored, the destination is not where it was.
+                restoreViewport(
+                    scale: savedScale,
+                    destination: mirrors ? nil : savedDestination,
+                    page: savedPage
+                )
+                return
+            }
+            // One page and a pair fit at different scales, and a pair has other
+            // margins in each layout, so the zoom is kept relative to the fit.
+            // The reader stays on their page, also when it becomes the second of
+            // a pair.
+            applyPageBreakMargins()
+            pinnedPage = savedIndex
+            if let savedPage {
+                pdfView.go(to: savedPage)
+            }
+            // `rowSize(for:)` has the old value until then.
+            pdfView.layoutDocumentView()
+            let fit = resolvedFitScale()
+            if savedFit > 0, fit.isFinite, fit > 0 {
+                let keepsRows = showsTwoPages == wasShowingTwoPages && !mirrors
+                restoreViewport(
+                    scale: savedScale / savedFit * fit,
+                    destination: keepsRows ? savedDestination : nil,
+                    page: savedPage
+                )
+                lastFitScale = fit
+            } else {
+                applyZoomLimits(minZoom: minScaleFactor, maxZoom: maxScaleFactor)
+            }
         } onException: { error in
             NSLog(
                 "Warning: Failed to apply swipe display mode: %@",
@@ -1906,6 +2195,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             )
         }
         isRerendering = false
+        if hasSentInitialPage {
+            reportCurrentPage()
+        }
 
         applySwipeEnabled()
         scheduleTextInteractionSettings()
@@ -1929,6 +2221,8 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 return .light
             case "dark":
                 return .dark
+            case "sepia":
+                return .sepia
             case "system":
                 return .system
             default:
@@ -1942,20 +2236,23 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     ///   caller has to force a re-render.
     @discardableResult
     private func setColorMode(_ mode: FPVColorMode) -> Bool {
-        let resolved: Bool
-        switch mode {
-        case .light:
-            resolved = false
-        case .dark:
-            resolved = true
-        case .system:
-            // Dart normally resolves `system` from the app's Theme; this is only
-            // the fallback for a caller that passes it through verbatim.
-            resolved = traitCollection.userInterfaceStyle == .dark
-        }
-        guard resolved != isDarkMode else { return false }
-        isDarkMode = resolved
+        // Dart normally resolves `system` from the app's Theme; this is only the
+        // fallback for a caller that passes it through verbatim.
+        let resolved = mode == .system
+            ? (traitCollection.userInterfaceStyle == .dark ? FPVColorMode.dark : .light)
+            : mode
+        guard resolved != documentThemeBridge.colorMode else { return false }
+        documentThemeBridge.colorMode = resolved
         return true
+    }
+
+    /// Colors the gutter: as the app asked, or else like the paper in sepia and
+    /// white in the other modes.
+    private func applyBackground() {
+        let paper = documentThemeBridge.colorMode == .sepia ? FPVColorMatrix.sepiaPaper : .white
+        let color = requestedBackground ?? paper
+        pdfView.backgroundColor = color
+        backgroundColor = color
     }
 
     /// Forces every visible page through `FPVThemedPage.draw` again without
@@ -2116,18 +2413,21 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         format.scale = window?.screen.scale ?? UIScreen.main.scale
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
 
-        // 1) Preferred: rasterize the PDFKit layer (includes zoom/scroll).
-        let layerImage = renderer.image { ctx in
-            let cg = ctx.cgContext
-            captureBackgroundColor.setFill()
-            ctx.fill(CGRect(origin: .zero, size: size))
-            pdfView.layer.render(in: cg)
-        }
-        if !isMostlyBlank(layerImage) {
-            return layerImage
+        // 1) Preferred: rasterize the PDFKit layer (includes zoom/scroll). It
+        //    draws pages without `FPVThemedPage`, so only in light mode.
+        if documentThemeBridge.colorMode == .light {
+            let layerImage = renderer.image { ctx in
+                let cg = ctx.cgContext
+                captureBackgroundColor.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+                pdfView.layer.render(in: cg)
+            }
+            if !isMostlyBlank(layerImage) {
+                return layerImage
+            }
         }
 
-        // 2) Fallback: draw the current page into the viewport via PDFKit.
+        // 2) Otherwise: draw the current page into the viewport via PDFKit.
         //    This always has real page content even when the platform-view layer
         //    is not snapshot-friendly.
         return renderer.image { ctx in
@@ -2170,6 +2470,26 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
     /// Size of `box` as displayed, i.e. with width and height swapped for a
     /// page rotated by 90° or 270°.
+    /// Where `point`, given in the coordinates of the PDF, is on the page as it is
+    /// shown: from its top left corner, with the crop box and `/Rotate` applied.
+    private static func displayedPoint(
+        _ point: CGPoint, of page: PDFPage, box: PDFDisplayBox
+    ) -> CGPoint {
+        let bounds = page.bounds(for: box)
+        let x = point.x - bounds.minX
+        let y = point.y - bounds.minY
+        switch ((page.rotation % 360) + 360) % 360 {
+        case 90:
+            return CGPoint(x: y, y: x)
+        case 180:
+            return CGPoint(x: bounds.width - x, y: y)
+        case 270:
+            return CGPoint(x: bounds.height - y, y: bounds.width - x)
+        default:
+            return CGPoint(x: x, y: bounds.height - y)
+        }
+    }
+
     private static func rotatedSize(of page: PDFPage, box: PDFDisplayBox) -> CGSize {
         let bounds = page.bounds(for: box)
         let quarterTurns = ((page.rotation % 360) + 360) % 360 / 90
@@ -2193,6 +2513,8 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         let pageSize = rotatedSize(of: page, box: box)
         guard pageSize.width > 0, pageSize.height > 0 else { return false }
         context.saveGState()
+        // A themed page paints all of the clip.
+        context.clip(to: rect)
         context.setFillColor(UIColor.white.cgColor)
         context.fill(rect)
         context.translateBy(x: rect.minX, y: rect.maxY)
@@ -2293,19 +2615,24 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         if !enableTextSelection || !enableCopy {
             applyTextInteractionSettings()
         }
-        if useHorizontalPaging {
+        if useHorizontalPaging || fitsPageOnEveryJump {
             let fitScale = fitScaleForCurrentPolicy()
             if fitScale.isFinite, fitScale > 0 {
                 let minScale = fitScale * minScaleFactor
                 let maxScale = max(fitScale * maxScaleFactor, minScale)
                 if minScale.isFinite, maxScale.isFinite {
+                    let currentScale = pdfView.scaleFactor
                     pdfView.minScaleFactor = minScale
                     pdfView.maxScaleFactor = maxScale
+                    // PDFKit may have fitted the page by itself, as it does since
+                    // iOS 27 without the page view controller. Before, it keeps
+                    // the scale of the page it comes from.
                     let nearFit = lastFitScale <= 0
-                        || abs(pdfView.scaleFactor - lastFitScale) <= max(0.02, lastFitScale * 0.02)
+                        || abs(currentScale - pdfView.scaleFactorForSizeToFit) < 0.001
+                        || abs(currentScale - lastFitScale) <= max(0.02, lastFitScale * 0.02)
                     let target = nearFit
                         ? fitScale
-                        : fitScale * (pdfView.scaleFactor / lastFitScale)
+                        : fitScale * (currentScale / lastFitScale)
                     if target.isFinite, target > 0 {
                         pdfView.scaleFactor = min(max(target, minScale), maxScale)
                     }
@@ -2313,21 +2640,18 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 }
             }
         }
-        guard let document = pdfView.document, let currentPage = pdfView.currentPage else {
+        handleReaderMoved()
+    }
+
+    private func handleReaderMoved() {
+        guard let page = currentPageIndex else {
             return
         }
-        let pageIndex = document.index(for: currentPage)
-        if pageIndex == NSNotFound {
-            return
+        if page != pinnedPage {
+            pinnedPage = nil
         }
         hasSentInitialPage = true
-        controller?.invokeChannelMethod(
-            "onPageChanged",
-            arguments: [
-                "page": NSNumber(value: pageIndex),
-                "total": NSNumber(value: document.pageCount),
-            ]
-        )
+        reportCurrentPage()
     }
 
     private func handleRenderCompleted(_ pages: NSNumber) {
@@ -2392,13 +2716,47 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             return
         }
         controller?.invokeChannelMethod("onTap", arguments: nil)
+        guard let document = pdfView.document,
+              let (page, point) = pagePoint(at: recognizer.location(in: pdfView))
+        else {
+            return
+        }
+        let place = Self.displayedPoint(point, of: page, box: pdfView.displayBox)
+        controller?.invokeChannelMethod(
+            "onPageTap", arguments: ["page": document.index(for: page), "x": place.x, "y": place.y]
+        )
+    }
+
+    /// The page at `point` in `pdfView` and the place on it in the coordinates of
+    /// the PDF, or nil beside the pages.
+    private func pagePoint(at point: CGPoint) -> (page: PDFPage, point: CGPoint)? {
+        guard useHorizontalPaging, showsTwoPages, let first = pdfView.currentPage.flatMap(firstOfPair) else {
+            return pdfView.page(for: point, nearest: false).map { ($0, pdfView.convert(point, to: $0)) }
+        }
+        // The page view controller draws the shorter page of a pair at the top,
+        // but PDFView looks for it at the bottom.
+        let pages = [first, first + 1].compactMap { pdfView.document?.page(at: $0) }
+        let frames = pages.map { pdfView.convert($0.bounds(for: pdfView.displayBox), from: $0) }
+        let height = frames.map(\.height).max() ?? 0
+        for (page, frame) in zip(pages, frames) {
+            let shifted = CGPoint(x: point.x, y: point.y + height - frame.height)
+            if frame.contains(shifted) {
+                return (page, pdfView.convert(shifted, to: page))
+            }
+        }
+        return nil
+    }
+
+    private func firstOfPair(_ page: PDFPage) -> Int? {
+        guard let index = pdfView.document?.index(for: page), index != NSNotFound else { return nil }
+        return index - index % 2
     }
 
     @objc private func onDoubleTap(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended else { return }
 
         // Prevent zooming during scrolling
-        if isScrolling {
+        if !enableDoubleTap || isScrolling {
             return
         }
 
@@ -2415,14 +2773,24 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                     let rect = page.bounds(for: .mediaBox)
                     let destination = PDFDestination(
                         page: page,
-                        at: CGPoint(
-                            x: pdfPoint.x - (rect.size.width / 4),
-                            y: pdfPoint.y + (rect.size.height / 4)
-                        )
+                        at: showsTwoPages
+                            // Half of what is visible at twice the fitted scale.
+                            ? CGPoint(
+                                x: pdfPoint.x - bounds.width / fitScale / 4,
+                                y: pdfPoint.y + bounds.height / fitScale / 4
+                            )
+                            : CGPoint(
+                                x: pdfPoint.x - (rect.size.width / 4),
+                                y: pdfPoint.y + (rect.size.height / 4)
+                            )
                     )
                     UIView.animate(withDuration: 0.2) {
                         self.pdfView.scaleFactor = fitScale * 2
-                        self.pdfView.go(to: destination)
+                        if self.fitsPageOnEveryJump {
+                            self.center(pdfPoint, of: page)
+                        } else {
+                            self.pdfView.go(to: destination)
+                        }
                     }
                 }
             } else {
@@ -2436,6 +2804,106 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
     }
 
+    /// Whether the reader turns pages with `onPageSwipe`, for
+    /// `animatePageChanges: false`. PDFKit then shows one page (or pair) as when
+    /// swiping is off; its page view controller always slides, and cannot show
+    /// pairs before iOS 27, where it ignores `displayMode`.
+    private var jumpsToPages: Bool {
+        guard swipeHorizontal, isSwipeEnabled else { return false }
+        if #available(iOS 27.0, *) { return !animatePageChanges }
+        return !animatePageChanges || wantsTwoPages
+    }
+
+    /// Whether PDFKit goes back to its own fitted scale with every `go(to:)`, as
+    /// it does since iOS 27 for a single page without the page view controller.
+    private var fitsPageOnEveryJump: Bool {
+        !useHorizontalPaging && (pdfView.displayMode == .singlePage || pdfView.displayMode == .twoUp)
+    }
+
+    /// Scrolls `point` of `page` to the middle of the view.
+    private func center(_ point: CGPoint, of page: PDFPage) {
+        guard let scrollView else { return }
+        pdfView.layoutIfNeeded()
+        let position = scrollView.convert(pdfView.convert(point, from: page), from: pdfView)
+        scroll(
+            to: CGPoint(
+                x: position.x - scrollView.bounds.width / 2,
+                y: position.y - scrollView.bounds.height / 2
+            )
+        )
+    }
+
+    /// Scrolls to `offset`, or as close to it as the content allows.
+    private func scroll(to offset: CGPoint) {
+        guard let scrollView else { return }
+        let inset = scrollView.adjustedContentInset
+        let end = CGPoint(
+            x: scrollView.contentSize.width + inset.right - scrollView.bounds.width,
+            y: scrollView.contentSize.height + inset.bottom - scrollView.bounds.height
+        )
+        scrollView.setContentOffset(
+            CGPoint(
+                x: max(-inset.left, min(offset.x, end.x)),
+                y: max(-inset.top, min(offset.y, end.y))
+            ),
+            animated: false
+        )
+    }
+
+    private var isAtFitScale: Bool {
+        abs(pdfView.scaleFactor - lastFitScale) <= max(0.02, lastFitScale * 0.02)
+    }
+
+    @objc private func onPageSwipe(_ recognizer: UIPanGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            guard let scrollView, !isAtFitScale else {
+                swipeStartedAtEdge = (true, true)
+                return
+            }
+            let inset = scrollView.adjustedContentInset
+            let offset = scrollView.contentOffset.x
+            let end = scrollView.contentSize.width + inset.right - scrollView.bounds.width
+            swipeStartedAtEdge = (left: offset <= 1 - inset.left, right: offset >= end - 1)
+        case .changed:
+            // What follows a pinch is not a swipe.
+            if scrollView?.isZooming == true {
+                swipeStartedAtEdge = (false, false)
+            }
+        case .ended:
+            let travel = recognizer.translation(in: pdfView)
+            let speed = recognizer.velocity(in: pdfView).x * (travel.x < 0 ? -1 : 1)
+            guard abs(travel.x) > abs(travel.y), abs(travel.x) >= 50 || speed >= 300,
+                  travel.x < 0 ? swipeStartedAtEdge.right : swipeStartedAtEdge.left
+            else {
+                return
+            }
+            let forward = (travel.x < 0) != rtl
+            // After the scroll view has started to coast, so that this ends it.
+            DispatchQueue.main.async { [weak self] in
+                self?.turnPage(forward: forward)
+            }
+        default:
+            break
+        }
+    }
+
+    private func turnPage(forward: Bool) {
+        guard let document = pdfView.document, let current = currentPageIndex else { return }
+        let step = showsTwoPages ? 2 : 1
+        let target = current - current % step + (forward ? step : -step)
+        guard target >= 0, let page = document.page(at: target) else { return }
+        let zoom = isAtFitScale ? 1 : pdfView.scaleFactor / lastFitScale
+        let top = scrollView?.contentOffset.y ?? 0
+        pinnedPage = nil
+        pdfView.go(to: page)
+        guard zoom != 1 else { return }
+        // A zoomed page is entered at the side the reader comes from.
+        pdfView.scaleFactor = lastFitScale * zoom
+        pdfView.layoutIfNeeded()
+        scroll(to: CGPoint(x: forward != rtl ? -.infinity : .infinity, y: top))
+    }
+
     // MARK: - UIGestureRecognizerDelegate
 
     func gestureRecognizer(
@@ -2445,6 +2913,11 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // Allow double-tap to work with scroll gestures. Also allow PDF scroll
         // gestures to compete with a parent Flutter ScrollView (#265) — the
         // Flutter-side EagerGestureRecognizer (if set) still owns claim priority.
+        if gestureRecognizer === pageSwipeRecognizer || otherGestureRecognizer === pageSwipeRecognizer {
+            // Not while text is being selected.
+            return otherGestureRecognizer === scrollView?.panGestureRecognizer
+                || gestureRecognizer === scrollView?.panGestureRecognizer
+        }
         if gestureRecognizer is UITapGestureRecognizer {
             return true
         }
@@ -2454,6 +2927,19 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             return true
         }
         return false
+    }
+
+    /// PDFKit has a double tap of its own, which zooms by another factor. Both
+    /// would act on one double tap, and ours would undo what PDFKit just did.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        isDoubleTap(gestureRecognizer) && isDoubleTap(otherGestureRecognizer)
+    }
+
+    private func isDoubleTap(_ recognizer: UIGestureRecognizer) -> Bool {
+        (recognizer as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
     }
 
     // `UIView` already implements this, so this is an override rather than a

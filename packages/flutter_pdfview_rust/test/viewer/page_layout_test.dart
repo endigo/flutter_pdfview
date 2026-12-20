@@ -13,6 +13,8 @@ PageLayout layOut(
   bool paged = false,
   PageAlignment alignment = PageAlignment.center,
   double gap = 8,
+  int pagesPerRow = 1,
+  bool rtl = false,
 }) => PageLayout(
   pageSizes: pages,
   viewport: viewport,
@@ -21,6 +23,8 @@ PageLayout layOut(
   paged: paged,
   alignment: alignment,
   gap: gap,
+  pagesPerRow: pagesPerRow,
+  rtl: rtl,
 );
 
 void main() {
@@ -50,8 +54,8 @@ void main() {
   test('gaps are only between pages', () {
     final PageLayout layout = layOut(const <Size>[portrait, portrait, portrait], gap: 20);
     expect(layout.mainExtent, 3 * 800 + 2 * 20);
-    expect(layout.pageStart(2), 1640);
-    expect(layOut(const <Size>[portrait, portrait], gap: 0).pageStart(1), 800);
+    expect(layout.rowStart(2), 1640);
+    expect(layOut(const <Size>[portrait, portrait], gap: 0).rowStart(1), 800);
   });
 
   test('a paged layout gives every page a whole viewport', () {
@@ -91,8 +95,7 @@ void main() {
       final double to = from + 600;
       final List<int> expected = <int>[
         for (int page = 0; page < pages.length; page++)
-          if (layout.pageStart(page) < to &&
-              layout.pageStart(page) + layout.pageLength(page) > from)
+          if (layout.rowStart(page) < to && layout.rowStart(page) + layout.rowLength(page) > from)
             page,
       ];
       final (:int first, :int last) = layout.pagesBetween(from, to);
@@ -104,6 +107,106 @@ void main() {
     final PageLayout layout = layOut(const <Size>[landscape, landscape, landscape]);
     expect(layout.mostVisiblePage(0, 600), 0);
     expect(layout.mostVisiblePage(100, 500), 1);
+  });
+
+  group('two pages per row', () {
+    const Size wide = Size(800, 600);
+    final List<Size> five = List<Size>.filled(5, portrait);
+
+    test('fit as a pair, and the last one alone keeps that size', () {
+      final PageLayout layout = layOut(five, viewport: wide, pagesPerRow: 2);
+      expect(layout.pageRect(0), const Rect.fromLTWH(0, 0, 396, 792));
+      expect(layout.pageRect(1), const Rect.fromLTWH(404, 0, 396, 792));
+      expect(layout.pageRect(2).topLeft, const Offset(0, 800));
+      expect(layout.pageRect(4), const Rect.fromLTWH(202, 1600, 396, 792));
+      expect(layout.contentSize, const Size(800, 2392));
+    });
+
+    test('share one scale when their sizes differ', () {
+      final PageLayout layout = layOut(
+        const <Size>[portrait, landscape],
+        viewport: const Size(608, 600),
+        pagesPerRow: 2,
+      );
+      expect(layout.pageRect(0), const Rect.fromLTWH(0, 0, 200, 400));
+      // The lower page is centered next to the higher one.
+      expect(layout.pageRect(1), const Rect.fromLTWH(208, 100, 400, 200));
+      expect(layout.fitScale(0), layout.fitScale(1));
+    });
+
+    test('HEIGHT and BOTH fit the pair', () {
+      final PageLayout height = layOut(five, viewport: wide, pagesPerRow: 2, fit: FitPolicy.HEIGHT);
+      expect(height.pageRect(0).size, const Size(300, 600));
+      final PageLayout both = layOut(
+        five,
+        viewport: const Size(308, 600),
+        pagesPerRow: 2,
+        fit: FitPolicy.BOTH,
+      );
+      expect(both.pageRect(0), const Rect.fromLTWH(0, 0, 150, 300));
+    });
+
+    test('a document of one page is not shown at half size', () {
+      final PageLayout layout = layOut(const <Size>[portrait], viewport: wide, pagesPerRow: 2);
+      expect(layout.pageRect(0).width, 800);
+    });
+
+    test('are found and turned together', () {
+      final PageLayout layout = layOut(five, viewport: wide, pagesPerRow: 2);
+      expect(layout.pagesBetween(0, 600), (first: 0, last: 1));
+      expect(layout.pagesBetween(700, 900), (first: 0, last: 3));
+      expect(layout.pagesBetween(1600, 2000), (first: 4, last: 4));
+      expect(layout.mostVisiblePage(700, 1300), 2);
+      expect(layout.turn(1, 1), 2);
+      expect(layout.turn(3, -1), 0);
+      expect(layout.turn(4, 1), isNull);
+    });
+  });
+
+  group('right to left', () {
+    test('the first page is at the right end', () {
+      final PageLayout layout = layOut(
+        const <Size>[portrait, landscape, portrait],
+        fit: FitPolicy.BOTH,
+        horizontal: true,
+        paged: true,
+        rtl: true,
+      );
+      expect(layout.pageRect(0), const Rect.fromLTWH(866, 0, 300, 600));
+      expect(layout.restRange(0, 1), (min: 816.0, max: 816.0));
+      expect(layout.restRange(2, 1), (min: 0.0, max: 0.0));
+      expect(layout.pagesBetween(0, 1000), (first: 0, last: 2));
+      expect(layout.pagesBetween(420, 1000), (first: 0, last: 1));
+      expect(layout.neighbor(0, -1), 1);
+      expect(layout.neighbor(0, 1), 0);
+      expect(layout.turn(0, 1), 1);
+    });
+
+    test('ties still go to the earlier page', () {
+      final PageLayout layout = layOut(
+        List<Size>.filled(3, const Size(200, 600)),
+        fit: FitPolicy.HEIGHT,
+        horizontal: true,
+        gap: 0,
+        rtl: true,
+      );
+      expect(layout.mostVisiblePage(200, 600), 0);
+    });
+
+    test('mirrors a pair, also in a vertical document', () {
+      for (final bool horizontal in <bool>[false, true]) {
+        final PageLayout layout = layOut(
+          List<Size>.filled(4, portrait),
+          viewport: const Size(800, 600),
+          horizontal: horizontal,
+          pagesPerRow: 2,
+          rtl: true,
+        );
+        expect(layout.pageRect(0).left - layout.pageRect(1).left, 404);
+        expect(layout.pageRect(2).left - layout.pageRect(3).left, 404);
+        if (!horizontal) expect(layout.pageRect(2).top, 800);
+      }
+    });
   });
 
   test('degenerate pages do not break the layout', () {

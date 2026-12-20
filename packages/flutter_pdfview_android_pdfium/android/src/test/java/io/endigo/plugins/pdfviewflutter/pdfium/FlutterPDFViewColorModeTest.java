@@ -136,6 +136,28 @@ public class FlutterPDFViewColorModeTest {
     }
 
     @Test
+    public void sepia_appliesHardwareLayerAndCompensatesGutter() {
+        Map<String, Object> params = new HashMap<>();
+        params.put("colorMode", "sepia");
+        params.put("backgroundColor", 0xFF9E9E9E);
+        FlutterPDFView pdf = newView(params);
+
+        View view = pdf.getView();
+        assertEquals(View.LAYER_TYPE_HARDWARE, view.getLayerType());
+        ColorDrawable bg = (ColorDrawable) view.getBackground();
+        assertEquals(0xFF9E9E9E, PdfColorMatrix.transformColor(bg.getColor(), PdfColorMatrix.SEPIA));
+    }
+
+    @Test
+    public void pageModeAndRtl_areIgnored() {
+        Map<String, Object> params = new HashMap<>();
+        params.put("pageMode", "double");
+        params.put("rtl", true);
+        FlutterPDFView pdf = newView(params);
+        updateSettings(pdf, params);
+    }
+
+    @Test
     public void updateSettings_unknownKey_isIgnored() {
         FlutterPDFView pdf = newView(new HashMap<>());
         Map<String, Object> settings = new HashMap<>();

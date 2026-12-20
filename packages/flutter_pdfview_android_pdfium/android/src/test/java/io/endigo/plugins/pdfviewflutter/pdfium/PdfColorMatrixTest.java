@@ -55,6 +55,23 @@ public class PdfColorMatrixTest {
         }
     }
 
+    @Test
+    public void sepia_turnsWhiteIntoPaperAndKeepsBlack() {
+        assertEquals(0xFFF4ECD8, PdfColorMatrix.SEPIA_PAPER);
+        assertEquals(0xFFF4ECD8, PdfColorMatrix.transformColor(0xFFFFFFFF, PdfColorMatrix.SEPIA));
+        assertEquals(0xFF000000, PdfColorMatrix.transformColor(0xFF000000, PdfColorMatrix.SEPIA));
+    }
+
+    @Test
+    public void beforeSepia_givesTheRequestedColorBack() {
+        for (int c : new int[] {0xFF000000, 0xFF404040, 0xFF9E9E9E, 0xFFF4ECD8, 0xFF102030}) {
+            int out = PdfColorMatrix.transformColor(PdfColorMatrix.beforeSepia(c), PdfColorMatrix.SEPIA);
+            assertEquals(c, out);
+        }
+        // Nothing can come out lighter than the paper.
+        assertEquals(0xFFFFFFFF, PdfColorMatrix.beforeSepia(0xFFFFFFFF));
+    }
+
     private static void assertInvolution(int argb) {
         int once = PdfColorMatrix.transformColor(argb, M);
         int twice = PdfColorMatrix.transformColor(once, M);

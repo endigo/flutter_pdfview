@@ -3,7 +3,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'flutter_pdfview'
-  s.version          = '2.1.1'
+  s.version          = '2.2.0'
   s.summary          = 'Flutter plugin that display a pdf using PDFkit.'
   s.description      = <<-DESC
   A Flutter plugin for display pdf from the library as well as from url
