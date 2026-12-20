@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use hayro::hayro_syntax::{
     Pdf,
-    object::{self, Dict},
+    object::{self, Dict, Object},
 };
 use serde::Serialize;
 
@@ -31,6 +31,7 @@ struct Reader<'a> {
     destinations: Destinations<'a>,
     /// Every entry is read once, so an outline that loops still ends.
     seen: HashSet<*const u8>,
+    /// How much of [`MAX_TEXT`] is left. Reading ends for good when it runs out.
     text: usize,
 }
 
@@ -41,22 +42,29 @@ impl<'a> Reader<'a> {
         if depth == MAX_DEPTH {
             return entries;
         }
-        let mut next = parent.get::<Dict<'_>>(b"First");
+        let mut next = self.entry(parent, b"First");
         while let Some(item) = next {
-            if self.seen.len() == MAX_ENTRIES || !self.seen.insert(item.data().as_ptr()) {
+            if self.text == 0
+                || self.seen.len() == MAX_ENTRIES
+                || !self.seen.insert(item.data().as_ptr())
+            {
                 break;
             }
-            let title = item
-                .get::<object::String<'_>>(b"Title")
-                .map(|title| text_string(&title))
-                .unwrap_or_default();
+            let title = item.get::<object::String<'_>>(b"Title");
+            // Before decoding, which makes it up to three times as long.
+            if title.as_ref().is_some_and(|title| title.len() > self.text) {
+                self.text = 0;
+                break;
+            }
+            let title = title.map(|title| text_string(&title)).unwrap_or_default();
             let (page, target, uri) = match self.destinations.target(&item) {
                 Some(Target::GoTo { page, point }) => (Some(page), point, None),
                 Some(Target::Uri(uri)) => (None, None, Some(uri)),
                 None => (None, None, None),
             };
-            self.text += title.len() + uri.as_ref().map_or(0, String::len);
-            if self.text > MAX_TEXT {
+            let length = title.len() + uri.as_ref().map_or(0, String::len);
+            self.text = self.text.saturating_sub(length);
+            if self.text == 0 {
                 break;
             }
             entries.push(Entry {
@@ -66,9 +74,18 @@ impl<'a> Reader<'a> {
                 uri,
                 children: self.children(&item, depth + 1),
             });
-            next = item.get(b"Next");
+            next = self.entry(&item, b"Next");
         }
         entries
+    }
+
+    /// The entry `key` of `item` leads to. Hayro remembers the way to an object
+    /// that `Dict::get` finds, which would grow with every sibling.
+    fn entry(&self, item: &Dict<'a>, key: &[u8]) -> Option<Dict<'a>> {
+        match self.destinations.object(item.get_raw(key)?)? {
+            Object::Dict(entry) => Some(entry),
+            _ => None,
+        }
     }
 }
 
@@ -108,7 +125,7 @@ pub(super) fn extract(pdf: &Pdf) -> Result<Vec<u8>, i32> {
     let mut reader = Reader {
         destinations,
         seen: HashSet::new(),
-        text: 0,
+        text: MAX_TEXT,
     };
     serde_json::to_vec(&reader.children(&root, 0)).map_err(|_| ERR_INTERNAL)
 }

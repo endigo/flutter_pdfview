@@ -114,7 +114,8 @@ impl<'a> Destinations<'a> {
         names
     }
 
-    fn object(&self, raw: MaybeRef<Object<'a>>) -> Option<Object<'a>> {
+    /// Resolves `raw` without a trace of where it was found.
+    pub(super) fn object(&self, raw: MaybeRef<Object<'a>>) -> Option<Object<'a>> {
         match raw {
             MaybeRef::Ref(id) => self.pdf.xref().get(id.into()),
             MaybeRef::NotRef(o) => Some(o),
