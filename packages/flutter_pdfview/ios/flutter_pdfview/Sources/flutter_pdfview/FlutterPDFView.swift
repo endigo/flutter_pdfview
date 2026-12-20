@@ -2122,12 +2122,13 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // The page churn a rebuild causes is not a page change for Dart.
         isRerendering = true
         catchingNSException {
+            if useHorizontalPaging {
+                // The page view controller keeps the direction it started with,
+                // and the number of pages until the next one is turned.
+                pdfView.usePageViewController(false)
+                useHorizontalPaging = false
+            }
             if mirrors {
-                // The page view controller keeps the direction it started with.
-                if useHorizontalPaging {
-                    pdfView.usePageViewController(false)
-                    useHorizontalPaging = false
-                }
                 pdfView.displaysRTL = rightToLeft
             }
             pdfView.displayMode = paging.displayMode

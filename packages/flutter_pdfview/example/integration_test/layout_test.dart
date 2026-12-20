@@ -126,6 +126,7 @@ void main() {
     for (final (bool horizontal, bool animate, double lastWidth) in <(bool, bool, double)>[
       (false, true, 400),
       (false, true, 800),
+      (true, true, 800),
       (true, false, 800),
     ]) {
       // Lower than a row, where the rows are below each other.
