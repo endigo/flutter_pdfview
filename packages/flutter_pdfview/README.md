@@ -238,8 +238,11 @@ final scale = await _controller!.getScale();
 await _controller!.setScale(scale * 1.5);
 ```
 
-Scale is relative to the fitted page (`1.0` = fitted per `fitPolicy`) on every
-platform and engine, and stays between `minZoom` and `maxZoom`.
+`minZoom` and `maxZoom` are relative to the fitted page on every platform: `1.0` is
+fitted per `fitPolicy`. So are `getScale` and `setScale`, except on iOS. There they
+use PDFKit's own scale, where `1.0` is one logical pixel per PDF point and a fitted
+page has another value. Multiplying what `getScale` returns works everywhere.
+`setScale` stays within the zoom limits, except on the PDFium engine.
 
 ## Page layout
 
@@ -279,14 +282,17 @@ All of these except `fitPolicy` and `swipeHorizontal` can change while the docum
 `getOutline()` returns the bookmarks of the document as a tree:
 
 ```dart
-if (await controller.isOutlineSupported()) {
+Future<void> printContents(PDFViewController controller) async {
+  if (!await controller.isOutlineSupported()) return;
   for (final PdfOutlineEntry entry in await controller.getOutline()) {
     debugPrint('${entry.title}: page ${entry.pageIndex}, ${entry.children.length} below it');
   }
 }
 
-// Go to an entry:
-if (entry.pageIndex != null) await controller.setPage(entry.pageIndex!);
+Future<void> goTo(PDFViewController controller, PdfOutlineEntry entry) async {
+  final int? page = entry.pageIndex;
+  if (page != null) await controller.setPage(page);
+}
 ```
 
 Call it after `onRender`. An empty list means that the document has no outline. On Android's
