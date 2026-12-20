@@ -2806,9 +2806,12 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
     /// Whether the reader turns pages with `onPageSwipe`, for
     /// `animatePageChanges: false`. PDFKit then shows one page (or pair) as when
-    /// swiping is off; its page view controller always slides.
+    /// swiping is off; its page view controller always slides, and cannot show
+    /// pairs before iOS 27, where it ignores `displayMode`.
     private var jumpsToPages: Bool {
-        swipeHorizontal && isSwipeEnabled && !animatePageChanges
+        guard swipeHorizontal, isSwipeEnabled else { return false }
+        if #available(iOS 27.0, *) { return !animatePageChanges }
+        return !animatePageChanges || wantsTwoPages
     }
 
     /// Whether PDFKit goes back to its own fitted scale with every `go(to:)`, as

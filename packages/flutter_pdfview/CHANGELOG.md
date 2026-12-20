@@ -2,7 +2,7 @@
 
 Two pages side by side, right-to-left reading, sepia pages, contents and tap positions. Existing apps look and behave as before until they use the new options.
 
-- **Two pages**: `pageMode: PdfPageMode.double` shows pages in pairs, and `PdfPageMode.auto` does so while the view is at least 600 logical pixels wide. It follows rotation, folding and resizing, and can change while the document is open ([#89](https://github.com/endigo/flutter_pdfview/issues/89), [#171](https://github.com/endigo/flutter_pdfview/issues/171)). Not with `flutter_pdfview_android_pdfium`
+- **Two pages**: `pageMode: PdfPageMode.double` shows pages in pairs, and `PdfPageMode.auto` does so while the view is at least 600 logical pixels wide. It follows rotation, folding and resizing, and can change while the document is open ([#89](https://github.com/endigo/flutter_pdfview/issues/89), [#171](https://github.com/endigo/flutter_pdfview/issues/171)). Not with `flutter_pdfview_android_pdfium`. Before iOS 27, pairs change without sliding when paging horizontally
 - **Right to left**: `rightToLeft: true` reverses horizontal paging, and the order in a pair ([#237](https://github.com/endigo/flutter_pdfview/issues/237)). On iOS, web, desktop and `flutter_pdfview_android_rust`
 - **Sepia**: `colorMode: PdfColorMode.sepia` on every engine. If your app has a `switch` over `PdfColorMode` without a default, add the new value
 - **Contents**: `PDFViewController.getOutline()` returns the bookmarks of the document as a tree, and `isOutlineSupported()` tells whether the engine can read them ([#121](https://github.com/endigo/flutter_pdfview/issues/121), [#142](https://github.com/endigo/flutter_pdfview/issues/142)). Not on Android's default engine

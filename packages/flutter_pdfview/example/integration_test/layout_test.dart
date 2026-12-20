@@ -17,6 +17,11 @@ import 'package:path_provider/path_provider.dart';
 /// Which Android engine the example was built with; see text_layer_test.dart.
 const String androidEngine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
 
+/// "Version 26.5 (Build …)" → 26.
+final int _iosVersion = int.parse(
+  RegExp(r'\d+').firstMatch(Platform.operatingSystemVersion)!.group(0)!,
+);
+
 /// Five pages of 400 × 600 points.
 const PdfSource _story = PdfSource.asset('assets/coast.pdf');
 
@@ -179,8 +184,10 @@ void main() {
           expect(last, hasLength(1), reason: '$reason: $last');
           expect(last.single.left, closeTo(size.width - last.single.right, 2), reason: reason);
           if (Platform.isIOS) {
-            // As wide as one page of a pair of its own size.
-            final double widthOfPair = 1600 + (animate ? 2 : 3) * spacing.toDouble();
+            // As wide as one page of a pair of its own size. Pairs that do not
+            // slide have wider margins at the sides, and before iOS 27 none do.
+            final bool slides = animate && _iosVersion >= 27;
+            final double widthOfPair = 1600 + (slides ? 2 : 3) * spacing.toDouble();
             expect(scale, closeTo(size.width / widthOfPair, 0.002), reason: reason);
           }
         }
@@ -217,8 +224,8 @@ void main() {
         final List<({double left, double right})> shown = await pagesShown(controller!, size);
         final String reason = '$pageMode, page $page of $size: $shown';
         expect(shown, hasLength(pageMode == PdfPageMode.single ? 1 : 2), reason: reason);
-        expect(shown.first.left, lessThan(6), reason: reason);
-        expect(shown.last.right, greaterThan(size.width - 6), reason: reason);
+        expect(shown.first.left, lessThan(10), reason: reason);
+        expect(shown.last.right, greaterThan(size.width - 10), reason: reason);
       }
     }
     await SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);

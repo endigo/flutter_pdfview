@@ -202,7 +202,8 @@ class PDFView extends StatefulWidget {
   /// to current, until the reader moves to another pair.
   ///
   /// Not supported by `flutter_pdfview_android_pdfium`, which always shows one
-  /// page.
+  /// page. Before iOS 27, pairs do not slide with [swipeHorizontal]; they change
+  /// as with [animatePageChanges] `false`.
   final PdfPageMode pageMode;
 
   /// Whether pages run from right to left, as in Arabic, Hebrew or Japanese
