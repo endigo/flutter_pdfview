@@ -752,6 +752,16 @@ listed in `pubspec.yaml`, not a PDF, password needed, HTTP status).
 **Android build fails mentioning `androidx.pdf`, `minSdkVersion` or
 `compileSdkExtension`.** Apply the [Android setup](#platform-setup).
 
+**Android: "Trying to create a platform view of unregistered type:
+plugins.endigo.io/pdfview".** The app is running without the plugin registered; the
+PDF is not the cause. Most often the package was added while the app was running. Stop
+the app, run `flutter clean`, then `flutter run`: hot reload and hot restart are not
+enough. If your activity overrides `configureFlutterEngine`, call
+`super.configureFlutterEngine(flutterEngine)`, which registers the plugins. A
+`FlutterEngine` you create yourself registers them too, unless you pass `false` for
+`automaticallyRegisterPlugins`; then call
+`GeneratedPluginRegistrant.registerWith(flutterEngine)`.
+
 **Swiping does not work inside a `ListView`, `PageView` or scroll view.** The
 parent claims the gesture first. See
 [Using PDFView inside a scrollable widget](#using-pdfview-inside-a-scrollable-widget).
