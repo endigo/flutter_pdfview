@@ -39,9 +39,12 @@ class ViewerTester {
     onLinkHandler: (String? uri) => events.add('link $uri'),
     onDraw: (double x, double y, double scale) => draws.add((x, y, scale)),
     onTap: () => events.add('tap'),
+    onPageTap: (int page, Offset position) => pageTaps.add((page, position)),
     onTextSelectionChanged: (String? text) => events.add('selection $text'),
     onSearchResultChanged: (int index, int total) => events.add('search $index/$total'),
   );
+
+  final List<(int, Offset)> pageTaps = <(int, Offset)>[];
 
   final List<(double, double, double)> draws = <(double, double, double)>[];
 

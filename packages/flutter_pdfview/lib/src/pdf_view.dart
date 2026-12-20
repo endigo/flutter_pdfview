@@ -33,6 +33,7 @@ class PDFView extends StatefulWidget {
     this.onLoadComplete,
     this.onDraw,
     this.onTap,
+    this.onPageTap,
     this.onTextSelectionChanged,
     this.onSearchResultChanged,
     this.gestureRecognizers,
@@ -116,6 +117,14 @@ class PDFView extends StatefulWidget {
   /// Double-tap zoom and link handling still work; the native side reports the
   /// single tap without consuming the event for those features.
   final TapCallback? onTap;
+
+  /// Invoked together with [onTap] when the tap is on a page, with the page and
+  /// the place on it.
+  ///
+  /// The place is in PDF points from the top left corner of the page as it is
+  /// shown, whatever the zoom: on an unrotated A4 page the bottom right corner is
+  /// `Offset(595, 842)`. A tap beside or between the pages only reports [onTap].
+  final PageTapCallback? onPageTap;
 
   /// Invoked when the user changes the text selection, with the selected string
   /// or `null` when the selection is cleared.

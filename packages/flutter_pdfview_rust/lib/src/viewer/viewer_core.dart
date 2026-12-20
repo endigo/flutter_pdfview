@@ -166,8 +166,11 @@ class ViewerCore {
   void _onPageError(int page, Object error) =>
       _callbacks?.onPageError?.call(page, error.toString());
 
-  /// Reports a tap that is not part of a double tap.
-  void reportTap() => _callbacks?.onTap?.call();
+  /// Reports a tap that is not part of a double tap, at the place [at] on a page.
+  void reportTap(PagePoint? at) {
+    _callbacks?.onTap?.call();
+    if (at != null) _callbacks?.onPageTap?.call(at.page, at.point);
+  }
 
   /// Tries [password]. A document that is already open only starts over, as on
   /// iOS, whatever the password is.

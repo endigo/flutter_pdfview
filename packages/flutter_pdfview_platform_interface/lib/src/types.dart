@@ -3,7 +3,7 @@
 // suppressed for this file instead.
 // ignore_for_file: constant_identifier_names
 
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, Offset;
 
 /// Signature for the callback that is invoked when the document has been
 /// rendered, reporting the number of [pages] it contains.
@@ -56,6 +56,14 @@ typedef DrawCallback = void Function(double pdfXOffset, double pdfYOffset, doubl
 /// ([#133](https://github.com/endigo/flutter_pdfview/issues/133)), so the tap is
 /// detected natively and reported through this callback instead.
 typedef TapCallback = void Function();
+
+/// Signature for the callback that is invoked when the user single-taps a page,
+/// reporting which page and where on it.
+///
+/// The [position] is in PDF points from the top left corner of the page as it is
+/// shown, that is cropped and rotated, with y growing downwards. Zoom and scroll
+/// position do not change it.
+typedef PageTapCallback = void Function(int pageIndex, Offset position);
 
 /// Determines how the pages of a document are scaled to fit the viewport.
 enum FitPolicy {

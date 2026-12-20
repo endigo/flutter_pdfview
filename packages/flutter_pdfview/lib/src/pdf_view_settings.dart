@@ -54,6 +54,7 @@ PdfViewCallbacks _callbacksFromWidget(PDFView widget) {
     onLoadComplete: widget.onLoadComplete,
     onDraw: widget.onDraw,
     onTap: widget.onTap,
+    onPageTap: widget.onPageTap,
     onTextSelectionChanged: widget.onTextSelectionChanged,
     onSearchResultChanged: widget.onSearchResultChanged,
   );

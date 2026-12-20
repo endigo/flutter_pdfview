@@ -194,6 +194,10 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       onPasswordRequired: (PDFPasswordFailure failure) => _log('onPasswordRequired', failure.name),
       onLinkHandler: (String? uri) => _log('onLinkHandler', uri ?? ''),
       onTap: () => _log('onTap'),
+      onPageTap: (int page, Offset position) => _log(
+        'onPageTap',
+        'page $page at ${position.dx.toStringAsFixed(0)}, ${position.dy.toStringAsFixed(0)}',
+      ),
       onTextSelectionChanged: (String? text) => _log('onTextSelectionChanged', text ?? '(cleared)'),
       onSearchResultChanged: (int index, int total) =>
           _log('onSearchResultChanged', 'match $index of $total'),

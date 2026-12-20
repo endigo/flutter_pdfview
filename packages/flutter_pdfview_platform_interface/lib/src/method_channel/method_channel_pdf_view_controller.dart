@@ -84,6 +84,12 @@ class MethodChannelPdfViewController implements PdfViewPlatformController {
       case 'onTap':
         callbacks.onTap?.call();
         return null;
+      case 'onPageTap':
+        callbacks.onPageTap?.call(
+          call.arguments['page'] as int,
+          Offset((call.arguments['x'] as num).toDouble(), (call.arguments['y'] as num).toDouble()),
+        );
+        return null;
       case 'onTextSelectionChanged':
         callbacks.onTextSelectionChanged?.call(call.arguments['text'] as String?);
         return null;

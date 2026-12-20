@@ -54,6 +54,7 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         PageAlignment,
         PageChangedCallback,
         PageErrorCallback,
+        PageTapCallback,
         PasswordRequiredCallback,
         PdfColorMode,
         PdfPageMode,

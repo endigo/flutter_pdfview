@@ -123,6 +123,7 @@ void main() {
         onLoadComplete: (int? pages) => events.add('onLoadComplete($pages)'),
         onDraw: (double x, double y, double scale) => events.add('onDraw($x,$y,$scale)'),
         onTap: () => events.add('onTap'),
+        onPageTap: (int page, Offset position) => events.add('onPageTap($page,$position)'),
       );
       controller = PDFViewController.test(_viewId, view);
     });
@@ -172,6 +173,13 @@ void main() {
         }),
       );
       expect(events, <String>['onDraw(1.5,2.5,3.5)']);
+    });
+
+    test('onPageTap receives the page and the place on it', () async {
+      await _emit(
+        const MethodCall('onPageTap', <String, Object?>{'page': 2, 'x': 10.5, 'y': 20.0}),
+      );
+      expect(events, <String>['onPageTap(2,Offset(10.5, 20.0))']);
     });
 
     test('onTap is delivered with null arguments', () async {

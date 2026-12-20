@@ -2394,6 +2394,26 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
     /// Size of `box` as displayed, i.e. with width and height swapped for a
     /// page rotated by 90° or 270°.
+    /// Where `point`, given in the coordinates of the PDF, is on the page as it is
+    /// shown: from its top left corner, with the crop box and `/Rotate` applied.
+    private static func displayedPoint(
+        _ point: CGPoint, of page: PDFPage, box: PDFDisplayBox
+    ) -> CGPoint {
+        let bounds = page.bounds(for: box)
+        let x = point.x - bounds.minX
+        let y = point.y - bounds.minY
+        switch ((page.rotation % 360) + 360) % 360 {
+        case 90:
+            return CGPoint(x: y, y: x)
+        case 180:
+            return CGPoint(x: bounds.width - x, y: y)
+        case 270:
+            return CGPoint(x: bounds.height - y, y: bounds.width - x)
+        default:
+            return CGPoint(x: x, y: bounds.height - y)
+        }
+    }
+
     private static func rotatedSize(of page: PDFPage, box: PDFDisplayBox) -> CGSize {
         let bounds = page.bounds(for: box)
         let quarterTurns = ((page.rotation % 360) + 360) % 360 / 90
@@ -2625,6 +2645,40 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             return
         }
         controller?.invokeChannelMethod("onTap", arguments: nil)
+        guard let document = pdfView.document,
+              let (page, point) = pagePoint(at: recognizer.location(in: pdfView))
+        else {
+            return
+        }
+        let place = Self.displayedPoint(point, of: page, box: pdfView.displayBox)
+        controller?.invokeChannelMethod(
+            "onPageTap", arguments: ["page": document.index(for: page), "x": place.x, "y": place.y]
+        )
+    }
+
+    /// The page at `point` in `pdfView` and the place on it in the coordinates of
+    /// the PDF, or nil beside the pages.
+    private func pagePoint(at point: CGPoint) -> (page: PDFPage, point: CGPoint)? {
+        guard useHorizontalPaging, showsTwoPages, let first = pdfView.currentPage.flatMap(firstOfPair) else {
+            return pdfView.page(for: point, nearest: false).map { ($0, pdfView.convert(point, to: $0)) }
+        }
+        // The page view controller draws the shorter page of a pair at the top,
+        // but PDFView looks for it at the bottom.
+        let pages = [first, first + 1].compactMap { pdfView.document?.page(at: $0) }
+        let frames = pages.map { pdfView.convert($0.bounds(for: pdfView.displayBox), from: $0) }
+        let height = frames.map(\.height).max() ?? 0
+        for (page, frame) in zip(pages, frames) {
+            let shifted = CGPoint(x: point.x, y: point.y + height - frame.height)
+            if frame.contains(shifted) {
+                return (page, pdfView.convert(shifted, to: page))
+            }
+        }
+        return nil
+    }
+
+    private func firstOfPair(_ page: PDFPage) -> Int? {
+        guard let index = pdfView.document?.index(for: page), index != NSNotFound else { return nil }
+        return index - index % 2
     }
 
     @objc private func onDoubleTap(_ recognizer: UITapGestureRecognizer) {

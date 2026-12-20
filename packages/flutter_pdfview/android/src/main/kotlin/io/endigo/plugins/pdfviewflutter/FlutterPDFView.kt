@@ -634,6 +634,16 @@ class FlutterPDFView(
         }
     }
 
+    private fun reportPageTap(event: MotionEvent) {
+        val view = pdfView ?: return
+        // PdfView counts in points of the page as shown, from its top left.
+        val point = view.viewToPdfPoint(event.x - view.left, event.y - view.top) ?: return
+        methodChannel.invokeMethod(
+            "onPageTap",
+            mapOf("page" to point.pageNum, "x" to point.x.toDouble(), "y" to point.y.toDouble()),
+        )
+    }
+
     private fun installContainerListeners() {
         val tapDetector = GestureDetector(
             context,
@@ -641,6 +651,7 @@ class FlutterPDFView(
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                     if (!disposed) {
                         methodChannel.invokeMethod("onTap", null)
+                        reportPageTap(e)
                     }
                     return false
                 }

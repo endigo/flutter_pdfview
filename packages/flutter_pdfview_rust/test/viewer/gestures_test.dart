@@ -119,6 +119,56 @@ void main() {
       expect(viewer.events.where((String event) => event == 'tap'), hasLength(1));
     });
 
+    testWidgets('a tap on a page tells where on it', (WidgetTester tester) async {
+      // Page 1 is half as wide, so it is shown twice as large.
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        engine: FakeEngine(pageSizes: const <Size>[Size(400, 600), Size(200, 300), Size(400, 600)]),
+      );
+      Future<void> expectTap(Offset at, (int, Offset)? expected) async {
+        viewer.events.clear();
+        viewer.pageTaps.clear();
+        await tester.tapAt(at);
+        await viewer.waitForDoubleTap();
+        expect(viewer.events, contains('tap'));
+        if (expected == null) {
+          expect(viewer.pageTaps, isEmpty);
+          return;
+        }
+        final (int page, Offset point) = viewer.pageTaps.single;
+        expect(page, expected.$1);
+        expect((point - expected.$2).distance, lessThan(0.01), reason: '$point');
+      }
+
+      await viewer.pump();
+      await expectTap(const Offset(50, 80), (0, const Offset(50, 80)));
+      await viewer.controller!.setPage(1);
+      await tester.pumpAndSettle();
+      await expectTap(const Offset(50, 80), (1, const Offset(25, 40)));
+      await viewer.controller!.setPage(0);
+      await viewer.controller!.setScale(2);
+      await viewer.controller!.setPosition(const Offset(-100, -300));
+      await tester.pumpAndSettle();
+      await expectTap(const Offset(50, 80), (0, const Offset(75, 190)));
+
+      // Pairs: 400 and 200 points wide at one scale, page 0 on the right.
+      await tester.pumpWidget(const SizedBox());
+      await viewer.pump(
+        settings: PdfViewSettings(
+          pageMode: PdfPageMode.double,
+          rightToLeft: true,
+          swipeHorizontal: true,
+          spacing: 0,
+          autoSpacing: false,
+        ),
+      );
+      final double scale = await viewer.scale() * 400 / 600;
+      final double top = 300 - 300 * scale;
+      await expectTap(Offset(400 - 390 * scale, top + 20 * scale), (0, const Offset(10, 20)));
+      await expectTap(Offset(200 * scale - 10, 300), (1, Offset(200 - 10 / scale, 150)));
+      await expectTap(const Offset(200, 20), null);
+    });
+
     testWidgets('a long press selects a word and extends it', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(
         tester,

@@ -18,6 +18,7 @@ class PdfViewCallbacks {
     this.onLoadComplete,
     this.onDraw,
     this.onTap,
+    this.onPageTap,
     this.onTextSelectionChanged,
     this.onSearchResultChanged,
   });
@@ -49,6 +50,9 @@ class PdfViewCallbacks {
 
   /// Invoked when the user single-taps the view.
   final TapCallback? onTap;
+
+  /// Invoked together with [onTap] when the tap is on a page.
+  final PageTapCallback? onPageTap;
 
   /// Invoked when the user changes the text selection.
   final TextSelectionChangedCallback? onTextSelectionChanged;

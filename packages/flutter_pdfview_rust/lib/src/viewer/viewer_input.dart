@@ -49,6 +49,9 @@ class ViewerInput implements ViewerGestureHandler {
   Offset _pointer = Offset.zero;
   Offset? _hover;
   bool _stoppedMotion = false;
+
+  /// Where the last tap hit a page, or null if it was beside them.
+  PagePoint? _tappedPoint;
   double _pageTurn = 0;
   Timer? _pageTurnPause;
 
@@ -76,12 +79,13 @@ class ViewerInput implements ViewerGestureHandler {
     if (_stoppedMotion) return;
     core.text.clearSelection();
     final PagePoint? at = core.viewport.hitTest(position);
+    _tappedPoint = at;
     if (at != null) unawaited(core.links.followAt(at));
   }
 
   @override
   void onSingleTap() {
-    if (!_stoppedMotion) core.reportTap();
+    if (!_stoppedMotion) core.reportTap(_tappedPoint);
   }
 
   @override

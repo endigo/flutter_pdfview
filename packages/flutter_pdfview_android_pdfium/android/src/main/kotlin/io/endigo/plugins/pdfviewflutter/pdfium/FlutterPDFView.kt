@@ -26,11 +26,12 @@ import androidx.annotation.VisibleForTesting
 
 import com.github.barteksc.pdfviewer.PDFView
 import com.github.barteksc.pdfviewer.PDFView.Configurator
+import com.github.barteksc.pdfviewer.pagePointAt
 import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
+import com.github.barteksc.pdfviewer.setDoubleTapEnabled
 import com.github.barteksc.pdfviewer.source.DocumentSource
 import com.github.barteksc.pdfviewer.source.FileSource
 import com.github.barteksc.pdfviewer.util.Constants
-import com.github.barteksc.pdfviewer.setDoubleTapEnabled
 import com.github.barteksc.pdfviewer.util.FitPolicy
 import com.shockwave.pdfium.PdfPasswordException
 
@@ -349,9 +350,10 @@ class FlutterPDFView(
                 .defaultPage(getInt(params, "defaultPage"))
                 // First-class tap callback (#133). Return false so links and
                 // double-tap zoom still receive the event.
-                .onTap { _ ->
+                .onTap { event ->
                     if (!disposed) {
                         methodChannel.invokeMethod("onTap", null)
+                        reportPageTap(event)
                     }
                     false
                 }
@@ -905,6 +907,14 @@ class FlutterPDFView(
         } else {
             mainHandler.post(jump)
         }
+    }
+
+    private fun reportPageTap(event: MotionEvent) {
+        val point = pdfView?.pagePointAt(event.x, event.y) ?: return
+        methodChannel.invokeMethod(
+            "onPageTap",
+            mapOf("page" to point.page, "x" to point.x.toDouble(), "y" to point.y.toDouble()),
+        )
     }
 
     /** Whether a swipe shows the next page without dragging it in. */
