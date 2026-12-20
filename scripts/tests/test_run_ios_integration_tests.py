@@ -9,7 +9,8 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "run_ios_integration_tests.sh"
 
-STARTED = "00:00 +0: password (setUpAll)\n"
+BUILT = "Xcode build done.                                           157.7s\n"
+STARTED = BUILT + "00:00 +0: password (setUpAll)\n"
 PASSED = STARTED + "00:26 +32 ~4: (tearDownAll)\n"
 FAILED = STARTED + "00:02 +1 -1: password opens [E]\n"
 # What the supervisor and flutter print when the time is up. The supervisor then
@@ -94,16 +95,29 @@ class RetryTest(unittest.TestCase):
 
     def test_app_that_never_starts_is_retried_twice(self):
         commands = ["900 flutter", *REBOOT, "480 flutter", *REBOOT, "480 flutter"]
-        hang = (STOPPED, 124)
+        hang = (BUILT + STOPPED, 124)
         self.assertEqual(self.run_attempts(hang, hang, (PASSED, 0)), (0, commands))
         self.assertEqual(self.run_attempts(hang, hang, hang), (124, commands))
 
     def test_failed_connection_is_retried(self):
-        self.assert_retried(NO_CONNECTION, 1)
+        self.assert_retried(BUILT + NO_CONNECTION, 1)
         # Flutter reports it as a failure to load, and can hang after that.
         self.assert_retried(
-            "00:00 +0 -1: loading all_suites.dart [E]\n" + NO_CONNECTION + STOPPED, 124,
+            BUILT + "00:00 +0 -1: loading all_suites.dart [E]\n" + NO_CONNECTION + STOPPED, 124,
         )
+
+    def test_attempt_after_an_unfinished_build_gets_time_to_build(self):
+        no_settings = (
+            "No Xcode build settings have been found. Please check possible errors above.\n"
+            "Could not build the application for the simulator.\n"
+            "00:00 +0 -1: loading all_suites.dart [E]\n"
+        )
+        for output, code in ((no_settings, 1), (STOPPED, 124)):
+            with self.subTest(code):
+                self.assertEqual(
+                    self.run_attempts((output, code), (PASSED, 0)),
+                    (0, ["900 flutter", *REBOOT, "900 flutter"]),
+                )
 
     def test_failed_tests_are_not_retried(self):
         self.assert_runs_once(FAILED, 1)
@@ -132,7 +146,7 @@ class RetryTest(unittest.TestCase):
                 )
         # It may have shut down by itself, so only booting has to work.
         self.assertEqual(
-            self.run_attempts((STOPPED, 124), (PASSED, 0), broken="shutdown"),
+            self.run_attempts((BUILT + STOPPED, 124), (PASSED, 0), broken="shutdown"),
             (0, ["900 flutter", *REBOOT, "480 flutter"]),
         )
 
