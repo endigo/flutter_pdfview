@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 SUPERVISOR = Path(__file__).resolve().parents[1] / "run_with_timeout.py"
@@ -98,6 +99,40 @@ class TimeoutTest(unittest.TestCase):
             if process.poll() is None:
                 process.kill()
             process.wait()
+
+    def test_waits_for_a_group_that_refuses_signals_while_exiting(self):
+        stop_group = runpy.run_path(str(SUPERVISOR))["stop_group"]
+        process = mock.Mock(pid=4242)
+        with mock.patch("sys.platform", "darwin"), \
+                mock.patch("os.killpg", side_effect=PermissionError) as killpg, \
+                mock.patch("subprocess.check_output", side_effect=[
+                    "4242 ?E\n", "4242 ?E\n", "4242 Z\n",
+                ]):
+            stop_group(process, grace=30)
+        self.assertEqual(
+            [call.args[1] for call in killpg.call_args_list], [signal.SIGTERM, 0, 0],
+        )
+
+    def test_group_that_never_accepts_signals_is_given_up_on(self):
+        supervisor = runpy.run_path(str(SUPERVISOR))
+        process = mock.Mock(pid=4242)
+
+        def wait(timeout=None):
+            self.assertIsNotNone(timeout, "would wait forever")
+            raise subprocess.TimeoutExpired("command", timeout)
+
+        process.wait.side_effect = wait
+        arguments = [str(SUPERVISOR), "--timeout", "0.2", "--kill-after", "0.2", "--", "command"]
+        with mock.patch("sys.platform", "darwin"), \
+                mock.patch("sys.argv", arguments), \
+                mock.patch("subprocess.Popen", return_value=process), \
+                mock.patch("os.killpg", side_effect=PermissionError) as killpg, \
+                mock.patch("subprocess.check_output", side_effect=[
+                    "4242 S+\n", subprocess.TimeoutExpired("ps", 10),
+                ] + ["4242 ?E\n"] * 100):
+            self.assertEqual(supervisor["main"](), 124)
+        self.assertEqual(killpg.call_args_list[0].args, (4242, signal.SIGTERM))
+        self.assertEqual(killpg.call_args_list[-1].args, (4242, signal.SIGKILL))
 
     def assert_stubborn_child_stopped(self, cancel=False, parent_exits=False):
         with tempfile.TemporaryDirectory() as directory:
