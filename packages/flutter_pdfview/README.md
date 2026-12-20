@@ -21,7 +21,8 @@ it draws them with a [renderer written in Rust](#web-and-desktop), which Android
 ### Reader examples
 
 The [example app](example/) includes a picture book with timed page turns,
-a reader with thumbnail previews and bookmarks, and an Arabic edition with
+a reader with thumbnail previews and bookmarks, a two-page reader for tablets
+and foldables, a book with a page flip animation, and an Arabic edition with
 right-to-left swipes. Tap the code icon in each reader to see how it works.
 
 <table>
@@ -64,7 +65,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.1.0
+  flutter_pdfview: ^2.1.1
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -260,7 +261,7 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.1.0
+  flutter_pdfview: ^2.1.1
   flutter_pdfview_android_rust: ^0.1.0
   # or: flutter_pdfview_android_pdfium: ^1.0.0
 ```

@@ -104,6 +104,7 @@ class _ControlsReaderState extends State<ControlsReader> {
                     colorMode: _dark ? PdfColorMode.dark : PdfColorMode.light,
                     backgroundColor: colors.surfaceContainerHighest,
                     spacing: 12,
+                    minZoom: 0.5,
                     onViewCreated: (PDFViewController value) => setState(() => _controller = value),
                     onRender: (int? pages) => setState(() => _pages = pages ?? 0),
                     onPageChanged: (int? index, int? total) => setState(() {

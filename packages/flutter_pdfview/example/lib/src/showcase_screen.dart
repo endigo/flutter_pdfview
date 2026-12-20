@@ -1,9 +1,15 @@
+import 'dart:math' show cos, max, min, pi, sin;
+import 'dart:ui' as ui;
+import 'dart:ui' show DisplayFeature;
+
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'widgets.dart';
 
 part 'controls_reader.dart';
+part 'flip_reader.dart';
+part 'spread_reader.dart';
 part 'story_reader.dart';
 
 enum ReaderShowcase {
@@ -16,6 +22,16 @@ enum ReaderShowcase {
     'Custom controls',
     'Preview pages, zoom in and save your place.',
     'assets/coast/en1.png',
+  ),
+  spread(
+    'Two-page reader',
+    'See two pages at once on tablets and unfolded phones.',
+    'assets/coast/en2.png',
+  ),
+  flip(
+    'Page flip reader',
+    'Drag or tap to turn the pages like a printed book.',
+    'assets/coast/en3.png',
   ),
   rtl('RTL reader', 'Swipe right to read the story in Arabic.', 'assets/coast/ar4.png');
 
@@ -32,6 +48,8 @@ class ShowcaseScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => switch (demo) {
     ReaderShowcase.controls => const ControlsReader(),
+    ReaderShowcase.spread => const SpreadReader(),
+    ReaderShowcase.flip => const FlipReader(),
     _ => StoryReader(rtl: demo == ReaderShowcase.rtl),
   };
 }
@@ -140,8 +158,7 @@ Widget _thumbnail(BuildContext context, int i, int current, bool rtl, Set<int> b
     );
 
 Future<void> showRecipe(BuildContext context, ReaderShowcase demo) {
-  final bool controls = demo == ReaderShowcase.controls;
-  final bool rtl = demo == ReaderShowcase.rtl;
+  final (String text, String code) = _recipe(demo);
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -156,17 +173,22 @@ Future<void> showRecipe(BuildContext context, ReaderShowcase demo) {
           children: <Widget>[
             Text(demo.title, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
-            Text(
-              controls
-                  ? 'Drag to preview a page. Release to move the native reader. Bookmarks last until you leave this screen. The previews ship with this example.'
-                  : 'Flutter handles horizontal swipes and builds a native PDF view for each visible page of this short book. '
-                        '${rtl ? 'RTL layout makes a right swipe advance while PDF indices still increase.' : 'The play button advances every six seconds.'} '
-                        'For long documents or pinch zoom, use the single view in Custom controls.',
-            ),
+            Text(text),
             const SizedBox(height: 16),
-            CodeBlock(
-              controls
-                  ? '''Slider(
+            CodeBlock(code),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+(String, String) _recipe(ReaderShowcase demo) {
+  final bool rtl = demo == ReaderShowcase.rtl;
+  return switch (demo) {
+    ReaderShowcase.controls => (
+      'Drag to preview a page. Release to move the native reader. Bookmarks last until you leave this screen. The previews ship with this example.',
+      '''Slider(
   value: preview ?? page.toDouble(),
   max: (pages - 1).toDouble(),
   divisions: pages - 1,
@@ -175,8 +197,95 @@ Future<void> showRecipe(BuildContext context, ReaderShowcase demo) {
     setState(() => preview = null);
     controller.setPage(value.round());
   },
-)'''
-                  : '''Directionality(
+)''',
+    ),
+    ReaderShowcase.spread => (
+      'Each page is its own PDF view, so two fit next to each other when the window is at least 600 wide or a fold splits the screen. '
+          'The pages stay clear of a hinge, and folding or turning the device keeps your place. '
+          'For long documents or pinch zoom, use the single view in Custom controls.',
+      '''const pageCount = 5;
+final width = MediaQuery.sizeOf(context).width;
+final twoPages = width >= 600;
+
+// The cover on its own, then pairs: 0, 1-2, 3-4.
+PageView.builder(
+  itemCount: twoPages ? pageCount ~/ 2 + 1 : pageCount,
+  itemBuilder: (context, index) {
+    final first = twoPages && index > 0 ? index * 2 - 1 : index;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      spacing: 12,
+      children: [
+        for (final page in [first, if (twoPages && index > 0) first + 1])
+          if (page < pageCount)
+            Flexible(
+              child: AspectRatio(
+                aspectRatio: 2 / 3,
+                child: IgnorePointer(
+                  child: PDFView(
+                    key: ValueKey(page),
+                    source: const PdfSource.asset('assets/coast.pdf'),
+                    defaultPage: page,
+                    fitPolicy: FitPolicy.BOTH,
+                    enableSwipe: false,
+                    autoSpacing: false,
+                  ),
+                ),
+              ),
+            ),
+      ],
+    );
+  },
+)
+
+// spread_reader.dart also keeps your place when the width
+// changes, and avoids the hinge on foldables with
+// MediaQuery.displayFeaturesOf(context).''',
+    ),
+    ReaderShowcase.flip => (
+      'A PDF view cannot bend, so pictures of the pages are drawn while a page turns, and the PDF views come back when it lands. '
+          'The pictures ship with this example. This snippet turns a flat page; flip_reader.dart bends it, follows your finger and turns two-page spreads.',
+      '''// turn is an AnimationController from 0 to 1.
+AnimatedBuilder(
+  animation: turn,
+  builder: (context, _) {
+    if (turn.isDismissed) return pdfPage(index);
+    if (turn.isCompleted) return pdfPage(index + 1);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        picture(index + 1),
+        Transform(
+          alignment: Alignment.centerLeft,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.001)
+            ..rotateY(turn.value * pi),
+          child: turn.value < 0.5
+              ? picture(index)
+              : const ColoredBox(color: Colors.white),
+        ),
+      ],
+    );
+  },
+)
+
+Widget pdfPage(int page) => PDFView(
+  key: ValueKey(page),
+  source: const PdfSource.asset('assets/coast.pdf'),
+  defaultPage: page,
+  fitPolicy: FitPolicy.BOTH,
+  enableSwipe: false,
+  autoSpacing: false,
+);
+
+Widget picture(int page) =>
+    Image.asset('assets/coast/en\$page.png', fit: BoxFit.cover);''',
+    ),
+    ReaderShowcase.motion || ReaderShowcase.rtl => (
+      'Flutter handles horizontal swipes and builds a native PDF view for each visible page of this short book. '
+          '${rtl ? 'RTL layout makes a right swipe advance while PDF indices still increase.' : 'The play button advances every six seconds.'} '
+          'For long documents or pinch zoom, use the single view in Custom controls.',
+      '''Directionality(
   textDirection: TextDirection.${rtl ? 'rtl' : 'ltr'},
   child: PageView.builder(
     itemCount: 5,
@@ -196,10 +305,6 @@ Future<void> showRecipe(BuildContext context, ReaderShowcase demo) {
     ),
   ),
 )''',
-            ),
-          ],
-        ),
-      ),
     ),
-  );
+  };
 }

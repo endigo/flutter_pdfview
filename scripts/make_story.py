@@ -136,5 +136,5 @@ for rtl in (False, True):
     c.save()
     with pymupdf.open(filename) as doc:
         for page in doc:
-            page.get_pixmap(matrix=pymupdf.Matrix(.8, .8)).save(
+            page.get_pixmap(matrix=pymupdf.Matrix(2.4, 2.4)).save(
                 previews / f'{"ar" if rtl else "en"}{page.number}.png')

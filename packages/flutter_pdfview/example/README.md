@@ -1,6 +1,6 @@
 # flutter_pdfview showcase
 
-Try three ways to read *A day on the coast*, a five-page picture book in English
+Try five ways to read *A day on the coast*, a five-page picture book in English
 and Arabic. The example app also includes a full reader, document sources,
 search, passwords and a playground for trying individual options.
 
@@ -24,6 +24,8 @@ flutter run
 |---|---|---|
 | **Animated reader** | [story_reader.dart](lib/src/story_reader.dart) | Press play to advance every six seconds. Swipe to take over, or tap the page to hide and restore the controls. |
 | **Custom controls** | [controls_reader.dart](lib/src/controls_reader.dart) | Drag to preview, release to jump. Bookmark pages and find them in the thumbnail grid during this session. Try pinch zoom and dark pages. |
+| **Two-page reader** | [spread_reader.dart](lib/src/spread_reader.dart) | See two pages at once on tablets, unfolded phones and wide windows. The pages stay clear of the hinge, and folding or turning the device keeps your place. Show the cover on its own or pair it with page 2. |
+| **Page flip reader** | [flip_reader.dart](lib/src/flip_reader.dart) | Drag, tap or use the arrows to turn the pages like a printed book, two at a time where there is room. The turning page is drawn from pictures, and the PDF pages come back when it lands. |
 | **RTL reader** | [story_reader.dart](lib/src/story_reader.dart) | Swipe right to advance through the Arabic edition. The buttons, progress bar and thumbnail grid follow the reading direction. |
 | **Reader** | `lib/src/reader_screen.dart` | A full reader: page slider, go to page, zoom buttons, light/dark/system pages, fit width/height/page, find in document with match navigation, screenshots, tap to hide the controls, an error state and a password prompt with retry |
 | **Open from anywhere** | `lib/src/sources_screen.dart` | `PdfSource.asset`, `.network` (any URL you paste), `.file`, `.uri` and `.bytes`, each with the code to copy |

@@ -288,7 +288,7 @@ class _StoryReaderState extends State<StoryReader> with SingleTickerProviderStat
 }
 
 class _StoryPage extends StatefulWidget {
-  const _StoryPage({required this.index, required this.rtl});
+  const _StoryPage({super.key, required this.index, required this.rtl});
   final int index;
   final bool rtl;
 
