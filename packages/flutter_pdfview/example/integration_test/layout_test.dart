@@ -12,6 +12,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
+/// Which Android engine the example was built with; see text_layer_test.dart.
+const String androidEngine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
+
 /// Five pages of 400 × 600 points.
 const PdfSource _story = PdfSource.asset('assets/coast.pdf');
 
@@ -166,7 +169,8 @@ void main() {
       expect(await controller!.getCurrentPage(), page);
     }
     expect(pages, <int>[0, 3, 4, 1]);
-  });
+    // AndroidPdfViewer shows one page at a time.
+  }, skip: Platform.isAndroid && androidEngine == 'pdfium');
 
   testWidgets('a pair fits the view, and auto follows its width', (WidgetTester tester) async {
     for (final bool horizontal in <bool>[false, true]) {

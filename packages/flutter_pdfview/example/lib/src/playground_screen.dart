@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 
 import 'demo_documents.dart';
+import 'engine_limits.dart';
 import 'widgets.dart';
 
 /// Every `PDFView` option as a live control, the callbacks it fires, and the
@@ -31,6 +32,8 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
   DemoDocument _document = DemoDocuments.guide;
 
   // Applied at runtime, without recreating the native view.
+  PdfPageMode _pageMode = PdfPageMode.single;
+  bool _rightToLeft = false;
   PdfColorMode _colorMode = PdfColorMode.system;
   bool _enableSwipe = true;
   PageAlignment _pageAlignment = PageAlignment.center;
@@ -157,6 +160,8 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
     return PDFView(
       key: _viewKey,
       source: _document.source,
+      pageMode: _pageMode,
+      rightToLeft: _rightToLeft,
       colorMode: _colorMode,
       enableSwipe: _enableSwipe,
       pageAlignment: _pageAlignment,
@@ -211,6 +216,23 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
         const _GroupHeader(
           title: 'Live',
           subtitle: 'Applied to the open document; the view is not recreated.',
+        ),
+        _Choice<PdfPageMode>(
+          label: 'pageMode',
+          value: _pageMode,
+          values: PdfPageMode.values,
+          name: (PdfPageMode mode) => mode.name,
+          enabled: EngineLimits.twoPages == null,
+          note: 'Everywhere but the PDFium engine.',
+          onChanged: (PdfPageMode mode) => setState(() => _pageMode = mode),
+        ),
+        _Switch(
+          'rightToLeft',
+          _rightToLeft,
+          (bool v) => setState(() => _rightToLeft = v),
+          enabled: EngineLimits.rightToLeft == null,
+          subtitle:
+              'Horizontal paging and pairs of pages. Not on Android’s default engine or PDFium.',
         ),
         _Choice<PdfColorMode>(
           label: 'colorMode',
@@ -303,6 +325,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
           'swipeHorizontal',
           _swipeHorizontal,
           (bool v) => setState(() => _swipeHorizontal = v),
+          enabled: EngineLimits.horizontal == null,
           subtitle: 'Everywhere but the default Android engine.',
         ),
         _Switch(
@@ -330,6 +353,8 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       }
     }
 
+    add(_pageMode != PdfPageMode.single, 'pageMode: PdfPageMode.${_pageMode.name}');
+    add(_rightToLeft, 'rightToLeft: true');
     add(_colorMode != PdfColorMode.system, 'colorMode: PdfColorMode.${_colorMode.name}');
     add(
       _pageAlignment != PageAlignment.center,
@@ -384,12 +409,15 @@ class _GroupHeader extends StatelessWidget {
 }
 
 class _Switch extends StatelessWidget {
-  const _Switch(this.label, this.value, this.onChanged, {this.subtitle});
+  const _Switch(this.label, this.value, this.onChanged, {this.subtitle, this.enabled = true});
 
   final String label;
   final bool value;
   final ValueChanged<bool> onChanged;
   final String? subtitle;
+
+  /// Whether the current engine has this option.
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -398,7 +426,7 @@ class _Switch extends StatelessWidget {
       title: Text(label, style: const TextStyle(fontFamily: 'monospace')),
       subtitle: subtitle == null ? null : Text(subtitle!),
       value: value,
-      onChanged: onChanged,
+      onChanged: enabled ? onChanged : null,
     );
   }
 }
@@ -410,6 +438,8 @@ class _Choice<T> extends StatelessWidget {
     required this.values,
     required this.name,
     required this.onChanged,
+    this.note,
+    this.enabled = true,
   });
 
   final String label;
@@ -417,6 +447,10 @@ class _Choice<T> extends StatelessWidget {
   final List<T> values;
   final String Function(T) name;
   final ValueChanged<T> onChanged;
+  final String? note;
+
+  /// Whether the current engine has this option.
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -430,8 +464,9 @@ class _Choice<T> extends StatelessWidget {
             ChoiceChip(
               label: Text(name(option)),
               selected: option == value,
-              onSelected: (_) => onChanged(option),
+              onSelected: enabled ? (_) => onChanged(option) : null,
             ),
+          if (note != null) Text(note!),
         ],
       ),
     );

@@ -284,7 +284,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(created, hasLength(1));
-      expect(viewCalls.single.arguments, <String, Object?>{'pageMode': 'auto', 'rightToLeft': true});
+      expect(viewCalls.single.arguments, <String, Object?>{
+        'pageMode': 'auto',
+        'rightToLeft': true,
+      });
     }, variant: _iOS);
 
     testWidgets('theme brightness change updates colorMode without remounting', (
