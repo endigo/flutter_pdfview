@@ -78,7 +78,7 @@ class FlutterPDFView(
 
     /**
      * Active color transform, or null for light mode. Stored as the matrix
-     * (not a boolean) so sepia/soft-dark is a one-constant addition later.
+     * (not a boolean) so another mode is one more constant.
      */
     private var colorMatrix: FloatArray? = null
 
@@ -140,6 +140,8 @@ class FlutterPDFView(
         )
         applyDisplayQualityDefaults(displayDensity, params)
 
+        logUnsupportedSettings(params)
+
         requestedBackgroundColor = (params["backgroundColor"] as? Number)?.toInt()
         colorMatrix = matrixForColorMode(params["colorMode"] as? String)
         applyColorTheme(reloadPages = false)
@@ -174,6 +176,20 @@ class FlutterPDFView(
                 currentView.removeOnLayoutChangeListener(initialLayoutListener)
                 loadDocument()
             }
+        }
+    }
+
+    /** AndroidPdfViewer shows one page at a time, the first one at the left. */
+    private fun logUnsupportedSettings(settings: Map<String, Any?>) {
+        val pageMode = settings["pageMode"]
+        if (pageMode != null && pageMode != "single") {
+            Log.w(TAG, "pageMode: $pageMode is not supported by the PDFium engine; showing single pages.")
+        }
+        if (getBoolean(settings, "rightToLeft")) {
+            Log.w(
+                TAG,
+                "rightToLeft is not supported by the PDFium engine; pages are shown from left to right.",
+            )
         }
     }
 
@@ -987,6 +1003,7 @@ class FlutterPDFView(
         if (disposed || view == null) {
             return
         }
+        logUnsupportedSettings(settings)
         var colorThemeDirty = false
         var zoomLimitsDirty = false
         for (key in settings.keys) {
@@ -1070,7 +1087,8 @@ class FlutterPDFView(
      *
      * Because M is an involution, dark mode sets the view background to
      * `M(requestedBackgroundColor)` so the layer renders the color Dart asked
-     * for. Background is always `null` (never TRANSPARENT): AndroidPdfViewer
+     * for. Sepia can only darken, so a background lighter than its paper comes
+     * out as the paper. Background is always `null` (never TRANSPARENT): AndroidPdfViewer
      * self-fills only when `getBackground() == null`; with a dark layer that
      * fill becomes black.
      */
@@ -1086,7 +1104,11 @@ class FlutterPDFView(
             view.setLayerType(View.LAYER_TYPE_NONE, null)
         }
         val bg = requestedBackgroundColor?.let {
-            if (matrix != null) PdfColorMatrix.transformColor(it, matrix) else it
+            when {
+                matrix === PdfColorMatrix.SEPIA -> PdfColorMatrix.beforeSepia(it)
+                matrix != null -> PdfColorMatrix.transformColor(it, matrix)
+                else -> it
+            }
         }
         if (bg != null) {
             view.setBackgroundColor(bg)
@@ -1132,6 +1154,7 @@ class FlutterPDFView(
     private fun matrixForColorMode(mode: String?): FloatArray? {
         return when (mode) {
             "dark" -> PdfColorMatrix.LUMINANCE_INVERT
+            "sepia" -> PdfColorMatrix.SEPIA
             else -> null // "light", null, or unknown → light
         }
     }
