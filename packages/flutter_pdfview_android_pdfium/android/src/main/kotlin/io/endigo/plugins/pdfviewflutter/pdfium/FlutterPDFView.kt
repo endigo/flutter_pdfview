@@ -26,6 +26,7 @@ import androidx.annotation.VisibleForTesting
 
 import com.github.barteksc.pdfviewer.PDFView
 import com.github.barteksc.pdfviewer.PDFView.Configurator
+import com.github.barteksc.pdfviewer.PdfBookmarks
 import com.github.barteksc.pdfviewer.pagePointAt
 import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
 import com.github.barteksc.pdfviewer.setDoubleTapEnabled
@@ -476,7 +477,7 @@ class FlutterPDFView(
             "setPage" -> setPage(methodCall, result)
             "updateSettings" -> updateSettings(methodCall, result)
             "setZoomLimits" -> setZoomLimits(methodCall, result)
-            "isOutlineSupported" -> result.success(true)
+            "isOutlineSupported" -> result.success(PdfBookmarks.areReadable)
             "getOutline" -> getOutline(result)
             "isTextLayerSupported" -> result.success(false)
             // #137 / #285: AndroidPdfViewer 3.2.8 ships a libpdfium that exports
@@ -521,7 +522,11 @@ class FlutterPDFView(
             result.error("INVALID_STATE", "No document is open", null)
             return
         }
-        result.success(outlineEntries(view.tableOfContents))
+        if (!PdfBookmarks.areReadable) {
+            result.notImplemented()
+            return
+        }
+        result.success(PdfBookmarks.read(view, ::outlineEntries).orEmpty())
     }
 
     fun getCurrentPageSize(result: Result) {
