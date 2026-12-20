@@ -1,3 +1,9 @@
+## 0.1.1
+
+- For `flutter_pdfview` 2.2.0: two pages side by side, right-to-left and sepia pages, the contents of
+  a document, tap positions, and page changes without sliding. See the changelog of `flutter_pdfview`
+- Uses version 0.2.0 of the engine library, which the next build downloads
+
 ## 0.1.0
 
 Initial release: the Rust engine and Flutter viewer of `flutter_pdfview_rust`, as an opt-in

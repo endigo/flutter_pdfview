@@ -1,3 +1,23 @@
+## 2.2.0
+
+Two pages side by side, right-to-left reading, sepia pages, contents and tap positions. Existing apps look and behave as before until they use the new options.
+
+- **Two pages**: `pageMode: PdfPageMode.double` shows pages in pairs, and `PdfPageMode.auto` does so while the view is at least 600 logical pixels wide. It follows rotation, folding and resizing, and can change while the document is open ([#89](https://github.com/endigo/flutter_pdfview/issues/89), [#171](https://github.com/endigo/flutter_pdfview/issues/171)). Not with `flutter_pdfview_android_pdfium`
+- **Right to left**: `rightToLeft: true` reverses horizontal paging, and the order in a pair ([#237](https://github.com/endigo/flutter_pdfview/issues/237)). On iOS, web, desktop and `flutter_pdfview_android_rust`
+- **Sepia**: `colorMode: PdfColorMode.sepia` on every engine. If your app has a `switch` over `PdfColorMode` without a default, add the new value
+- **Contents**: `PDFViewController.getOutline()` returns the bookmarks of the document as a tree, and `isOutlineSupported()` tells whether the engine can read them ([#121](https://github.com/endigo/flutter_pdfview/issues/121), [#142](https://github.com/endigo/flutter_pdfview/issues/142)). Not on Android's default engine
+- **`onPageTap`** reports the page and the position of a tap in PDF points ([#113](https://github.com/endigo/flutter_pdfview/issues/113))
+- **`enableDoubleTap: false`** turns off double-tap zoom ([#294](https://github.com/endigo/flutter_pdfview/issues/294))
+- **`animatePageChanges: false`** shows the next page at once when the reader swipes sideways ([#295](https://github.com/endigo/flutter_pdfview/issues/295)). No effect on Android's default engine, which scrolls vertically only
+- **iOS fixes**:
+  - A double tap zooms again. PDFKit undid the zoom at once
+  - Pages are fitted again after the view grows, for example when an iPad is turned to landscape. They came out slightly too large
+  - Pages of different sizes are each fitted when paging horizontally. A narrow page after a wide one was up to twice too large
+  - `getScreenshot` draws dark pages as they look on screen. Colorful pages came out light. Screenshots of dark and sepia pages leave out search and selection highlights
+- **README**: how to lay out pages, and what to do about "Trying to create a platform view of unregistered type" on Android ([#178](https://github.com/endigo/flutter_pdfview/issues/178))
+- **Example app**: display settings and contents in the Reader, and all new options in the Playground
+- Depends on `flutter_pdfview_platform_interface ^1.2.0` and `flutter_pdfview_rust ^0.1.1`
+
 ## 2.1.1
 
 Example app and documentation only. No changes to the plugin's API or native code.
