@@ -182,6 +182,18 @@ void main() {
     return shot;
   }
 
+  /// Screenshots until [ready], for up to 30 seconds: the first pages after the
+  /// app starts can take long to draw on a slow device.
+  Future<Shot> screenshotWhen(WidgetTester tester, bool Function(Shot shot) ready) async {
+    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
+    Shot shot = await screenshot();
+    while (!ready(shot) && DateTime.now().isBefore(deadline)) {
+      await settle(tester);
+      shot = await screenshot();
+    }
+    return shot;
+  }
+
   setUp(() => rendered = false);
 
   testWidgets('a marker is where it was put, on every kind of page', (WidgetTester tester) async {
@@ -197,14 +209,9 @@ void main() {
       ]);
       await controller!.setPage(page);
       await settle(tester);
-      // Marks are drawn at once, pages can take longer on slow devices: wait until
-      // there is a square under each marker. A marker in the wrong place still
-      // fails below.
-      Shot shot = await screenshot();
-      for (int attempt = 0; attempt < 10 && !squareUnderEachMarker(shot); attempt++) {
-        await settle(tester);
-        shot = await screenshot();
-      }
+      // Marks are drawn at once, pages can take longer: wait until there is a
+      // square under each marker. A marker in the wrong place still fails below.
+      final Shot shot = await screenshotWhen(tester, squareUnderEachMarker);
       final List<Rect> markers = markersIn(shot);
       expect(
         markers,
@@ -247,7 +254,13 @@ void main() {
       expect((await screenshot()).areaOf(cyan), isNull, reason: mode.name);
 
       await show(tester, const <PdfAnnotation>[highlight], colorMode: mode);
-      final Shot shot = await screenshot();
+      // In light mode, also wait for the square of the page next to the highlight.
+      final Shot shot = await screenshotWhen(tester, (Shot shot) {
+        final Rect? area = shot.areaOf(cyan);
+        return area != null &&
+            (mode != PdfColorMode.light ||
+                shot.areaOf(magenta, within: area.inflate(area.width)) != null);
+      });
       final Rect? area = shot.areaOf(cyan);
       expect(area, isNotNull, reason: mode.name);
       expect(area!.width / area.height, closeTo(100 / 40, 0.1), reason: mode.name);
