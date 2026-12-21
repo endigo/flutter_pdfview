@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'annotate_screen.dart';
 import 'demo_documents.dart';
 import 'playground_screen.dart';
 import 'reader_screen.dart';
@@ -86,6 +87,12 @@ class HomeScreen extends StatelessWidget {
               subtitle: document.description,
               onTap: () => _read(context, document),
             ),
+          FeatureTile(
+            icon: Icons.border_color_outlined,
+            title: 'Highlights and markers',
+            subtitle: 'Highlight selected text, mark a place, and tap a mark to remove it',
+            onTap: () => _push(context, const AnnotateScreen()),
+          ),
           const SectionHeader('For developers'),
           FeatureTile(
             icon: Icons.tune,

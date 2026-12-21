@@ -89,7 +89,8 @@ public class FlutterPDFViewLifecycleTest {
 
         FlutterPDFView view = new FlutterPDFView(plain, messenger, 42, Collections.emptyMap());
         ViewGroup container = (ViewGroup) view.getView();
-        assertEquals(1, container.getChildCount());
+        // The PdfView and the marks on top of it.
+        assertEquals(2, container.getChildCount());
         verify(messenger, never()).send(
                 eq("plugins.endigo.io/pdfview_42"),
                 any(ByteBuffer.class),

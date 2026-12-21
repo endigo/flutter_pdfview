@@ -172,6 +172,16 @@ class PDFViewController {
   /// keeps meaning "nothing is selected".
   Future<String?> getSelectedText() => _platform.getSelectedText();
 
+  /// Returns where the selected text is, one entry for each page it is on.
+  ///
+  /// The rectangles fit [PdfHighlight.rects], so this turns a selection into a
+  /// highlight. The list is empty when nothing is selected. Throws
+  /// [UnsupportedError] where there is no text layer.
+  Future<List<PdfTextArea>> getSelectedTextAreas() async => switch (_platform) {
+    final PdfSelectionPlatformController platform => platform.getSelectedTextAreas(),
+    _ => throw UnsupportedError('This platform cannot tell where the selected text is.'),
+  };
+
   /// Clears the current text selection, if any.
   ///
   /// A no-op — never an error — where there is no text layer.

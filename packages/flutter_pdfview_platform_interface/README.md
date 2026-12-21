@@ -69,7 +69,7 @@ is breaking and needs a major version bump. Text-layer APIs were added in **1.1.
 as non-breaking for subclasses of `FlutterPdfViewPlatform`; custom controllers that
 *implement* (not extend) `PdfViewPlatformController` must implement the new members. Because
 published implementations do that, new controller operations now go into a class of
-their own, such as `PdfOutlinePlatformController` (**1.2.0**). The app-facing package tests for it
+their own, such as `PdfOutlinePlatformController` (**1.2.0**) and `PdfSelectionPlatformController` (**1.3.0**). The app-facing package tests for it
 with `is`, and a controller without it counts as unsupported.
 
 [pub]: https://pub.dev/packages/flutter_pdfview

@@ -34,6 +34,7 @@ class PDFView extends StatefulWidget {
     this.onDraw,
     this.onTap,
     this.onPageTap,
+    this.onAnnotationTap,
     this.onTextSelectionChanged,
     this.onSearchResultChanged,
     this.gestureRecognizers,
@@ -63,6 +64,7 @@ class PDFView extends StatefulWidget {
     this.minZoom = 1.0,
     this.enableTextSelection = true,
     this.enableCopy = true,
+    this.annotations = const <PdfAnnotation>[],
   }) : assert(
          (source != null ? 1 : 0) + (filePath != null ? 1 : 0) + (pdfData != null ? 1 : 0) == 1,
          'Give PDFView exactly one of source, filePath and pdfData.',
@@ -125,6 +127,12 @@ class PDFView extends StatefulWidget {
   /// shown, whatever the zoom: on an unrotated A4 page the bottom right corner is
   /// `Offset(595, 842)`. A tap beside or between the pages only reports [onTap].
   final PageTapCallback? onPageTap;
+
+  /// Invoked instead of [onPageTap] when the tap is on one of the [annotations],
+  /// or just beside it. [onTap] is called as well.
+  ///
+  /// Where several overlap, it is the uppermost one.
+  final AnnotationTapCallback? onAnnotationTap;
 
   /// Invoked when the user changes the text selection, with the selected string
   /// or `null` when the selection is cleared.
@@ -388,6 +396,16 @@ class PDFView extends StatefulWidget {
   /// with `flutter_pdfview_android_rust`, it disables the copy shortcut and removes Copy
   /// from the menu. No effect with `flutter_pdfview_android_pdfium`, which has no selection.
   final bool enableCopy;
+
+  /// Highlights and markers to draw on top of the pages, the last one uppermost.
+  ///
+  /// They are kept by your app and not written into the document. Pass a list
+  /// with other contents to change them while the document is open.
+  ///
+  /// To highlight selected text, pass what
+  /// [PDFViewController.getSelectedTextAreas] returns to a [PdfHighlight]. To place
+  /// a [PdfMarker], use the position of [onPageTap].
+  final List<PdfAnnotation> annotations;
 
   @override
   State<PDFView> createState() => _PDFViewState();

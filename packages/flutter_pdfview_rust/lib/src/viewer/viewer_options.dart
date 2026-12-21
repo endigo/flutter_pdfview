@@ -27,6 +27,7 @@ class ViewerOptions {
       colorMode = settings.colorMode,
       enableTextSelection = settings.enableTextSelection ?? true,
       enableCopy = settings.enableCopy ?? true,
+      annotations = settings.annotations,
       minZoom = _validZoom(settings.minZoom) ?? 1,
       maxZoom = _validZoom(settings.maxZoom) ?? 4 {
     if (maxZoom < minZoom) maxZoom = minZoom;
@@ -85,6 +86,9 @@ class ViewerOptions {
 
   /// Whether selected text can be copied.
   bool enableCopy;
+
+  /// The marks drawn on top of the pages, the last one uppermost.
+  List<PdfAnnotation> annotations;
 
   /// The smallest zoom, relative to the fitted page.
   double minZoom;
@@ -148,6 +152,11 @@ class ViewerOptions {
       pageAlignment = alignment.split('.').last == PageAlignment.top.name
           ? PageAlignment.top
           : PageAlignment.center;
+    }
+    if (updates['annotations'] case final List<Object?> maps) {
+      annotations = <PdfAnnotation>[
+        for (final Object? map in maps) PdfAnnotation.fromMap(map! as Map<Object?, Object?>),
+      ];
     }
     if (updates['backgroundColor'] case final int argb) {
       backgroundColor = Color(argb);

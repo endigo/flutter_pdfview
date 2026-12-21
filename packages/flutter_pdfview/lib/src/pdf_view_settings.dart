@@ -36,7 +36,24 @@ PdfViewSettings _settingsFromWidget(PDFView widget, {required PdfColorMode resol
     minZoom: widget.minZoom,
     enableTextSelection: widget.enableTextSelection,
     enableCopy: widget.enableCopy,
+    annotations: widget.annotations,
   );
+}
+
+/// How far beside a mark a tap still counts, in PDF points. A finger is wide.
+const double _annotationTapSlop = 8;
+
+/// The uppermost of [annotations] at [position], or else the uppermost near it.
+PdfAnnotation? _annotationAt(List<PdfAnnotation> annotations, int pageIndex, Offset position) {
+  PdfAnnotation? near;
+  for (final PdfAnnotation annotation in annotations.reversed) {
+    if (annotation.pageIndex != pageIndex) continue;
+    if (annotation.contains(position)) return annotation;
+    if (near == null && annotation.contains(position, tolerance: _annotationTapSlop)) {
+      near = annotation;
+    }
+  }
+  return near;
 }
 
 /// Bundles the event callbacks declared on [widget] for the platform interface.
@@ -54,7 +71,20 @@ PdfViewCallbacks _callbacksFromWidget(PDFView widget) {
     onLoadComplete: widget.onLoadComplete,
     onDraw: widget.onDraw,
     onTap: widget.onTap,
-    onPageTap: widget.onPageTap,
+    onPageTap: widget.onAnnotationTap == null
+        ? widget.onPageTap
+        : (int pageIndex, Offset position) {
+            final PdfAnnotation? annotation = _annotationAt(
+              widget.annotations,
+              pageIndex,
+              position,
+            );
+            if (annotation != null) {
+              widget.onAnnotationTap!(annotation);
+            } else {
+              widget.onPageTap?.call(pageIndex, position);
+            }
+          },
     onTextSelectionChanged: widget.onTextSelectionChanged,
     onSearchResultChanged: widget.onSearchResultChanged,
   );

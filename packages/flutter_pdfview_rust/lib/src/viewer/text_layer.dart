@@ -181,6 +181,25 @@ class TextLayer {
     return text == null || text.isEmpty ? null : text;
   }
 
+  /// Where the selected text is, one entry for each page it is on.
+  Future<List<PdfTextArea>> selectedAreas() async {
+    if (selection.isEmpty || !options.enableTextSelection) return const <PdfTextArea>[];
+    final PagePosition start = selection.start;
+    final PagePosition end = selection.end;
+    final List<PdfTextArea> areas = <PdfTextArea>[];
+    for (int page = start.page; page <= end.page; page++) {
+      final PdfPageText text = content.textOf(page) ?? await content.scanText(page);
+      if (selection.isEmpty || selection.start != start || selection.end != end) {
+        return const <PdfTextArea>[];
+      }
+      final ({int start, int end})? range = selection.rangeOn(page, text.text.length);
+      if (range == null) continue;
+      final List<Rect> rects = text.lineRects(range.start, range.end);
+      if (rects.isNotEmpty) areas.add(PdfTextArea(pageIndex: page, rects: rects));
+    }
+    return areas;
+  }
+
   /// Copies the selected text, if that is allowed. Returns whether it is.
   ///
   /// With [clear], nothing is selected afterwards.

@@ -34,6 +34,7 @@ const Set<String> _expectedKeys = <String>{
   'minZoom',
   'enableTextSelection',
   'enableCopy',
+  'annotations',
 };
 
 /// Runs a body on iOS, where `PDFView` uses the simplest platform view path.

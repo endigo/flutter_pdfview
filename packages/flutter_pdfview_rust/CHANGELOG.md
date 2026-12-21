@@ -1,3 +1,11 @@
+## 0.1.2
+
+For `flutter_pdfview` 2.3.0.
+
+- Draw the app's highlights and markers (`annotations`), and tell where the selected text is
+  (`getSelectedTextAreas`)
+- Uses version 0.2.0 of the engine library, as before
+
 ## 0.1.1
 
 For `flutter_pdfview` 2.2.0.

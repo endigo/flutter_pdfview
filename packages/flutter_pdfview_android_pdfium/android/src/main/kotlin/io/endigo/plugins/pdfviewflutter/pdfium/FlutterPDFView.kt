@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -21,7 +22,9 @@ import android.util.Log
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
+import android.widget.FrameLayout
 
 import androidx.annotation.VisibleForTesting
 
@@ -29,6 +32,8 @@ import com.github.barteksc.pdfviewer.PDFView
 import com.github.barteksc.pdfviewer.PDFView.Configurator
 import com.github.barteksc.pdfviewer.PdfBookmarks
 import com.github.barteksc.pdfviewer.pagePointAt
+import com.github.barteksc.pdfviewer.pageRect
+import com.github.barteksc.pdfviewer.pageSizeInPoints
 import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
 import com.github.barteksc.pdfviewer.setDoubleTapEnabled
 import com.github.barteksc.pdfviewer.source.DocumentSource
@@ -36,6 +41,7 @@ import com.github.barteksc.pdfviewer.source.FileSource
 import com.github.barteksc.pdfviewer.util.Constants
 import com.github.barteksc.pdfviewer.util.FitPolicy
 import com.shockwave.pdfium.PdfPasswordException
+import com.shockwave.pdfium.util.SizeF
 
 import java.io.File
 import java.io.FileNotFoundException
@@ -120,6 +126,13 @@ class FlutterPDFView(
     private var assetTempFile: File? = null
     private val viewId: Int = id
 
+    /** Holds the PDF view with the marks of the app on top of it. */
+    private val container = FrameLayout(context)
+    private val annotationLayer = AnnotationLayer(context, ::placeOf)
+
+    /** Measuring a page opens it, so the sizes are kept; null for a damaged page. */
+    private val pageSizes = HashMap<Int, SizeF?>()
+
     /** `animatePageChanges: false` (#295). */
     private val pageSwipe = PageSwipe(context, ::jumpsToPages, ::turnPage)
 
@@ -127,8 +140,24 @@ class FlutterPDFView(
         val view = object : PDFView(context, null) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean =
                 pageSwipe.onTouchEvent(event) { super.dispatchTouchEvent(it) }
+
+            // Called for every move and zoom. The marks must move in the same frame.
+            override fun invalidate() {
+                super.invalidate()
+                annotationLayer.invalidate()
+            }
         }
         pdfView = view
+        for (child in listOf(view, annotationLayer)) {
+            container.addView(
+                child,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+        annotationLayer.show(params["annotations"])
         // Stay invisible until first successful render so transitions / first
         // layout do not flash an empty or wrongly-fitted surface (#40, #127).
         // Also avoids premature Hybrid Composition draws (#263, #280).
@@ -438,6 +467,7 @@ class FlutterPDFView(
                     // The document opened, so a pending unlock succeeded.
                     completeUnlock(true)
                     if (disposed) return@onLoad
+                    pageSizes.clear()
                     val args: MutableMap<String, Any> = HashMap()
                     args["pages"] = nbPages
                     methodChannel.invokeMethod("onLoadComplete", args)
@@ -459,8 +489,16 @@ class FlutterPDFView(
         configurator = config
     }
 
-    override fun getView(): View? {
-        return pdfView
+    override fun getView(): View = container
+
+    private fun placeOf(page: Int): PagePlace? {
+        val view = pdfView?.takeIf { it.visibility == View.VISIBLE } ?: return null
+        val rect = view.pageRect(page) ?: return null
+        if (!RectF.intersects(rect, RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()))) {
+            return null
+        }
+        val size = pageSizes.getOrPut(page) { view.pageSizeInPoints(page) } ?: return null
+        return PagePlace(rect, rect.width() / size.width)
     }
 
     override fun onMethodCall(methodCall: MethodCall, result: Result) {
@@ -490,7 +528,8 @@ class FlutterPDFView(
             "nextMatch",
             "previousMatch",
             "setCurrentMatch",
-            "getSelectedText" -> textLayerUnsupported(result)
+            "getSelectedText",
+            "getSelectedTextAreas" -> textLayerUnsupported(result)
             // Clearing nothing is a truthful outcome, so these stay no-ops.
             "clearSearch", "clearSelection" -> result.success(null)
             else -> result.notImplemented()
@@ -767,6 +806,7 @@ class FlutterPDFView(
             } else {
                 view.draw(canvas)
             }
+            annotationLayer.draw(canvas)
         } finally {
             // Restoring only the layer type would drop the color-filter paint
             // used by dark themes. Reapply the complete theme configuration.
@@ -1083,6 +1123,7 @@ class FlutterPDFView(
                     view.setPageFling(enabled)
                 }
                 "animatePageChanges" -> params[key] = getBoolean(settings, key, true)
+                "annotations" -> annotationLayer.show(settings[key])
                 "enableDoubleTap" -> {
                     val enabled = getBoolean(settings, key, true)
                     params[key] = enabled

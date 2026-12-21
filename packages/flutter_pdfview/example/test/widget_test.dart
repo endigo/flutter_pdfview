@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_pdfview_example/src/annotate_screen.dart';
 import 'package:flutter_pdfview_example/src/display_settings.dart';
 import 'package:flutter_pdfview_example/src/playground_screen.dart';
 import 'package:flutter_pdfview_example/src/reader_screen.dart';
@@ -43,6 +44,14 @@ void main() {
         return switch (call.method) {
           'isTextLayerSupported' => true,
           'searchText' => <Object?>[],
+          'getSelectedTextAreas' => <Object?>[
+            <String, Object?>{
+              'page': 0,
+              'rects': <Object?>[
+                <double>[10, 20, 110, 32],
+              ],
+            },
+          ],
           'isOutlineSupported' => outline != null,
           'getOutline' => outline,
           'getScale' => scale,
@@ -64,6 +73,43 @@ void main() {
   });
 
   final TargetPlatformVariant iOS = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+  testWidgets('a selection becomes a highlight, and a tap removes it', (WidgetTester tester) async {
+    await tester.pumpWidget(const MaterialApp(home: AnnotateScreen()));
+    await tester.pump();
+    final int view = viewIds.single;
+    List<Object?> sent() {
+      final MethodCall call = viewCalls.lastWhere((MethodCall c) => c.method == 'updateSettings');
+      return (call.arguments as Map<Object?, Object?>)['annotations']! as List<Object?>;
+    }
+
+    Future<void> tapPage(double x, double y) async {
+      await _nativeCallback(tester, view, 'onPageTap', <String, Object?>{
+        'page': 0,
+        'x': x,
+        'y': y,
+      });
+      await tester.pumpAndSettle();
+    }
+
+    await _nativeCallback(tester, view, 'onTextSelectionChanged', <String, Object?>{'text': 'a'});
+    await tester.pump();
+    await tester.tap(find.text('Highlight'));
+    await tester.pumpAndSettle();
+    expect(sent(), hasLength(1));
+    expect(viewCalls.map((MethodCall c) => c.method), contains('clearSelection'));
+
+    await tester.tap(find.text('Tap to mark'));
+    await tester.pumpAndSettle();
+    await tapPage(300, 300);
+    expect(sent(), hasLength(2));
+
+    await tapPage(50, 25);
+    expect(sent(), hasLength(1), reason: 'the highlight is gone, and no marker took its place');
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(sent(), hasLength(2));
+  }, variant: iOS);
 
   group('reader', () {
     Future<void> pumpReader(WidgetTester tester) async {

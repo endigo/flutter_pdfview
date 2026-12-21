@@ -106,6 +106,10 @@ class FlutterPDFView(
     private val container = TouchInterceptLayout(context)
     private var pdfView: PdfView? = null
 
+    /** Where the visible pages are, as PdfView last reported. */
+    private var pagePlaces: Map<Int, PagePlace> = emptyMap()
+    private val annotationLayer = AnnotationLayer(context) { page -> pagePlaces[page] }
+
     @Volatile
     private var disposed = false
 
@@ -249,6 +253,14 @@ class FlutterPDFView(
 
         installContainerListeners()
         pdfView = createPdfView()
+        annotationLayer.show(params["annotations"])
+        container.addView(
+            annotationLayer,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
         // Defer until Dart attaches its MethodChannel handler in onPlatformViewCreated.
         mainHandler.post(initialOpen)
     }
@@ -257,6 +269,7 @@ class FlutterPDFView(
         val view = PdfView(pdfContext, null, 0)
         container.addView(
             view,
+            0,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -272,8 +285,14 @@ class FlutterPDFView(
     }
 
     private fun replacePdfView(): PdfView {
-        container.removeAllViews()
+        container.removeView(pdfView)
+        showPagesAt(emptyMap())
         return createPdfView().also { pdfView = it }
+    }
+
+    private fun showPagesAt(places: Map<Int, PagePlace>) {
+        pagePlaces = places
+        annotationLayer.invalidate()
     }
 
     override fun getView(): View = container
@@ -559,6 +578,11 @@ class FlutterPDFView(
                 zoomLevel: Float,
             ) {
                 if (disposed || pdfView !== view) return
+                showPagesAt(
+                    (0 until pageLocations.size()).associate { i ->
+                        pageLocations.keyAt(i) to PagePlace(RectF(pageLocations.valueAt(i)), zoomLevel)
+                    },
+                )
                 // Ignore PdfView.onLayout() resize zoom before containerLayoutListener re-fits.
                 if (!applyingFitZoom &&
                     firstContentLoaded &&
@@ -1106,6 +1130,7 @@ class FlutterPDFView(
                 result.success(null)
             }
             "getSelectedText" -> result.success(selectedText())
+            "getSelectedTextAreas" -> result.success(selectedTextAreas())
             "clearSelection" -> {
                 clearSelection()
                 result.success(null)
@@ -1280,6 +1305,7 @@ class FlutterPDFView(
                 }
                 "enableCopy" -> enableCopy = getBoolean(settings, key, DEFAULT_ENABLE_COPY)
                 "enableDoubleTap" -> enableDoubleTap = getBoolean(settings, key, true)
+                "annotations" -> annotationLayer.show(value)
                 // pageFling / pageSnap only apply to horizontal paging, which
                 // this engine does not have, as little as rtl; anything
                 // unknown is ignored rather than failing the rebuild that sent it.
@@ -1455,6 +1481,19 @@ class FlutterPDFView(
         return (pdfView?.currentSelection as? TextSelection)?.text?.toString()
     }
 
+    private fun selectedTextAreas(): List<Map<String, Any>> {
+        if (!enableTextSelection) return emptyList()
+        val bounds = (pdfView?.currentSelection as? TextSelection)?.bounds.orEmpty()
+        return bounds.groupBy { it.pageNum }.map { (page, rects) ->
+            mapOf(
+                "page" to page,
+                "rects" to rects.map {
+                    listOf(it.left.toDouble(), it.top.toDouble(), it.right.toDouble(), it.bottom.toDouble())
+                },
+            )
+        }
+    }
+
     private fun onSelectionChanged(view: PdfView, selection: Selection?) {
         if (disposed) return
         if (selection != null && !enableTextSelection) {
@@ -1554,6 +1593,7 @@ class FlutterPDFView(
             canvas.saveLayer(null, colorFilterPaint(matrix))
             (pdfView ?: target).draw(canvas)
             canvas.restore()
+            annotationLayer.draw(canvas)
         } else {
             target.draw(canvas)
         }
@@ -1665,6 +1705,7 @@ class FlutterPDFView(
         /** Text-layer queries that throw where there is no text layer. */
         private val TEXT_QUERY_METHODS = setOf(
             "searchText", "nextMatch", "previousMatch", "setCurrentMatch", "getSelectedText",
+            "getSelectedTextAreas",
         )
 
         /** Every match is tinted; the current one stronger. */

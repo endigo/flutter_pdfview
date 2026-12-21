@@ -61,7 +61,7 @@ public class FlutterPDFViewColorModeTest {
         settings.put("colorMode", "dark");
         updateSettings(pdf, settings);
 
-        View view = pdf.getView();
+        View view = ((android.view.ViewGroup) pdf.getView()).getChildAt(0);
         assertEquals(View.LAYER_TYPE_HARDWARE, view.getLayerType());
     }
 
@@ -75,7 +75,7 @@ public class FlutterPDFViewColorModeTest {
         settings.put("colorMode", "light");
         updateSettings(pdf, settings);
 
-        View view = pdf.getView();
+        View view = ((android.view.ViewGroup) pdf.getView()).getChildAt(0);
         assertEquals(View.LAYER_TYPE_NONE, view.getLayerType());
     }
 
@@ -86,7 +86,7 @@ public class FlutterPDFViewColorModeTest {
         settings.put("backgroundColor", 0xFFFEF7FF);
         updateSettings(pdf, settings);
 
-        View view = pdf.getView();
+        View view = ((android.view.ViewGroup) pdf.getView()).getChildAt(0);
         ColorDrawable bg = (ColorDrawable) view.getBackground();
         assertEquals(0xFFFEF7FF, bg.getColor());
     }
@@ -101,7 +101,7 @@ public class FlutterPDFViewColorModeTest {
         settings.put("backgroundColor", requested);
         updateSettings(pdf, settings);
 
-        View view = pdf.getView();
+        View view = ((android.view.ViewGroup) pdf.getView()).getChildAt(0);
         assertEquals(View.LAYER_TYPE_HARDWARE, view.getLayerType());
         ColorDrawable bg = (ColorDrawable) view.getBackground();
         int expected = PdfColorMatrix.transformColor(requested, PdfColorMatrix.LUMINANCE_INVERT);
@@ -115,7 +115,7 @@ public class FlutterPDFViewColorModeTest {
         settings.put("colorMode", "dark");
         updateSettings(pdf, settings);
 
-        View view = pdf.getView();
+        View view = ((android.view.ViewGroup) pdf.getView()).getChildAt(0);
         assertEquals(View.LAYER_TYPE_HARDWARE, view.getLayerType());
         // Never TRANSPARENT — AndroidPdfViewer self-fills only when background is null.
         assertNull(view.getBackground());
@@ -128,7 +128,7 @@ public class FlutterPDFViewColorModeTest {
         params.put("backgroundColor", 0xFFFEF7FF);
         FlutterPDFView pdf = newView(params);
 
-        View view = pdf.getView();
+        View view = ((android.view.ViewGroup) pdf.getView()).getChildAt(0);
         assertEquals(View.LAYER_TYPE_HARDWARE, view.getLayerType());
         ColorDrawable bg = (ColorDrawable) view.getBackground();
         int expected = PdfColorMatrix.transformColor(0xFFFEF7FF, PdfColorMatrix.LUMINANCE_INVERT);
@@ -142,7 +142,7 @@ public class FlutterPDFViewColorModeTest {
         params.put("backgroundColor", 0xFF9E9E9E);
         FlutterPDFView pdf = newView(params);
 
-        View view = pdf.getView();
+        View view = ((android.view.ViewGroup) pdf.getView()).getChildAt(0);
         assertEquals(View.LAYER_TYPE_HARDWARE, view.getLayerType());
         ColorDrawable bg = (ColorDrawable) view.getBackground();
         assertEquals(0xFF9E9E9E, PdfColorMatrix.transformColor(bg.getColor(), PdfColorMatrix.SEPIA));

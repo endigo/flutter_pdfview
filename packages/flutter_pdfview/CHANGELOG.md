@@ -1,3 +1,14 @@
+## 2.3.0
+
+Highlights and markers on top of the pages.
+
+- **`annotations`** draws `PdfHighlight` and `PdfMarker` on the pages, on every engine. They keep their place when the reader scrolls and zooms, and can change while the document is open. They are kept by your app, not saved in the PDF; `toMap` and `PdfAnnotation.fromMap` store and restore them ([#113](https://github.com/endigo/flutter_pdfview/issues/113))
+- **`onAnnotationTap`** reports the mark that was tapped. `onPageTap` is then not called
+- **`PDFViewController.getSelectedTextAreas()`** tells where the selected text is, to turn a selection into a highlight. Not with `flutter_pdfview_android_pdfium`, which has no text layer
+- **iOS fix**: `getScreenshot` shows rotated and cropped pages as on screen. In dark and sepia mode, their contents were in the wrong place or missing
+- **Example app**: a "Highlights and markers" screen
+- Depends on `flutter_pdfview_platform_interface ^1.3.0` and `flutter_pdfview_rust ^0.1.2`
+
 ## 2.2.0
 
 Two pages side by side, right-to-left reading, sepia pages, contents and tap positions. Existing apps look and behave as before until they use the new options.

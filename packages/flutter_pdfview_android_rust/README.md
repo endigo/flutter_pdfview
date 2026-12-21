@@ -27,8 +27,8 @@ the default Android engine:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.2.0
-  flutter_pdfview_android_rust: ^0.1.1
+  flutter_pdfview: ^2.3.0
+  flutter_pdfview_android_rust: ^0.1.2
 ```
 
 Keep importing `package:flutter_pdfview/flutter_pdfview.dart`; this package has no API of its

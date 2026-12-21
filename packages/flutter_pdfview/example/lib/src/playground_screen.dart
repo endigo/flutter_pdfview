@@ -29,6 +29,11 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
     'Sepia': Color(0xFFF4ECD8),
   };
 
+  static const List<PdfAnnotation> _sampleMarks = <PdfAnnotation>[
+    PdfHighlight(id: 'highlight', pageIndex: 0, rects: <Rect>[Rect.fromLTRB(40, 60, 240, 90)]),
+    PdfMarker(id: 'marker', pageIndex: 0, position: Offset(60, 130), color: Color(0xFFE53935)),
+  ];
+
   DemoDocument _document = DemoDocuments.guide;
 
   // Applied at runtime, without recreating the native view.
@@ -51,6 +56,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
   bool _pageFling = true;
   bool _pageSnap = true;
   bool _animatePageChanges = true;
+  bool _annotations = false;
 
   // Applied when the native view is created.
   FitPolicy _fitPolicy = FitPolicy.WIDTH;
@@ -177,6 +183,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
       pageFling: _pageFling,
       pageSnap: _pageSnap,
       animatePageChanges: _animatePageChanges,
+      annotations: _annotations ? _sampleMarks : const <PdfAnnotation>[],
       fitPolicy: _fitPolicy,
       autoSpacing: _autoSpacing,
       spacing: _spacing,
@@ -198,6 +205,7 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
         'onPageTap',
         'page $page at ${position.dx.toStringAsFixed(0)}, ${position.dy.toStringAsFixed(0)}',
       ),
+      onAnnotationTap: (PdfAnnotation annotation) => _log('onAnnotationTap', annotation.id),
       onTextSelectionChanged: (String? text) => _log('onTextSelectionChanged', text ?? '(cleared)'),
       onSearchResultChanged: (int index, int total) =>
           _log('onSearchResultChanged', 'match $index of $total'),
@@ -319,6 +327,12 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
           enabled: EngineLimits.horizontal == null,
           subtitle: 'With swipeHorizontal. Off: the next page is just there.',
         ),
+        _Switch(
+          'annotations',
+          _annotations,
+          (bool v) => setState(() => _annotations = v),
+          subtitle: 'A highlight and a marker on the first page. Tap them.',
+        ),
         const _GroupHeader(
           title: 'On creation',
           subtitle: 'Changing these recreates the native view (watch the counter).',
@@ -397,6 +411,8 @@ class _PlaygroundScreenState extends State<PlaygroundScreen> {
     add(!_pageFling, 'pageFling: false');
     add(!_pageSnap, 'pageSnap: false');
     add(!_animatePageChanges, 'animatePageChanges: false');
+    add(_annotations, 'annotations: highlightsAndMarkers');
+    add(_annotations, 'onAnnotationTap: (annotation) => open(annotation.id)');
     add(_fitPolicy != FitPolicy.WIDTH, 'fitPolicy: FitPolicy.${_fitPolicy.name}');
     add(!_autoSpacing, 'autoSpacing: false');
     add(_spacing != null, 'spacing: $_spacing');
