@@ -226,6 +226,13 @@ jobs:
           # The Rust engine, for three architectures, only where an app asks for it.
           engines="$(unzip -l "$apk" | grep -c 'libflutter_pdfview_engine\.so$' || true)"
           test "$engines" -eq ${{ matrix.engine == 'rust' && 3 || 0 }}
+      - name: Cache Robolectric's Android runtime
+        # Robolectric downloads it into ~/.m2 for every run otherwise, and Maven
+        # Central answers with HTTP 429 when it is busy.
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('packages/*/android/build.gradle') }}
       - name: Android unit tests
         env:
           ANDROID_MODULE: ${{ matrix.module }}

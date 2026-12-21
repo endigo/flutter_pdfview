@@ -618,8 +618,9 @@ class FlutterPDFView(
                 pageLocations: SparseArray<RectF>,
                 zoomLevel: Float,
             ) {
-                if (disposed || pdfView !== view) return
+                if (disposed || pdfView !== view || refreshingPages) return
                 annotationLayer.invalidate()
+                refreshPagesSoon()
                 // Ignore PdfView.onLayout() resize zoom before containerLayoutListener re-fits.
                 if (!applyingFitZoom &&
                     firstContentLoaded &&
@@ -1035,13 +1036,53 @@ class FlutterPDFView(
     }
 
     /**
-     * Sets the zoom of [view] and redraws it. PdfView's zoom setter does not
-     * redraw, so the page would stay at the old zoom until something else does,
-     * while the marks above it follow the new zoom at once.
+     * Sets the zoom of [view], fetches the pages at it and redraws. PdfView's zoom
+     * setter does neither, so the page would stay at the old zoom until something
+     * else does, while the marks above it follow the new zoom at once.
      */
     private fun zoomTo(view: PdfView, zoom: Float) {
         view.zoom = zoom
+        refreshPages(view)
         view.invalidate()
+    }
+
+    /**
+     * Makes PdfView fetch its pages at the current zoom. After a change it does so
+     * only when the view also moved vertically or shows other pages, which a zoom
+     * at the top of the document does not do: a page could then stay blank. Moving
+     * one pixel and back counts as moving. PdfView keeps the scroll position inside
+     * the document, so this goes up where it cannot go down.
+     */
+    private fun refreshPages(view: PdfView) {
+        val x = view.scrollX
+        val y = view.scrollY
+        refreshingPages = true
+        try {
+            view.scrollTo(x, y + 1)
+            if (view.scrollY == y) view.scrollTo(x, y - 1)
+            view.scrollTo(x, y)
+        } finally {
+            refreshingPages = false
+        }
+    }
+
+    /** True while [refreshPages] moves the view, which is not the reader moving. */
+    private var refreshingPages = false
+
+    private val pageRefresh = Runnable {
+        val view = pdfView
+        if (!disposed && view != null) refreshPages(view)
+    }
+
+    /**
+     * Refreshes the pages a few times after the view moved. PdfView fetches no
+     * page while it is still measuring the pages around the view, and does not
+     * look again when it is done: the page shown could stay blank until the
+     * reader scrolled. It does not say when it is done, so this looks again later.
+     */
+    private fun refreshPagesSoon() {
+        mainHandler.removeCallbacks(pageRefresh)
+        for (delay in PAGE_REFRESH_DELAYS_MS) mainHandler.postDelayed(pageRefresh, delay)
     }
 
     private fun applyZoomLimits(view: PdfView) {
@@ -1694,6 +1735,7 @@ class FlutterPDFView(
         openGeneration++
         mainHandler.removeCallbacks(initialOpen)
         mainHandler.removeCallbacks(stallCheck)
+        mainHandler.removeCallbacks(pageRefresh)
         activeUnlockCanceller?.invoke()
         methodChannel.setMethodCallHandler(null)
         container.interceptor = null
@@ -1729,6 +1771,9 @@ class FlutterPDFView(
         private const val DEFAULT_MIN_ZOOM = 1.0f
         private const val DRAW_THROTTLE_MS = 16L
         private const val STALL_CHECK_MS = 1500L
+
+        /** When to refresh the pages after the view last moved; see [refreshPagesSoon]. */
+        private val PAGE_REFRESH_DELAYS_MS = longArrayOf(100L, 300L, 700L, 1500L, 3000L)
         private const val MAX_STALL_RESTARTS = 1
         private const val DATA_DIR = "flutter_pdfview"
 
