@@ -54,10 +54,7 @@ Future<String> _download(
   if (onProgress == null || body == null) {
     blob = await response.blob().toDart;
   } else {
-    final int length = int.tryParse(response.headers.get('content-length') ?? '') ?? 0;
-    final int? total = length > 0 && response.headers.get('content-encoding') == null
-        ? length
-        : null;
+    int? total = _decodedLength(response);
     final web.ReadableStreamDefaultReader reader = web.ReadableStreamDefaultReader(body);
     final List<web.BlobPart> chunks = <web.BlobPart>[];
     int received = 0;
@@ -68,6 +65,8 @@ Future<String> _download(
         final JSUint8Array bytes = part.value! as JSUint8Array;
         chunks.add(bytes);
         received += bytes.toDart.length;
+        // The length was of encoded bytes after all: stop claiming a total.
+        if (total != null && received > total) total = null;
         onProgress(received, total);
       }
     } finally {
@@ -79,6 +78,21 @@ Future<String> _download(
     throw Exception('Download cancelled');
   }
   return web.URL.createObjectURL(blob);
+}
+
+/// The length of the decoded body, when the response proves it is not encoded.
+///
+/// `Content-Length` counts the bytes on the wire, while the reader counts them
+/// after decompression. A cross-origin response may show `Content-Length`,
+/// which CORS always exposes, and hide `Content-Encoding`, which it exposes only
+/// when the server lists it. So a missing encoding header proves something only
+/// for a same-origin (`basic`) response.
+int? _decodedLength(web.Response response) {
+  final int? length = int.tryParse(response.headers.get('content-length') ?? '');
+  if (length == null || length <= 0) return null;
+  final String? encoding = response.headers.get('content-encoding')?.trim().toLowerCase();
+  if (encoding == null) return response.type == 'basic' ? length : null;
+  return encoding == 'identity' ? length : null;
 }
 
 /// Releases a URL returned by [startDownloadToTemporaryFile]; never throws.
