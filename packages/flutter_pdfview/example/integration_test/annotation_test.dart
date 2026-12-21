@@ -105,6 +105,15 @@ class Shot {
 /// Each marker in [shot]. Pages side by side can show several at the same height.
 List<Rect> markersIn(Shot shot) => shot.blobsOf(cyan);
 
+/// Whether [shot] has markers, and the magenta square of its page under each.
+bool squareUnderEachMarker(Shot shot) {
+  final List<Rect> markers = markersIn(shot);
+  return markers.isNotEmpty &&
+      markers.every(
+        (Rect marker) => shot.areaOf(magenta, within: marker.inflate(marker.width)) != null,
+      );
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -173,7 +182,14 @@ void main() {
     for (int page = 0; page < squares.length; page++) {
       await controller!.setPage(page);
       await settle(tester);
-      final Shot shot = await screenshot();
+      // Marks are drawn at once, pages can take longer on slow devices: wait until
+      // there is a square under each marker. A marker in the wrong place still
+      // fails below.
+      Shot shot = await screenshot();
+      for (int attempt = 0; attempt < 10 && !squareUnderEachMarker(shot); attempt++) {
+        await settle(tester);
+        shot = await screenshot();
+      }
       final List<Rect> markers = markersIn(shot);
       expect(
         markers,
