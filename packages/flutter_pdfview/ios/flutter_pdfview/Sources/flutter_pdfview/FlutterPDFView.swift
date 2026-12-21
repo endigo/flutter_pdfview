@@ -2487,13 +2487,14 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             // Draw each visible page where PDFKit currently shows it, so zoom
             // and scroll offset match what the user sees.
             let box = pdfView.displayBox
+            let highlights = pdfView.highlightedSelections ?? []
             var drewVisiblePage = false
             for page in pdfView.visiblePages {
                 let viewRect = pdfView.convert(page.bounds(for: box), from: page)
                 guard viewRect.width > 0, viewRect.height > 0,
                       viewRect.intersects(CGRect(origin: .zero, size: size))
                 else { continue }
-                if Self.draw(page, box: box, into: viewRect, of: cg) {
+                if Self.draw(page, box: box, into: viewRect, of: cg, highlights: highlights) {
                     drewVisiblePage = true
                 }
             }
@@ -2513,7 +2514,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 width: drawWidth,
                 height: drawHeight
             )
-            _ = Self.draw(page, box: box, into: target, of: cg)
+            _ = Self.draw(page, box: box, into: target, of: cg, highlights: highlights)
         }
     }
 
@@ -2541,11 +2542,15 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     /// `PDFPage.draw(with:to:)` draws the box — rotation included — onto
     /// `(0, 0, rotatedWidth, rotatedHeight)` in bottom-up PDF space; the flip and
     /// scale before it place that square onto `rect`.
+    ///
+    /// `highlights` are the search matches PDFKit shows over the pages, which
+    /// `draw(with:to:)` leaves out.
     private static func draw(
         _ page: PDFPage,
         box: PDFDisplayBox,
         into rect: CGRect,
-        of context: CGContext
+        of context: CGContext,
+        highlights: [PDFSelection] = []
     ) -> Bool {
         let pageSize = rotatedSize(of: page, box: box)
         guard pageSize.width > 0, pageSize.height > 0 else { return false }
@@ -2558,6 +2563,14 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         context.scaleBy(x: rect.width / pageSize.width, y: -rect.height / pageSize.height)
         // Applies the crop box and `/Rotate` itself.
         page.draw(with: box, to: context)
+        // Selections are in the coordinates of the page, which this maps.
+        page.transform(context, for: box)
+        for selection in highlights where selection.pages.contains(page) {
+            context.setFillColor((selection.color ?? .yellow).withAlphaComponent(0.5).cgColor)
+            for line in selection.selectionsByLine() {
+                context.fill(line.bounds(for: page))
+            }
+        }
         context.restoreGState()
         return true
     }

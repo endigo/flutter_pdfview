@@ -68,6 +68,17 @@ class Shot {
       ].reduce(math.max) <=
       40;
 
+  /// The color of the pixel at [position].
+  Color colorAt(Offset position) {
+    final int at = 4 * (position.dy.round() * width + position.dx.round());
+    return Color.fromARGB(
+      255,
+      _pixels.getUint8(at),
+      _pixels.getUint8(at + 1),
+      _pixels.getUint8(at + 2),
+    );
+  }
+
   /// The areas of each group of touching pixels of about [color].
   List<Rect> blobsOf(Color color) {
     final Uint8List seen = Uint8List(width * height);
@@ -180,6 +191,10 @@ void main() {
         PdfMarker(id: '$page', pageIndex: page, position: squares[page], color: cyan, radius: 5),
     ]);
     for (int page = 0; page < squares.length; page++) {
+      // Only this page's marker, so that one on a page beside it cannot stand in.
+      await show(tester, <PdfAnnotation>[
+        PdfMarker(id: '$page', pageIndex: page, position: squares[page], color: cyan, radius: 5),
+      ]);
       await controller!.setPage(page);
       await settle(tester);
       // Marks are drawn at once, pages can take longer on slow devices: wait until
@@ -236,6 +251,14 @@ void main() {
       final Rect? area = shot.areaOf(cyan);
       expect(area, isNotNull, reason: mode.name);
       expect(area!.width / area.height, closeTo(100 / 40, 0.1), reason: mode.name);
+      // The page itself, below the highlight, is white or black: the mode was applied.
+      final double pointsToPixels = area.width / 100;
+      final Color paper = shot.colorAt(area.bottomLeft + Offset(4, 40) * pointsToPixels);
+      expect(
+        paper.computeLuminance(),
+        mode == PdfColorMode.light ? greaterThan(0.8) : lessThan(0.1),
+        reason: '${mode.name}: the page is $paper',
+      );
       if (mode == PdfColorMode.light) {
         // Dark pages change the color of the square.
         // The square of this page: another page may show beside it.

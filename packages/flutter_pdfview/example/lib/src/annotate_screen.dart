@@ -60,7 +60,6 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
   }
 
   void _remove(PdfAnnotation mark) {
-    final List<PdfAnnotation> before = _marks;
     setState(() {
       _marks = <PdfAnnotation>[
         for (final PdfAnnotation other in _marks)
@@ -75,7 +74,9 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
           action: SnackBarAction(
             label: 'Undo',
             onPressed: () {
-              if (mounted) setState(() => _marks = before);
+              // Only this mark: others may have come and gone since.
+              if (!mounted || _marks.any((PdfAnnotation other) => other.id == mark.id)) return;
+              setState(() => _marks = <PdfAnnotation>[..._marks, mark]);
             },
           ),
         ),
