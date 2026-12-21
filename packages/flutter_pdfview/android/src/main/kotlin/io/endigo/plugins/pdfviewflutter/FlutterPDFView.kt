@@ -1028,10 +1028,20 @@ class FlutterPDFView(
         keepingPlace(view, keepTop = true) {
             withApplyingFitZoom {
                 applyZoomLimits(view)
-                view.zoom = ViewportMath.toViewZoom(relative, fitZoom)
+                zoomTo(view, ViewportMath.toViewZoom(relative, fitZoom))
             }
         }
         hasAppliedInitialFit = true
+    }
+
+    /**
+     * Sets the zoom of [view] and redraws it. PdfView's zoom setter does not
+     * redraw, so the page would stay at the old zoom until something else does,
+     * while the marks above it follow the new zoom at once.
+     */
+    private fun zoomTo(view: PdfView, zoom: Float) {
+        view.zoom = zoom
+        view.invalidate()
     }
 
     private fun applyZoomLimits(view: PdfView) {
@@ -1046,7 +1056,7 @@ class FlutterPDFView(
         val clampedZoom = view.zoom.coerceIn(min, max)
         if (clampedZoom != view.zoom) {
             keepingPlace(view, keepTop = false) {
-                withApplyingFitZoom { view.zoom = clampedZoom }
+                withApplyingFitZoom { zoomTo(view, clampedZoom) }
             }
         }
     }
@@ -1225,7 +1235,7 @@ class FlutterPDFView(
         if (fitZoom > 0f) {
             keepingPlace(view, keepTop = false) {
                 withApplyingFitZoom {
-                    view.zoom = ViewportMath.toViewZoom(clamped, fitZoom)
+                    zoomTo(view, ViewportMath.toViewZoom(clamped, fitZoom))
                 }
             }
         }
