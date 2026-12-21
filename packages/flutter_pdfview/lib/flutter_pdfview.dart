@@ -37,7 +37,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
-import 'package:material_ui/material_ui.dart' show Theme;
+import 'package:material_ui/material_ui.dart'
+    show Theme, Slider, PopupMenuButton, PopupMenuEntry, PopupMenuItem, Icons;
 
 import 'src/download/download.dart';
 
@@ -70,8 +71,11 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         TapCallback,
         TextSelectionChangedCallback;
 
+part 'src/download/cache.dart';
 part 'src/pdf_source.dart';
 part 'src/pdf_view.dart';
 part 'src/pdf_view_controller.dart';
 part 'src/pdf_view_settings.dart';
 part 'src/types.dart';
+part 'src/reader_controls.dart';
+part 'src/reading_state.dart';

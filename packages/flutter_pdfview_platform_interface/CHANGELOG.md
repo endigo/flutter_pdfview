@@ -1,3 +1,7 @@
+## 1.4.0
+
+Add the optional `PdfLayoutPlatformController` and `PdfLayoutFeature`. Existing controllers need no changes.
+
 ## 1.3.0
 
 - Add `PdfAnnotation` with `PdfHighlight` and `PdfMarker`, and the setting `annotations`, which is also in

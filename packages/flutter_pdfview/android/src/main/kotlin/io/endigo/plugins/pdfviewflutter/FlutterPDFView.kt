@@ -1149,6 +1149,7 @@ class FlutterPDFView(
                 result.success(null)
             }
             "setZoomLimits" -> setZoomLimits(methodCall, result)
+            "getLayoutFeatures" -> result.success(listOf("doublePage"))
             "isTextLayerSupported" -> result.success(textLayerAvailable)
             "searchText" -> searchText(methodCall, result)
             "nextMatch" -> result.success(

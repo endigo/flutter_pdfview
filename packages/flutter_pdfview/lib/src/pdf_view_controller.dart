@@ -117,6 +117,21 @@ class PDFViewController {
   Future<bool?> setPage(int page, {bool withAnimation = false}) =>
       _platform.setPage(page, withAnimation: withAnimation);
 
+  /// Reports engine and device support, independent of the document contents
+  /// and of settings such as [PDFView.enableTextSelection].
+  Future<PdfCapabilities> getCapabilities() async {
+    final PdfViewPlatformController platform = _platform;
+    final Set<PdfLayoutFeature> layouts = switch (platform) {
+      final PdfLayoutPlatformController p => await p.getLayoutFeatures(),
+      _ => const <PdfLayoutFeature>{},
+    };
+    return PdfCapabilities._(
+      await isTextLayerSupported(),
+      await isOutlineSupported(),
+      Set<PdfLayoutFeature>.unmodifiable(layouts),
+    );
+  }
+
   /// Whether this platform has a text layer at all.
   ///
   /// `true` on iOS, web and desktop, and on Android's default `androidx.pdf`
@@ -225,4 +240,30 @@ class PDFViewController {
     _settings = setting;
     return _platform.updateSettings(updateMap);
   }
+}
+
+/// Features available to a viewer on this device.
+@immutable
+final class PdfCapabilities {
+  const PdfCapabilities._(this.supportsSearch, this.supportsOutline, this._layouts);
+
+  final Set<PdfLayoutFeature> _layouts;
+
+  /// Whether the engine supports searching a text layer.
+  final bool supportsSearch;
+
+  /// Whether the engine supports selecting text.
+  bool get supportsSelection => supportsSearch;
+
+  /// Whether the engine can read an embedded table of contents.
+  final bool supportsOutline;
+
+  /// Whether [PDFView.swipeHorizontal] can be enabled.
+  bool get supportsHorizontalPaging => _layouts.contains(PdfLayoutFeature.horizontalPaging);
+
+  /// Whether [PDFView.pageMode] can show two pages.
+  bool get supportsDoublePage => _layouts.contains(PdfLayoutFeature.doublePage);
+
+  /// Whether [PDFView.rtl] can reverse the reading order.
+  bool get supportsRtl => _layouts.contains(PdfLayoutFeature.rtl);
 }

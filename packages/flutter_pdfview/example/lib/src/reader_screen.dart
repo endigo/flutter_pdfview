@@ -16,10 +16,14 @@ class ReaderScreen extends StatefulWidget {
     super.key,
     required this.title,
     required this.source,
+    this.initial,
+    this.onChanged,
     this.searchHint,
     this.passwordHint,
   });
 
+  final PdfReadingState? initial;
+  final ValueChanged<PdfReadingState>? onChanged;
   final String title;
   final PdfSource source;
 
@@ -39,22 +43,29 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   PDFViewController? _controller;
   int _pages = 0;
-  int _page = 0;
-  double? _dragPage;
+  late PdfReadingState _reading = widget.initial ?? PdfReadingState();
+  int get _page => _reading.page;
+  double _baseScale = 1;
+
+  void _save(PdfReadingState reading) {
+    _reading = reading;
+    widget.onChanged?.call(reading);
+  }
+
   bool _rendered = false;
   String? _error;
   bool _locked = false;
   bool _askingPassword = false;
   bool _controlsVisible = true;
-  bool? _textLayer;
+  PdfCapabilities? _capabilities;
 
   /// Null until it is read, and where the engine cannot read outlines.
   List<PdfOutlineEntry>? _outline;
 
-  DisplaySettings _display = const DisplaySettings();
+  DisplaySettings get _display => _reading.preferences;
 
   /// The page a reopened document starts at.
-  int _openAt = 0;
+  late int _openAt = _page;
 
   bool _searching = false;
   late final TextEditingController _query = TextEditingController(text: widget.searchHint);
@@ -73,9 +84,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   Future<void> _onViewCreated(PDFViewController controller) async {
     _controller = controller;
-    final bool supported = await controller.isTextLayerSupported();
-    if (mounted) {
-      setState(() => _textLayer = supported);
+    final PdfCapabilities capabilities = await controller.getCapabilities();
+    if (mounted && controller == _controller) {
+      setState(() => _capabilities = capabilities);
     }
   }
 
@@ -87,6 +98,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _pages = pages ?? 0;
     });
     _loadOutline();
+    if (defaultTargetPlatform == TargetPlatform.iOS && !kIsWeb) {
+      _captureScale();
+    }
+  }
+
+  Future<void> _captureScale() async {
+    final PDFViewController? controller = _controller;
+    final double scale = await controller?.getScale() ?? 1;
+    if (mounted && controller == _controller && scale > 0) {
+      setState(() => _baseScale = scale);
+    }
   }
 
   Future<void> _loadOutline() async {
@@ -95,14 +117,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
       return;
     }
     final List<PdfOutlineEntry> outline = await controller.getOutline();
-    if (mounted) {
+    if (mounted && controller == _controller) {
       setState(() => _outline = outline);
     }
   }
 
   void _onError(dynamic error) {
     // A locked document also reports onError; the unlock prompt covers it.
-    if (_locked) {
+    if (_locked || (_controller == null && widget.source is NetworkPdfSource)) {
       return;
     }
     setState(() => _error = '$error');
@@ -135,6 +157,31 @@ class _ReaderScreenState extends State<ReaderScreen> {
       return;
     }
     await _controller?.setPage(page.clamp(0, _pages - 1), withAnimation: true);
+  }
+
+  Future<void> _showBookmarks() async {
+    final List<int> pages = _reading.bookmarks.toList()..sort();
+    final int? page = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (BuildContext context) => SafeArea(
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: pages.length,
+          itemBuilder: (BuildContext context, int index) {
+            final int page = pages[index];
+            return ListTile(
+              leading: const Icon(Icons.bookmark),
+              title: Text('Page ${page + 1}'),
+              selected: page == _page,
+              enabled: page < _pages,
+              onTap: () => Navigator.pop(context, page),
+            );
+          },
+        ),
+      ),
+    );
+    if (page != null && mounted) await _goToPage(page);
   }
 
   Future<void> _askForPage() async {
@@ -197,10 +244,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
       // reopens, at the same page. Everything else changes in place.
       if (display.fitPolicy != _display.fitPolicy || display.horizontal != _display.horizontal) {
         _openAt = _page;
+        _controller = null;
+        _error = null;
         _rendered = false;
         _pages = 0;
       }
-      _display = display;
+      _save(_reading.copyWith(preferences: display));
     });
   }
 
@@ -247,13 +296,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
               backgroundColor: colors.surfaceContainerHighest,
               minZoom: _minZoom,
               maxZoom: _maxZoom,
-              placeholder: const Center(child: CircularProgressIndicator()),
+              loadingBuilder: (BuildContext context, double? progress) =>
+                  Center(child: CircularProgressIndicator(value: progress)),
+              errorBuilder: (BuildContext context, Object error, VoidCallback retry) =>
+                  _ErrorPanel(message: '$error', retry: retry),
               onViewCreated: _onViewCreated,
               onRender: _onRender,
               onError: _onError,
               onPasswordRequired: _onPasswordRequired,
               onPageChanged: (int? page, int? total) => setState(() {
-                _page = page ?? 0;
+                if (page != null && page >= 0 && page != _page) {
+                  _save(_reading.copyWith(page: page));
+                }
                 _pages = total ?? _pages;
               }),
               onTap: () => setState(() => _controlsVisible = !_controlsVisible),
@@ -263,7 +317,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               }),
             ),
           ),
-          if (!_rendered && _error == null && !_locked)
+          if (!_rendered && _error == null && !_locked && widget.source is! NetworkPdfSource)
             const Center(child: CircularProgressIndicator()),
           if (_error != null) _ErrorPanel(message: _error!),
           if (_locked && !_rendered)
@@ -286,11 +340,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
       ),
       actions: <Widget>[
         IconButton(
-          tooltip: _textLayer == false
+          tooltip: _capabilities?.supportsSearch == false
               ? 'No text layer on this device or engine'
               : 'Find in document',
           icon: const Icon(Icons.search),
-          onPressed: _textLayer == true && _rendered ? _openSearch : null,
+          onPressed: _capabilities?.supportsSearch == true && _rendered ? _openSearch : null,
         ),
         IconButton(
           tooltip: switch (_outline) {
@@ -304,7 +358,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
         IconButton(
           tooltip: 'Display settings',
           icon: const Icon(Icons.tune),
-          onPressed: () => showDisplaySettings(context, settings: _display, onChanged: _setDisplay),
+          onPressed: () => showDisplaySettings(
+            context,
+            capabilities: _capabilities,
+            settings: _display,
+            onChanged: _setDisplay,
+          ),
         ),
         PopupMenuButton<String>(
           tooltip: 'More',
@@ -312,6 +371,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
             switch (action) {
               case 'page':
                 _askForPage();
+              case 'bookmark':
+                setState(() => _save(_reading.toggleBookmark()));
+              case 'bookmarks':
+                _showBookmarks();
               case 'shot':
                 _screenshot();
             }
@@ -321,6 +384,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
               value: 'page',
               enabled: _rendered,
               child: const Text('Go to page…'),
+            ),
+            PopupMenuItem<String>(
+              value: 'bookmark',
+              enabled: _rendered,
+              child: Text(_reading.bookmarks.contains(_page) ? 'Remove bookmark' : 'Bookmark page'),
+            ),
+            PopupMenuItem<String>(
+              value: 'bookmarks',
+              enabled: _rendered && _reading.bookmarks.isNotEmpty,
+              child: Text('Bookmarks (${_reading.bookmarks.length})'),
             ),
             PopupMenuItem<String>(
               value: 'shot',
@@ -377,6 +450,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
           visible: _controlsVisible,
           child: Column(
             children: <Widget>[
+              Material(
+                elevation: 2,
+                color: colors.surfaceContainer,
+                shape: const CircleBorder(),
+                child: PdfZoomPresets(
+                  tooltip: 'Zoom presets',
+                  baseScale: _baseScale,
+                  onSelected: (double value) => _controller?.setScale(value),
+                ),
+              ),
+              const SizedBox(height: 8),
               FloatingActionButton.small(
                 heroTag: 'zoom-in',
                 tooltip: 'Zoom in',
@@ -415,17 +499,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       onPressed: _page > 0 ? () => _goToPage(_page - 1) : null,
                     ),
                     Expanded(
-                      child: Slider(
-                        value: (_dragPage ?? _page.toDouble()).clamp(0, _pages - 1).toDouble(),
-                        max: (_pages - 1).toDouble(),
-                        divisions: _pages - 1,
-                        label: 'Page ${(_dragPage ?? _page).round() + 1}',
-                        onChanged: (double value) => setState(() => _dragPage = value),
-                        onChangeEnd: (double value) {
-                          setState(() => _dragPage = null);
-                          _goToPage(value.round());
-                        },
+                      child: PdfPageScrubber(
+                        page: _page,
+                        pageCount: _pages,
+                        onPageSelected: _goToPage,
                       ),
+                    ),
+                    Text(
+                      '${(_reading.progress(_pages) * 100).round()}%',
+                      style: Theme.of(context).textTheme.labelSmall,
                     ),
                     TextButton(onPressed: _askForPage, child: Text('${_page + 1} / $_pages')),
                     IconButton(
@@ -464,7 +546,9 @@ class _Fade extends StatelessWidget {
 }
 
 class _ErrorPanel extends StatelessWidget {
-  const _ErrorPanel({required this.message});
+  const _ErrorPanel({required this.message, this.retry});
+
+  final VoidCallback? retry;
 
   final String message;
 
@@ -485,6 +569,7 @@ class _ErrorPanel extends StatelessWidget {
               const SizedBox(height: 8),
               Text(message, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
               const SizedBox(height: 24),
+              if (retry != null) FilledButton(onPressed: retry, child: const Text('Retry')),
               FilledButton.tonal(
                 onPressed: () => Navigator.maybePop(context),
                 child: const Text('Back'),

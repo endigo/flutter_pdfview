@@ -3,6 +3,7 @@
 // layer, so the Flutter side of each screen can be driven here. The real
 // viewers are covered by integration_test/.
 
+import 'dart:convert';
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview_example/src/annotate_screen.dart';
+import 'package:flutter_pdfview_example/src/home_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_pdfview_example/src/display_settings.dart';
 import 'package:flutter_pdfview_example/src/playground_screen.dart';
 import 'package:flutter_pdfview_example/src/reader_screen.dart';
@@ -124,6 +127,60 @@ void main() {
       );
       await tester.pump();
     }
+
+    testWidgets('reopening a book restores the page, bookmarks and display choices', (
+      WidgetTester tester,
+    ) async {
+      const String key = 'reader.assets/demo.pdf';
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        key: jsonEncode(
+          PdfReadingState(
+            page: 1,
+            preferences: const PdfReaderPreferences(colorMode: PdfColorMode.sepia),
+          ).toMap(),
+        ),
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomeScreen(themeMode: ThemeMode.system, onCycleTheme: () {}),
+        ),
+      );
+      Future<void> openReader() async {
+        await tester.scrollUntilVisible(
+          find.text('Reader'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('Reader'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await _nativeCallback(tester, viewIds.last, 'onRender', <String, Object?>{'pages': 4});
+        await tester.pumpAndSettle();
+      }
+
+      await openReader();
+      final PDFView pdf = tester.widget<PDFView>(find.byType(PDFView));
+      expect(pdf.defaultPage, 1);
+      expect(pdf.colorMode, PdfColorMode.sepia);
+      expect(find.text('50%'), findsOneWidget);
+      await _nativeCallback(tester, viewIds.last, 'onPageChanged', <String, Object?>{
+        'page': 2,
+        'total': 4,
+      });
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bookmark page'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await openReader();
+      expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 2);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bookmarks (1)'), findsOneWidget);
+      expect(find.text('Remove bookmark'), findsOneWidget);
+    }, variant: iOS);
 
     testWidgets('after render: page count, slider, zoom and search', (WidgetTester tester) async {
       await pumpReader(tester);

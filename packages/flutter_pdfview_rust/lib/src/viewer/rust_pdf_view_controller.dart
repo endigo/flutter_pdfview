@@ -16,7 +16,8 @@ class RustPdfViewController
     implements
         PdfViewPlatformController,
         PdfOutlinePlatformController,
-        PdfSelectionPlatformController {
+        PdfSelectionPlatformController,
+        PdfLayoutPlatformController {
   /// Creates the controller of [core].
   ///
   /// [createPainter] draws the current scene for a screenshot, and
@@ -164,6 +165,13 @@ class RustPdfViewController
 
   @override
   Future<void> updateSettings(Map<String, dynamic> updates) async => core.applySettings(updates);
+
+  @override
+  Future<Set<PdfLayoutFeature>> getLayoutFeatures() async => const <PdfLayoutFeature>{
+    PdfLayoutFeature.horizontalPaging,
+    PdfLayoutFeature.doublePage,
+    PdfLayoutFeature.rtl,
+  };
 
   @override
   Future<bool> isOutlineSupported() async => true;

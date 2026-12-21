@@ -121,3 +121,21 @@ abstract class PdfViewPlatformController {
   /// Must be idempotent.
   void dispose();
 }
+
+/// Optional layout controls that vary between viewers.
+enum PdfLayoutFeature {
+  /// Pages can turn sideways.
+  horizontalPaging,
+
+  /// Pages can be shown in pairs.
+  doublePage,
+
+  /// Pages can be ordered right to left.
+  rtl,
+}
+
+/// Optional contract for controllers that advertise their layout controls.
+abstract interface class PdfLayoutPlatformController {
+  /// The layouts this engine can display, independent of current settings.
+  Future<Set<PdfLayoutFeature>> getLayoutFeatures();
+}

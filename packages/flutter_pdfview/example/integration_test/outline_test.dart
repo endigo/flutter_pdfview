@@ -78,6 +78,17 @@ void main() {
     return controller!;
   }
 
+  testWidgets('capabilities reflect the installed engine and device', (WidgetTester tester) async {
+    final PDFViewController controller = await open(tester, 'assets/demo-outline.pdf');
+    final PdfCapabilities caps = await controller.getCapabilities();
+    expect(caps.supportsSearch, await controller.isTextLayerSupported());
+    expect(caps.supportsSelection, caps.supportsSearch);
+    expect(caps.supportsOutline, await controller.isOutlineSupported());
+    expect(caps.supportsHorizontalPaging, !isAndroid || androidEngine != 'androidx');
+    expect(caps.supportsDoublePage, !isAndroid || androidEngine != 'pdfium');
+    expect(caps.supportsRtl, !isAndroid || androidEngine == 'rust');
+  });
+
   testWidgets('getOutline returns the tree', (WidgetTester tester) async {
     final PDFViewController controller = await open(tester, 'assets/demo-outline.pdf');
     if (isAndroid && androidEngine == 'androidx') {

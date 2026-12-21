@@ -17,7 +17,12 @@ void main() {
   final Uri document = Uri.dataFromBytes(utf8.encode('%PDF-1.4 test'), mimeType: 'application/pdf');
 
   test('a download is readable through a blob URL until it is deleted', () async {
-    final String path = await startDownloadToTemporaryFile(document).path;
+    final List<int> sizes = <int>[];
+    final String path = await startDownloadToTemporaryFile(
+      document,
+      onProgress: (int received, int? total) => sizes.add(received),
+    ).path;
+    expect(sizes.last, utf8.encode('%PDF-1.4 test').length);
     expect(path, startsWith('blob:'));
     expect(await _read(path), '%PDF-1.4 test');
 

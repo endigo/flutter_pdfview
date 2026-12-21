@@ -1,3 +1,7 @@
+## 0.1.3
+
+Report available page layouts to `PDFViewController.getCapabilities()` in flutter_pdfview 2.4.0.
+
 ## 0.1.2
 
 For `flutter_pdfview` 2.3.0.

@@ -34,6 +34,39 @@ Future<void> _emit(MethodCall call, {String channel = _channelName}) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('capabilities distinguish AndroidX and older PDFium even without outlines', (
+    WidgetTester tester,
+  ) async {
+    final PDFViewController controller = PDFViewController.test(
+      _viewId,
+      const PDFView(filePath: 'a'),
+    );
+    addTearDown(() {
+      controller.dispose();
+      _mock(null);
+    });
+    bool legacy = false;
+    _mock((MethodCall call) async {
+      if (call.method == 'getLayoutFeatures') {
+        if (legacy) throw MissingPluginException();
+        return <String>['doublePage', 'futureFeature'];
+      }
+      return call.method == 'isTextLayerSupported' && !legacy;
+    });
+    final PdfCapabilities modern = await controller.getCapabilities();
+    expect(modern.supportsSearch && modern.supportsSelection, isTrue);
+    expect(modern.supportsOutline, isFalse);
+    expect(modern.supportsDoublePage, isTrue);
+    expect(modern.supportsHorizontalPaging, isFalse);
+    expect(modern.supportsRtl, isFalse);
+    legacy = true;
+    final PdfCapabilities pdfium = await controller.getCapabilities();
+    expect(pdfium.supportsSearch, isFalse);
+    expect(pdfium.supportsOutline, isFalse);
+    expect(pdfium.supportsDoublePage, isFalse);
+    expect(pdfium.supportsHorizontalPaging, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   group('PDFViewController deadlock regression', () {
     late PDFViewController controller;
 

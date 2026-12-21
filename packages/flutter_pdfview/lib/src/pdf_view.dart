@@ -23,6 +23,9 @@ class PDFView extends StatefulWidget {
     this.filePath,
     this.pdfData,
     this.placeholder,
+    this.onDownloadProgress,
+    this.loadingBuilder,
+    this.errorBuilder,
     this.onViewCreated,
     this.onRender,
     this.onPageChanged,
@@ -87,7 +90,7 @@ class PDFView extends StatefulWidget {
   /// Returns the current page and the page count as parameters.
   final PageChangedCallback? onPageChanged;
 
-  /// Invoked on an error that was handled in native code.
+  /// Invoked for download errors and errors reported by the viewer.
   final ErrorCallback? onError;
 
   /// Invoked when a page cannot be rendered or something else goes wrong.
@@ -184,6 +187,19 @@ class PDFView extends StatefulWidget {
   /// Once the native view exists, loading and rendering are reported through
   /// [onLoadComplete] and [onRender] instead.
   final Widget? placeholder;
+
+  /// Bytes downloaded from the network and the total, if known.
+  /// Cache hits do not download bytes and therefore do not call this.
+  final void Function(int received, int? total)? onDownloadProgress;
+
+  /// Replaces [placeholder] during a network download. Progress is a fraction
+  /// from 0 to 1, or null before the total is known.
+  final Widget Function(BuildContext context, double? progress)? loadingBuilder;
+
+  /// Replaces [placeholder] after a failed network download. [onError] still
+  /// fires. Retry starts another request for the same source. Viewer errors
+  /// (including password prompts) do not tear down the native view.
+  final Widget Function(BuildContext context, Object error, VoidCallback retry)? errorBuilder;
 
   /// Indicates whether or not the user can swipe to change pages in the PDF document. If set to
   /// true, swiping is enabled.
@@ -441,12 +457,9 @@ class _PDFViewState extends State<PDFView> {
             : PdfSource.bytes(widget.pdfData!));
   }
 
-  /// The temporary file a [NetworkPdfSource] was downloaded to. Owned by this
-  /// state and deleted when the source changes or the view is disposed.
-  String? _downloadedPath;
-
-  /// The network source [_downloadedPath] holds, or is being downloaded for.
-  NetworkPdfSource? _downloadSource;
+  _DownloadedPdf? _downloaded;
+  Object? _downloadError;
+  double? _progress;
 
   /// The in-flight download, cancelled when the source changes or the view disposes.
   PdfDownload? _activeDownload;
@@ -454,59 +467,58 @@ class _PDFViewState extends State<PDFView> {
   /// Bumped to orphan an in-flight download.
   int _downloadToken = 0;
 
-  /// Starts the download a network source needs, or drops a previous one when
-  /// the source is no longer from the network.
   void _prepareSource() {
-    final PdfSource source = _sourceOf(widget);
-    if (source is! NetworkPdfSource) {
-      _discardDownload();
-      return;
-    }
-    if (_downloadSource == source) {
-      return;
-    }
     _discardDownload();
-    _downloadSource = source;
+    final PdfSource source = _sourceOf(widget);
+    if (source is NetworkPdfSource) unawaited(_download(source));
+  }
+
+  Future<void> _download(NetworkPdfSource source) async {
     final int token = _downloadToken;
-    final PdfDownload download = startDownloadToTemporaryFile(source.url, headers: source.headers);
-    _activeDownload = download;
-    download.path.then(
-      (String path) {
-        if (_activeDownload == download) {
-          _activeDownload = null;
-        }
-        if (!mounted || token != _downloadToken) {
-          deleteDownloadedFile(path);
-          return;
-        }
-        setState(() {
-          _downloadedPath = path;
-        });
-      },
-      onError: (Object error) {
-        if (_activeDownload == download) {
-          _activeDownload = null;
-        }
-        if (!mounted || token != _downloadToken) {
-          return;
-        }
-        widget.onError?.call(error);
-      },
-    );
+    bool isCurrent() => mounted && token == _downloadToken;
+    void progress(int received, int? total) {
+      if (!isCurrent()) return;
+      final double? value = total == null ? null : (received / total).clamp(0.0, 1.0);
+      if (_progress != value) {
+        _progress = value;
+        if (widget.loadingBuilder != null) setState(() {});
+      }
+      widget.onDownloadProgress?.call(received, total);
+    }
+
+    try {
+      final _DownloadedPdf pdf = await _loadPdf(
+        url: source.url,
+        headers: source.headers,
+        cache: source.cache,
+        onStart: (PdfDownload download) => _activeDownload = download,
+        isCurrent: isCurrent,
+        onProgress: widget.onDownloadProgress == null && widget.loadingBuilder == null
+            ? null
+            : progress,
+      );
+      if (!isCurrent()) {
+        pdf.release();
+        return;
+      }
+      setState(() => _downloaded = pdf);
+    } catch (error) {
+      if (!isCurrent()) return;
+      setState(() => _downloadError = error);
+      widget.onError?.call(error);
+    } finally {
+      if (isCurrent()) _activeDownload = null;
+    }
   }
 
   void _discardDownload() {
     _downloadToken++;
-    _downloadSource = null;
     _activeDownload?.cancel();
     _activeDownload = null;
-    final String? path = _downloadedPath;
-    _downloadedPath = null;
-    if (path != null) {
-      // An open native view keeps reading an unlinked file, so this is safe
-      // even before the old view is torn down.
-      deleteDownloadedFile(path);
-    }
+    _downloaded?.release();
+    _downloaded = null;
+    _downloadError = null;
+    _progress = null;
   }
 
   @override
@@ -601,10 +613,19 @@ class _PDFViewState extends State<PDFView> {
       case BytesPdfSource(:final Uint8List data):
         pdfData = data;
       case NetworkPdfSource():
-        final String? downloaded = _downloadedPath;
+        final String? downloaded = _downloaded?.path;
         if (downloaded == null) {
           // No native view yet: nothing to create until the file exists.
-          return widget.placeholder ?? const SizedBox.expand();
+          final Object? error = _downloadError;
+          final int token = _downloadToken;
+          if (error != null && widget.errorBuilder != null) {
+            return widget.errorBuilder!(context, error, () {
+              if (mounted && token == _downloadToken) setState(_prepareSource);
+            });
+          }
+          return widget.loadingBuilder?.call(context, _progress) ??
+              widget.placeholder ??
+              const SizedBox.expand();
         }
         filePath = downloaded;
     }

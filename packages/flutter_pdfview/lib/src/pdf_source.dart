@@ -44,15 +44,14 @@ sealed class PdfSource {
   /// A document downloaded over HTTP(S), with optional request [headers]
   /// (an `Authorization` header, for example).
   ///
-  /// [PDFView] downloads it to a temporary file (on the web, to memory, if the
-  /// server allows it through CORS) before creating the viewer, shows [PDFView.placeholder] meanwhile, and deletes the file when
-  /// the view is disposed or its source changes. A failed download (network
-  /// error or non-2xx status) is reported through [PDFView.onError].
-  ///
-  /// Nothing is cached between views. To keep documents for offline use or
-  /// to show download progress, download them yourself and pass
-  /// [PdfSource.file].
-  const factory PdfSource.network(Uri url, {Map<String, String>? headers}) = NetworkPdfSource;
+  /// The viewer downloads a temporary file (a blob on web) before opening
+  /// the document. Pass a shared [cache] to reuse completed downloads.
+  /// By default the file is released when the view closes or changes source.
+  const factory PdfSource.network(
+    Uri url, {
+    Map<String, String>? headers,
+    PdfDownloadCache? cache,
+  }) = NetworkPdfSource;
 }
 
 /// A document in a file on disk. See [PdfSource.file].
@@ -152,7 +151,7 @@ final class UriPdfSource extends PdfSource {
 /// A document downloaded over HTTP(S). See [PdfSource.network].
 final class NetworkPdfSource extends PdfSource {
   /// Creates a source that downloads [url], sending [headers].
-  const NetworkPdfSource(this.url, {this.headers}) : super._();
+  const NetworkPdfSource(this.url, {this.headers, this.cache}) : super._();
 
   /// The document's URL.
   final Uri url;
@@ -160,14 +159,21 @@ final class NetworkPdfSource extends PdfSource {
   /// Extra request headers, such as `Authorization`.
   final Map<String, String>? headers;
 
+  /// Optional session cache. Reuse the same instance across rebuilds.
+  final PdfDownloadCache? cache;
+
   @override
   bool operator ==(Object other) =>
-      other is NetworkPdfSource && other.url == url && mapEquals(other.headers, headers);
+      other is NetworkPdfSource &&
+      other.url == url &&
+      other.cache == cache &&
+      mapEquals(other.headers, headers);
 
   @override
   int get hashCode => Object.hash(
     NetworkPdfSource,
     url,
+    cache,
     headers == null
         ? null
         : Object.hashAllUnordered(
