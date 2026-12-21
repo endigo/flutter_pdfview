@@ -92,6 +92,16 @@ void main() {
     expect(requests, isEmpty);
   });
 
+  test('every desktop system has a library, Windows on Arm included', () {
+    expect(rustTarget(OS.windows, Architecture.arm64), 'aarch64-pc-windows-msvc');
+    expect(rustTarget(OS.windows, Architecture.x64), 'x86_64-pc-windows-msvc');
+    expect(
+      prebuiltFileName('aarch64-pc-windows-msvc', OS.windows),
+      'flutter_pdfview_engine-aarch64-pc-windows-msvc.dll',
+    );
+    expect(rustTarget(OS.windows, Architecture.ia32), isNull);
+  });
+
   test('phones get no library', () async {
     for (final OS os in <OS>[OS.android, OS.iOS]) {
       await testCodeBuildHook(

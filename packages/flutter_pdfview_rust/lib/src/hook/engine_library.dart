@@ -26,6 +26,7 @@ String? rustTarget(OS os, Architecture architecture) => switch ((os, architectur
   (OS.macOS, Architecture.arm64) => 'aarch64-apple-darwin',
   (OS.macOS, Architecture.x64) => 'x86_64-apple-darwin',
   (OS.windows, Architecture.x64) => 'x86_64-pc-windows-msvc',
+  (OS.windows, Architecture.arm64) => 'aarch64-pc-windows-msvc',
   (OS.linux, Architecture.x64) => 'x86_64-unknown-linux-gnu',
   (OS.linux, Architecture.arm64) => 'aarch64-unknown-linux-gnu',
   (OS.android, Architecture.arm64) => 'aarch64-linux-android',
