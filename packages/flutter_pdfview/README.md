@@ -6,6 +6,8 @@ bundle: PDFKit on iOS, and Jetpack `androidx.pdf` on Android. On the web and des
 it draws them with a [renderer written in Rust](#web-and-desktop), which Android apps can
 [choose as well](#android-engines).
 
+**[Documentation](https://endigo.github.io/flutter_pdfview/)** · **[Live demo](https://endigo.github.io/flutter_pdfview/demo/)** (the example app on the web)
+
 <p align="center">
 <a  href="https://www.buymeacoffee.com/endigo" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/lato-blue.png" alt="Buy Me A Coffee" height=60 ></a>
 </p>

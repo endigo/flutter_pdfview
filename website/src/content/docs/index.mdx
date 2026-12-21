@@ -1,0 +1,88 @@
+---
+title: flutter_pdfview
+description: PDF viewer for Flutter on iOS, Android, web, macOS, Windows and Linux.
+template: splash
+hero:
+  tagline: One PDFView widget for iOS, Android, web, macOS, Windows and Linux. On phones it uses the platform's own renderer; on the web and desktop, a fast renderer written in Rust.
+  actions:
+    # Relative links, so they work under any base path.
+    - text: Get started
+      link: start/installation/
+      icon: right-arrow
+    - text: Try the live demo
+      link: demo/
+      icon: external
+      variant: minimal
+      attrs:
+        target: _blank
+    - text: pub.dev
+      link: https://pub.dev/packages/flutter_pdfview
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+```yaml title="pubspec.yaml"
+dependencies:
+  flutter_pdfview: ^2.4.0
+```
+
+```dart
+PDFView(source: const PdfSource.asset('assets/manual.pdf'))
+```
+
+<CardGrid>
+	<Card title="No engine to bundle on phones" icon="rocket">
+		PDFKit on iOS and Jetpack `androidx.pdf` on Android. Two
+		[opt-in engines](/platforms/android/) cover older Android versions and horizontal paging.
+	</Card>
+	<Card title="Open from anywhere" icon="document">
+		Assets, files, `content://` URIs, bytes and URLs, with
+		[download progress, retry and an optional cache](/guides/downloads/).
+	</Card>
+	<Card title="Text layer" icon="magnifier">
+		[Search with highlights](/guides/text-layer/), text selection, and control over copying.
+	</Card>
+	<Card title="Reader building blocks" icon="open-book">
+		A [page scrubber, zoom presets and saved reading state](/guides/reader-controls/), plus a
+		[table of contents](/guides/outline/).
+	</Card>
+	<Card title="Books and tablets" icon="laptop">
+		[Two pages side by side](/guides/page-layout/) where there is room, right-to-left reading,
+		and page-by-page swipes.
+	</Card>
+	<Card title="Dark and sepia pages" icon="moon">
+		Pages [follow your app's theme](/guides/appearance/) without turning photos into negatives.
+	</Card>
+</CardGrid>
+
+## Reader examples
+
+The [example app](https://github.com/endigo/flutter_pdfview/tree/main/packages/flutter_pdfview/example) has a picture book with timed
+page turns, a reader with thumbnails and bookmarks, a two-page reader for tablets and foldables,
+a page flip animation and an Arabic edition read from right to left. The
+[web build](/demo/) runs in your browser.
+
+<div class="shots">
+	<figure><img src="/media/screenshots/ios/story.png" alt="Picture book with playback controls" />Animated reader</figure>
+	<figure><img src="/media/screenshots/ios/controls.png" alt="Reader with a page slider and a saved bookmark" />Custom controls</figure>
+	<figure><img src="/media/screenshots/ios/rtl.png" alt="Arabic story with mirrored controls" />Right to left</figure>
+	<figure><img src="/media/screenshots/ios/search.png" alt="Find in document on iOS" />Find in document</figure>
+	<figure><img src="/media/screenshots/android/reader-dark.png" alt="Dark pages on Android" />Dark pages</figure>
+</div>
+
+## Where each platform gets its pages
+
+| Platform | Renderer | Drawn as |
+|---|---|---|
+| iOS 13+ | PDFKit | Platform view |
+| Android 9+ | Jetpack `androidx.pdf` (default) | Platform view |
+| Android 7+ | Rust engine, with [`flutter_pdfview_android_rust`](/platforms/android/) | Flutter widget |
+| Android 5+ | PDFium, with [`flutter_pdfview_android_pdfium`](/platforms/android/) | Platform view |
+| Web, macOS, Windows, Linux | [hayro](https://github.com/LaurenzV/hayro), in Rust | Flutter widget |
+
+<CardGrid>
+	<LinkCard title="Installation" description="Requirements and platform setup." href="/start/installation/" />
+	<LinkCard title="Every option" description="What each PDFView option does, per engine." href="/reference/options/" />
+</CardGrid>
