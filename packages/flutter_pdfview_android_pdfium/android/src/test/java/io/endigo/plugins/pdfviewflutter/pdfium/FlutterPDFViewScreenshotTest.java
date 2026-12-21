@@ -1,6 +1,7 @@
 package io.endigo.plugins.pdfviewflutter.pdfium;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.mockito.Mockito.mock;
@@ -80,10 +81,14 @@ public class FlutterPDFViewScreenshotTest {
                 View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY));
         view.layout(0, 0, 100, 100);
 
-        int before = view.getLayerType();
+        // The capture switches the PDF view itself, inside the container, to software,
+        // and then reapplies what the color theme sets.
+        View pdf = ((android.view.ViewGroup) view).getChildAt(0);
+        int before = pdf.getLayerType();
         Bitmap bmp = flutterPdf.loadBitmapFromPDFView();
         assertNotNull(bmp);
-        assertEquals(before, view.getLayerType());
+        assertEquals(before, pdf.getLayerType());
+        assertNotEquals(View.LAYER_TYPE_SOFTWARE, pdf.getLayerType());
         bmp.recycle();
     }
 }
