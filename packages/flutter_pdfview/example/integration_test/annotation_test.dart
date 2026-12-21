@@ -94,7 +94,7 @@ class Shot {
         }
       }
       // Antialiasing leaves stray pixels of nearby colors.
-      if (count >= 10) {
+      if (count >= 3) {
         blobs.add(Rect.fromLTRB(left.toDouble(), top.toDouble(), right + 1.0, bottom + 1.0));
       }
     }
@@ -167,14 +167,19 @@ void main() {
   testWidgets('a marker is where it was put, on every kind of page', (WidgetTester tester) async {
     await show(tester, <PdfAnnotation>[
       for (int page = 0; page < squares.length; page++)
-        PdfMarker(id: '$page', pageIndex: page, position: squares[page], color: cyan, radius: 4),
+        // Big enough to measure on screens of one pixel per point.
+        PdfMarker(id: '$page', pageIndex: page, position: squares[page], color: cyan, radius: 5),
     ]);
     for (int page = 0; page < squares.length; page++) {
       await controller!.setPage(page);
       await settle(tester);
       final Shot shot = await screenshot();
       final List<Rect> markers = markersIn(shot);
-      expect(markers, isNotEmpty, reason: 'page $page');
+      expect(
+        markers,
+        isNotEmpty,
+        reason: 'page $page in a ${shot.width} x ${shot.height} screenshot',
+      );
       // Engines that scroll vertically may show other pages too.
       for (final Rect marker in markers) {
         final Rect? square = shot.areaOf(magenta, within: marker.inflate(marker.width));
@@ -185,8 +190,8 @@ void main() {
           lessThan(2),
           reason: 'page $page: marker $marker, square $square',
         );
-        // The dot without its edge is 6.4 points wide.
-        expect(marker.width, closeTo(square.width * 6.4 / squareSize, 2.5), reason: 'page $page');
+        // The dot without its edge is 8 points wide.
+        expect(marker.width, closeTo(square.width * 8 / squareSize, 2.5), reason: 'page $page');
       }
     }
   }, skip: kIsWeb);
