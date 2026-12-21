@@ -19,7 +19,9 @@ Highlights and markers on top of the pages.
 - **`onAnnotationTap`** reports the mark that was tapped. `onPageTap` is then not called
 - **`PDFViewController.getSelectedTextAreas()`** tells where the selected text is, to turn a selection into a highlight. Not with `flutter_pdfview_android_pdfium`, which has no text layer
 - **iOS fix**: `getScreenshot` shows rotated and cropped pages as on screen. In dark and sepia mode, their contents were in the wrong place or missing
+- **Android fix**: with the default engine, the page redraws as soon as the viewer changes its zoom, such as when it fits the page after a resize, applies `setZoomLimits` or runs `setZoom`. It could stay at the old zoom, or blank, until the next scroll
 - **Example app**: a "Highlights and markers" screen
+- **Windows on Arm**: desktop apps build for arm64 without Rust, through `flutter_pdfview_rust` 0.1.2
 - Depends on `flutter_pdfview_platform_interface ^1.3.0` and `flutter_pdfview_rust ^0.1.2`
 
 ## 2.2.0

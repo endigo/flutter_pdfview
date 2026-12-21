@@ -478,7 +478,7 @@ app. Mobile apps do not contain the renderer, unless an Android app
 | | Supported systems |
 |---|---|
 | macOS | Apple silicon and Intel |
-| Windows | x64 |
+| Windows | x64 and Arm64 |
 | Linux | x64 and arm64, glibc 2.35 or later |
 | Web | Browsers that Flutter supports |
 

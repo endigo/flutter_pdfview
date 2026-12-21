@@ -1,4 +1,4 @@
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, Rect;
 
 import 'package:flutter/foundation.dart' show listEquals;
 
@@ -46,7 +46,7 @@ class PdfViewSettings {
     this.enableTextSelection,
     this.enableCopy,
     List<PdfAnnotation> annotations = const <PdfAnnotation>[],
-  }) : annotations = List<PdfAnnotation>.unmodifiable(annotations),
+  }) : annotations = List<PdfAnnotation>.unmodifiable(annotations.map(_snapshot)),
        assert(
          colorMode != PdfColorMode.system,
          'system must be resolved to light or dark before building settings',
@@ -187,6 +187,18 @@ class PdfViewSettings {
       'annotations': _annotationMaps,
     };
   }
+
+  /// [annotation] as it is now. A highlight keeps the list of rects it was given,
+  /// which the app may change in place; a copy lets the next settings see that.
+  static PdfAnnotation _snapshot(PdfAnnotation annotation) => switch (annotation) {
+    PdfHighlight() => PdfHighlight(
+      id: annotation.id,
+      pageIndex: annotation.pageIndex,
+      rects: List<Rect>.unmodifiable(annotation.rects),
+      color: annotation.color,
+    ),
+    _ => annotation,
+  };
 
   List<Object?> get _annotationMaps => <Object?>[
     for (final PdfAnnotation annotation in annotations) annotation.toMap(),

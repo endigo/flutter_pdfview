@@ -54,6 +54,27 @@ void main() {
   });
 
   group('settings', () {
+    test('notice rects the app changed in place', () {
+      final List<Rect> rects = <Rect>[const Rect.fromLTRB(0, 0, 10, 10)];
+      PdfViewSettings settingsWith() => PdfViewSettings(
+        annotations: <PdfAnnotation>[PdfHighlight(id: 'h', pageIndex: 0, rects: rects)],
+      );
+      final PdfViewSettings before = settingsWith();
+      rects[0] = const Rect.fromLTRB(0, 0, 20, 20);
+      final Map<String, Object?> updates = before.updatesMap(settingsWith());
+      expect(updates, contains('annotations'));
+      expect(
+        ((updates['annotations']! as List<Object?>).single! as Map<Object?, Object?>)['rects'],
+        <Object?>[
+          <double>[0, 0, 20, 20],
+        ],
+      );
+      expect(
+        () => (before.annotations.single as PdfHighlight).rects.add(Rect.zero),
+        throwsUnsupportedError,
+      );
+    });
+
     test('send the annotations, and again only when they change', () {
       final List<PdfAnnotation> list = <PdfAnnotation>[highlight];
       final PdfViewSettings before = PdfViewSettings(annotations: list);

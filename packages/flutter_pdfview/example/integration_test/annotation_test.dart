@@ -68,6 +68,17 @@ class Shot {
       ].reduce(math.max) <=
       40;
 
+  /// The color of the pixel at [position].
+  Color colorAt(Offset position) {
+    final int at = 4 * (position.dy.round() * width + position.dx.round());
+    return Color.fromARGB(
+      255,
+      _pixels.getUint8(at),
+      _pixels.getUint8(at + 1),
+      _pixels.getUint8(at + 2),
+    );
+  }
+
   /// The areas of each group of touching pixels of about [color].
   List<Rect> blobsOf(Color color) {
     final Uint8List seen = Uint8List(width * height);
@@ -171,6 +182,18 @@ void main() {
     return shot;
   }
 
+  /// Screenshots until [ready], for up to 30 seconds: the first pages after the
+  /// app starts can take long to draw on a slow device.
+  Future<Shot> screenshotWhen(WidgetTester tester, bool Function(Shot shot) ready) async {
+    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
+    Shot shot = await screenshot();
+    while (!ready(shot) && DateTime.now().isBefore(deadline)) {
+      await settle(tester);
+      shot = await screenshot();
+    }
+    return shot;
+  }
+
   setUp(() => rendered = false);
 
   testWidgets('a marker is where it was put, on every kind of page', (WidgetTester tester) async {
@@ -180,16 +203,15 @@ void main() {
         PdfMarker(id: '$page', pageIndex: page, position: squares[page], color: cyan, radius: 5),
     ]);
     for (int page = 0; page < squares.length; page++) {
+      // Only this page's marker, so that one on a page beside it cannot stand in.
+      await show(tester, <PdfAnnotation>[
+        PdfMarker(id: '$page', pageIndex: page, position: squares[page], color: cyan, radius: 5),
+      ]);
       await controller!.setPage(page);
       await settle(tester);
-      // Marks are drawn at once, pages can take longer on slow devices: wait until
-      // there is a square under each marker. A marker in the wrong place still
-      // fails below.
-      Shot shot = await screenshot();
-      for (int attempt = 0; attempt < 10 && !squareUnderEachMarker(shot); attempt++) {
-        await settle(tester);
-        shot = await screenshot();
-      }
+      // Marks are drawn at once, pages can take longer: wait until there is a
+      // square under each marker. A marker in the wrong place still fails below.
+      final Shot shot = await screenshotWhen(tester, squareUnderEachMarker);
       final List<Rect> markers = markersIn(shot);
       expect(
         markers,
@@ -232,10 +254,24 @@ void main() {
       expect((await screenshot()).areaOf(cyan), isNull, reason: mode.name);
 
       await show(tester, const <PdfAnnotation>[highlight], colorMode: mode);
-      final Shot shot = await screenshot();
+      // In light mode, also wait for the square of the page next to the highlight.
+      final Shot shot = await screenshotWhen(tester, (Shot shot) {
+        final Rect? area = shot.areaOf(cyan);
+        return area != null &&
+            (mode != PdfColorMode.light ||
+                shot.areaOf(magenta, within: area.inflate(area.width)) != null);
+      });
       final Rect? area = shot.areaOf(cyan);
       expect(area, isNotNull, reason: mode.name);
       expect(area!.width / area.height, closeTo(100 / 40, 0.1), reason: mode.name);
+      // The page itself, below the highlight, is white or black: the mode was applied.
+      final double pointsToPixels = area.width / 100;
+      final Color paper = shot.colorAt(area.bottomLeft + Offset(4, 40) * pointsToPixels);
+      expect(
+        paper.computeLuminance(),
+        mode == PdfColorMode.light ? greaterThan(0.8) : lessThan(0.1),
+        reason: '${mode.name}: the page is $paper',
+      );
       if (mode == PdfColorMode.light) {
         // Dark pages change the color of the square.
         // The square of this page: another page may show beside it.

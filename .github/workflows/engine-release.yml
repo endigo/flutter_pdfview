@@ -31,6 +31,9 @@ jobs:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             library: flutter_pdfview_engine.dll
+          - target: aarch64-pc-windows-msvc
+            os: windows-11-arm
+            library: flutter_pdfview_engine.dll
           # The oldest supported Ubuntu, so the library runs on older glibc.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
@@ -55,6 +58,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust
         run: |
+          # Not every runner image has rustup, the Windows on Arm one among them.
+          if ! command -v rustup > /dev/null; then
+            curl -sSf -o rustup-init.exe https://win.rustup.rs/aarch64
+            ./rustup-init.exe -y --profile minimal --default-toolchain none
+            rm rustup-init.exe
+            export PATH="$USERPROFILE/.cargo/bin:$PATH"
+            echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+          fi
           rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
           rustup default stable
       - name: Build
