@@ -89,7 +89,7 @@ jobs:
           flutter build web --wasm
 
   desktop:
-    name: Desktop (${{ matrix.platform }})
+    name: Desktop (${{ matrix.platform }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -100,6 +100,9 @@ jobs:
             os: macos-latest
           - platform: windows
             os: windows-latest
+          - platform: windows
+            arch: arm64
+            os: windows-11-arm
           - platform: linux
             os: ubuntu-latest
             run_with: xvfb-run -a
@@ -118,6 +121,16 @@ jobs:
         # Flutter builds a universal macOS app.
         if: matrix.platform == 'macos'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - name: Install Rust
+        # Inside the repository the engine is built from source. The Windows on Arm
+        # image has no Rust.
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          curl -sSf -o rustup-init.exe https://win.rustup.rs/aarch64
+          ./rustup-init.exe -y --profile minimal
+          rm rustup-init.exe
+          echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
       - name: Resolve workspace
         run: flutter pub get
       - name: Engine tests
