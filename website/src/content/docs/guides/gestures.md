@@ -56,7 +56,7 @@ PDFView(
   preventLinkNavigation: true,
   onLinkHandler: (String? uri) {
     final Uri? url = uri == null ? null : Uri.tryParse(uri);
-    if (url != null && const {'https', 'mailto'}.contains(url.scheme)) launchUrl(url);
+    if (url != null && const {'http', 'https', 'mailto'}.contains(url.scheme)) launchUrl(url);
   },
 )
 ```

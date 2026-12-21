@@ -22,8 +22,8 @@ Scanned pages without text have nothing to find, on any engine.
 The query methods throw `UnsupportedError` where there is no text layer, on purpose:
 returning an empty list would look the same as "this document contains no matches", and apps
 would ship broken search without noticing. `clearSearch` and `clearSelection` clear the
-search and the selection where there is a text layer, and do nothing without one, so they
-never throw.
+search and the selection where there is a text layer, and do nothing without one: a missing
+text layer never makes them throw.
 
 ```dart
 if (await controller.isTextLayerSupported()) {

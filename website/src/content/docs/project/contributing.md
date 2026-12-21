@@ -37,6 +37,14 @@ To run the example with an opt-in Android engine, add the engine's package to th
 first, as CI does, then pass the matching define. The define only tells the example which
 engine's limits to show; the dependency is what swaps the engine:
 
+Inside the repository the Rust engine builds from source, so it needs
+[Rust](https://rustup.rs), the Android NDK (from Android Studio's SDK Manager) and the Rust
+targets for your device:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+```
+
 ```bash
 cd packages/flutter_pdfview/example
 dart pub add 'flutter_pdfview_android_rust:{"path":"../../flutter_pdfview_android_rust"}'

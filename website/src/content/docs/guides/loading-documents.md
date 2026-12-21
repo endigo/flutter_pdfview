@@ -31,8 +31,9 @@ PDFView(source: PdfSource.uri(pickedUri))
 :::note[The Rust renderer]
 On the web, macOS, Windows, Linux and with `flutter_pdfview_android_rust`, the document is
 read into memory in Dart before it opens: assets through `rootBundle`, and files and Android
-`content:` URIs read whole. `PdfSource.bytes` goes straight to the renderer there, with no
-extra copy.
+`content:` URIs read whole. The renderer then takes its own copy of those bytes, in native
+memory on Android and the desktop, or in its worker on the web, so plan on twice the
+document's size while it opens. `PdfSource.bytes` skips the first read.
 :::
 
 ## Files the user picks in a browser
