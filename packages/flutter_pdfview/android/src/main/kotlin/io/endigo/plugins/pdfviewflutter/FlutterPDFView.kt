@@ -1035,13 +1035,29 @@ class FlutterPDFView(
     }
 
     /**
-     * Sets the zoom of [view] and redraws it. PdfView's zoom setter does not
-     * redraw, so the page would stay at the old zoom until something else does,
-     * while the marks above it follow the new zoom at once.
+     * Sets the zoom of [view], fetches the pages at it and redraws. PdfView's zoom
+     * setter does neither, so the page would stay at the old zoom until something
+     * else does, while the marks above it follow the new zoom at once.
      */
     private fun zoomTo(view: PdfView, zoom: Float) {
         view.zoom = zoom
+        refreshPages(view)
         view.invalidate()
+    }
+
+    /**
+     * Makes PdfView fetch its pages at the current zoom. After a change it does so
+     * only when the view also moved vertically or shows other pages, which a zoom
+     * at the top of the document does not do: a page could then stay blank. Moving
+     * one pixel and back counts as moving. PdfView keeps the scroll position inside
+     * the document, so this goes up where it cannot go down.
+     */
+    private fun refreshPages(view: PdfView) {
+        val x = view.scrollX
+        val y = view.scrollY
+        view.scrollTo(x, y + 1)
+        if (view.scrollY == y) view.scrollTo(x, y - 1)
+        view.scrollTo(x, y)
     }
 
     private fun applyZoomLimits(view: PdfView) {
