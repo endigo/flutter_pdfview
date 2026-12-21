@@ -31,6 +31,7 @@ import android.view.PixelCopy
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.widget.FrameLayout
 
@@ -106,9 +107,30 @@ class FlutterPDFView(
     private val container = TouchInterceptLayout(context)
     private var pdfView: PdfView? = null
 
-    /** Where the visible pages are, as PdfView last reported. */
-    private var pagePlaces: Map<Int, PagePlace> = emptyMap()
-    private val annotationLayer = AnnotationLayer(context) { page -> pagePlaces[page] }
+    private val annotationLayer = AnnotationLayer(context, ::placeOf)
+
+    /** Where the pages with marks were when the marks were last drawn. */
+    private var markedPlaces: List<Pair<RectF, Float>?> = emptyList()
+
+    /** Redraws the marks before a frame in which their pages moved. */
+    private val followPages = ViewTreeObserver.OnPreDrawListener {
+        val places = annotationLayer.pages.map { page -> placeOf(page)?.let { it.rect to it.scale } }
+        if (places != markedPlaces) {
+            markedPlaces = places
+            annotationLayer.invalidate()
+        }
+        true
+    }
+
+    private val followPagesWhileAttached = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) {
+            view.viewTreeObserver.addOnPreDrawListener(followPages)
+        }
+
+        override fun onViewDetachedFromWindow(view: View) {
+            view.viewTreeObserver.removeOnPreDrawListener(followPages)
+        }
+    }
 
     @Volatile
     private var disposed = false
@@ -261,6 +283,10 @@ class FlutterPDFView(
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ),
         )
+        container.addOnAttachStateChangeListener(followPagesWhileAttached)
+        if (container.isAttachedToWindow) {
+            container.viewTreeObserver.addOnPreDrawListener(followPages)
+        }
         // Defer until Dart attaches its MethodChannel handler in onPlatformViewCreated.
         mainHandler.post(initialOpen)
     }
@@ -286,13 +312,28 @@ class FlutterPDFView(
 
     private fun replacePdfView(): PdfView {
         container.removeView(pdfView)
-        showPagesAt(emptyMap())
-        return createPdfView().also { pdfView = it }
+        return createPdfView().also {
+            pdfView = it
+            annotationLayer.invalidate()
+        }
     }
 
-    private fun showPagesAt(places: Map<Int, PagePlace>) {
-        pagePlaces = places
-        annotationLayer.invalidate()
+    /**
+     * Where [page] is drawn now. Asked at draw time rather than kept from the last
+     * viewport callback: PdfView can move pages without one, for example when it
+     * learns their real size.
+     */
+    private fun placeOf(page: Int): PagePlace? {
+        val view = pdfView ?: return null
+        if (page !in 0 until pageCount) return null
+        val width = pageWidths[page]
+        val height = pageHeights[page]
+        if (width <= 0f || height <= 0f) return null
+        val corner = view.pdfToViewPoint(PdfPoint(page, 0f, 0f)) ?: return null
+        val zoom = view.zoom
+        val left = view.left + corner.x
+        val top = view.top + corner.y
+        return PagePlace(RectF(left, top, left + width * zoom, top + height * zoom), zoom)
     }
 
     override fun getView(): View = container
@@ -578,11 +619,7 @@ class FlutterPDFView(
                 zoomLevel: Float,
             ) {
                 if (disposed || pdfView !== view) return
-                showPagesAt(
-                    (0 until pageLocations.size()).associate { i ->
-                        pageLocations.keyAt(i) to PagePlace(RectF(pageLocations.valueAt(i)), zoomLevel)
-                    },
-                )
+                annotationLayer.invalidate()
                 // Ignore PdfView.onLayout() resize zoom before containerLayoutListener re-fits.
                 if (!applyingFitZoom &&
                     firstContentLoaded &&
@@ -1652,6 +1689,8 @@ class FlutterPDFView(
         container.interceptor = null
         container.removeOnAttachStateChangeListener(containerAttachListener)
         container.removeOnLayoutChangeListener(containerLayoutListener)
+        container.removeOnAttachStateChangeListener(followPagesWhileAttached)
+        container.viewTreeObserver.removeOnPreDrawListener(followPages)
         scope.cancel()
         pdfView = null
         // Remove PdfView before closing doc so onDetachedFromWindow() cancels tile jobs first.

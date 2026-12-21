@@ -33,6 +33,9 @@ internal class AnnotationLayer(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
+    /** The pages that have marks. */
+    val pages: Set<Int> get() = marks.keys
+
     /** Shows the `annotations` setting sent by Dart instead of the marks before. */
     fun show(annotations: Any?) {
         marks = PageMark.listFrom(annotations).groupBy { it.page }
