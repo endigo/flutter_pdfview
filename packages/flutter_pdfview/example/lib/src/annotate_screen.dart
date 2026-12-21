@@ -60,6 +60,12 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
   }
 
   void _remove(PdfAnnotation mark) {
+    // The marks above it, to put it back below them.
+    final List<String> above = <String>[
+      for (final PdfAnnotation other
+          in _marks.skipWhile((PdfAnnotation other) => other.id != mark.id).skip(1))
+        other.id,
+    ];
     setState(() {
       _marks = <PdfAnnotation>[
         for (final PdfAnnotation other in _marks)
@@ -76,7 +82,13 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
             onPressed: () {
               // Only this mark: others may have come and gone since.
               if (!mounted || _marks.any((PdfAnnotation other) => other.id == mark.id)) return;
-              setState(() => _marks = <PdfAnnotation>[..._marks, mark]);
+              setState(() {
+                final int below = _marks.indexWhere(
+                  (PdfAnnotation other) => above.contains(other.id),
+                );
+                _marks = <PdfAnnotation>[..._marks]
+                  ..insert(below < 0 ? _marks.length : below, mark);
+              });
             },
           ),
         ),

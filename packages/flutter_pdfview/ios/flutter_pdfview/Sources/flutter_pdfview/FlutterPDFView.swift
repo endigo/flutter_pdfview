@@ -2488,13 +2488,18 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             // and scroll offset match what the user sees.
             let box = pdfView.displayBox
             let highlights = pdfView.highlightedSelections ?? []
+            let selection = pdfView.currentSelection
+            let selectionColor = pdfView.tintColor.withAlphaComponent(0.35)
             var drewVisiblePage = false
             for page in pdfView.visiblePages {
                 let viewRect = pdfView.convert(page.bounds(for: box), from: page)
                 guard viewRect.width > 0, viewRect.height > 0,
                       viewRect.intersects(CGRect(origin: .zero, size: size))
                 else { continue }
-                if Self.draw(page, box: box, into: viewRect, of: cg, highlights: highlights) {
+                if Self.draw(
+                    page, box: box, into: viewRect, of: cg, highlights: highlights,
+                    selection: selection, selectionColor: selectionColor
+                ) {
                     drewVisiblePage = true
                 }
             }
@@ -2514,7 +2519,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 width: drawWidth,
                 height: drawHeight
             )
-            _ = Self.draw(page, box: box, into: target, of: cg, highlights: highlights)
+            _ = Self.draw(
+                page, box: box, into: target, of: cg, highlights: highlights,
+                selection: selection, selectionColor: selectionColor
+            )
         }
     }
 
@@ -2543,14 +2551,17 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     /// `(0, 0, rotatedWidth, rotatedHeight)` in bottom-up PDF space; the flip and
     /// scale before it place that square onto `rect`.
     ///
-    /// `highlights` are the search matches PDFKit shows over the pages, which
-    /// `draw(with:to:)` leaves out.
+    /// `highlights` are the search matches PDFKit shows over the pages, and
+    /// `selection` the text selected, or the active match; `draw(with:to:)`
+    /// leaves both out.
     private static func draw(
         _ page: PDFPage,
         box: PDFDisplayBox,
         into rect: CGRect,
         of context: CGContext,
-        highlights: [PDFSelection] = []
+        highlights: [PDFSelection] = [],
+        selection: PDFSelection? = nil,
+        selectionColor: UIColor = .clear
     ) -> Bool {
         let pageSize = rotatedSize(of: page, box: box)
         guard pageSize.width > 0, pageSize.height > 0 else { return false }
@@ -2565,11 +2576,18 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         page.draw(with: box, to: context)
         // Selections are in the coordinates of the page, which this maps.
         page.transform(context, for: box)
-        for selection in highlights where selection.pages.contains(page) {
-            context.setFillColor((selection.color ?? .yellow).withAlphaComponent(0.5).cgColor)
-            for line in selection.selectionsByLine() {
+        func fill(_ selection: PDFSelection, with color: UIColor) {
+            context.setFillColor(color.cgColor)
+            for line in selection.selectionsByLine() where line.pages.contains(page) {
                 context.fill(line.bounds(for: page))
             }
+        }
+        // The active match is also among the highlights: drawn once, as the selection.
+        for highlight in highlights where highlight !== selection && highlight.pages.contains(page) {
+            fill(highlight, with: (highlight.color ?? .yellow).withAlphaComponent(0.5))
+        }
+        if let selection, selection.pages.contains(page) {
+            fill(selection, with: selectionColor)
         }
         context.restoreGState()
         return true

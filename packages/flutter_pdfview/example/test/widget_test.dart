@@ -109,6 +109,11 @@ void main() {
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
     expect(sent(), hasLength(2));
+    expect(
+      <Object?>[for (final Object? mark in sent()) (mark! as Map<Object?, Object?>)['type']],
+      <Object?>['highlight', 'marker'],
+      reason: 'back below the marker added after it',
+    );
   }, variant: iOS);
 
   group('reader', () {
