@@ -199,7 +199,13 @@ void main() {
       // Engines that scroll vertically may show other pages too.
       for (final Rect marker in markers) {
         final Rect? square = shot.areaOf(magenta, within: marker.inflate(marker.width));
-        expect(square, isNotNull, reason: 'page $page: the marker is not on the square');
+        expect(
+          square,
+          isNotNull,
+          reason:
+              'page $page: the marker $marker is not on a square. Squares in the '
+              '${shot.width} x ${shot.height} screenshot: ${shot.blobsOf(magenta)}',
+        );
         // PDFium draws pages at whole pixels, which can move a small square by a pixel.
         expect(
           (marker.center - square!.center).distance,
