@@ -300,5 +300,58 @@ void main() {
       expect(requests, hasLength(3));
       cache.clear();
     }, variant: _iOS);
+
+    testWidgets('max-age shortens a lifetime that is not whole seconds', (
+      WidgetTester tester,
+    ) async {
+      // max-age=1 must win over 1500 ms: they used to be compared as 1 s and 1 s.
+      final PdfDownloadCache cache = PdfDownloadCache(duration: const Duration(milliseconds: 1500));
+      cacheControl = 'max-age=1';
+      await openCached(tester, cache, 'a');
+      await tester.pump(const Duration(milliseconds: 500));
+      await openCached(tester, cache, 'a');
+      expect(requests, hasLength(1), reason: 'still within max-age');
+      await tester.pump(const Duration(milliseconds: 750));
+      await openCached(tester, cache, 'a');
+      expect(requests, hasLength(2), reason: 'past max-age, 1250 ms after the download');
+      cache.clear();
+    }, variant: _iOS);
+
+    testWidgets('a shorter cache lifetime wins over a longer max-age', (WidgetTester tester) async {
+      final PdfDownloadCache cache = PdfDownloadCache(duration: const Duration(milliseconds: 500));
+      cacheControl = 'public, max-age=60';
+      await openCached(tester, cache, 'a');
+      await tester.pump(const Duration(milliseconds: 250));
+      await openCached(tester, cache, 'a');
+      expect(requests, hasLength(1));
+      await tester.pump(const Duration(milliseconds: 400));
+      await openCached(tester, cache, 'a');
+      expect(requests, hasLength(2));
+      cache.clear();
+    }, variant: _iOS);
+
+    testWidgets('a zero, negative or unreadable max-age is not cached', (
+      WidgetTester tester,
+    ) async {
+      final PdfDownloadCache cache = PdfDownloadCache();
+      final List<String> headers = <String>[
+        'max-age=0',
+        'max-age=-5',
+        'max-age=soon',
+        'max-age',
+        'max-age=1=2',
+      ];
+      for (final String header in headers) {
+        cacheControl = header;
+        await openCached(tester, cache, 'a');
+        await openCached(tester, cache, 'a');
+      }
+      expect(requests, hasLength(headers.length * 2));
+      cacheControl = 'max-age="30"';
+      await openCached(tester, cache, 'a');
+      await openCached(tester, cache, 'a');
+      expect(requests, hasLength(headers.length * 2 + 1), reason: 'a quoted number is accepted');
+      cache.clear();
+    }, variant: _iOS);
   });
 }

@@ -72,6 +72,33 @@ final class _DownloadedPdf {
   }
 }
 
+/// How long a response with [cacheControl] may stay cached, at most [limit].
+///
+/// Null when it must not be cached: `no-store`, `no-cache`, or a `max-age`
+/// that is zero, negative or not a number.
+Duration? _cacheLifetime(Duration? limit, String? cacheControl) {
+  Duration? ttl = limit;
+  for (final String directive in (cacheControl ?? '').toLowerCase().split(',')) {
+    final List<String> parts = directive.trim().split('=');
+    switch (parts.first.trim()) {
+      case 'no-store':
+      case 'no-cache':
+        ttl = null;
+      case 'max-age':
+        final int? seconds = parts.length == 2
+            ? int.tryParse(parts.last.replaceAll('"', '').trim())
+            : null;
+        if (seconds == null || seconds <= 0) {
+          ttl = null;
+        } else if (ttl != null && Duration(seconds: seconds) < ttl) {
+          // Whole durations: a 1500 ms limit under max-age=1 keeps 1 s, not 1500 ms.
+          ttl = Duration(seconds: seconds);
+        }
+    }
+  }
+  return ttl;
+}
+
 /// Reuses a completed download or starts a cancellable request.
 Future<_DownloadedPdf> _loadPdf({
   required Uri url,
@@ -105,23 +132,7 @@ Future<_DownloadedPdf> _loadPdf({
     url,
     headers: id.headers,
     onProgress: onProgress,
-    onCacheControl: (String? value) {
-      for (final String directive in (value ?? '').toLowerCase().split(',')) {
-        final List<String> parts = directive.trim().split('=');
-        switch (parts.first.trim()) {
-          case 'no-store':
-          case 'no-cache':
-            ttl = null;
-          case 'max-age':
-            final int seconds = int.tryParse(parts.last.replaceAll('"', '').trim()) ?? 0;
-            if (seconds <= 0) {
-              ttl = null;
-            } else if (ttl != null && seconds < ttl!.inSeconds) {
-              ttl = Duration(seconds: seconds);
-            }
-        }
-      }
-    },
+    onCacheControl: (String? value) => ttl = _cacheLifetime(ttl, value),
   );
   onStart(download);
   final _DownloadedPdf pdf = _DownloadedPdf(await download.path);
