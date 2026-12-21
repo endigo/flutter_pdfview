@@ -8,7 +8,10 @@ description: What changes when you move an app from flutter_pdfview 1.x to 2.x.
    ([Platform setup](/start/installation/#platform-setup)). To keep the 1.x engine and
    Android 5.0+, add [`flutter_pdfview_android_pdfium`](/platforms/android/) instead.
 2. **Pages follow your theme.** `colorMode` defaults to `PdfColorMode.system`, so a dark app
-   theme now shows dark pages. Pass `colorMode: PdfColorMode.light` for the 1.x look. Replace
+   theme now shows dark pages. Pass `colorMode: PdfColorMode.light` for the 1.x look.
+   `system` reads the `Theme` from `package:material_ui`. An app still on
+   `package:flutter/material.dart` gets the platform brightness instead, so pass `light` or
+   `dark` from your own theme there ([Color mode](/guides/appearance/#color-mode)). Replace
    `nightMode: true` with `colorMode: PdfColorMode.dark` and remove any `nightMode: false`.
 3. **iOS applies settings changed on rebuild**: `enableSwipe`, `pageFling`, `colorMode`,
    `backgroundColor`, `password`, zoom limits, `pageAlignment` and `preventLinkNavigation`.

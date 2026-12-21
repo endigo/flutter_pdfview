@@ -20,7 +20,9 @@ PDFView(
 ### Where the tap was
 
 `onPageTap` is called together with `onTap` when the tap is on a page. A tap beside or between
-the pages only calls `onTap` ([#113](https://github.com/endigo/flutter_pdfview/issues/113)):
+the pages only calls `onTap` ([#113](https://github.com/endigo/flutter_pdfview/issues/113)).
+With `onAnnotationTap` set, a tap on a [highlight or marker](/guides/annotations/), or within
+8 points of one, calls `onAnnotationTap` instead of `onPageTap`:
 
 ```dart
 PDFView(
@@ -42,14 +44,20 @@ selects a word.
 
 ## Links
 
-Links in the document open by themselves. To handle them in your app instead, pass
-`onLinkHandler`, and `preventLinkNavigation: true` to keep the viewer from following them:
+Links to other pages of the document scroll there, and `http` and `https` links open in the
+browser, by themselves. Every link outside the document is also reported to `onLinkHandler`.
+Other schemes, such as `mailto:` and `tel:`, never open by themselves: open them in
+`onLinkHandler` if your app wants to, after checking them, since the document chose them. To
+handle web links in your app too, pass `preventLinkNavigation: true`:
 
 ```dart
 PDFView(
   source: source,
   preventLinkNavigation: true,
-  onLinkHandler: (String? uri) => launchUrlString(uri!),
+  onLinkHandler: (String? uri) {
+    final Uri? url = uri == null ? null : Uri.tryParse(uri);
+    if (url != null && const {'https', 'mailto'}.contains(url.scheme)) launchUrl(url);
+  },
 )
 ```
 

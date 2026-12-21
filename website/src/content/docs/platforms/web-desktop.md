@@ -58,8 +58,12 @@ hooks:
 - `PdfSource.network` is subject to CORS: the server must allow your site to read the file.
 - To open a file the user picks, see
   [Files the user picks in a browser](/guides/loading-documents/#files-the-user-picks-in-a-browser).
-- With a Content-Security-Policy, allow `worker-src 'self'` and
-  `script-src 'self' 'wasm-unsafe-eval'`.
+- With a Content-Security-Policy, allow `script-src 'self' 'wasm-unsafe-eval'`,
+  `worker-src 'self'`, and `connect-src 'self'` so the worker can fetch the WebAssembly module.
+  When the engine's files come from another origin, `connect-src` must allow that origin and
+  `worker-src` must also allow `blob:`, because the worker then starts from a `blob:` URL. The
+  same `blob:` fallback happens when the page sends a `Cross-Origin-Embedder-Policy` header but
+  the `.js` files do not.
 - A right click opens the browser's menu. To get the viewer's own menu with *Copy* and
   *Select all*, call `BrowserContextMenu.disableContextMenu()` in your app.
 - No special headers are needed. The module does not use `SharedArrayBuffer`.

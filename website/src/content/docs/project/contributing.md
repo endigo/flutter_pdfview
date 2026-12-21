@@ -33,8 +33,17 @@ flutter run
 `example/integration_test/` drives the real viewers end to end, and `example/test/` the
 screens with the viewer mocked. A new feature gets a demo in the example app.
 
-To run the example with an opt-in Android engine, pass
-`--dart-define=PDFVIEW_ENGINE=pdfium` or `--dart-define=PDFVIEW_ENGINE=rust`.
+To run the example with an opt-in Android engine, add the engine's package to the example
+first, as CI does, then pass the matching define. The define only tells the example which
+engine's limits to show; the dependency is what swaps the engine:
+
+```bash
+cd packages/flutter_pdfview/example
+dart pub add 'flutter_pdfview_android_rust:{"path":"../../flutter_pdfview_android_rust"}'
+flutter run --dart-define=PDFVIEW_ENGINE=rust   # or pdfium, with flutter_pdfview_android_pdfium
+```
+
+Revert the `pubspec.yaml` change before committing.
 
 ## These docs
 
@@ -47,4 +56,6 @@ npm ci
 npm run dev   # http://localhost:4321/flutter_pdfview/
 ```
 
-Every push to `main` publishes the site and the [live demo](/demo/) to GitHub Pages.
+A push to `main` that changes `website/`, `doc/`, `packages/` or the docs workflow publishes
+the site and the [live demo](/demo/) to GitHub Pages. To publish after any other change, run
+the **Docs** workflow by hand.

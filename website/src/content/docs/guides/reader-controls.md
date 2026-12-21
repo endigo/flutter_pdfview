@@ -70,6 +70,7 @@ Ask the controller what the engine on this device can do, and offer only those c
 ```dart
 onViewCreated: (controller) async {
   final PdfCapabilities caps = await controller.getCapabilities();
+  if (!mounted) return;
   setState(() {
     _showSearch = caps.supportsSearch;
     _showContents = caps.supportsOutline;

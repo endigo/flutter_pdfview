@@ -90,5 +90,10 @@ check `isTextLayerSupported()`.
 ### Changing options while the document is open
 
 Most options apply on rebuild without reopening the document. These are read only when the view
-is created, so give the `PDFView` a new `Key` to change them: `fitPolicy`, `swipeHorizontal`,
-`autoSpacing` and `spacing`. A new `source` always opens the new document in the same view.
+is created, so give the `PDFView` a new `Key` to change them: `defaultPage`, `fitPolicy`,
+`swipeHorizontal`, `autoSpacing`, `spacing`, `showScrollIndicators`, `enableAntialiasing`,
+`useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio`.
+
+A new `source` recreates the viewer underneath the same `PDFView`: the old controller is
+disposed, and `onViewCreated` hands you a new one. Keep that one, not the controller of the
+previous document.

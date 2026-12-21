@@ -12,7 +12,7 @@ PDFView(
     PdfHighlight(id: 'intro', pageIndex: 0, rects: [Rect.fromLTRB(40, 80, 240, 96)]),
     PdfMarker(id: 'question', pageIndex: 0, position: Offset(300, 88), color: Colors.red),
   ],
-  // Called instead of onPageTap when the tap is on a mark.
+  // Called instead of onPageTap when the tap is on a mark or within 8 points of one.
   onAnnotationTap: (PdfAnnotation annotation) => debugPrint(annotation.id),
 )
 ```
@@ -31,6 +31,7 @@ page:
 Future<void> highlightSelection(PDFViewController controller) async {
   final List<PdfTextArea> areas = await controller.getSelectedTextAreas();
   await controller.clearSelection();
+  if (!mounted) return;
   setState(() {
     highlights = [
       ...highlights,

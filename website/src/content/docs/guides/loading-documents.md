@@ -5,7 +5,7 @@ description: Open PDFs from assets, files, URIs, bytes and URLs with PdfSource.
 
 Pass a `PdfSource` as `source`:
 
-| Source | Use it for | How it loads |
+| Source | Use it for | How it loads on iOS, and on Android's default and PDFium engines |
 |:-------|:-----------|:-------------|
 | `PdfSource.asset('assets/a.pdf')` | PDFs shipped with the app | Natively from the app bundle; the bytes never pass through Dart |
 | `PdfSource.file(path)` | Files your app downloaded or saved (not on the web) | Natively from disk |
@@ -27,6 +27,13 @@ PDFView(
 // A document the user picked (a content:// URI on Android).
 PDFView(source: PdfSource.uri(pickedUri))
 ```
+
+:::note[The Rust renderer]
+On the web, macOS, Windows, Linux and with `flutter_pdfview_android_rust`, the document is
+read into memory in Dart before it opens: assets through `rootBundle`, and files and Android
+`content:` URIs read whole. `PdfSource.bytes` goes straight to the renderer there, with no
+extra copy.
+:::
 
 ## Files the user picks in a browser
 
@@ -58,11 +65,13 @@ picker package gives you the bytes, pass them to `PdfSource.bytes`.
 
 ## Tips
 
-- **On mobile, prefer asset, file and URI sources over bytes.** `PdfSource.bytes` copies the
-  whole document across the platform channel, and Android then writes it to a file anyway,
-  because the renderer needs one.
-- **Changing `source` loads the new document** in the same `PDFView`. Sources compare by
-  value, so rebuilding with an equal source keeps the document open.
+- **On iOS and Android's default and PDFium engines, prefer asset, file and URI sources over
+  bytes.** `PdfSource.bytes` copies the whole document across the platform channel, and
+  Android then writes it to a file anyway, because the renderer needs one. With the Rust
+  renderer every source ends up in memory, so this makes no difference.
+- **Changing `source` loads the new document** in the same `PDFView`, in a new viewer
+  underneath: `onViewCreated` hands you a new controller. Sources compare by value, so
+  rebuilding with an equal source keeps the document open.
 - **Network caching is opt-in.** For offline files that survive an app restart, download the
   file yourself (for example with `package:http` and `path_provider`) and pass
   `PdfSource.file`.

@@ -57,9 +57,11 @@ class FlutterPdfViewMyPlatform extends FlutterPdfViewPlatform {
 
 1. With no text layer, `isTextLayerSupported()` returns `false`.
 2. Query methods (`searchText`, match navigation, `getSelectedText`) **throw**
-   `PlatformException(code: kPdfTextLayerUnsupportedCode)`, which the method-channel controller
-   turns into `UnsupportedError`. Never return an empty list: that means "searched, found
-   nothing".
+   `UnsupportedError`. A Dart platform controller throws it itself, since `PDFViewController`
+   passes errors through unchanged. A native view behind `MethodChannelFlutterPdfView` replies
+   with `PlatformException(code: kPdfTextLayerUnsupportedCode)`, which the method-channel
+   controller turns into `UnsupportedError`. Never return an empty list: that means
+   "searched, found nothing".
 3. `clearSearch` and `clearSelection` may do nothing when unsupported.
 4. When supported, an empty `searchText` result always means "no matches".
 

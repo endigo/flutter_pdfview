@@ -44,7 +44,9 @@ pages unchanged ([#213](https://github.com/endigo/flutter_pdfview/issues/213)). 
 3. **A one-off filtered preview:** take a screenshot and filter the image:
 
 ```dart
-final path = await controller.getScreenshot('preview.png');
+// A full path: a bare file name fails. getTemporaryDirectory is from path_provider.
+final Directory dir = await getTemporaryDirectory();
+final String path = await controller.getScreenshot('${dir.path}/preview.png');
 ColorFiltered(
   colorFilter: const ColorFilter.mode(Colors.grey, BlendMode.saturation),
   child: Image.file(File(path)),
