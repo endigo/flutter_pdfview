@@ -89,7 +89,7 @@ jobs:
           flutter build web --wasm
 
   desktop:
-    name: Desktop (${{ matrix.platform }})
+    name: Desktop (${{ matrix.platform }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -100,15 +100,28 @@ jobs:
             os: macos-latest
           - platform: windows
             os: windows-latest
+          - platform: windows
+            arch: arm64
+            os: windows-11-arm
           - platform: linux
             os: ubuntu-latest
             run_with: xvfb-run -a
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
+        if: matrix.arch != 'arm64'
         with:
           channel: stable
           cache: true
+      - name: Install Flutter
+        # No Windows arm64 archive is published. A clone of stable downloads the
+        # arm64 Dart SDK; it needs the tags to know its version.
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          git clone --filter=blob:none --branch stable https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
       - name: Install Linux build tools
         if: matrix.platform == 'linux'
         run: |
@@ -118,6 +131,18 @@ jobs:
         # Flutter builds a universal macOS app.
         if: matrix.platform == 'macos'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - name: Install Rust
+        # Inside the repository the engine is built from source, and the Windows on
+        # Arm image may have no Rust.
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          if ! command -v rustup > /dev/null; then
+            curl -sSf -o rustup-init.exe https://win.rustup.rs/aarch64
+            ./rustup-init.exe -y --profile minimal
+            rm rustup-init.exe
+            echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+          fi
       - name: Resolve workspace
         run: flutter pub get
       - name: Engine tests

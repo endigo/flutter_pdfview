@@ -31,6 +31,7 @@ import android.view.PixelCopy
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.widget.FrameLayout
 
@@ -105,6 +106,31 @@ class FlutterPDFView(
 
     private val container = TouchInterceptLayout(context)
     private var pdfView: PdfView? = null
+
+    private val annotationLayer = AnnotationLayer(context, ::placeOf)
+
+    /** Where the pages with marks were when the marks were last drawn. */
+    private var markedPlaces: List<Pair<RectF, Float>?> = emptyList()
+
+    /** Redraws the marks before a frame in which their pages moved. */
+    private val followPages = ViewTreeObserver.OnPreDrawListener {
+        val places = annotationLayer.pages.map { page -> placeOf(page)?.let { it.rect to it.scale } }
+        if (places != markedPlaces) {
+            markedPlaces = places
+            annotationLayer.invalidate()
+        }
+        true
+    }
+
+    private val followPagesWhileAttached = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) {
+            view.viewTreeObserver.addOnPreDrawListener(followPages)
+        }
+
+        override fun onViewDetachedFromWindow(view: View) {
+            view.viewTreeObserver.removeOnPreDrawListener(followPages)
+        }
+    }
 
     @Volatile
     private var disposed = false
@@ -249,6 +275,18 @@ class FlutterPDFView(
 
         installContainerListeners()
         pdfView = createPdfView()
+        annotationLayer.show(params["annotations"])
+        container.addView(
+            annotationLayer,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        container.addOnAttachStateChangeListener(followPagesWhileAttached)
+        if (container.isAttachedToWindow) {
+            container.viewTreeObserver.addOnPreDrawListener(followPages)
+        }
         // Defer until Dart attaches its MethodChannel handler in onPlatformViewCreated.
         mainHandler.post(initialOpen)
     }
@@ -257,6 +295,7 @@ class FlutterPDFView(
         val view = PdfView(pdfContext, null, 0)
         container.addView(
             view,
+            0,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -272,8 +311,29 @@ class FlutterPDFView(
     }
 
     private fun replacePdfView(): PdfView {
-        container.removeAllViews()
-        return createPdfView().also { pdfView = it }
+        container.removeView(pdfView)
+        return createPdfView().also {
+            pdfView = it
+            annotationLayer.invalidate()
+        }
+    }
+
+    /**
+     * Where [page] is drawn now. Asked at draw time rather than kept from the last
+     * viewport callback: PdfView can move pages without one, for example when it
+     * learns their real size.
+     */
+    private fun placeOf(page: Int): PagePlace? {
+        val view = pdfView ?: return null
+        if (page !in 0 until pageCount) return null
+        val width = pageWidths[page]
+        val height = pageHeights[page]
+        if (width <= 0f || height <= 0f) return null
+        val corner = view.pdfToViewPoint(PdfPoint(page, 0f, 0f)) ?: return null
+        val zoom = view.zoom
+        val left = view.left + corner.x
+        val top = view.top + corner.y
+        return PagePlace(RectF(left, top, left + width * zoom, top + height * zoom), zoom)
     }
 
     override fun getView(): View = container
@@ -559,6 +619,7 @@ class FlutterPDFView(
                 zoomLevel: Float,
             ) {
                 if (disposed || pdfView !== view) return
+                annotationLayer.invalidate()
                 // Ignore PdfView.onLayout() resize zoom before containerLayoutListener re-fits.
                 if (!applyingFitZoom &&
                     firstContentLoaded &&
@@ -967,10 +1028,20 @@ class FlutterPDFView(
         keepingPlace(view, keepTop = true) {
             withApplyingFitZoom {
                 applyZoomLimits(view)
-                view.zoom = ViewportMath.toViewZoom(relative, fitZoom)
+                zoomTo(view, ViewportMath.toViewZoom(relative, fitZoom))
             }
         }
         hasAppliedInitialFit = true
+    }
+
+    /**
+     * Sets the zoom of [view] and redraws it. PdfView's zoom setter does not
+     * redraw, so the page would stay at the old zoom until something else does,
+     * while the marks above it follow the new zoom at once.
+     */
+    private fun zoomTo(view: PdfView, zoom: Float) {
+        view.zoom = zoom
+        view.invalidate()
     }
 
     private fun applyZoomLimits(view: PdfView) {
@@ -985,7 +1056,7 @@ class FlutterPDFView(
         val clampedZoom = view.zoom.coerceIn(min, max)
         if (clampedZoom != view.zoom) {
             keepingPlace(view, keepTop = false) {
-                withApplyingFitZoom { view.zoom = clampedZoom }
+                withApplyingFitZoom { zoomTo(view, clampedZoom) }
             }
         }
     }
@@ -1106,6 +1177,7 @@ class FlutterPDFView(
                 result.success(null)
             }
             "getSelectedText" -> result.success(selectedText())
+            "getSelectedTextAreas" -> result.success(selectedTextAreas())
             "clearSelection" -> {
                 clearSelection()
                 result.success(null)
@@ -1163,7 +1235,7 @@ class FlutterPDFView(
         if (fitZoom > 0f) {
             keepingPlace(view, keepTop = false) {
                 withApplyingFitZoom {
-                    view.zoom = ViewportMath.toViewZoom(clamped, fitZoom)
+                    zoomTo(view, ViewportMath.toViewZoom(clamped, fitZoom))
                 }
             }
         }
@@ -1280,6 +1352,7 @@ class FlutterPDFView(
                 }
                 "enableCopy" -> enableCopy = getBoolean(settings, key, DEFAULT_ENABLE_COPY)
                 "enableDoubleTap" -> enableDoubleTap = getBoolean(settings, key, true)
+                "annotations" -> annotationLayer.show(value)
                 // pageFling / pageSnap only apply to horizontal paging, which
                 // this engine does not have, as little as rtl; anything
                 // unknown is ignored rather than failing the rebuild that sent it.
@@ -1455,6 +1528,19 @@ class FlutterPDFView(
         return (pdfView?.currentSelection as? TextSelection)?.text?.toString()
     }
 
+    private fun selectedTextAreas(): List<Map<String, Any>> {
+        if (!enableTextSelection) return emptyList()
+        val bounds = (pdfView?.currentSelection as? TextSelection)?.bounds.orEmpty()
+        return bounds.groupBy { it.pageNum }.map { (page, rects) ->
+            mapOf(
+                "page" to page,
+                "rects" to rects.map {
+                    listOf(it.left.toDouble(), it.top.toDouble(), it.right.toDouble(), it.bottom.toDouble())
+                },
+            )
+        }
+    }
+
     private fun onSelectionChanged(view: PdfView, selection: Selection?) {
         if (disposed) return
         if (selection != null && !enableTextSelection) {
@@ -1554,6 +1640,7 @@ class FlutterPDFView(
             canvas.saveLayer(null, colorFilterPaint(matrix))
             (pdfView ?: target).draw(canvas)
             canvas.restore()
+            annotationLayer.draw(canvas)
         } else {
             target.draw(canvas)
         }
@@ -1612,6 +1699,8 @@ class FlutterPDFView(
         container.interceptor = null
         container.removeOnAttachStateChangeListener(containerAttachListener)
         container.removeOnLayoutChangeListener(containerLayoutListener)
+        container.removeOnAttachStateChangeListener(followPagesWhileAttached)
+        container.viewTreeObserver.removeOnPreDrawListener(followPages)
         scope.cancel()
         pdfView = null
         // Remove PdfView before closing doc so onDetachedFromWindow() cancels tile jobs first.
@@ -1665,6 +1754,7 @@ class FlutterPDFView(
         /** Text-layer queries that throw where there is no text layer. */
         private val TEXT_QUERY_METHODS = setOf(
             "searchText", "nextMatch", "previousMatch", "setCurrentMatch", "getSelectedText",
+            "getSelectedTextAreas",
         )
 
         /** Every match is tinted; the current one stronger. */

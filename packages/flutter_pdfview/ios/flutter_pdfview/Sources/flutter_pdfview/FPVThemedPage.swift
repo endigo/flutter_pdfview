@@ -70,6 +70,22 @@ final class FPVDocumentThemeBridge: NSObject, PDFDocumentDelegate {
         }
     }
 
+    private var storedMarks: [Int: [FPVPageMark]] = [:]
+
+    /// The marks of the app, by page index.
+    var marks: [Int: [FPVPageMark]] {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storedMarks
+        }
+        set {
+            lock.lock()
+            storedMarks = newValue
+            lock.unlock()
+        }
+    }
+
     func classForPage() -> AnyClass {
         FPVThemedPage.self
     }
@@ -134,7 +150,23 @@ final class FPVThemedPage: PDFPage {
     }()
 
     override func draw(with box: PDFDisplayBox, to context: CGContext) {
-        let mode = (document?.delegate as? FPVDocumentThemeBridge)?.colorMode ?? .light
+        let bridge = document?.delegate as? FPVDocumentThemeBridge
+        drawContent(bridge?.colorMode ?? .light, with: box, to: context)
+        guard let number = pageRef?.pageNumber, let marks = bridge?.marks[number - 1] else { return }
+        // After the content, so that its color mode leaves the marks alone. The page
+        // as shown starts at the origin here, but with y growing upwards.
+        let size = bounds(for: box).applying(displayTransform(for: box).inverted()).size
+        context.saveGState()
+        context.clip(to: CGRect(origin: .zero, size: size))
+        context.translateBy(x: 0, y: size.height)
+        context.scaleBy(x: 1, y: -1)
+        for mark in marks {
+            mark.draw(in: context)
+        }
+        context.restoreGState()
+    }
+
+    private func drawContent(_ mode: FPVColorMode, with box: PDFDisplayBox, to context: CGContext) {
         guard mode != .light else {
             super.draw(with: box, to: context)
             return

@@ -64,6 +64,7 @@ void main() {
         'minZoom': 1.0,
         'enableTextSelection': false,
         'enableCopy': false,
+        'annotations': <Object?>[],
       });
     });
 

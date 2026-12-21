@@ -1,5 +1,8 @@
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, Rect;
 
+import 'package:flutter/foundation.dart' show listEquals;
+
+import 'pdf_annotation.dart';
 import 'types.dart';
 
 /// A snapshot of the mutable settings of a PDF view.
@@ -42,7 +45,9 @@ class PdfViewSettings {
     this.minZoom,
     this.enableTextSelection,
     this.enableCopy,
-  }) : assert(
+    List<PdfAnnotation> annotations = const <PdfAnnotation>[],
+  }) : annotations = List<PdfAnnotation>.unmodifiable(annotations.map(_snapshot)),
+       assert(
          colorMode != PdfColorMode.system,
          'system must be resolved to light or dark before building settings',
        );
@@ -142,6 +147,12 @@ class PdfViewSettings {
   /// Whether the copy / share actions are offered for selected text.
   final bool? enableCopy;
 
+  /// The marks drawn on top of the pages, the last one uppermost.
+  ///
+  /// A copy of the list that was given, so that a later change to that one is
+  /// seen as a difference.
+  final List<PdfAnnotation> annotations;
+
   /// Serializes settings into the creation-parameter wire format.
   Map<String, dynamic> toMap() {
     return <String, dynamic>{
@@ -173,8 +184,25 @@ class PdfViewSettings {
       'minZoom': minZoom,
       'enableTextSelection': enableTextSelection,
       'enableCopy': enableCopy,
+      'annotations': _annotationMaps,
     };
   }
+
+  /// [annotation] as it is now. A highlight keeps the list of rects it was given,
+  /// which the app may change in place; a copy lets the next settings see that.
+  static PdfAnnotation _snapshot(PdfAnnotation annotation) => switch (annotation) {
+    PdfHighlight() => PdfHighlight(
+      id: annotation.id,
+      pageIndex: annotation.pageIndex,
+      rects: List<Rect>.unmodifiable(annotation.rects),
+      color: annotation.color,
+    ),
+    _ => annotation,
+  };
+
+  List<Object?> get _annotationMaps => <Object?>[
+    for (final PdfAnnotation annotation in annotations) annotation.toMap(),
+  ];
 
   /// Returns only the settings that differ between `this` and [newSettings].
   ///
@@ -236,6 +264,9 @@ class PdfViewSettings {
     }
     if (enableCopy != newSettings.enableCopy) {
       updates['enableCopy'] = newSettings.enableCopy;
+    }
+    if (!listEquals(annotations, newSettings.annotations)) {
+      updates['annotations'] = newSettings._annotationMaps;
     }
     return updates;
   }

@@ -58,7 +58,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 - [Navigating and zooming](#navigating-and-zooming) · [Page layout](#page-layout) · [Contents](#contents-outline)
 - [Android engines](#android-engines) · [Web and desktop](#web-and-desktop)
 - [All options](#all-options) · [Controller methods](#controller-methods)
-- [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer)
+- [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer) · [Highlights and markers](#highlights-and-markers)
 - [Migrating from 1.x](#migrating-from-1x)
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
@@ -67,7 +67,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.2.0
+  flutter_pdfview: ^2.3.0
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -328,9 +328,9 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.2.0
-  flutter_pdfview_android_rust: ^0.1.1
-  # or: flutter_pdfview_android_pdfium: ^1.1.0
+  flutter_pdfview: ^2.3.0
+  flutter_pdfview_android_rust: ^0.1.2
+  # or: flutter_pdfview_android_pdfium: ^1.2.0
 ```
 
 Nothing else changes in your code, and other platforms are unaffected.
@@ -383,7 +383,7 @@ app. Mobile apps do not contain the renderer, unless an Android app
 | | Supported systems |
 |---|---|
 | macOS | Apple silicon and Intel |
-| Windows | x64 |
+| Windows | x64 and Arm64 |
 | Linux | x64 and arm64, glibc 2.35 or later |
 | Web | Browsers that Flutter supports |
 
@@ -415,6 +415,8 @@ With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* colum
 | onDraw | ✅ | ✅ | ✅ | ✅ | `null` |
 | onTap | ✅ | ✅ | ✅ | ✅ | `null` |
 | onPageTap | ✅ | ✅ | ✅ | ✅ | `null` |
+| annotations | ✅ | ✅ | ✅ | ✅ | none |
+| onAnnotationTap | ✅ | ✅ | ✅ | ✅ | `null` |
 | onTextSelectionChanged | ✅¹ | ❌ | ✅ | ✅ | `null` |
 | onSearchResultChanged | ✅¹ | ❌ | ✅ | ✅ | `null` |
 | enableTextSelection | ✅¹ | ❌ | ✅ | ✅ | `true` |
@@ -501,6 +503,7 @@ PDFView(
 | setCurrentMatch    | Activate a match by index | `int index` | `Future<PdfTextMatch?>` |
 | clearSearch        | Clear highlights and forget the last search | - | `Future<void>` |
 | getSelectedText    | The currently selected text, or null | - | `Future<String?>` |
+| getSelectedTextAreas | Where the selected text is, for a [highlight](#highlights-and-markers) | - | `Future<List<PdfTextArea>>` |
 | clearSelection     | Clear the current text selection | - | `Future<void>` |
 
 ## Password-protected documents
@@ -601,6 +604,50 @@ On Android's default engine, `enableCopy: false` removes Copy, Copy link and the
 smart actions from the selection menu. With `flutter_pdfview_android_pdfium`
 both settings have no effect. Note that neither prevents screenshots, nor a user
 extracting text from a copy of the file obtained elsewhere.
+
+## Highlights and markers
+
+Your app can draw highlights and markers on top of the pages, with every engine:
+
+```dart
+PDFView(
+  source: source,
+  annotations: const <PdfAnnotation>[
+    PdfHighlight(id: 'intro', pageIndex: 0, rects: [Rect.fromLTRB(40, 80, 240, 96)]),
+    PdfMarker(id: 'question', pageIndex: 0, position: Offset(300, 88), color: Colors.red),
+  ],
+  // Called instead of onPageTap when the tap is on a mark.
+  onAnnotationTap: (PdfAnnotation annotation) => debugPrint(annotation.id),
+)
+```
+
+Places are in PDF points from the top left corner of the page as it is shown, the same as in
+[`onPageTap`](#detecting-taps-ontap). To change the marks, rebuild with another list; the document
+stays open. The color mode of the pages does not change the colors of the marks.
+
+To highlight what the reader selected, ask for the areas of the selection. A selection across
+pages gives one area for each page:
+
+```dart
+Future<void> highlightSelection(PDFViewController controller) async {
+  final List<PdfTextArea> areas = await controller.getSelectedTextAreas();
+  await controller.clearSelection();
+  setState(() {
+    highlights = [
+      ...highlights,
+      for (final PdfTextArea area in areas)
+        PdfHighlight(id: newId(), pageIndex: area.pageIndex, rects: area.rects),
+    ];
+  });
+}
+```
+
+This needs a [text layer](#text-layer); without one it throws `UnsupportedError`. To place a marker
+where the reader taps, use the position from `onPageTap`.
+
+**The marks are not saved in the PDF.** Your app keeps them: `annotation.toMap()` gives a map you can
+store as JSON, and `PdfAnnotation.fromMap()` reads it back. Other PDF apps do not see them. The example
+app's [`annotate_screen.dart`](example/lib/src/annotate_screen.dart) shows all of this together.
 
 ## Detecting taps (`onTap`)
 
@@ -899,8 +946,9 @@ PDF; see [AcroForm / fillable form fields](#acroform--fillable-form-fields).
 
 ## Limitations
 
-- **Viewer only:** no annotation editing or form filling. Forms display, but
-  values cannot be entered or saved.
+- **Nothing is written into the PDF:** [highlights and markers](#highlights-and-markers) are drawn
+  on top and kept by your app, and annotations already in the document cannot be edited.
+  Forms display, but values cannot be entered or saved.
 - **No built-in navigation UI:** build page sliders and "go to page" with the
   controller ([Navigating and zooming](#navigating-and-zooming)).
 - **PDF only.**

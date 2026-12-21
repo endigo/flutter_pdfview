@@ -155,6 +155,8 @@ flutter pub publish
    - `ViewportMath.kt` - Pure fit/scale/page/search math (relative scale ↔ PdfView's absolute zoom)
    - `TouchInterceptLayout.kt` - Container that sees touches first (onTap, enableSwipe: false)
    - `PDFViewFactory.kt` - Factory for creating platform views
+   - `AnnotationLayer.kt` - View on top of the PDF that draws the app's highlights and markers; the
+     PDFium package has its own copy
    - `PdfColorMatrix.kt` - Luminance-preserving inversion for dark mode, and the sepia tint
    - The PDFium engine (`packages/flutter_pdfview_android_pdfium/android/`, Kotlin package
      `io.endigo.plugins.pdfviewflutter.pdfium`) keeps `PDFLinkHandler.kt` and the 1.x behaviour
@@ -258,7 +260,7 @@ tool/build_wasm.sh && flutter test --platform chrome test/engine/web_engine_test
 ```
 
 `example/integration_test/` drives the real native viewers end to end (`password_test.dart`,
-`text_layer_test.dart`, `layout_test.dart`, `page_tap_test.dart`, `outline_test.dart`); `all_suites.dart`
+`text_layer_test.dart`, `layout_test.dart`, `page_tap_test.dart`, `outline_test.dart`, `annotation_test.dart`); `all_suites.dart`
 runs them all, so add new files there. Fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`,
 `scripts/make_outline_pdf.py` → `assets/demo-outline.pdf` (outline, rotated, cropped and wide pages).
 
@@ -268,6 +270,7 @@ The example app is a showcase, one screen per file under `example/lib/src/`:
   different `demo_documents.dart` entries (text, protected, links, contents,
   landscape, corrupted). `engine_limits.dart` says what the engine cannot do
 - `sources_screen.dart`: every `PdfSource`, each with copyable code
+- `annotate_screen.dart`: highlights from selected text, markers, and removing them with a tap
 - `playground_screen.dart`: every option live (runtime vs creation-time), an event log
   of every callback, and generated `PDFView(...)` code
 - `test/widget_test.dart` drives these screens with the native view mocked; keep it

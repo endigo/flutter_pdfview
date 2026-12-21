@@ -1,3 +1,11 @@
+## 1.3.0
+
+- Add `PdfAnnotation` with `PdfHighlight` and `PdfMarker`, and the setting `annotations`, which is also in
+  the runtime diff. An implementation that does not know it can ignore it
+- Add `PdfTextArea` and `PdfSelectionPlatformController`, an optional class for controllers that can tell
+  where the selected text is. `PdfViewPlatformController` has no new members
+- Add `AnnotationTapCallback`
+
 ## 1.2.0
 
 - Add `PdfPageMode`, `PdfColorMode.sepia` and the paper color `kPdfSepiaPaper`. A `switch` over

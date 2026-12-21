@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../pdf_annotation.dart';
 import '../pdf_outline.dart';
 import '../pdf_view_callbacks.dart';
 import '../pdf_view_platform_controller.dart';
@@ -12,7 +13,10 @@ import '../types.dart';
 /// The channel name is `plugins.endigo.io/pdfview_<id>`, where `id` is the
 /// platform view id. Both bundled implementations register it.
 class MethodChannelPdfViewController
-    implements PdfViewPlatformController, PdfOutlinePlatformController {
+    implements
+        PdfViewPlatformController,
+        PdfOutlinePlatformController,
+        PdfSelectionPlatformController {
   /// Connects to the view with the given platform view [id] and dispatches its
   /// events to [callbacks].
   MethodChannelPdfViewController(int id, PdfViewCallbacks callbacks)
@@ -269,6 +273,15 @@ class MethodChannelPdfViewController
 
   @override
   Future<String?> getSelectedText() => _invokeTextMethod<String?>('getSelectedText');
+
+  @override
+  Future<List<PdfTextArea>> getSelectedTextAreas() async {
+    try {
+      return PdfTextArea.listFrom(await _invokeTextMethod<Object?>('getSelectedTextAreas'));
+    } on MissingPluginException {
+      throw UnsupportedError('This PDF viewer cannot tell where the selected text is.');
+    }
+  }
 
   // clearSearch / clearSelection deliberately do not go through
   // _invokeTextMethod: clearing nothing is a truthful outcome on a platform with

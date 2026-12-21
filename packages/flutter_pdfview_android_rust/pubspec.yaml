@@ -2,7 +2,7 @@ name: flutter_pdfview_android_rust
 description: >-
   Opt-in Android implementation of flutter_pdfview drawn by a PDF engine written
   in Rust, with horizontal paging and text search on every Android version.
-version: 0.1.1
+version: 0.1.2
 homepage: https://github.com/endigo/flutter_pdfview
 repository: https://github.com/endigo/flutter_pdfview
 issue_tracker: https://github.com/endigo/flutter_pdfview/issues
@@ -23,12 +23,12 @@ dependencies:
   flutter:
     sdk: flutter
   # The viewer and the engine, shared with the web and desktop.
-  flutter_pdfview_rust: ^0.1.1
+  flutter_pdfview_rust: ^0.1.2
   hooks: ^2.2.0
 
 dev_dependencies:
   flutter_lints: ^6.0.0
-  flutter_pdfview_platform_interface: ^1.2.0
+  flutter_pdfview_platform_interface: ^1.3.0
   flutter_test:
     sdk: flutter
 

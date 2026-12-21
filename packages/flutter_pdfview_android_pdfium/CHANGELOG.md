@@ -1,3 +1,10 @@
+## 1.2.0
+
+For `flutter_pdfview` 2.3.0.
+
+- Draw the app's highlights and markers (`annotations`)
+- The platform view is now a container with the PDF view in it
+
 ## 1.1.0
 
 For `flutter_pdfview` 2.2.0.

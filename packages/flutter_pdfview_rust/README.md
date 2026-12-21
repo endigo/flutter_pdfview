@@ -14,7 +14,7 @@ and Linux, so there is nothing to add:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.2.0
+  flutter_pdfview: ^2.3.0
 ```
 
 This package has no API of its own. Import
@@ -26,7 +26,7 @@ and iOS.
 | | Engine | Architectures |
 |---|---|---|
 | macOS | Native library, drawn on background isolates | Apple silicon, Intel |
-| Windows | Native library, drawn on background isolates | x64 |
+| Windows | Native library, drawn on background isolates | x64, arm64 |
 | Linux | Native library, drawn on background isolates | x64, arm64 (glibc 2.35 or later) |
 | Web | WebAssembly in a Web Worker | Any browser Flutter supports |
 

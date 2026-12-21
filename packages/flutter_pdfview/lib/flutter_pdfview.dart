@@ -45,6 +45,7 @@ import 'src/download/download.dart';
 // implementation shares them, but they stay part of this package's public API.
 export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
     show
+        AnnotationTapCallback,
         DrawCallback,
         ErrorCallback,
         FitPolicy,
@@ -56,9 +57,13 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         PageErrorCallback,
         PageTapCallback,
         PasswordRequiredCallback,
+        PdfAnnotation,
         PdfColorMode,
+        PdfHighlight,
+        PdfMarker,
         PdfOutlineEntry,
         PdfPageMode,
+        PdfTextArea,
         PdfTextMatch,
         RenderCallback,
         SearchResultChangedCallback,

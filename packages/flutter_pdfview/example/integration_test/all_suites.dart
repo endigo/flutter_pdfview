@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'annotation_test.dart' as annotation;
 import 'layout_test.dart' as layout;
 import 'outline_test.dart' as outline;
 import 'page_tap_test.dart' as page_tap;
@@ -10,6 +11,7 @@ import 'text_layer_test.dart' as text_layer;
 import 'zoom_test.dart' as zoom;
 
 void main() {
+  group('annotation', annotation.main);
   group('password', password.main);
   group('layout', layout.main);
   group('outline', outline.main);

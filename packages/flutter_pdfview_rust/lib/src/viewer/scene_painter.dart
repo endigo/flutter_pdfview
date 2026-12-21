@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
 import '../engine/engine.dart';
 import 'document_search.dart';
@@ -112,11 +113,13 @@ class ScenePainter extends CustomPainter {
     return tile.key.scale == target ? double.infinity : tile.key.scale;
   }
 
-  /// Draws the search matches and the selection on the visible pages.
+  /// Draws the app's marks, the search matches and the selection on the visible
+  /// pages.
   void paintHighlights(Canvas canvas) {
     final ({int first, int last}) pages = viewport.visiblePages();
     final Paint paint = Paint();
     for (int page = pages.first; page <= pages.last; page++) {
+      _paintAnnotations(canvas, page);
       for (final int index in search.matchesOn(page)) {
         paint.color = index == search.current ? _currentMatchColor : _matchColor;
         for (final Rect rect in search.matches[index].rects) {
@@ -132,6 +135,41 @@ class ScenePainter extends CustomPainter {
         canvas.drawRect(viewport.toViewport(page, rect), paint);
       }
     }
+  }
+
+  void _paintAnnotations(Canvas canvas, int page) {
+    final Iterable<PdfAnnotation> annotations = options.annotations.where(
+      (PdfAnnotation annotation) => annotation.pageIndex == page,
+    );
+    if (annotations.isEmpty) return;
+    final Rect rect = viewport.pageRect(page);
+    canvas
+      ..save()
+      ..clipRect(rect)
+      ..translate(rect.left, rect.top)
+      ..scale(viewport.pageScale(page));
+    for (final PdfAnnotation annotation in annotations) {
+      final Paint fill = Paint()..color = annotation.color;
+      switch (annotation) {
+        case PdfHighlight(:final List<Rect> rects):
+          // One path, so that lines that overlap are not darker there.
+          final Path path = Path();
+          rects.forEach(path.addRect);
+          canvas.drawPath(path, fill);
+        case PdfMarker(:final Offset position, :final double radius):
+          canvas
+            ..drawCircle(position, radius * 0.9, fill)
+            ..drawCircle(
+              position,
+              radius * 0.9,
+              Paint()
+                ..color = const Color(0xFFFFFFFF)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = radius * 0.2,
+            );
+      }
+    }
+    canvas.restore();
   }
 
   void _paintIndicators(Canvas canvas) {

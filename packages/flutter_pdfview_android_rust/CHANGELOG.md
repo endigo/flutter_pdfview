@@ -1,3 +1,9 @@
+## 0.1.2
+
+- For `flutter_pdfview` 2.3.0: highlights and markers, and the areas of the selected text. See the
+  changelog of `flutter_pdfview`
+- Uses version 0.2.1 of the engine library, which the next build downloads
+
 ## 0.1.1
 
 - For `flutter_pdfview` 2.2.0: two pages side by side, right-to-left and sepia pages, the contents of

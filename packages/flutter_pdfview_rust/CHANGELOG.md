@@ -1,3 +1,12 @@
+## 0.1.2
+
+For `flutter_pdfview` 2.3.0.
+
+- Draw the app's highlights and markers (`annotations`), and tell where the selected text is
+  (`getSelectedTextAreas`)
+- **Windows on Arm**: the engine library is built for arm64 too, so apps for Windows on Arm need no Rust
+- Uses version 0.2.1 of the engine library, which the next build downloads. The engine is the same; the release adds the arm64 library
+
 ## 0.1.1
 
 For `flutter_pdfview` 2.2.0.

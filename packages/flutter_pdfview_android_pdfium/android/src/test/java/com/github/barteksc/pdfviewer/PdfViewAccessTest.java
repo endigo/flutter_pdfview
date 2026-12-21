@@ -71,6 +71,22 @@ public class PdfViewAccessTest {
         assertPoint(50, 100, PdfViewAccessKt.pagePointAt(view, 300, 400));
     }
 
+    @Test
+    public void pageRect_isWhereThePageShows() {
+        when(file.getPagesCount()).thenReturn(2);
+        when(view.getCurrentXOffset()).thenReturn(-100f);
+        when(view.getCurrentYOffset()).thenReturn(-1900f);
+        when(view.isSwipeVertical()).thenReturn(true);
+        assertEquals(new RectF(0, 100, 1200, 1700), PdfViewAccessKt.pageRect(view, 1));
+        when(view.isSwipeVertical()).thenReturn(false);
+        assertEquals(new RectF(1900, -1800, 3100, -200), PdfViewAccessKt.pageRect(view, 1));
+        assertNull(PdfViewAccessKt.pageRect(view, 2));
+
+        SizeF points = PdfViewAccessKt.pageSizeInPoints(view, 1);
+        assertEquals(300, points.getWidth(), 0.05);
+        assertEquals(400, points.getHeight(), 0.05);
+    }
+
     /** The library throws when a page that could not be opened is measured. */
     @Test
     public void damagedPage_isNull() throws Exception {

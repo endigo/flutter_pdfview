@@ -12,7 +12,11 @@ import 'screenshot.dart';
 import 'viewer_core.dart';
 
 /// Controls one viewer on behalf of the app.
-class RustPdfViewController implements PdfViewPlatformController, PdfOutlinePlatformController {
+class RustPdfViewController
+    implements
+        PdfViewPlatformController,
+        PdfOutlinePlatformController,
+        PdfSelectionPlatformController {
   /// Creates the controller of [core].
   ///
   /// [createPainter] draws the current scene for a screenshot, and
@@ -203,6 +207,10 @@ class RustPdfViewController implements PdfViewPlatformController, PdfOutlinePlat
 
   @override
   Future<String?> getSelectedText() async => core.isDisposed ? null : core.text.selectedText();
+
+  @override
+  Future<List<PdfTextArea>> getSelectedTextAreas() async =>
+      core.isDisposed ? const <PdfTextArea>[] : core.text.selectedAreas();
 
   @override
   Future<void> clearSelection() async {
