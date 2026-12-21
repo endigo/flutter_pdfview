@@ -134,6 +134,17 @@ enum PdfLayoutFeature {
   rtl,
 }
 
+/// Optional contract for controllers whose fitted page does not have scale 1.
+///
+/// Without it, a fitted page has [PdfViewPlatformController.getScale] 1.
+abstract interface class PdfZoomPlatformController {
+  /// The [PdfViewPlatformController.getScale] of a page fitted to the view now.
+  ///
+  /// It changes when the view is resized or rotated, so callers read it when
+  /// they need it rather than keeping it.
+  Future<double> getFitScale();
+}
+
 /// Optional contract for controllers that advertise their layout controls.
 abstract interface class PdfLayoutPlatformController {
   /// The layouts this engine can display, independent of current settings.

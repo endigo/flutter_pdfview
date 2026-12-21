@@ -261,6 +261,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(await controller!.isOutlineSupported(), isFalse);
       await expectLater(controller!.getOutline(), throwsUnsupportedError);
+      expect(await controller!.getFitScale(), 1, reason: 'no fitted scale of its own');
     });
   });
 }

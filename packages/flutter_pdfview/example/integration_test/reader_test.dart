@@ -141,7 +141,10 @@ void main() {
                 pageCount: 36,
                 onPageSelected: (int index) => controller!.setPage(index),
               ),
-              PdfZoomPresets(onSelected: (double scale) => controller!.setScale(scale)),
+              PdfZoomPresets(
+                onSelected: (double factor) async =>
+                    controller!.setScale(factor * await controller!.getFitScale()),
+              ),
             ],
           ),
         ),
@@ -165,7 +168,63 @@ void main() {
     await tester.tap(find.text('200%'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(await controller!.getScale(), closeTo(2, .05));
+    final double fit = await controller!.getFitScale();
+    expect(fit, Platform.isIOS ? isNot(1) : 1);
+    expect(await controller!.getScale(), closeTo(2 * fit, .05 * fit));
+  });
+
+  testWidgets('100% is the fit of the resized view, not the old one', (WidgetTester tester) async {
+    PDFViewController? controller;
+    int? pages;
+    final ValueNotifier<double> width = ValueNotifier<double>(1);
+    addTearDown(width.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<double>(
+            valueListenable: width,
+            builder: (_, double factor, _) => Align(
+              alignment: Alignment.topLeft,
+              child: FractionallySizedBox(
+                widthFactor: factor,
+                child: PDFView(
+                  source: const PdfSource.asset('assets/demo.pdf'),
+                  fitPolicy: FitPolicy.WIDTH,
+                  onViewCreated: (PDFViewController c) => controller = c,
+                  onRender: (int? count) => pages = count,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _wait(tester, () => controller != null && pages != null, 'no rendered guide');
+    await tester.pump(const Duration(milliseconds: 500));
+    final double wide = await controller!.getFitScale();
+    expect(await controller!.getScale(), closeTo(wide, .03 * wide), reason: 'opens fitted');
+    await controller!.setScale(2 * wide);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // Like a rotation: the view narrows, with no new onRender.
+    width.value = .6;
+    for (int i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final double narrow = await controller!.getFitScale();
+    if (Platform.isIOS) {
+      expect(narrow, inInclusiveRange(.45 * wide, .75 * wide), reason: 'PDFKit fitted again');
+      expect(
+        await controller!.getScale(),
+        closeTo(2 * narrow, .1 * narrow),
+        reason: 'the zoom stays relative to the fit, so getScale does not tell the fit',
+      );
+    } else {
+      expect(narrow, 1);
+    }
+    await controller!.setScale(narrow);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(await controller!.getScale(), closeTo(narrow, .03 * narrow));
   });
 
   testWidgets('reader reopens with the saved page, progress, bookmark and theme', (

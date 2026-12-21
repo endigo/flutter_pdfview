@@ -70,6 +70,19 @@ class PDFViewController {
   /// value always reflects the latest requested scale.
   Future<double> getScale() => _platform.getScale();
 
+  /// The [getScale] of a page fitted to the view now, to zoom relative to it.
+  ///
+  /// 1, except on iOS, where it is PDFKit's scale of a fitted page. That
+  /// changes when the view is resized or rotated, so read it when it is needed:
+  ///
+  /// ```dart
+  /// await controller.setScale(2 * await controller.getFitScale()); // 200%
+  /// ```
+  Future<double> getFitScale() async => switch (_platform) {
+    final PdfZoomPlatformController platform => await platform.getFitScale(),
+    _ => 1.0,
+  };
+
   /// Scrolls the document to [position] and returns whether the native view
   /// accepted the new offset.
   Future<bool> setPosition(Offset position) => _platform.setPosition(position);

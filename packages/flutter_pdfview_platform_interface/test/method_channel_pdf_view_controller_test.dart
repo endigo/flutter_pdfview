@@ -69,6 +69,19 @@ void main() {
       expect(await controller.getScale(), 1);
     });
 
+    test('getFitScale reads the fitted scale, and is 1 where the platform has none', () async {
+      mockPlatform((_) async => 0.42);
+      expect(await controller.getFitScale(), 0.42);
+      expect(log.single.method, 'getFitScale');
+      for (final Object? answer in <Object?>[null, 0, -1.0, double.nan]) {
+        mockPlatform((_) async => answer);
+        expect(await controller.getFitScale(), 1, reason: '$answer');
+      }
+      // Engines whose fitted page is 1 do not know the method.
+      mockPlatform((_) async => throw MissingPluginException());
+      expect(await controller.getFitScale(), 1);
+    });
+
     test('setZoomLimits passes all three levels', () async {
       mockPlatform((_) async => true);
       expect(await controller.setZoomLimits(1, 2, 4), isTrue);

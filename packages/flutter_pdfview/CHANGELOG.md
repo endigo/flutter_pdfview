@@ -6,6 +6,9 @@
   The default still releases temporary files when the viewer closes.
 - Check search, selection, outline and layout support with `PDFViewController.getCapabilities()`.
 - Add `PdfPageScrubber` and `PdfZoomPresets` for use inside a Material surface.
+  `PDFViewController.getFitScale()` gives the scale of a fitted page, for zoom
+  relative to it. It is 1, except on iOS, where rotating or resizing the view
+  changes it.
 - Save the last page, personal bookmarks and display preferences with
   `PdfReadingState.toMap()` and restore them with `PdfReadingState.fromMap()`.
   The example reader saves these per bundled book and shows progress as a percentage.

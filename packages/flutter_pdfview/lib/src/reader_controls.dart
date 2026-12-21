@@ -57,8 +57,17 @@ class _PdfPageScrubberState extends State<PdfPageScrubber> {
 
 /// A Material menu of zoom factors relative to a reference scale.
 ///
-/// Pass the fitted scale captured after layout on iOS, where PDFKit uses
-/// points. On the other engines the fitted scale is 1.
+/// A fitted page has scale 1, except on iOS, where rotating or resizing the
+/// view changes its scale. There, multiply the chosen factor by
+/// [PDFViewController.getFitScale] when it is chosen, rather than passing a
+/// [baseScale] read earlier:
+///
+/// ```dart
+/// PdfZoomPresets(
+///   onSelected: (factor) async =>
+///       controller.setScale(factor * await controller.getFitScale()),
+/// )
+/// ```
 class PdfZoomPresets extends StatelessWidget {
   /// Sends the chosen absolute scale to [onSelected].
   const PdfZoomPresets({

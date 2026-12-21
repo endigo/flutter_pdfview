@@ -229,7 +229,9 @@ PDFView(
 ```
 
 `loadingBuilder` takes precedence over `placeholder`. Progress is between 0
-and 1, or null when the total is unknown. A cache hit sends no download events.
+and 1, or null when the total is unknown. On the web the total is also unknown
+when the browser cannot show whether a cross-origin response was compressed.
+A cache hit sends no download events.
 On a download failure, `onError` still fires. A retry starts a fresh request.
 These builders cover the network transfer only. After the file opens, use
 `onRender`, `onError` and `onPasswordRequired` as usual.
@@ -280,8 +282,9 @@ page has another value. Multiplying what `getScale` returns works everywhere.
 
 Use `PdfPageScrubber` inside a Material surface to preview a page number while
 dragging and jump once on release. `PdfZoomPresets` offers percentages of a
-reference scale. On iOS pass the fitted `getScale()` as `baseScale` and
-refresh it when the fit changes. The other engines use the default of 1.
+reference scale. A fitted page has scale 1, except on iOS, where rotating or
+resizing the view changes it. `getFitScale()` tells it at the moment it is
+asked, so multiply by it when a preset is chosen.
 
 ```dart
 PdfPageScrubber(
@@ -291,9 +294,9 @@ PdfPageScrubber(
 )
 
 PdfZoomPresets(
-  baseScale: fittedScale,
   factors: const [1.0, 1.5, 2.0],
-  onSelected: (scale) => _controller?.setScale(scale),
+  onSelected: (factor) async =>
+      _controller?.setScale(factor * await _controller!.getFitScale()),
 )
 ```
 
@@ -587,6 +590,7 @@ PDFView(
 | getScreenshot      |               Create a PNG of the contents of the PDFView and save to fileName. Returns an empty string on the web, which has no files |                `String fileName`                 | `Future<String>` |
 | getPosition        | Get the position of the top left of the PDF with respect to the origin (top left of PDFView) |                        -                         | `Future<Offset>` |
 | getScale           |                             Get the PDF zoom value, for zooming                              |                        -                         | `Future<double>` |
+| getFitScale        |      The zoom value of a fitted page: 1, except on iOS, where it changes with rotation       |                        -                         | `Future<double>` |
 | setPosition        | Set the position of the top left of the PDF with respect to the origin (top left of PDFView) |                `Offset position`                 |  `Future<bool>`  |
 | setScale           |                             Set the PDF zoom value, for zooming                              |                  `double scale`                  |  `Future<bool>`  |
 | setZoomLimits      |                  Set the minimum, maximum and mid bounds of the zoom limits                  | `double minZoom, double midZoom, double maxZoom` |  `Future<bool>`  |

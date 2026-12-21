@@ -1,6 +1,8 @@
 ## 1.4.0
 
-Add the optional `PdfLayoutPlatformController` and `PdfLayoutFeature`. Existing controllers need no changes.
+Add the optional `PdfLayoutPlatformController` and `PdfLayoutFeature`, and the optional
+`PdfZoomPlatformController` for controllers whose fitted page does not have scale 1. Existing
+controllers need no changes.
 
 ## 1.3.0
 

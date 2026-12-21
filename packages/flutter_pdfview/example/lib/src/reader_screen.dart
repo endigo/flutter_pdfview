@@ -45,7 +45,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
   int _pages = 0;
   late PdfReadingState _reading = widget.initial ?? PdfReadingState();
   int get _page => _reading.page;
-  double _baseScale = 1;
 
   void _save(PdfReadingState reading) {
     _reading = reading;
@@ -53,6 +52,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   bool _rendered = false;
+
+  /// Share of a network download received, while it is known; then null.
+  double? _downloadProgress;
+
+  /// PDFView shows the download error and Retry from `errorBuilder`.
+  bool _downloadFailed = false;
   String? _error;
   bool _locked = false;
   bool _askingPassword = false;
@@ -83,7 +88,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
   // ------------------------------------------------------------------ events
 
   Future<void> _onViewCreated(PDFViewController controller) async {
-    _controller = controller;
+    // Any download is done; the viewer opens the document until onRender.
+    setState(() {
+      _controller = controller;
+      _downloadProgress = null;
+    });
     final PdfCapabilities capabilities = await controller.getCapabilities();
     if (mounted && controller == _controller) {
       setState(() => _capabilities = capabilities);
@@ -98,17 +107,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _pages = pages ?? 0;
     });
     _loadOutline();
-    if (defaultTargetPlatform == TargetPlatform.iOS && !kIsWeb) {
-      _captureScale();
-    }
   }
 
-  Future<void> _captureScale() async {
+  /// 100% is the fitted page. On iOS its scale changes with rotation, so it
+  /// is read when a preset is chosen.
+  Future<void> _zoomTo(double factor) async {
     final PDFViewController? controller = _controller;
-    final double scale = await controller?.getScale() ?? 1;
-    if (mounted && controller == _controller && scale > 0) {
-      setState(() => _baseScale = scale);
+    if (controller == null) {
+      return;
     }
+    await controller.setScale(factor * await controller.getFitScale());
   }
 
   Future<void> _loadOutline() async {
@@ -124,7 +132,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   void _onError(dynamic error) {
     // A locked document also reports onError; the unlock prompt covers it.
-    if (_locked || (_controller == null && widget.source is NetworkPdfSource)) {
+    if (_locked) {
+      return;
+    }
+    if (_controller == null && widget.source is NetworkPdfSource) {
+      setState(() => _downloadFailed = true);
       return;
     }
     setState(() => _error = '$error');
@@ -245,6 +257,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       if (display.fitPolicy != _display.fitPolicy || display.horizontal != _display.horizontal) {
         _openAt = _page;
         _controller = null;
+        _downloadProgress = null;
+        _downloadFailed = false;
         _error = null;
         _rendered = false;
         _pages = 0;
@@ -296,10 +310,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
               backgroundColor: colors.surfaceContainerHighest,
               minZoom: _minZoom,
               maxZoom: _maxZoom,
-              loadingBuilder: (BuildContext context, double? progress) =>
-                  Center(child: CircularProgressIndicator(value: progress)),
-              errorBuilder: (BuildContext context, Object error, VoidCallback retry) =>
-                  _ErrorPanel(message: '$error', retry: retry),
+              // One indicator, below, covers the download and the native opening.
+              onDownloadProgress: (int received, int? total) =>
+                  setState(() => _downloadProgress = total == null ? null : received / total),
+              errorBuilder: (BuildContext context, Object error, VoidCallback retry) => _ErrorPanel(
+                message: '$error',
+                retry: () {
+                  setState(() {
+                    _downloadFailed = false;
+                    _downloadProgress = null;
+                  });
+                  retry();
+                },
+              ),
               onViewCreated: _onViewCreated,
               onRender: _onRender,
               onError: _onError,
@@ -317,8 +340,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
               }),
             ),
           ),
-          if (!_rendered && _error == null && !_locked && widget.source is! NetworkPdfSource)
-            const Center(child: CircularProgressIndicator()),
+          if (!_rendered && _error == null && !_locked && !_downloadFailed)
+            Center(child: CircularProgressIndicator(value: _downloadProgress)),
           if (_error != null) _ErrorPanel(message: _error!),
           if (_locked && !_rendered)
             _LockedPanel(onUnlock: () => _onPasswordRequired(PDFPasswordFailure.missing)),
@@ -454,11 +477,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 elevation: 2,
                 color: colors.surfaceContainer,
                 shape: const CircleBorder(),
-                child: PdfZoomPresets(
-                  tooltip: 'Zoom presets',
-                  baseScale: _baseScale,
-                  onSelected: (double value) => _controller?.setScale(value),
-                ),
+                child: PdfZoomPresets(tooltip: 'Zoom presets', onSelected: _zoomTo),
               ),
               const SizedBox(height: 8),
               FloatingActionButton.small(

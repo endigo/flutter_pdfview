@@ -18,7 +18,8 @@ class MethodChannelPdfViewController
         PdfViewPlatformController,
         PdfOutlinePlatformController,
         PdfSelectionPlatformController,
-        PdfLayoutPlatformController {
+        PdfLayoutPlatformController,
+        PdfZoomPlatformController {
   /// Connects to the view with the given platform view [id] and dispatches its
   /// events to [callbacks].
   MethodChannelPdfViewController(int id, PdfViewCallbacks callbacks)
@@ -147,6 +148,19 @@ class MethodChannelPdfViewController
     await _setScaleQueue;
     final Object? scale = await _channel.invokeMethod<Object?>('getScale');
     return (scale as num?)?.toDouble() ?? 1.0;
+  }
+
+  /// PDFKit (iOS) has a fitted scale of its own. The other native engines
+  /// do not know the method: their fitted page has scale 1.
+  @override
+  Future<double> getFitScale() async {
+    try {
+      final Object? scale = await _channel.invokeMethod<Object?>('getFitScale');
+      final double? value = (scale as num?)?.toDouble();
+      return value != null && value.isFinite && value > 0 ? value : 1.0;
+    } on MissingPluginException {
+      return 1.0;
+    }
   }
 
   @override
