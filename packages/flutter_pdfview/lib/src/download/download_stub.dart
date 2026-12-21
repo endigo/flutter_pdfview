@@ -12,7 +12,12 @@ final class PdfDownload {
 /// Starts downloading [url] to a new temporary file.
 ///
 /// Unavailable without `dart:io` or a browser.
-PdfDownload startDownloadToTemporaryFile(Uri url, {Map<String, String>? headers}) {
+PdfDownload startDownloadToTemporaryFile(
+  Uri url, {
+  Map<String, String>? headers,
+  void Function(int received, int? total)? onProgress,
+  void Function(String?)? onCacheControl,
+}) {
   return PdfDownload._(
     Future<String>.error(UnsupportedError('PdfSource.network is not supported on this platform.')),
   );
@@ -20,3 +25,6 @@ PdfDownload startDownloadToTemporaryFile(Uri url, {Map<String, String>? headers}
 
 /// Deletes a file returned by [startDownloadToTemporaryFile]; never throws.
 Future<void> deleteDownloadedFile(String path) async {}
+
+/// Whether the temporary download is still available.
+Future<bool> downloadedFileExists(String path) async => true;

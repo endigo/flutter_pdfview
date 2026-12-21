@@ -3,6 +3,8 @@
 // layer, so the Flutter side of each screen can be driven here. The real
 // viewers are covered by integration_test/.
 
+import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +12,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview_example/src/annotate_screen.dart';
+import 'package:flutter_pdfview_example/src/home_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_pdfview_example/src/display_settings.dart';
 import 'package:flutter_pdfview_example/src/playground_screen.dart';
 import 'package:flutter_pdfview_example/src/reader_screen.dart';
@@ -23,9 +27,11 @@ void main() {
   final List<MethodCall> viewCalls = <MethodCall>[];
   List<Object?>? outline;
   double scale = 1;
+  double fitScale = 1;
 
   setUp(() {
     scale = 1;
+    fitScale = 1;
     viewIds.clear();
     viewCalls.clear();
     outline = null;
@@ -55,6 +61,7 @@ void main() {
           'isOutlineSupported' => outline != null,
           'getOutline' => outline,
           'getScale' => scale,
+          'getFitScale' => fitScale,
           'setPage' || 'setScale' => true,
           _ => null,
         };
@@ -130,6 +137,60 @@ void main() {
       await tester.pump();
     }
 
+    testWidgets('reopening a book restores the page, bookmarks and display choices', (
+      WidgetTester tester,
+    ) async {
+      const String key = 'reader.assets/demo.pdf';
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        key: jsonEncode(
+          PdfReadingState(
+            page: 1,
+            preferences: const PdfReaderPreferences(colorMode: PdfColorMode.sepia),
+          ).toMap(),
+        ),
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomeScreen(themeMode: ThemeMode.system, onCycleTheme: () {}),
+        ),
+      );
+      Future<void> openReader() async {
+        await tester.scrollUntilVisible(
+          find.text('Reader'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('Reader'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await _nativeCallback(tester, viewIds.last, 'onRender', <String, Object?>{'pages': 4});
+        await tester.pumpAndSettle();
+      }
+
+      await openReader();
+      final PDFView pdf = tester.widget<PDFView>(find.byType(PDFView));
+      expect(pdf.defaultPage, 1);
+      expect(pdf.colorMode, PdfColorMode.sepia);
+      expect(find.text('50%'), findsOneWidget);
+      await _nativeCallback(tester, viewIds.last, 'onPageChanged', <String, Object?>{
+        'page': 2,
+        'total': 4,
+      });
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bookmark page'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await openReader();
+      expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 2);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bookmarks (1)'), findsOneWidget);
+      expect(find.text('Remove bookmark'), findsOneWidget);
+    }, variant: iOS);
+
     testWidgets('after render: page count, slider, zoom and search', (WidgetTester tester) async {
       await pumpReader(tester);
       await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
@@ -173,6 +234,33 @@ void main() {
         TargetPlatform.android,
       }),
     );
+
+    testWidgets('zoom presets follow the fit after the view turns', (WidgetTester tester) async {
+      // PDFKit refits on rotation without another onRender, and keeps the
+      // reader's zoom relative to the new fit: getScale is not the fit.
+      fitScale = 0.8;
+      scale = 1.6;
+      await pumpReader(tester);
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+      Future<double> choose(String percent) async {
+        await tester.tap(find.byTooltip('Zoom presets'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(percent).last);
+        await tester.pumpAndSettle();
+        final MethodCall call = viewCalls.lastWhere((MethodCall c) => c.method == 'setScale');
+        return (call.arguments as Map<Object?, Object?>)['scale']! as double;
+      }
+
+      expect(await choose('100%'), closeTo(0.8, 1e-9));
+      tester.view.physicalSize = const Size(2400, 1080);
+      addTearDown(tester.view.resetPhysicalSize);
+      fitScale = 0.5;
+      scale = 1.0;
+      await tester.pump();
+      expect(await choose('100%'), closeTo(0.5, 1e-9), reason: 'the new fit, not the old one');
+      expect(await choose('150%'), closeTo(0.75, 1e-9));
+    }, variant: iOS);
 
     Map<Object?, Object?> lastUpdate() =>
         viewCalls.lastWhere((MethodCall c) => c.method == 'updateSettings').arguments
@@ -645,6 +733,124 @@ void main() {
       await tapChip(tester, 'BOTH');
 
       expect(find.text('Native view created 2×'), findsOneWidget);
+    }, variant: iOS);
+  });
+
+  group('reader downloads', () {
+    late HttpServer server;
+    late int requests;
+    late int status;
+    final List<int> pdf = utf8.encode('%PDF-1.4 reader download');
+
+    setUp(() async {
+      // flutter_test answers every HttpClient request with 400 unless told otherwise.
+      HttpOverrides.global = null;
+      requests = 0;
+      status = HttpStatus.ok;
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((HttpRequest request) {
+        requests++;
+        request.response.statusCode = status;
+        if (status == HttpStatus.ok) {
+          request.response.contentLength = pdf.length;
+          request.response.add(pdf);
+        }
+        request.response.close();
+      });
+    });
+
+    tearDown(() => server.close(force: true));
+
+    Uri url() => Uri.parse('http://${server.address.host}:${server.port}/doc.pdf');
+
+    Future<void> pumpNetworkReader(WidgetTester tester, {PdfDownloadCache? cache}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: ReaderScreen(
+              title: 'Remote',
+              source: PdfSource.network(url(), cache: cache),
+            ),
+          ),
+        );
+
+    /// Lets the real request finish and rebuilds until [done].
+    Future<void> settle(WidgetTester tester, bool Function() done) async {
+      for (int i = 0; i < 40 && !done(); i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump();
+      }
+      expect(done(), isTrue);
+    }
+
+    Finder spinner() => find.byType(CircularProgressIndicator);
+
+    testWidgets('one indicator stays from the download to the first render', (
+      WidgetTester tester,
+    ) async {
+      await pumpNetworkReader(tester);
+      expect(spinner(), findsOneWidget);
+      await settle(tester, () => viewIds.isNotEmpty);
+      await tester.pump();
+      // Downloaded and handed to the viewer, which has not drawn yet.
+      expect(spinner(), findsOneWidget);
+      expect(tester.widget<CircularProgressIndicator>(spinner()).value, isNull);
+      await tester.pump(const Duration(seconds: 2));
+      expect(spinner(), findsOneWidget, reason: 'a slow native open still shows loading');
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+      expect(spinner(), findsNothing);
+    }, variant: iOS);
+
+    testWidgets('a cached document shows loading until it renders', (WidgetTester tester) async {
+      final PdfDownloadCache cache = PdfDownloadCache();
+      addTearDown(cache.clear);
+      await pumpNetworkReader(tester, cache: cache);
+      await settle(tester, () => viewIds.isNotEmpty);
+      await _nativeCallback(tester, viewIds.last, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pumpWidget(const SizedBox());
+
+      await pumpNetworkReader(tester, cache: cache);
+      expect(spinner(), findsOneWidget);
+      await settle(tester, () => viewIds.length == 2);
+      await tester.pump();
+      expect(requests, 1, reason: 'opened from the cache');
+      expect(spinner(), findsOneWidget);
+      await _nativeCallback(tester, viewIds.last, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+      expect(spinner(), findsNothing);
+    }, variant: iOS);
+
+    testWidgets('a failed download shows Retry without a spinner, and Retry loads', (
+      WidgetTester tester,
+    ) async {
+      status = HttpStatus.serviceUnavailable;
+      await pumpNetworkReader(tester);
+      await settle(tester, () => find.text('Retry').evaluate().isNotEmpty);
+      expect(spinner(), findsNothing);
+      expect(find.textContaining('503'), findsOneWidget);
+
+      status = HttpStatus.ok;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(find.text('Retry'), findsNothing);
+      expect(spinner(), findsOneWidget);
+      await settle(tester, () => viewIds.isNotEmpty);
+      await tester.pump();
+      expect(spinner(), findsOneWidget);
+      await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
+      await tester.pump();
+      expect(spinner(), findsNothing);
+      expect(requests, 2);
+    }, variant: iOS);
+
+    testWidgets('a password prompt replaces the spinner', (WidgetTester tester) async {
+      await pumpNetworkReader(tester);
+      await settle(tester, () => viewIds.isNotEmpty);
+      await tester.pump();
+      await _nativeCallback(tester, viewIds.single, 'onPasswordRequired', <String, Object?>{});
+      await tester.pumpAndSettle();
+      expect(spinner(), findsNothing);
+      expect(find.byType(AlertDialog), findsOneWidget);
     }, variant: iOS);
   });
 }

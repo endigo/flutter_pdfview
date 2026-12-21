@@ -54,7 +54,8 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 - [Screenshots](#screenshots)
 - [Installation](#installation)
 - [Quick start](#quick-start)
-- [Loading documents](#loading-documents)
+- [Loading documents](#loading-documents) · [Download progress and caching](#download-progress-and-caching)
+- [Reader controls and saved pages](#reader-controls-and-saved-pages) · [Viewer capabilities](#viewer-capabilities)
 - [Navigating and zooming](#navigating-and-zooming) · [Page layout](#page-layout) · [Contents](#contents-outline)
 - [Android engines](#android-engines) · [Web and desktop](#web-and-desktop)
 - [All options](#all-options) · [Controller methods](#controller-methods)
@@ -67,7 +68,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.3.0
+  flutter_pdfview: ^2.4.0
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -198,7 +199,7 @@ Tips:
   anyway, because the renderer needs one.
 - **Changing `source` loads the new document** in the same `PDFView`. Sources
   compare by value, so rebuilding with an equal source keeps the document open.
-- **Network downloads are not cached.** For offline use or a progress bar,
+- **Network caching is opt-in.** For offline files that survive an app restart,
   download the file yourself (for example with `package:http` and
   `path_provider`) and pass `PdfSource.file`.
 - **Plain `http://` URLs are blocked by default** on Android 9+ and iOS. Use
@@ -208,6 +209,39 @@ Tips:
 - **`filePath` and `pdfData` still work**: they are the same as
   `PdfSource.file` and `PdfSource.bytes`.
 - PDF is the only document format.
+
+### Download progress and caching
+
+Create a cache once outside `build` and share it between views for the same
+user. Leave out `cache` to release each download when its viewer closes.
+
+```dart
+final cache = PdfDownloadCache(maxEntries: 4, duration: const Duration(minutes: 15));
+
+PDFView(
+  source: PdfSource.network(url, cache: cache),
+  onDownloadProgress: (received, total) => debugPrint('$received of ${total ?? "?"} bytes'),
+  loadingBuilder: (context, progress) =>
+      Center(child: CircularProgressIndicator(value: progress)),
+  errorBuilder: (context, error, retry) =>
+      Center(child: TextButton(onPressed: retry, child: const Text('Retry'))),
+)
+```
+
+`loadingBuilder` takes precedence over `placeholder`. Progress is between 0
+and 1, or null when the total is unknown. On the web the total is also unknown
+when the browser cannot show whether a cross-origin response was compressed.
+A cache hit sends no download events.
+On a download failure, `onError` still fires. A retry starts a fresh request.
+These builders cover the network transfer only. After the file opens, use
+`onRender`, `onError` and `onPasswordRequired` as usual.
+
+The session cache holds temporary files (blob URLs on the web) and evicts the
+least recently used document first. The key includes the URL and explicit
+request headers. Use a separate cache per account and call `cache.clear()` on
+sign-out, especially when authentication uses browser cookies. Clearing leaves
+open viewers readable. Responses with `no-store` or `no-cache` are skipped
+and a shorter `max-age` limits retention. The cache does not revalidate files.
 
 ## Navigating and zooming
 
@@ -243,6 +277,70 @@ fitted per `fitPolicy`. So are `getScale` and `setScale`, except on iOS. There t
 use PDFKit's own scale, where `1.0` is one logical pixel per PDF point and a fitted
 page has another value. Multiplying what `getScale` returns works everywhere.
 `setScale` stays within the zoom limits, except on the PDFium engine.
+
+### Reader controls and saved pages
+
+Use `PdfPageScrubber` inside a Material surface to preview a page number while
+dragging and jump once on release. `PdfZoomPresets` offers percentages of a
+reference scale. A fitted page has scale 1, except on iOS, where rotating or
+resizing the view changes it. `getFitScale()` tells it at the moment it is
+asked, so multiply by it when a preset is chosen.
+
+```dart
+PdfPageScrubber(
+  page: _page,
+  pageCount: _pages,
+  onPageSelected: (page) => _controller?.setPage(page),
+)
+
+PdfZoomPresets(
+  factors: const [1.0, 1.5, 2.0],
+  onSelected: (factor) async =>
+      _controller?.setScale(factor * await _controller!.getFitScale()),
+)
+```
+
+`PdfReadingState` holds the last page, personal bookmarks and display choices.
+Use one record per user and document in your own store. Restore it before
+building the viewer. Page indexes start at zero and `progress(pageCount)`
+includes the current page, so the last page reports 1.
+
+```dart
+// Restore from a JSON-compatible map. Use PdfReadingState() for a new book.
+var reading = PdfReadingState.fromMap(saved);
+final display = reading.preferences;
+
+PDFView(
+  source: source,
+  defaultPage: reading.page,
+  colorMode: display.colorMode,
+  pageMode: display.pageMode,
+  fitPolicy: display.fitPolicy,
+  swipeHorizontal: display.horizontal,
+  rtl: display.rtl,
+  onPageChanged: (page, total) {
+    if (page == null) return;
+    reading = reading.copyWith(page: page);
+    save(reading.toMap());
+  },
+)
+
+// In a bookmark button handler
+reading = reading.toggleBookmark();
+save(reading.toMap());
+```
+
+The [example reader](example/lib/src/reader_screen.dart) uses all three APIs.
+Its [home screen](example/lib/src/home_screen.dart) saves the bundled books
+with `shared_preferences`. The plugin has no dependency on that store.
+
+### Viewer capabilities
+
+In `onViewCreated`, call `final caps = await controller.getCapabilities();`.
+Use `supportsSearch`, `supportsSelection`, `supportsOutline`,
+`supportsHorizontalPaging`, `supportsDoublePage` and `supportsRtl` to decide
+which controls to offer. These flags describe the engine on this device.
+A document can still have no outline or searchable text.
 
 ## Page layout
 
@@ -328,7 +426,7 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.3.0
+  flutter_pdfview: ^2.4.0
   flutter_pdfview_android_rust: ^0.1.2
   # or: flutter_pdfview_android_pdfium: ^1.2.0
 ```
@@ -428,6 +526,9 @@ With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* colum
 | gestureRecognizers | ✅ | ✅ | ✅ | ✅ | `null` |
 | source | ✅ | ✅ | ✅ | ✅ |  |
 | filePath / pdfData | ✅ | ✅ | ✅ | ✅ |  |
+| onDownloadProgress | ✅ | ✅ | ✅ | ✅ | `null` |
+| loadingBuilder | ✅ | ✅ | ✅ | ✅ | `null` |
+| errorBuilder | ✅ | ✅ | ✅ | ✅ | `null` |
 | placeholder | ✅ | ✅ | ✅ | ✅ | empty box |
 | fitPolicy | ✅ | ✅ | ✅ | ✅ | `FitPolicy.WIDTH` |
 | pageAlignment* | ✅ | ✅ | ✅ | ✅ | `PageAlignment.center` |
@@ -489,11 +590,13 @@ PDFView(
 | getScreenshot      |               Create a PNG of the contents of the PDFView and save to fileName. Returns an empty string on the web, which has no files |                `String fileName`                 | `Future<String>` |
 | getPosition        | Get the position of the top left of the PDF with respect to the origin (top left of PDFView) |                        -                         | `Future<Offset>` |
 | getScale           |                             Get the PDF zoom value, for zooming                              |                        -                         | `Future<double>` |
+| getFitScale        |      The zoom value of a fitted page: 1, except on iOS, where it changes with rotation       |                        -                         | `Future<double>` |
 | setPosition        | Set the position of the top left of the PDF with respect to the origin (top left of PDFView) |                `Offset position`                 |  `Future<bool>`  |
 | setScale           |                             Set the PDF zoom value, for zooming                              |                  `double scale`                  |  `Future<bool>`  |
 | setZoomLimits      |                  Set the minimum, maximum and mid bounds of the zoom limits                  | `double minZoom, double midZoom, double maxZoom` |  `Future<bool>`  |
 | unlock             |            Reopen the document with a password, for encrypted PDFs ([#274](https://github.com/endigo/flutter_pdfview/issues/274))            |                `String password`                 |  `Future<bool>`  |
 | reload             |                            Reload the PDF document in the PDFView                            |                        -                         |  `Future<bool>`  |
+| getCapabilities | Available text, outline and page layout features | - | `Future<PdfCapabilities>` |
 | isOutlineSupported | Whether this platform can read the contents of a document — see [Contents](#contents-outline) | - | `Future<bool>` |
 | getOutline         | The contents of the document, empty if it has none | - | `Future<List<PdfOutlineEntry>>` |
 | isTextLayerSupported | Whether this platform can search/select text — see [Text layer](#text-layer) | - | `Future<bool>` |
@@ -949,8 +1052,7 @@ PDF; see [AcroForm / fillable form fields](#acroform--fillable-form-fields).
 - **Nothing is written into the PDF:** [highlights and markers](#highlights-and-markers) are drawn
   on top and kept by your app, and annotations already in the document cannot be edited.
   Forms display, but values cannot be entered or saved.
-- **No built-in navigation UI:** build page sliders and "go to page" with the
-  controller ([Navigating and zooming](#navigating-and-zooming)).
+- **Navigation controls are optional.** Place [the scrubber and zoom menu](#reader-controls-and-saved-pages) where they fit your app.
 - **PDF only.**
 - **iOS, right-to-left pairs of pages with different sizes:** PDFKit draws them in the wrong
   places when they scroll vertically, or with `animatePageChanges: false`. Pages of the same

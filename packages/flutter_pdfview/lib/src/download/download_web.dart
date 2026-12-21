@@ -20,12 +20,26 @@ final class PdfDownload {
 ///
 /// The browser applies its own rules: the server must allow the app's origin
 /// (CORS), including any custom [headers].
-PdfDownload startDownloadToTemporaryFile(Uri url, {Map<String, String>? headers}) {
+PdfDownload startDownloadToTemporaryFile(
+  Uri url, {
+  Map<String, String>? headers,
+  void Function(int received, int? total)? onProgress,
+  void Function(String?)? onCacheControl,
+}) {
   final web.AbortController abort = web.AbortController();
-  return PdfDownload._(_download(url, headers, abort.signal), () => abort.abort());
+  return PdfDownload._(
+    _download(url, headers, abort.signal, onProgress, onCacheControl),
+    () => abort.abort(),
+  );
 }
 
-Future<String> _download(Uri url, Map<String, String>? headers, web.AbortSignal signal) async {
+Future<String> _download(
+  Uri url,
+  Map<String, String>? headers,
+  web.AbortSignal signal,
+  void Function(int, int?)? onProgress,
+  void Function(String?)? onCacheControl,
+) async {
   final web.Headers requestHeaders = web.Headers();
   headers?.forEach((String name, String value) => requestHeaders.set(name, value));
   final web.Response response = await web.window
@@ -34,12 +48,55 @@ Future<String> _download(Uri url, Map<String, String>? headers, web.AbortSignal 
   if (!response.ok) {
     throw Exception('HTTP ${response.status} while downloading the PDF, uri = $url');
   }
-  final web.Blob blob = await response.blob().toDart;
+  onCacheControl?.call(response.headers.get('cache-control'));
+  final web.Blob blob;
+  final web.ReadableStream? body = response.body;
+  if (onProgress == null || body == null) {
+    blob = await response.blob().toDart;
+  } else {
+    int? total = _decodedLength(response);
+    final web.ReadableStreamDefaultReader reader = web.ReadableStreamDefaultReader(body);
+    final List<web.BlobPart> chunks = <web.BlobPart>[];
+    int received = 0;
+    try {
+      while (true) {
+        final web.ReadableStreamReadResult part = await reader.read().toDart;
+        if (part.done) break;
+        final JSUint8Array bytes = part.value! as JSUint8Array;
+        chunks.add(bytes);
+        received += bytes.toDart.length;
+        // The length was of encoded bytes after all: stop claiming a total.
+        if (total != null && received > total) total = null;
+        onProgress(received, total);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    blob = web.Blob(chunks.toJS, web.BlobPropertyBag(type: 'application/pdf'));
+  }
   if (signal.aborted) {
     throw Exception('Download cancelled');
   }
   return web.URL.createObjectURL(blob);
 }
 
+/// The length of the decoded body, when the response proves it is not encoded.
+///
+/// `Content-Length` counts the bytes on the wire, while the reader counts them
+/// after decompression. A cross-origin response may show `Content-Length`,
+/// which CORS always exposes, and hide `Content-Encoding`, which it exposes only
+/// when the server lists it. So a missing encoding header proves something only
+/// for a same-origin (`basic`) response.
+int? _decodedLength(web.Response response) {
+  final int? length = int.tryParse(response.headers.get('content-length') ?? '');
+  if (length == null || length <= 0) return null;
+  final String? encoding = response.headers.get('content-encoding')?.trim().toLowerCase();
+  if (encoding == null) return response.type == 'basic' ? length : null;
+  return encoding == 'identity' ? length : null;
+}
+
 /// Releases a URL returned by [startDownloadToTemporaryFile]; never throws.
 Future<void> deleteDownloadedFile(String path) async => web.URL.revokeObjectURL(path);
+
+/// Whether the temporary download is still available.
+Future<bool> downloadedFileExists(String path) async => true;

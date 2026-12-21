@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 /// What the engine that draws the PDF cannot do: a short reason to show next to
 /// a disabled option, or null where the option works.
 ///
-/// An app cannot ask which Android engine it was built with. Pass it when you
+/// Before a controller can report its capabilities, use the build hint. Pass it when you
 /// add one to this example: `--dart-define=PDFVIEW_ENGINE=pdfium` (or `rust`).
 abstract final class EngineLimits {
   static const String _androidEngine = String.fromEnvironment(

@@ -3,44 +3,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'engine_limits.dart';
 
-/// How the reader shows a document.
-@immutable
-class DisplaySettings {
-  const DisplaySettings({
-    this.pageMode = PdfPageMode.single,
-    this.horizontal = false,
-    this.rtl = false,
-    this.fitPolicy = FitPolicy.WIDTH,
-    this.colorMode = PdfColorMode.system,
-  });
-
-  final PdfPageMode pageMode;
-  final bool horizontal;
-  final bool rtl;
-  final FitPolicy fitPolicy;
-  final PdfColorMode colorMode;
-
-  DisplaySettings copyWith({
-    PdfPageMode? pageMode,
-    bool? horizontal,
-    bool? rtl,
-    FitPolicy? fitPolicy,
-    PdfColorMode? colorMode,
-  }) {
-    return DisplaySettings(
-      pageMode: pageMode ?? this.pageMode,
-      horizontal: horizontal ?? this.horizontal,
-      rtl: rtl ?? this.rtl,
-      fitPolicy: fitPolicy ?? this.fitPolicy,
-      colorMode: colorMode ?? this.colorMode,
-    );
-  }
-}
+typedef DisplaySettings = PdfReaderPreferences;
 
 /// Opens [DisplaySettingsPanel] over the page, which stays visible behind it.
 Future<void> showDisplaySettings(
   BuildContext context, {
   required DisplaySettings settings,
+  PdfCapabilities? capabilities,
   required ValueChanged<DisplaySettings> onChanged,
 }) {
   return showModalBottomSheet<void>(
@@ -51,15 +20,21 @@ Future<void> showDisplaySettings(
     barrierColor: Colors.transparent,
     constraints: const BoxConstraints(maxWidth: 480),
     builder: (BuildContext context) =>
-        DisplaySettingsPanel(settings: settings, onChanged: onChanged),
+        DisplaySettingsPanel(settings: settings, onChanged: onChanged, capabilities: capabilities),
   );
 }
 
 /// Page mode, scroll direction, page fit and page colors. Choices the current
 /// engine does not have are disabled, with the reason below them.
 class DisplaySettingsPanel extends StatefulWidget {
-  const DisplaySettingsPanel({super.key, required this.settings, required this.onChanged});
+  const DisplaySettingsPanel({
+    super.key,
+    this.capabilities,
+    required this.settings,
+    required this.onChanged,
+  });
 
+  final PdfCapabilities? capabilities;
   final DisplaySettings settings;
   final ValueChanged<DisplaySettings> onChanged;
 
@@ -77,6 +52,22 @@ class _DisplaySettingsPanelState extends State<DisplaySettingsPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final PdfCapabilities? caps = widget.capabilities;
+    final String? twoPages = caps == null
+        ? EngineLimits.twoPages
+        : caps.supportsDoublePage
+        ? null
+        : 'This engine shows one page at a time.';
+    final String? horizontal = caps == null
+        ? EngineLimits.horizontal
+        : caps.supportsHorizontalPaging
+        ? null
+        : 'This engine scrolls vertically only.';
+    final String? rtlLimit = caps == null
+        ? EngineLimits.rtl
+        : caps.supportsRtl
+        ? null
+        : 'This engine shows pages from left to right.';
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.only(bottom: 16),
@@ -86,7 +77,7 @@ class _DisplaySettingsPanelState extends State<DisplaySettingsPanel> {
             _Row<PdfPageMode>(
               title: 'Page mode',
               value: _settings.pageMode,
-              limit: EngineLimits.twoPages,
+              limit: twoPages,
               limited: const <PdfPageMode>{PdfPageMode.double, PdfPageMode.auto},
               options: const <PdfPageMode, (String, IconData)>{
                 PdfPageMode.single: ('Single', Icons.crop_portrait),
@@ -98,7 +89,7 @@ class _DisplaySettingsPanelState extends State<DisplaySettingsPanel> {
             _Row<bool>(
               title: 'Scroll direction',
               value: _settings.horizontal,
-              limit: EngineLimits.horizontal,
+              limit: horizontal,
               limited: const <bool>{true},
               options: const <bool, (String, IconData)>{
                 false: ('Vertical', Icons.swap_vert),
@@ -108,9 +99,9 @@ class _DisplaySettingsPanelState extends State<DisplaySettingsPanel> {
             ),
             SwitchListTile(
               title: const Text('Right to left'),
-              subtitle: Text(EngineLimits.rtl ?? 'For books that open from the right.'),
+              subtitle: Text(rtlLimit ?? 'For books that open from the right.'),
               value: _settings.rtl,
-              onChanged: EngineLimits.rtl != null
+              onChanged: rtlLimit != null
                   ? null
                   : (bool rtl) => _change(_settings.copyWith(rtl: rtl)),
             ),

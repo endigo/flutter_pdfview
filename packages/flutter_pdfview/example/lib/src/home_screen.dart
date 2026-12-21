@@ -1,4 +1,8 @@
+import 'dart:convert';
+
+import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'annotate_screen.dart';
 import 'demo_documents.dart';
@@ -25,10 +29,27 @@ class HomeScreen extends StatelessWidget {
     Navigator.push(context, MaterialPageRoute<void>(builder: (BuildContext context) => screen));
   }
 
-  void _read(BuildContext context, DemoDocument document) {
+  Future<void> _read(BuildContext context, DemoDocument document) async {
+    final SharedPreferences store = await SharedPreferences.getInstance();
+    if (!context.mounted) return;
+    final String key = 'reader.${document.asset}';
+    final Object? saved = store.get(key);
+    PdfReadingState? initial;
+    if (saved is String) {
+      try {
+        final Object? data = jsonDecode(saved);
+        if (data is Map<String, Object?>) initial = PdfReadingState.fromMap(data);
+      } on FormatException {
+        // An unreadable preference should never keep the reader from opening.
+      }
+    }
     _push(
       context,
       ReaderScreen(
+        initial: initial,
+        onChanged: (PdfReadingState state) async {
+          await store.setString(key, jsonEncode(state.toMap()));
+        },
         title: document.title,
         source: document.source,
         searchHint: document.searchHint,

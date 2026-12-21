@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../pdf_annotation.dart';
@@ -16,7 +17,9 @@ class MethodChannelPdfViewController
     implements
         PdfViewPlatformController,
         PdfOutlinePlatformController,
-        PdfSelectionPlatformController {
+        PdfSelectionPlatformController,
+        PdfLayoutPlatformController,
+        PdfZoomPlatformController {
   /// Connects to the view with the given platform view [id] and dispatches its
   /// events to [callbacks].
   MethodChannelPdfViewController(int id, PdfViewCallbacks callbacks)
@@ -145,6 +148,19 @@ class MethodChannelPdfViewController
     await _setScaleQueue;
     final Object? scale = await _channel.invokeMethod<Object?>('getScale');
     return (scale as num?)?.toDouble() ?? 1.0;
+  }
+
+  /// PDFKit (iOS) has a fitted scale of its own. The other native engines
+  /// do not know the method: their fitted page has scale 1.
+  @override
+  Future<double> getFitScale() async {
+    try {
+      final Object? scale = await _channel.invokeMethod<Object?>('getFitScale');
+      final double? value = (scale as num?)?.toDouble();
+      return value != null && value.isFinite && value > 0 ? value : 1.0;
+    } on MissingPluginException {
+      return 1.0;
+    }
   }
 
   @override
@@ -299,6 +315,28 @@ class MethodChannelPdfViewController
   Future<PdfTextMatch?> _activateMatch(String method, [Map<String, dynamic>? arguments]) async {
     final Object? raw = await _invokeTextMethod<Object?>(method, arguments);
     return raw is Map<Object?, Object?> ? PdfTextMatch.fromMap(raw) : null;
+  }
+
+  @override
+  Future<Set<PdfLayoutFeature>> getLayoutFeatures() async {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return const <PdfLayoutFeature>{
+        PdfLayoutFeature.horizontalPaging,
+        PdfLayoutFeature.doublePage,
+        PdfLayoutFeature.rtl,
+      };
+    }
+    try {
+      final List<String>? names = await _channel.invokeListMethod<String>('getLayoutFeatures');
+      return <PdfLayoutFeature>{
+        for (final PdfLayoutFeature feature in PdfLayoutFeature.values)
+          if (names?.contains(feature.name) ?? false) feature,
+      };
+    } on MissingPluginException {
+      // AndroidX ships together with the plugin and implements this method.
+      // The independently published AndroidPdfViewer (PDFium) 1.x predates it.
+      return const <PdfLayoutFeature>{PdfLayoutFeature.horizontalPaging};
+    }
   }
 
   /// A native side that does not know the method cannot read outlines.

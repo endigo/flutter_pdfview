@@ -122,6 +122,10 @@ void main() {
       await viewer.pump();
       final PdfViewPlatformController controller = viewer.controller!;
       expect(await controller.isTextLayerSupported(), isTrue);
+      expect(
+        await (controller as PdfLayoutPlatformController).getLayoutFeatures(),
+        containsAll(PdfLayoutFeature.values),
+      );
       final List<PdfTextMatch> matches = await viewer.search('alpha');
       expect(
         matches.map((PdfTextMatch match) => (match.pageIndex, match.matchIndex, match.text)),

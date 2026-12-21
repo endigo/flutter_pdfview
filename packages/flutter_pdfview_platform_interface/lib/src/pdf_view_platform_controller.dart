@@ -121,3 +121,32 @@ abstract class PdfViewPlatformController {
   /// Must be idempotent.
   void dispose();
 }
+
+/// Optional layout controls that vary between viewers.
+enum PdfLayoutFeature {
+  /// Pages can turn sideways.
+  horizontalPaging,
+
+  /// Pages can be shown in pairs.
+  doublePage,
+
+  /// Pages can be ordered right to left.
+  rtl,
+}
+
+/// Optional contract for controllers whose fitted page does not have scale 1.
+///
+/// Without it, a fitted page has [PdfViewPlatformController.getScale] 1.
+abstract interface class PdfZoomPlatformController {
+  /// The [PdfViewPlatformController.getScale] of a page fitted to the view now.
+  ///
+  /// It changes when the view is resized or rotated, so callers read it when
+  /// they need it rather than keeping it.
+  Future<double> getFitScale();
+}
+
+/// Optional contract for controllers that advertise their layout controls.
+abstract interface class PdfLayoutPlatformController {
+  /// The layouts this engine can display, independent of current settings.
+  Future<Set<PdfLayoutFeature>> getLayoutFeatures();
+}

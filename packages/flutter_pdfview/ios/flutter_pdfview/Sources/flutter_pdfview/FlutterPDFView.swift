@@ -162,6 +162,8 @@ final class PDFViewController: NSObject, FlutterPlatformView {
             pdfView.getPosition(call, result: result)
         case "getScale":
             pdfView.getScale(call, result: result)
+        case "getFitScale":
+            pdfView.getFitScale(call, result: result)
         case "setPosition":
             pdfView.setPosition(call, result: result)
         case "setScale":
@@ -1390,6 +1392,13 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
     func getScale(_: FlutterMethodCall, result: FlutterResult) {
         result(NSNumber(value: Float(pdfView.scaleFactor)))
+    }
+
+    /// The scale of a page fitted per fitPolicy at the current size. A resize
+    /// or rotation changes it and keeps the reader's zoom relative to it.
+    func getFitScale(_: FlutterMethodCall, result: FlutterResult) {
+        let fitScale = resolvedFitScale()
+        result(NSNumber(value: Float(fitScale.isFinite && fitScale > 0 ? fitScale : pdfView.scaleFactor)))
     }
 
     func setPosition(_ call: FlutterMethodCall, result: FlutterResult) {
