@@ -4,7 +4,9 @@ Native PDF viewing for Flutter — PDFKit on iOS, Jetpack [`androidx.pdf`][andro
 
 **Using the plugin? You want [`packages/flutter_pdfview`](packages/flutter_pdfview) —
 its README is the user-facing documentation, and it is what is published to
-[pub.dev][pub].** This file only describes the repository layout.
+[pub.dev][pub].** The same documentation, as a site with search and a live demo, is at
+<https://endigo.github.io/flutter_pdfview/> (source in [`website/`](website)). This file only
+describes the repository layout.
 
 ## Packages
 

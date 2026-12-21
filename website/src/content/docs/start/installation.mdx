@@ -1,0 +1,88 @@
+---
+title: Installation
+description: Add flutter_pdfview to a Flutter app and set up each platform.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+```yaml title="pubspec.yaml"
+dependencies:
+  flutter_pdfview: ^2.4.0
+  material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
+```
+
+Requires **Flutter 3.44.0** and **Dart 3.12.0** or later. Upgrading from 1.x? See
+[Migrating from 1.x](/start/migrating/).
+
+## Platform setup
+
+<Tabs syncKey="platform">
+<TabItem label="Android">
+
+The default engine needs Android 9 (API 28), Android Gradle Plugin 8.9.1 or later, and an
+app that compiles against SDK 36 and SDK extension 19. Set these in
+`android/app/build.gradle`:
+
+```groovy title="android/app/build.gradle"
+android {
+    compileSdk 36
+    compileSdkExtension 19   // required by androidx.pdf
+    defaultConfig {
+        minSdkVersion 28
+    }
+}
+```
+
+Need an older Android version or horizontal paging? Add another engine instead of raising
+the minimum: see [Android engines](/platforms/android/).
+
+</TabItem>
+<TabItem label="iOS">
+
+iOS 13 or later. With CocoaPods, make sure `ios/Podfile` has
+`platform :ios, '13.0'` or higher. Swift Package Manager is supported too.
+
+</TabItem>
+<TabItem label="macOS">
+
+To open `PdfSource.network` documents, the app's sandbox must allow outgoing connections.
+Add this to `macos/Runner/DebugProfile.entitlements` and
+`macos/Runner/Release.entitlements`:
+
+```xml
+<key>com.apple.security.network.client</key>
+<true/>
+```
+
+</TabItem>
+<TabItem label="Web">
+
+Nothing to set up. The renderer is a 5 MB WebAssembly module (about 2 MB with gzip), fetched
+when the first document opens. With a Content-Security-Policy, allow `worker-src 'self'` and
+`script-src 'self' 'wasm-unsafe-eval'`. See [Web and desktop](/platforms/web-desktop/).
+
+</TabItem>
+<TabItem label="Windows and Linux">
+
+Nothing to set up, and you do not need Rust: the first build downloads the renderer for its
+platform and checks its SHA-256 sum. See [Web and desktop](/platforms/web-desktop/) for
+supported systems.
+
+</TabItem>
+</Tabs>
+
+On mobile, no permissions are needed to open files your app owns, its assets, or documents
+the user picks with the system file picker.
+
+## Packages
+
+`flutter_pdfview` is the only package most apps need. The others are added for you, or
+chosen on purpose:
+
+| Package | When you need it |
+|---|---|
+| [`flutter_pdfview`](https://pub.dev/packages/flutter_pdfview) | Always. The widget, the iOS and default Android viewers. |
+| [`flutter_pdfview_rust`](https://pub.dev/packages/flutter_pdfview_rust) | Never by hand: included for the web, macOS, Windows and Linux. |
+| [`flutter_pdfview_android_rust`](https://pub.dev/packages/flutter_pdfview_android_rust) | Android 7+, horizontal paging, right-to-left, or the same viewer everywhere. |
+| [`flutter_pdfview_android_pdfium`](https://pub.dev/packages/flutter_pdfview_android_pdfium) | Android 5+, or the engine 1.x used. |
+| [`flutter_pdfview_platform_interface`](https://pub.dev/packages/flutter_pdfview_platform_interface) | Only to [write your own platform implementation](/project/architecture/). |

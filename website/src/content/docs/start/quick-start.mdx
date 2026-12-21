@@ -1,0 +1,63 @@
+---
+title: Quick start
+description: Show a PDF in a Flutter screen, then react to what the viewer does.
+---
+
+## Show a document
+
+```dart title="lib/manual_screen.dart"
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_pdfview/flutter_pdfview.dart';
+
+class ManualScreen extends StatelessWidget {
+  const ManualScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Manual')),
+      body: PDFView(
+        source: const PdfSource.asset('assets/manual.pdf'),
+        onError: (error) => debugPrint('PDF error: $error'),
+      ),
+    );
+  }
+}
+```
+
+List the file under `flutter: assets:` in your app's `pubspec.yaml`, as with any asset.
+
+:::tip
+Always pass `onError` while you develop. Every engine reports why a document did not open:
+file not found, asset not listed, not a PDF, a password needed, or an HTTP status.
+:::
+
+## React to the viewer
+
+`onViewCreated` hands you a [`PDFViewController`](/reference/controller/); the other
+callbacks tell you what the reader does.
+
+```dart
+PDFView(
+  source: const PdfSource.asset('assets/manual.pdf'),
+  colorMode: PdfColorMode.system, // follows Theme brightness
+  backgroundColor: Theme.of(context).colorScheme.surface,
+  onViewCreated: (PDFViewController controller) => _controller = controller,
+  onRender: (int? pages) => setState(() => _pages = pages ?? 0),
+  onPageChanged: (int? page, int? total) => setState(() => _page = page ?? 0),
+  onError: (Object error) => debugPrint('$error'),
+  onPageError: (int? page, Object error) => debugPrint('$page: $error'),
+)
+```
+
+## Next steps
+
+- [Load documents](/guides/loading-documents/) from files, URIs, bytes and URLs.
+- Build [page and zoom controls](/guides/navigation/) with the controller.
+- Lay out [two pages or turn sideways](/guides/page-layout/).
+- Add [search and selection](/guides/text-layer/).
+
+The example app's
+[`ReaderScreen`](https://github.com/endigo/flutter_pdfview/blob/main/packages/flutter_pdfview/example/lib/src/reader_screen.dart) is a complete reader: page slider, zoom, search,
+password prompt and error state. Its **Playground** screen shows every option live, with the
+`PDFView(...)` code for the current settings.

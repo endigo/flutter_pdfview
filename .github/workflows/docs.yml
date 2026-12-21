@@ -1,0 +1,75 @@
+name: Docs
+
+# Builds the documentation site in website/ and the example app for the web,
+# and publishes both to GitHub Pages: the site at /flutter_pdfview/, the app
+# at /flutter_pdfview/demo/. Pull requests build without publishing.
+on:
+  push:
+    branches: [main]
+    paths:
+      - website/**
+      - doc/**
+      - packages/**
+      - .github/workflows/docs.yml
+  pull_request:
+    paths:
+      - website/**
+      - doc/**
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build site and demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Build the WebAssembly engine
+        run: |
+          rustup target add wasm32-unknown-unknown
+          packages/flutter_pdfview_rust/tool/build_wasm.sh
+      - name: Resolve workspace
+        run: flutter pub get
+      - name: Build the example for the web
+        working-directory: packages/flutter_pdfview/example
+        run: flutter build web --wasm --release --base-href /flutter_pdfview/demo/ --output ../../../website/public/demo
+      - name: Build the site
+        working-directory: website
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: website/dist
+
+  deploy:
+    name: Publish to GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

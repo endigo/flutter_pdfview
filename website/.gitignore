@@ -1,0 +1,17 @@
+# build output
+dist/
+# generated types
+.astro/
+# dependencies
+node_modules/
+# copied from ../doc by scripts/copy-media.mjs
+public/media/
+# the example app, built into the site by .github/workflows/docs.yml
+public/demo/
+# logs
+npm-debug.log*
+# environment variables
+.env
+.env.production
+# macOS-specific files
+.DS_Store

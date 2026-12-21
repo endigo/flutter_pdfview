@@ -1,0 +1,23 @@
+---
+title: Migrating from 1.x
+description: What changes when you move an app from flutter_pdfview 1.x to 2.x.
+---
+
+1. **Flutter, Dart and Android requirements.** 2.x requires Flutter 3.44.0, Dart 3.12.0,
+   AGP 8.9.1, `compileSdk 36`, `compileSdkExtension 19` and `minSdkVersion 28`
+   ([Platform setup](/start/installation/#platform-setup)). To keep the 1.x engine and
+   Android 5.0+, add [`flutter_pdfview_android_pdfium`](/platforms/android/) instead.
+2. **Pages follow your theme.** `colorMode` defaults to `PdfColorMode.system`, so a dark app
+   theme now shows dark pages. Pass `colorMode: PdfColorMode.light` for the 1.x look. Replace
+   `nightMode: true` with `colorMode: PdfColorMode.dark` and remove any `nightMode: false`.
+3. **iOS applies settings changed on rebuild**: `enableSwipe`, `pageFling`, `colorMode`,
+   `backgroundColor`, `password`, zoom limits, `pageAlignment` and `preventLinkNavigation`.
+   1.x ignored them on iOS.
+4. **Android's default engine scrolls vertically only.** `swipeHorizontal`, `pageFling` and
+   `pageSnap` need an [opt-in engine](/platforms/android/), as do the PDFium quality settings.
+5. **iOS 13** is the minimum.
+6. **`fitEachPage` was removed.** Delete the argument and any reads of the property.
+7. **Optional:** replace copy-the-asset-to-a-file code with `PdfSource.asset(...)`, and
+   hand-rolled downloads with [`PdfSource.network(...)`](/guides/downloads/).
+
+The [CHANGELOG](https://github.com/endigo/flutter_pdfview/blob/main/packages/flutter_pdfview/CHANGELOG.md) lists every change.

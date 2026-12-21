@@ -1,0 +1,27 @@
+:root {
+	--sl-color-accent-low: #3b1219;
+	--sl-color-accent: #d6334a;
+	--sl-color-accent-high: #ffd2d8;
+}
+:root[data-theme='light'] {
+	--sl-color-accent-low: #ffe1e5;
+	--sl-color-accent: #c0213a;
+	--sl-color-accent-high: #5c0f1c;
+}
+.shots {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+	gap: 1rem;
+	margin-block: 1.5rem;
+}
+.shots figure {
+	margin: 0;
+	text-align: center;
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-3);
+}
+.shots img {
+	border-radius: 0.75rem;
+	box-shadow: var(--sl-shadow-md);
+	margin-block-end: 0.5rem;
+}
