@@ -94,7 +94,11 @@ flutter test integration_test/layout_test.dart   # two pages, right to left, fit
 flutter test integration_test/page_tap_test.dart
 flutter test integration_test/outline_test.dart
 
-# All of them in one build, as CI does
+# Run the 2.4 reader checks separately from the annotation suite.
+# For optional Android engines add --dart-define=PDFVIEW_ENGINE=rust or pdfium.
+flutter test integration_test/reader_test.dart
+
+# The combined CI suite
 flutter test integration_test/all_suites.dart
 ```
 
