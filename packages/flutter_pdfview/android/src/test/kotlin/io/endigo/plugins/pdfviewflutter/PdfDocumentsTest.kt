@@ -159,6 +159,38 @@ class PdfDocumentsTest {
     }
 
     @Test
+    fun anEmptyPasswordIsMissing() {
+        load = { _, password ->
+            assertNull(password)
+            throw PdfPasswordException("locked")
+        }
+        assertEquals("passwordMissing", call("open", file + ("password" to "")).code)
+    }
+
+    @Test
+    fun rejectsEmptyDataBeforeCreatingATemporaryFile() {
+        load = { _, _ -> error("Unexpected open") }
+        assertEquals("invalid", call("open", mapOf("pdfData" to byteArrayOf())).code)
+    }
+
+    @Test
+    fun retainsTheCopyUntilALateOpenFinishesAfterDetach() {
+        val loading = CompletableDeferred<PdfDocument>()
+        var copy: File? = null
+        load = { uri, _ ->
+            copy = File(requireNotNull(uri.path))
+            loading.await()
+        }
+        start("open", mapOf("pdfData" to byteArrayOf(1)))
+        await { copy != null }
+        documents.detach()
+        assertTrue(copy!!.exists())
+        loading.complete(pdf)
+        await { closed == 1 }
+        assertFalse(copy!!.exists())
+    }
+
+    @Test
     fun closesALateDocumentAfterDetach() {
         val loading = CompletableDeferred<PdfDocument>()
         load = { _, _ -> loading.await() }

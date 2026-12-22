@@ -74,6 +74,7 @@ internal class PdfDocuments(
     private suspend fun open(args: Map<*, *>): Map<String, Any> {
         require(listOf("filePath", "assetPath", "pdfData").count { args[it] != null } == 1)
         require(args["password"] == null || args["password"] is String)
+        if ((args["pdfData"] as? ByteArray)?.isEmpty() == true) throw OpenFailure("invalid")
         val password = (args["password"] as? String)?.takeIf { it.isNotEmpty() }
         val id = nextId++
         val source = PdfSource(context, id)
