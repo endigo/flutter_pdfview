@@ -73,6 +73,19 @@ void main() {
     expect(tasks.map((FakeRenderTask task) => task.request.pageIndex).toSet(), <int>{0, 1});
   });
 
+  test('includes a narrow right edge in the first column at phone widths', () async {
+    final Rig rig = Rig(ratio: 2.7)..update();
+    await rig.finish();
+    final requests = rig.document.tasks
+        .map((task) => task.request)
+        .where((request) => request.pageIndex == 0 && request.scale == 2.7);
+    expect(requests.map((r) => (r.x, r.y, r.width, r.height)), [
+      (0, 0, 1080, 1024),
+      (0, 1024, 1080, 596),
+    ]);
+    rig.renderer.dispose();
+  });
+
   test('a page that is small on screen needs no tiles', () async {
     final Rig rig = Rig(ratio: 1)..update();
     await rig.finish();

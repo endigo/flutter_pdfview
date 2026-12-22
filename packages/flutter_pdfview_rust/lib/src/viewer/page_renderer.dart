@@ -15,7 +15,7 @@ class PageRenderer extends ChangeNotifier {
   /// that fails to [onPageError] once.
   PageRenderer({required this.decodePixels, required this.onPageError});
 
-  /// The edge of a tile, in device pixels. Every tile makes the engine go
+  /// The usual edge of a tile, in device pixels. Every tile makes the engine go
   /// through the whole page, so small tiles would multiply that work.
   static const int tileSize = 1024;
 
@@ -136,14 +136,17 @@ class PageRenderer extends ChangeNotifier {
     if (shown.width <= 0 || shown.height <= 0) return;
     final int pageWidth = _pixels(_pageSizes[page].width * scale);
     final int pageHeight = _pixels(_pageSizes[page].height * scale);
-    int tileAt(double position) => (position * _devicePixelRatio / tileSize).floor();
+    // Avoid interpreting a whole page again for a narrow strip at the right.
+    final int tileWidth = pageWidth <= tileSize + tileSize ~/ 8 ? pageWidth : tileSize;
+    int columnAt(double position) => (position * _devicePixelRatio / tileWidth).floor();
+    int rowAt(double position) => (position * _devicePixelRatio / tileSize).floor();
     final int lastColumn = math.min(
-      tileAt(shown.right - pageRect.left),
-      (pageWidth - 1) ~/ tileSize,
+      columnAt(shown.right - pageRect.left),
+      (pageWidth - 1) ~/ tileWidth,
     );
-    final int lastRow = math.min(tileAt(shown.bottom - pageRect.top), (pageHeight - 1) ~/ tileSize);
-    for (int row = tileAt(shown.top - pageRect.top); row <= lastRow; row++) {
-      for (int column = tileAt(shown.left - pageRect.left); column <= lastColumn; column++) {
+    final int lastRow = math.min(rowAt(shown.bottom - pageRect.top), (pageHeight - 1) ~/ tileSize);
+    for (int row = rowAt(shown.top - pageRect.top); row <= lastRow; row++) {
+      for (int column = columnAt(shown.left - pageRect.left); column <= lastColumn; column++) {
         final TileKey key = TileKey(
           page: page,
           scale: scale,
@@ -155,9 +158,9 @@ class PageRenderer extends ChangeNotifier {
           key,
           () => _Job(
             key,
-            x: column * tileSize,
+            x: column * tileWidth,
             y: row * tileSize,
-            width: math.min(tileSize, pageWidth - column * tileSize),
+            width: math.min(tileWidth, pageWidth - column * tileWidth),
             height: math.min(tileSize, pageHeight - row * tileSize),
           ),
         );
