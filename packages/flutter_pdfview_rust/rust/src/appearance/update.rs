@@ -209,6 +209,13 @@ impl<'a> Trailer<'a> {
         })
     }
 
+    pub(super) fn carried_bytes(&self) -> usize {
+        self.carried
+            .iter()
+            .map(|(key, value)| key.len() + value.len() + 2)
+            .sum()
+    }
+
     pub(super) fn is_encrypted(&self) -> bool {
         self.carried
             .iter()
@@ -257,8 +264,19 @@ impl Update {
         }
     }
 
-    pub(super) fn full(&self) -> bool {
-        self.bytes.len() + self.offsets.len() * 7 >= super::MAX_UPDATE_BYTES
+    pub(super) fn checkpoint(&self) -> (usize, usize) {
+        (self.bytes.len(), self.offsets.len())
+    }
+
+    pub(super) fn rollback(&mut self, (bytes, offsets): (usize, usize)) {
+        self.bytes.truncate(bytes);
+        self.offsets.truncate(offsets);
+    }
+
+    pub(super) fn size_bound(&self, extra_objects: usize) -> usize {
+        // XRef header and footer, then a seven-byte row and up to two
+        // ten-digit /Index numbers with spaces for each object, including XRef.
+        self.bytes.len() + 256 + (self.offsets.len() + extra_objects + 1) * 29
     }
 
     pub(super) fn is_encrypted(&self) -> bool {

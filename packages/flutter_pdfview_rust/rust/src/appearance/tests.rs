@@ -542,6 +542,56 @@ fn replaces_escaped_keys_and_preserves_unrelated_spellings() {
 }
 
 #[test]
+fn oversized_ink_keeps_the_completed_appearance() {
+    let ink = format!(
+        "<< /Subtype/Ink /Rect[0 0 100 100] /InkList[[{}]] >>",
+        "10 10 90 90 ".repeat(400)
+    );
+    let mut data = page_with(
+        "",
+        &[
+            "<< /Subtype/Ink /Rect[0 0 100 100] /InkList[[1 1 50 50]] >>",
+            &ink,
+        ],
+    );
+    let pdf = Pdf::new(data.clone()).unwrap();
+    let tail = generate(&pdf, vec![(0, false)], 4096).unwrap();
+    assert!(tail.len() <= 4096);
+    data.extend(tail);
+    let updated = Pdf::new(data).unwrap();
+    assert!(!normal_appearance(&updated, 4).is_empty());
+    assert!(normal_appearance(&updated, 5).is_empty());
+}
+
+#[test]
+fn update_reserves_room_for_shared_fonts_and_xref() {
+    let data = page_with(
+        "",
+        &[
+            "<< /Subtype/Widget /FT/Tx /Rect[0 0 100 20] /V<FEFF0416> >>",
+            "<< /Subtype/Widget /FT/Tx /Rect[0 20 100 40] /V<FEFF04160443> >>",
+        ],
+    );
+    let pdf = Pdf::new(data.clone()).unwrap();
+    let mut writer = Writer::new(&pdf, 4096).unwrap();
+    let form = fields::AcroForm::new(&Dict::default());
+    for id in 4..=5 {
+        let id = ObjectIdentifier::new(id, 0);
+        let annot = pdf.xref().get::<Dict<'_>>(id).unwrap();
+        let job = job(id, &annot, &form).unwrap();
+        if id.obj_number == 5 {
+            writer.budget = writer.update.size_bound(0) + 1;
+        }
+        assert_eq!(writer.append(|w| w.job(&job)), Some(id.obj_number == 4));
+    }
+    let tail = writer.finish().unwrap();
+    assert!(tail.len() <= 4096);
+    let updated = Pdf::new([data, tail].concat()).unwrap();
+    assert!(!normal_appearance(&updated, 4).is_empty());
+    assert!(normal_appearance(&updated, 5).is_empty());
+}
+
+#[test]
 fn custom_cmap_without_code_zero() {
     let encoding = "begincmap\n1 begincodespacerange <8100><81FF> endcodespacerange\n1 begincidchar <8141> 34 endcidchar\nendcmap";
     let unicode = to_unicode_cmap(2, [(0x8141, 'Ж')].into_iter());
