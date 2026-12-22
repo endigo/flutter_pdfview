@@ -50,6 +50,7 @@ class PageRenderer extends ChangeNotifier {
   final Map<(int, double), _Grid> _grids = {};
   double? _lastOffset;
   bool _prefetch = false;
+  bool _jump = false;
   double _zoom = 1;
   double _devicePixelRatio = 1;
   bool _dark = false;
@@ -87,11 +88,12 @@ class PageRenderer extends ChangeNotifier {
     final double offset = viewport.mainOffset;
     final double extent = viewport.horizontal ? viewport.size.width : viewport.size.height;
     if (!settled || viewport.zoom != _zoom) {
-      _prefetch = false;
+      _prefetch = _jump = false;
     } else if (_lastOffset != null && offset != _lastOffset) {
       // After a jump either worker's next scan can evict the current page.
       // Resume prefetch when the viewport starts scrolling again.
-      _prefetch = (offset - _lastOffset!).abs() < extent;
+      _jump = (offset - _lastOffset!).abs() >= extent;
+      _prefetch = !_jump;
     }
     _lastOffset = offset;
     if (settled) {
@@ -151,6 +153,10 @@ class PageRenderer extends ChangeNotifier {
       }
     }
 
+    if (_jump && !kIsWeb && settled) {
+      _fillGap(wanted, viewport, current);
+    }
+
     // Requests are in display priority order. Pinned images cannot be evicted.
     int remaining = cache.maxBytes;
     wanted.removeWhere((TileKey key, _Job job) {
@@ -196,6 +202,30 @@ class PageRenderer extends ChangeNotifier {
     }
     _pump();
     if (settled) _dropStaleScales(viewport);
+  }
+
+  // A short jump can leave one missing page between two cached stretches.
+  // Complete that stretch only if it fits without displacing another tile.
+  void _fillGap(Map<TileKey, _Job> wanted, ViewportModel viewport, int current) {
+    if (wanted.isEmpty || wanted.values.any((job) => !job.fitted || !cache.contains(job.key))) {
+      return;
+    }
+    final (:first, :last) = viewport.visiblePages();
+    for (final (page, beyond) in [(first - 1, first - 2), (last + 1, last + 2)]) {
+      if (beyond < 0 || beyond >= _pageSizes.length || page % _workers == current % _workers) {
+        continue;
+      }
+      if (!cache.contains(_pageImage(beyond, targetScale(viewport, beyond)).key)) continue;
+      final job = _pageImage(page, targetScale(viewport, page));
+      if (job.width <= _maxEdge &&
+          job.height <= _maxEdge &&
+          job.pixels <= _wholePagePixels &&
+          job.pixels * 4 <= cache.maxBytes - cache.bytes &&
+          !cache.contains(job.key)) {
+        wanted[job.key] = job..fitted = true;
+        return;
+      }
+    }
   }
 
   double _previewScale(int page, double target) =>
@@ -355,7 +385,7 @@ class PageRenderer extends ChangeNotifier {
     _active.values.toList().forEach(_cancel);
     _grids.clear();
     _lastOffset = null;
-    _prefetch = false;
+    _prefetch = _jump = false;
     _failed.clear();
     _reportedPages.clear();
     cache.clear();

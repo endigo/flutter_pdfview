@@ -281,6 +281,20 @@ void main() {
     rig.renderer.dispose();
   });
 
+  test('a short jump fills a single gap only after visible pages arrive', () async {
+    final rig = Rig(size: const ui.Size(400, 830))..update();
+    await rig.finish();
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    rig.update();
+    await rig.finish();
+    final pages = rig.document.tasks.map((task) => task.request.pageIndex);
+    expect(pages, [1, 0, 4, 3]);
+    rig.update();
+    await rig.finish();
+    expect(pages, [1, 0, 4, 3, 2]);
+    rig.renderer.dispose();
+  }, skip: kIsWeb);
+
   test('only visible previews start during a zoom', () async {
     final Rig rig = Rig()..update(settled: false);
     await rig.finish();
