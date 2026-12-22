@@ -16,10 +16,10 @@ It was last checked on **December 22, 2026**. If something is out of date,
 
 - **flutter_pdfview** to show and read PDFs with a small app on phones: it uses the renderer of
   the system there, and one widget covers six platforms.
-- **[pdfx](https://pub.dev/packages/pdfx)** to turn pages into images with a small API, or to
-  support older Flutter versions.
-- **[pdfrx](https://pub.dev/packages/pdfrx)** to render single pages, place widgets on pages, read
-  the text of whole pages, or rearrange and combine PDFs.
+- **[pdfx](https://pub.dev/packages/pdfx)** to show PDFs or turn pages into images on older Flutter
+  versions.
+- **[pdfrx](https://pub.dev/packages/pdfrx)** to place widgets on pages, read the text of whole
+  pages, or rearrange and combine PDFs.
 - **[dart_pdf_editor](https://pub.dev/packages/dart_pdf_editor)** for a free editor: notes, drawing,
   forms and signatures that are saved in the PDF, with a ready-made interface.
 - **[Syncfusion PDF Viewer](https://pub.dev/packages/syncfusion_flutter_pdfviewer)**,
@@ -31,7 +31,7 @@ It was last checked on **December 22, 2026**. If something is out of date,
 
 | | flutter_pdfview | pdfx | pdfrx | dart_pdf_editor | Syncfusion | Nutrient | Apryse |
 |---|---|---|---|---|---|---|---|
-| Version checked | 2.4.0 | 2.11.1 | 3.8.1 | 16.6.0 | 36.1.28 | 6.1.0 | 1.0.1-63 |
+| Version checked | 2.5.0 | 2.11.1 | 3.8.1 | 16.6.0 | 36.1.28 | 6.1.0 | 1.0.1-63 |
 | License | MIT | MIT | MIT | Apache 2.0 | Paid, or free [community license](https://www.syncfusion.com/products/communitylicense) if you qualify | Paid | Paid |
 | Minimum Flutter | 3.44 | 3.29 | 3.50 | 3.47 | 3.44 | 3.44.6 | 1.12 |
 | Android, iOS | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -55,7 +55,7 @@ link has the details.
 | Dark pages | ✅ and sepia | — | ✅ | ✅ | — | ✅ | — |
 | Highlights | ✅ [drawn on top](/guides/annotations/) | With a page builder | With page overlays | ✅ in the PDF | ✅ in the PDF | ✅ in the PDF | ✅ in the PDF |
 | Your own widgets on a page | ❌ | With a page builder | ✅ | ✅ | — | — | — |
-| Render one page to an image | ❌ | ✅ | ✅ | ✅ | — | — | ✅ |
+| Render one page to an image | ✅ [some engines](/guides/pages-as-images/) | ✅ | ✅ | ✅ | — | — | ✅ |
 | Text of a whole page | ❌ | — | ✅ | ✅ | With [another package](https://pub.dev/packages/syncfusion_flutter_pdf) | — | — |
 | Fill in forms | ❌ | — | — | ✅ | ✅ | ✅ | ✅ |
 | Save changes into the PDF | ❌ | — | Pages only: reorder, combine, rotate | ✅ | ✅ | ✅ | ✅ |

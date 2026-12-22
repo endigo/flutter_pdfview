@@ -12,8 +12,11 @@ description: What flutter_pdfview does not do.
 - **Android's default engine** scrolls vertically only, has no right-to-left mode and cannot read
   outlines. Its text layer and password support need Android 15, or Android 11+ with the PDF
   system update. See [Android engines](/platforms/android/).
-- **The PDFium engine** has no text layer and no two-page mode. With
-  `animatePageChanges: false`, a zoomed page is dragged into the next one.
+- **The PDFium engine** has no text layer, no two-page mode and no
+  [pages as images](/guides/pages-as-images/). With `animatePageChanges: false`, a zoomed page is
+  dragged into the next one.
+- **[Pages as images](/guides/pages-as-images/)** have at most 8192 pixels on a side and 40 million
+  in all. Draw larger pages in parts.
 - **iOS, right-to-left pairs of pages with different sizes:** PDFKit draws them in the wrong
   places when they scroll vertically, or with `animatePageChanges: false`.
 - **Platform views:** some Flutter effects do not apply to the native viewer on iOS
