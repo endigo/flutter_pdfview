@@ -12,7 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fake_engine.dart';
 
 class Rig {
-  Rig({List<ui.Size>? pageSizes, this.ratio = 2}) : engine = FakeEngine(pageSizes: pageSizes) {
+  Rig({List<ui.Size>? pageSizes, this.ratio = 2, ui.Size size = const ui.Size(400, 600)})
+    : engine = FakeEngine(pageSizes: pageSizes) {
     document = FakeDocument(engine);
     renderer = PageRenderer(
       decodePixels: decoder.call,
@@ -21,7 +22,7 @@ class Rig {
     viewport.setLayout(
       PageLayout(
         pageSizes: engine.pageSizes,
-        viewport: const ui.Size(400, 600),
+        viewport: size,
         fitPolicy: FitPolicy.WIDTH,
         horizontal: false,
         paged: false,
@@ -40,8 +41,13 @@ class Rig {
   late final FakeDocument document;
   late final PageRenderer renderer;
 
-  void update({bool settled = true, bool dark = false}) =>
-      renderer.update(viewport: viewport, devicePixelRatio: ratio, dark: dark, settled: settled);
+  void update({bool settled = true, bool dark = false, bool opening = false}) => renderer.update(
+    viewport: viewport,
+    devicePixelRatio: ratio,
+    dark: dark,
+    settled: settled,
+    opening: opening,
+  );
 
   Future<void> finish() async {
     for (int i = 0; i < 200 && !renderer.isIdle; i++) {
@@ -58,31 +64,81 @@ class Rig {
 }
 
 void main() {
-  test('draws a whole page first, then sharp tiles of what is visible', () async {
-    final Rig rig = Rig()..update();
+  test('opening still shows a preview before the fitted page', () async {
+    final Rig rig = Rig()..update(opening: true);
     await rig.finish();
-    final List<FakeRenderTask> tasks = rig.document.tasks;
-    // 400 x 600 points at two device pixels per point.
-    expect(tasks[0].request.pageIndex, 0);
-    expect(tasks[0].request.height, 768);
-    expect(tasks[0].request.scale, closeTo(768 / 600, 1e-9));
-    expect(tasks[1].request.scale, 2);
-    expect((tasks[1].request.width, tasks[1].request.height), (800, 1024));
-    expect((tasks[2].request.y, tasks[2].request.height), (1024, 176));
-    // The next page is only prepared, the ones after it are not touched.
-    expect(tasks.map((FakeRenderTask task) => task.request.pageIndex).toSet(), <int>{0, 1});
+    final requests = rig.document.tasks.map((task) => task.request);
+    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [(0, 512, 768), (0, 800, 1200)]);
+    rig.renderer.dispose();
   });
 
-  test('fits a narrow right edge into the first column within the tile byte budget', () async {
+  test('a jump renders the fitted page once and scrolling resumes prefetch', () async {
     final Rig rig = Rig(ratio: 2.7)..update();
     await rig.finish();
-    final requests = rig.document.tasks
-        .map((task) => task.request)
-        .where((request) => request.pageIndex == 0 && request.scale == 2.7);
-    expect(requests.map((r) => (r.x, r.y, r.width, r.height)), [
-      (0, 0, 1080, 970),
-      (0, 970, 1080, 650),
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    rig.update();
+    await rig.finish();
+    final requests = rig.document.tasks.map((task) => task.request);
+    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [
+      (0, 1080, 1620),
+      (3, 1080, 1620),
     ]);
+    rig.viewport.scrollTo(rig.viewport.offset + const ui.Offset(0, 2));
+    rig.update();
+    await rig.finish();
+    expect(requests.map((r) => r.pageIndex), containsAll([2, 4]));
+    rig.renderer.dispose();
+  });
+
+  test('a phone zoom uses one tile and panning adds only adjacent tiles', () async {
+    final Rig rig = Rig(
+      pageSizes: const [ui.Size(595, 842)],
+      size: const ui.Size(360, 800),
+      ratio: 3,
+    )..update();
+    await rig.finish();
+    rig.viewport.zoomTo(2.5, const ui.Offset(180, 400));
+    rig.update();
+    await rig.finish();
+    final requests = rig.document.tasks.skip(1).map((task) => task.request);
+    final first = requests.single;
+    expect(first.scale, closeTo(2700 / 595, 1e-9));
+    expect(first.x, lessThanOrEqualTo(810));
+    expect(first.y, lessThanOrEqualTo(710));
+    expect(first.x + first.width, greaterThanOrEqualTo(1890));
+    expect(first.y + first.height, greaterThanOrEqualTo(3110));
+
+    rig.viewport.scrollTo(rig.viewport.maxOffset);
+    rig.update();
+    await rig.finish();
+    final regions = requests
+        .map(
+          (r) => ui.Rect.fromLTWH(
+            r.x.toDouble(),
+            r.y.toDouble(),
+            r.width.toDouble(),
+            r.height.toDouble(),
+          ),
+        )
+        .toList();
+    final visible = rig.viewport.maxOffset * 3 & const ui.Size(1080, 2400);
+    double covered = 0;
+    for (int i = 0; i < regions.length; i++) {
+      final ui.Rect part = regions[i].intersect(visible);
+      if (!part.isEmpty) covered += part.width * part.height;
+      expect(regions.skip(i + 1).any(regions[i].overlaps), isFalse);
+    }
+    expect(covered, closeTo(1080 * 2400, 0.01));
+    rig.renderer.dispose();
+  });
+
+  test('large views fall back to bounded tiles', () async {
+    final Rig rig = Rig(ratio: 5)..update();
+    await rig.finish();
+    final requests = rig.document.tasks.map((task) => task.request).where((r) => r.scale == 5);
+    expect(requests.length, greaterThan(1));
+    expect(requests.every((r) => r.width <= 1024 && r.height <= 1024), isTrue);
+    expect(requests.fold<int>(0, (total, r) => total + r.width * r.height), 2000 * 3000);
     rig.renderer.dispose();
   });
 
@@ -100,6 +156,27 @@ void main() {
     expect(rig.document.tasks, hasLength(PageRenderer.maxConcurrent));
     gate.complete();
     await rig.finish();
+    rig.renderer.dispose();
+  });
+
+  test('cancelled uploads still count against the pixel budget', () async {
+    final Rig rig = Rig(
+      pageSizes: const [ui.Size(595, 842)],
+      size: const ui.Size(360, 800),
+      ratio: 3,
+    )..update();
+    await rig.finish();
+    final gate = rig.decoder.gate = Completer<void>();
+    for (final zoom in [2.5, 3.0]) {
+      rig.viewport.zoomTo(zoom, const ui.Offset(180, 400));
+      rig.update();
+      await pumpEventQueue();
+    }
+    expect(rig.document.tasks, hasLength(2));
+    gate.complete();
+    await rig.finish();
+    expect(rig.document.tasks.last.request.scale, closeTo(3240 / 595, 1e-9));
+    expect(rig.decoder.alive, rig.renderer.cache.length);
     rig.renderer.dispose();
   });
 
@@ -122,7 +199,7 @@ void main() {
   test('a settled zoom goes straight from the visible preview to its new tiles', () async {
     final Rig rig = Rig();
     final Completer<void> gate = rig.engine.renderGate = Completer<void>();
-    rig.update();
+    rig.update(opening: true);
     rig.viewport.zoomTo(3, ui.Offset.zero);
     rig.update(settled: false);
     rig.update();
@@ -133,14 +210,13 @@ void main() {
     rig.renderer.dispose();
   });
 
-  test('previews every visible page, then finishes the current one', () async {
+  test('renders the current page before the other visible pages', () async {
     final Rig rig = Rig();
     rig.viewport.scrollTo(const ui.Offset(0, 450));
     rig.update();
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request);
-    expect(requests.take(3).map((r) => (r.pageIndex, r.height)), [(0, 768), (1, 768), (1, 1024)]);
-    expect(requests.skip(3).any((r) => r.pageIndex == 1 && r.y == 1024), isTrue);
+    expect(requests.map((r) => (r.pageIndex, r.height)), [(1, 1200), (0, 1200)]);
     rig.renderer.dispose();
   });
 
@@ -188,6 +264,7 @@ void main() {
 
   test('reports a page that fails once and goes on with the others', () async {
     final Rig rig = Rig()..engine.brokenPages.add(0);
+    rig.viewport.scrollTo(const ui.Offset(0, 100));
     for (int i = 0; i < 3; i++) {
       rig.update();
       await rig.finish();

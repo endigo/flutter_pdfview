@@ -109,8 +109,8 @@ class ScenePainter extends CustomPainter {
   }
 
   static double _order(Tile tile, double target) {
-    if (tile.key.isPreview) return tile.key.scale - 1e9;
-    return tile.key.scale == target ? double.infinity : tile.key.scale;
+    if (tile.key.scale == target) return double.infinity;
+    return tile.key.isPreview ? tile.key.scale - 1e9 : tile.key.scale;
   }
 
   /// Draws the app's marks, the search matches and the selection on the visible

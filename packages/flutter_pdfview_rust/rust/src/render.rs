@@ -246,6 +246,42 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_tiles_join_like_a_single_render() {
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let pdf = Pdf::new(bytes.to_vec()).unwrap();
+        let mut local = Local::default();
+        let mut draw = |x, y, width, height| {
+            local
+                .draw(
+                    &pdf,
+                    Tile {
+                        index: 0,
+                        scale: 2700. / 612.,
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                )
+                .unwrap()
+        };
+        let whole = draw(512, 256, 1536, 1536);
+        for (x, width) in [(0, 256), (256, 1280)] {
+            for (y, height) in [(0, 288), (288, 1248)] {
+                let tile = draw(512 + x, 256 + y, width, height);
+                let stride = usize::from(width) * 4;
+                for (row, pixels) in tile.data_as_u8_slice().chunks_exact(stride).enumerate() {
+                    let start = ((y as usize + row) * 1536 + x as usize) * 4;
+                    assert!(
+                        pixels == &whole.data_as_u8_slice()[start..start + stride],
+                        "tile ({x}, {y}), row {row}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn premultiplied_matrix() {
         let mut pixels = [0, 0, 0, 0, 128, 0, 0, 128, 20, 30, 40, 100, 255, 0, 0, 255];
         dark(&mut pixels);

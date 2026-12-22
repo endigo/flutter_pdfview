@@ -320,6 +320,7 @@ class ViewerCore {
     _updateScheduled = false;
     if (_disposed || viewport.layout == null) return;
     _reportPage();
+    final bool opening = _renderPending;
     if (_renderPending) {
       _renderPending = false;
       _drawn = (viewport.offset, viewport.zoom);
@@ -337,6 +338,7 @@ class ViewerCore {
       devicePixelRatio: devicePixelRatio,
       dark: options.dark,
       settled: settled,
+      opening: opening,
     );
     _loadContent(linksToo: settled && !motion.isActive);
   }

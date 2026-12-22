@@ -8,8 +8,7 @@ import '../engine/engine.dart';
 import 'tile_cache.dart';
 import 'viewport_model.dart';
 
-/// Renders the pages near the viewport: first each whole page at a low
-/// resolution, then sharp tiles of the part that is visible.
+/// Renders visible pages and prepares nearby tiles while scrolling.
 class PageRenderer extends ChangeNotifier {
   /// Creates a renderer that decodes with [decodePixels] and reports each page
   /// that fails to [onPageError] once.
@@ -18,6 +17,10 @@ class PageRenderer extends ChangeNotifier {
   /// The usual edge of a tile, in device pixels. Every tile makes the engine go
   /// through the whole page, so small tiles would multiply that work.
   static const int tileSize = 1024;
+
+  static const int _maxPixels = maxConcurrent * tileSize * tileSize;
+  static const int _maxEdge = 4096;
+  static const int _wholePagePixels = 2 * tileSize * tileSize;
 
   /// The longest edge of a whole-page preview, in device pixels.
   static const int previewSize = 768;
@@ -38,9 +41,13 @@ class PageRenderer extends ChangeNotifier {
   List<ui.Size> _pageSizes = const <ui.Size>[];
   final Map<TileKey, _Job> _active = <TileKey, _Job>{};
   _Job? _rendering;
+  int _pendingPixels = 0;
   List<_Job> _queue = <_Job>[];
   final Set<TileKey> _failed = <TileKey>{};
   final Set<int> _reportedPages = <int>{};
+  final Map<(int, double), _Grid> _grids = {};
+  double? _lastOffset;
+  bool _prefetch = false;
   double _zoom = 1;
   double _devicePixelRatio = 1;
   bool _dark = false;
@@ -68,12 +75,22 @@ class PageRenderer extends ChangeNotifier {
     required double devicePixelRatio,
     required bool dark,
     required bool settled,
+    bool opening = false,
   }) {
     if (_document == null || viewport.layout == null || _disposed) return;
     if (dark != _dark) {
       _dark = dark;
       cache.removeWhere((TileKey key) => key.dark != dark);
     }
+    final double offset = viewport.mainOffset;
+    final double extent = viewport.horizontal ? viewport.size.width : viewport.size.height;
+    // Only prefetch on a scroll. A speculative page change evicts the worker's decoded scan.
+    if (!settled || viewport.zoom != _zoom) {
+      _prefetch = false;
+    } else if (_lastOffset != null && offset != _lastOffset) {
+      _prefetch = (offset - _lastOffset!).abs() < extent;
+    }
+    _lastOffset = offset;
     if (settled) {
       _zoom = viewport.zoom;
       _devicePixelRatio = devicePixelRatio;
@@ -83,28 +100,38 @@ class PageRenderer extends ChangeNotifier {
     cache.maxBytes = (viewBytes * 5).round().clamp(64 << 20, 512 << 20);
 
     final ui.Rect view = ui.Offset.zero & viewport.size;
-    final double margin = (viewport.horizontal ? view.width : view.height) / 2;
+    final double margin = extent / 2;
     final ui.Rect near = viewport.horizontal
         ? ui.Rect.fromLTRB(view.left - margin, view.top, view.right + margin, view.bottom)
         : ui.Rect.fromLTRB(view.left, view.top - margin, view.right, view.bottom + margin);
-    // Finish visible tiles while the worker still holds that page's decoded scan.
     final Map<TileKey, _Job> wanted = <TileKey, _Job>{};
     final int current = viewport.currentPage;
-    // No visible page stays blank while another one gets its sharp tiles.
-    final ({int first, int last}) visible = viewport.visiblePages();
-    for (int page = visible.first; page <= visible.last; page++) {
-      if (page != current) _addPreview(wanted, viewport, page);
-    }
     for (final (ui.Rect area, double extra) in <(ui.Rect, double)>[(view, 0), (near, margin)]) {
-      if (!settled && extra > 0) break;
-      final ({int first, int last}) pages = viewport.visiblePages(extra);
+      if (extra > 0 && !_prefetch) break;
+      final (:int first, :int last) = viewport.visiblePages(extra);
       void addPage(int page) {
-        _addPreview(wanted, viewport, page);
-        if (settled) _addTiles(wanted, viewport, page, area);
+        final ui.Rect rect = viewport.pageRect(page);
+        final ui.Rect shown = rect.intersect(area);
+        if (shown.isEmpty) return;
+        final double scale = targetScale(viewport, page);
+        final ui.Size size = _pageSizes[page] * scale;
+        final int width = _pixels(size.width);
+        final int height = _pixels(size.height);
+        final bool whole =
+            width <= _maxEdge && height <= _maxEdge && width * height <= _wholePagePixels;
+        if (!settled || opening || !whole) {
+          _addPreview(wanted, page, scale);
+        }
+        if (!settled) return;
+        if (whole) {
+          _addPageImage(wanted, page, scale);
+        } else {
+          _addTiles(wanted, page, scale, shown.shift(-rect.topLeft), width, height);
+        }
       }
 
-      if (current >= pages.first && current <= pages.last) addPage(current);
-      for (int page = pages.first; page <= pages.last; page++) {
+      if (current >= first && current <= last) addPage(current);
+      for (int page = first; page <= last; page++) {
         if (page != current) addPage(page);
       }
     }
@@ -112,7 +139,7 @@ class PageRenderer extends ChangeNotifier {
     // Requests are in display priority order. Pinned images cannot be evicted.
     int remaining = cache.maxBytes;
     wanted.removeWhere((TileKey key, _Job job) {
-      final int bytes = job.width * job.height * 4;
+      final int bytes = job.pixels * 4;
       if (bytes > remaining) return true;
       remaining -= bytes;
       return false;
@@ -124,6 +151,11 @@ class PageRenderer extends ChangeNotifier {
     }
     wanted.keys.forEach(cache.touch);
     cache.trim();
+    _grids.removeWhere((id, _) {
+      final (page, scale) = id;
+      bool matches(TileKey key) => key.page == page && !key.isPreview && key.scale == scale;
+      return !wanted.keys.any(matches) && !cache.tilesOf(page).any((tile) => matches(tile.key));
+    });
     _queue = <_Job>[
       for (final _Job job in wanted.values)
         if (!cache.contains(job.key) && !_active.containsKey(job.key) && !_failed.contains(job.key))
@@ -136,8 +168,19 @@ class PageRenderer extends ChangeNotifier {
   double _previewScale(int page, double target) =>
       math.min(target, previewSize / math.max(1, _pageSizes[page].longestSide));
 
-  void _addPreview(Map<TileKey, _Job> wanted, ViewportModel viewport, int page) {
-    final double scale = _previewScale(page, targetScale(viewport, page));
+  void _addPreview(Map<TileKey, _Job> wanted, int page, double target) {
+    // A fitted page already in memory can stand in for a low resolution preview.
+    final double scale =
+        cache
+            .tilesOf(page)
+            .where((tile) => tile.key.isPreview)
+            .map((tile) => tile.key.scale)
+            .firstOrNull ??
+        _previewScale(page, target);
+    _addPageImage(wanted, page, scale);
+  }
+
+  void _addPageImage(Map<TileKey, _Job> wanted, int page, double scale) {
     final TileKey key = TileKey.preview(page: page, scale: scale, dark: _dark);
     final ui.Size size = _pageSizes[page] * scale;
     wanted.putIfAbsent(
@@ -146,46 +189,31 @@ class PageRenderer extends ChangeNotifier {
     );
   }
 
-  void _addTiles(Map<TileKey, _Job> wanted, ViewportModel viewport, int page, ui.Rect area) {
-    final double scale = targetScale(viewport, page);
-    if (_previewScale(page, scale) == scale) return;
-    final ui.Rect pageRect = viewport.pageRect(page);
-    final ui.Rect shown = pageRect.intersect(area);
-    if (shown.width <= 0 || shown.height <= 0) return;
-    final int pageWidth = _pixels(_pageSizes[page].width * scale);
-    final int pageHeight = _pixels(_pageSizes[page].height * scale);
-    // Avoid interpreting a whole page again for a narrow strip at the right.
-    final int tileWidth = pageWidth <= tileSize + tileSize ~/ 8 ? pageWidth : tileSize;
-    final int tileHeight = math.min(tileSize, tileSize * tileSize ~/ tileWidth);
-    int columnAt(double position) => (position * _devicePixelRatio / tileWidth).floor();
-    int rowAt(double position) => (position * _devicePixelRatio / tileHeight).floor();
-    final int lastColumn = math.min(
-      columnAt(shown.right - pageRect.left),
-      (pageWidth - 1) ~/ tileWidth,
+  void _addTiles(
+    Map<TileKey, _Job> wanted,
+    int page,
+    double scale,
+    ui.Rect shown,
+    int pageWidth,
+    int pageHeight,
+  ) {
+    final ui.Rect pixels = ui.Rect.fromLTRB(
+      shown.left * _devicePixelRatio,
+      shown.top * _devicePixelRatio,
+      shown.right * _devicePixelRatio,
+      shown.bottom * _devicePixelRatio,
     );
-    final int lastRow = math.min(
-      rowAt(shown.bottom - pageRect.top),
-      (pageHeight - 1) ~/ tileHeight,
-    );
-    for (int row = rowAt(shown.top - pageRect.top); row <= lastRow; row++) {
-      for (int column = columnAt(shown.left - pageRect.left); column <= lastColumn; column++) {
-        final TileKey key = TileKey(
-          page: page,
-          scale: scale,
-          dark: _dark,
-          column: column,
-          row: row,
-        );
-        wanted.putIfAbsent(
-          key,
-          () => _Job(
-            key,
-            x: column * tileWidth,
-            y: row * tileHeight,
-            width: math.min(tileWidth, pageWidth - column * tileWidth),
-            height: math.min(tileHeight, pageHeight - row * tileHeight),
-          ),
-        );
+    // Keep the same grid as the user pans, even if a tile is still in flight.
+    final _Grid grid = _grids.putIfAbsent((
+      page,
+      scale,
+    ), () => _Grid.cover(pixels, pageWidth, pageHeight));
+    final rows = grid.rows.intersect(pixels.top, pixels.bottom, pageHeight);
+    final columns = grid.columns.intersect(pixels.left, pixels.right, pageWidth);
+    for (final (int y, int height) in rows) {
+      for (final (int x, int width) in columns) {
+        final TileKey key = TileKey(page: page, scale: scale, dark: _dark, column: x, row: y);
+        wanted.putIfAbsent(key, () => _Job(key, x: x, y: y, width: width, height: height));
       }
     }
   }
@@ -198,7 +226,9 @@ class PageRenderer extends ChangeNotifier {
     if (!isIdle) return;
     cache.removeWhere((TileKey key) {
       final double target = targetScale(viewport, key.page);
-      return key.scale != (key.isPreview ? _previewScale(key.page, target) : target);
+      if (cache.pinned.contains(key)) return false;
+      return key.scale != target &&
+          !(key.isPreview && key.scale == _previewScale(key.page, target));
     });
   }
 
@@ -206,7 +236,9 @@ class PageRenderer extends ChangeNotifier {
     // Each document has one render worker. Keep the next request here until
     // that worker is free so a jump can still replace it during a slow render.
     if (_rendering != null || _active.length >= maxConcurrent || _queue.isEmpty) return;
+    if (_pendingPixels + _queue.first.pixels > _maxPixels) return;
     final _Job job = _queue.removeAt(0);
+    _pendingPixels += job.pixels;
     _active[job.key] = _rendering = job;
     unawaited(_run(job));
   }
@@ -257,11 +289,11 @@ class PageRenderer extends ChangeNotifier {
         if (_reportedPages.add(job.key.page)) onPageError(job.key.page, error);
       }
     }
-    // A cancelled job already gave up its place.
-    if (job.cancelled) return;
-    _active.remove(job.key);
+    // Cancelling an upload cannot release its pixels until the decoder returns.
+    _pendingPixels -= job.pixels;
+    if (!job.cancelled) _active.remove(job.key);
     _pump();
-    notifyListeners();
+    if (!job.cancelled) notifyListeners();
   }
 
   void _cancel(_Job job) {
@@ -275,6 +307,9 @@ class PageRenderer extends ChangeNotifier {
     _queue = <_Job>[];
     _rendering = null;
     _active.values.toList().forEach(_cancel);
+    _grids.clear();
+    _lastOffset = null;
+    _prefetch = false;
     _failed.clear();
     _reportedPages.clear();
     cache.clear();
@@ -297,6 +332,56 @@ class _Job {
   final int y;
   final int width;
   final int height;
+  int get pixels => width * height;
   PdfRenderTask? task;
   bool cancelled = false;
+}
+
+class _Grid {
+  const _Grid(this.columns, this.rows);
+
+  factory _Grid.cover(ui.Rect pixels, int width, int height) {
+    // Align image sampling with the original 1024 px tiles.
+    final columns = _Axis.cover(pixels.left, pixels.right, width, 256);
+    final rows = _Axis.cover(pixels.top, pixels.bottom, height, 16);
+    if (columns.step <= PageRenderer._maxEdge &&
+        rows.step <= PageRenderer._maxEdge &&
+        columns.step * rows.step <= PageRenderer._maxPixels) {
+      return _Grid(columns, rows);
+    }
+    const axis = _Axis(0, PageRenderer.tileSize);
+    return const _Grid(axis, axis);
+  }
+
+  final _Axis columns;
+  final _Axis rows;
+}
+
+class _Axis {
+  const _Axis(this.origin, this.step);
+
+  factory _Axis.cover(double start, double end, int length, int alignment) {
+    final int origin = start ~/ alignment * alignment;
+    final int extent = ((end - origin) / alignment).ceil() * alignment;
+    return _Axis(origin, math.min(length, math.max(PageRenderer.tileSize, extent)));
+  }
+
+  final int origin;
+  final int step;
+
+  Iterable<(int, int)> intersect(double start, double end, int length) sync* {
+    // Outside the initial view, a pan needs only a strip along its edge.
+    const int strip = PageRenderer.tileSize;
+    final int first = origin + ((start - origin) / strip).floor() * strip;
+    for (int at = first; at < origin && at < end; at += strip) {
+      final int left = math.max(0, at);
+      yield (left, at + strip - left);
+    }
+    final int limit = math.min(origin + step, length);
+    if (start < limit && end > origin) yield (origin, limit - origin);
+    final int after = limit + math.max(0, (start - limit) ~/ strip) * strip;
+    for (int at = after; at < end && at < length; at += strip) {
+      yield (at, math.min(strip, length - at));
+    }
+  }
 }
