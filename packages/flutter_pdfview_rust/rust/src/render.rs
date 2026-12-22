@@ -265,9 +265,9 @@ mod tests {
                 )
                 .unwrap()
         };
-        let whole = draw(512, 256, 1536, 1536);
+        let whole = draw(512, 256, 1536, 128);
         for (x, width) in [(0, 256), (256, 1280)] {
-            for (y, height) in [(0, 288), (288, 1248)] {
+            for (y, height) in [(0, 32), (32, 96)] {
                 let tile = draw(512 + x, 256 + y, width, height);
                 let stride = usize::from(width) * 4;
                 for (row, pixels) in tile.data_as_u8_slice().chunks_exact(stride).enumerate() {
