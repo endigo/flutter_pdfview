@@ -40,6 +40,7 @@ class ViewerInput implements ViewerGestureHandler {
   final ValueNotifier<bool> dragging = ValueNotifier<bool>(false);
 
   _Drag _drag = _Drag.none;
+  bool _touchDrag = false;
   int _startPage = 0;
   Offset _startOffset = Offset.zero;
 
@@ -169,6 +170,7 @@ class ViewerInput implements ViewerGestureHandler {
     focusNode.requestFocus();
     _startPage = core.viewport.layout == null ? 0 : core.viewport.currentPage;
     _startOffset = core.viewport.offset;
+    _touchDrag = kind == PointerDeviceKind.touch;
     _travel = Offset.zero;
     _drag = _Drag.pan;
     dragging.value = true;
@@ -236,6 +238,9 @@ class ViewerInput implements ViewerGestureHandler {
           core.viewport.layout != null &&
           core.navigator.swipeToPage(start: _startOffset, travel: travel, velocity: -velocity);
       if (!jumped) core.navigator.release(startPage: _startPage, velocity: -velocity);
+    }
+    if (_drag == _Drag.pan && _touchDrag && _travel == null && !core.motion.isActive) {
+      core.settleZoom();
     }
     _endDrag();
   }
