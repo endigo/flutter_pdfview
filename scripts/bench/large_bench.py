@@ -41,7 +41,8 @@ class Native:
 
     def draw(self, page):
         out = ffi.create_string_buffer(595 * 842 * 4)
-        result = lib.fpv_render(self.doc, page, 1., 0, 0, 595, 842, 0, 0, out, len(out))
+        order = (0,) if lib.fpv_abi_version() >= 4 else ()
+        result = lib.fpv_render(self.doc, page, 1., 0, 0, 595, 842, 0, *order, out, len(out))
         if result:
             raise RuntimeError(result)
 

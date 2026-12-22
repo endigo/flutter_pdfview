@@ -311,10 +311,10 @@ impl Layer {
             }
         };
         if source == dest {
-            return Some(match samples {
+            return match samples {
                 ImageData::Rgb(color) => expand_in_place(color.data, rgb),
                 ImageData::Luma(gray) => expand_in_place(gray.data, luma),
-            });
+            };
         }
         let scaler = Scaler::new(ResamplingFunction::Hermite);
         let (pixels, capacity) = match &samples {
@@ -345,9 +345,10 @@ impl Layer {
 fn expand_in_place<const N: usize>(
     mut data: Vec<u8>,
     rgba: impl Fn(&[u8; N]) -> [u8; 4],
-) -> Vec<u8> {
+) -> Option<Vec<u8>> {
     let count = data.len() / N;
-    data.reserve_exact(count * 4 - data.len());
+    // On the web a failed allocation would close every open document.
+    data.try_reserve_exact(count * 4 - data.len()).ok()?;
     data.resize(count * 4, 0);
     let mut block = [[0; N]; 256];
     for start in (0..count).step_by(block.len()).rev() {
@@ -359,7 +360,7 @@ fn expand_in_place<const N: usize>(
             *dst = rgba(src);
         }
     }
-    data.into_boxed_slice().into_vec()
+    Some(data.into_boxed_slice().into_vec())
 }
 
 fn resize<const N: usize>(

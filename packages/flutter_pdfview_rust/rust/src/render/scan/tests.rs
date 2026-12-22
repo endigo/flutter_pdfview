@@ -132,8 +132,8 @@ fn ordinary_text_and_paths_skip_scan_probe() {
 fn in_place_conversion_handles_partial_blocks() {
     let data: Vec<_> = (0..800).map(|i| i as u8).collect();
     for n in [1, 255, 256, 257] {
-        let rgb = expand_in_place(data[..3 * n].to_vec(), |&[r, g, b]| [r, g, b, 255]);
-        let gray = expand_in_place(data[..n].to_vec(), |&[v]| [v, v, v, 255]);
+        let rgb = expand_in_place(data[..3 * n].to_vec(), |&[r, g, b]| [r, g, b, 255]).unwrap();
+        let gray = expand_in_place(data[..n].to_vec(), |&[v]| [v, v, v, 255]).unwrap();
         for i in 0..n {
             assert_eq!(
                 rgb[i * 4..][..4],
