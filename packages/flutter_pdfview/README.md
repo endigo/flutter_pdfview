@@ -797,7 +797,8 @@ The limits are 8,192 pixels per side (`PdfDocument.maxImageSide`) and 16,777,216
 (`PdfDocument.maxImagePixels`). Use `crop` for larger pages. Even with a crop, the full page at
 the requested scale must fit within 16,777,216 pixels per side. The Rust engine accepts PDFs
 up to 1 GiB on 64-bit native platforms and 512 MiB on 32-bit Android and the web. Opening and
-drawing a PDF can require more memory than its file size.
+drawing a PDF can require more memory than its file size. On Android, Linux and Windows,
+the Rust engine can use up to the file size in temporary storage for large local files.
 
 `PdfPageThumbnail` draws a page as large as it is laid out, for page previews and grids:
 

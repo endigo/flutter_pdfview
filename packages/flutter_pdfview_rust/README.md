@@ -75,8 +75,12 @@ documents, add this to `macos/Runner/DebugProfile.entitlements` and
 ## Limitations
 
 - The input limit is 1 GiB on 64-bit native platforms and 512 MiB on 32-bit Android
-  and the web. Available memory can be lower. Native file opens keep one snapshot
-  in memory, so changing or deleting the file after open leaves the document intact.
+  and the web. Available memory can be lower. Native file opens keep a private
+  snapshot, so changing or deleting the file after open leaves the document intact.
+  From 32 MiB the engine maps an Apple file clone or Android content URI copy.
+  Plain paths on Android, Linux and Windows use a temporary cache copy from 128 MiB,
+  requiring up to the file size in free space. If a snapshot cannot be mapped,
+  the engine reads the file into memory.
 - Search returns matches in document order up to 100,000 matches, 250,000 highlight
   rectangles or 8,388,608 matched UTF-16 code units, whichever comes first.
 - Blend modes inside isolated or knockout transparency groups may look different
