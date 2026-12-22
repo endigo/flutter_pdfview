@@ -45,37 +45,37 @@ impl<'a> Local<'a> {
         let transform = Affine::translate((-f64::from(tile.x), -f64::from(tile.y)))
             * Affine::scale(f64::from(tile.scale))
             * page.initial_transform(true).to_kurbo();
-        let mut context = RenderContext::new(tile.width, tile.height);
-        if self
-            .scan
-            .as_mut()
-            .is_some_and(|scan| !scan.draw(page, &mut context, transform))
-        {
+        if let Some(scan) = &mut self.scan {
+            if let Some(pixels) = scan.draw(page, tile.width, tile.height, transform) {
+                return Ok(pixels);
+            }
             self.scan = None;
-            context = RenderContext::new(tile.width, tile.height);
         }
-        if self.scan.is_none() {
-            render_into(
-                page,
-                &self.cache,
-                crate::fonts::settings(),
-                &RenderSettings::default(),
-                &mut context,
-                transform,
-            );
-        }
-        context.flush();
-        let mut pixmap = Pixmap::new(tile.width, tile.height);
-        context.render_with(
-            &mut pixmap,
-            &mut Resources::default(),
-            RasterizerSettings {
-                target_init: TargetInit::Clear(WHITE),
-                ..Default::default()
-            },
+        let mut context = RenderContext::new(tile.width, tile.height);
+        render_into(
+            page,
+            &self.cache,
+            crate::fonts::settings(),
+            &RenderSettings::default(),
+            &mut context,
+            transform,
         );
-        Ok(pixmap)
+        Ok(rasterize(context))
     }
+}
+
+fn rasterize(mut context: RenderContext) -> Pixmap {
+    context.flush();
+    let mut pixmap = Pixmap::new(context.width(), context.height());
+    context.render_with(
+        &mut pixmap,
+        &mut Resources::default(),
+        RasterizerSettings {
+            target_init: TargetInit::Clear(WHITE),
+            ..Default::default()
+        },
+    );
+    pixmap
 }
 
 // Only the worker touches Rc. The last document reference closes its channel,

@@ -1,5 +1,7 @@
 //! Cache the images of one page by paint order. The same XObject can be
 //! painted with different colors, transfer functions and transforms.
+mod crop;
+
 use std::sync::Arc;
 
 use hayro::hayro_interpret::{
@@ -64,10 +66,12 @@ impl<'a> Scan<'a> {
     pub(super) fn draw(
         &mut self,
         page: &Page<'a>,
-        ctx: &mut RenderContext,
+        width: u16,
+        height: u16,
         transform: Affine,
-    ) -> bool {
-        let target = Rect::new(0., 0., ctx.width().into(), ctx.height().into());
+    ) -> Option<Pixmap> {
+        let mut ctx = RenderContext::new(width, height);
+        let target = Rect::new(0., 0., width.into(), height.into());
         let mut state = Context::new(
             transform,
             target,
@@ -86,8 +90,10 @@ impl<'a> Scan<'a> {
             ctx.push_clip_rect(&crop);
         }
         let mut device = ImageDevice {
+            can_crop: !clip && self.layers.len() == 1,
+            crop: None,
             layers: &mut self.layers,
-            ctx,
+            ctx: &mut ctx,
             target,
             next: 0,
             remaining: PIXEL_BUDGET,
@@ -95,12 +101,15 @@ impl<'a> Scan<'a> {
         };
         interpret_page(page, &mut state, &mut device);
         if !device.supported || device.next == 0 {
-            return false;
+            return None;
+        }
+        if let Some(pixels) = device.crop {
+            return Some(pixels);
         }
         if clip {
             ctx.pop_clip();
         }
-        true
+        Some(super::rasterize(ctx))
     }
 }
 
@@ -154,9 +163,14 @@ impl Layer {
         transform: Affine,
     ) -> Option<()> {
         let (placement, image) = self.prepare(image, transform)?;
+        let bounds = Rect::new(0., 0., image.width().into(), image.height().into());
+        self.paint(ctx, image, placement, bounds);
+        Some(())
+    }
+
+    fn paint(&self, ctx: &mut RenderContext, image: Arc<Pixmap>, placement: Affine, bounds: Rect) {
         ctx.set_aliasing_threshold(Some(1));
         ctx.set_transform(placement);
-        let bounds = Rect::new(0., 0., image.width().into(), image.height().into());
         ctx.set_paint(hayro::vello_cpu::Image {
             image: ImageSource::Pixmap(image),
             sampler: ImageSampler {
@@ -172,7 +186,6 @@ impl Layer {
         });
         ctx.fill_rect(&bounds);
         ctx.set_aliasing_threshold(None);
-        Some(())
     }
 
     fn decode(&mut self, image: Image<'_, '_>) -> Option<()> {
@@ -356,6 +369,8 @@ struct ImageDevice<'a> {
     next: usize,
     remaining: usize,
     supported: bool,
+    can_crop: bool,
+    crop: Option<Pixmap>,
 }
 
 impl ImageDevice<'_> {
@@ -385,6 +400,15 @@ impl ImageDevice<'_> {
         let bounds = Rect::new(0., 0., w.into(), h.into());
         let placed = transform.transform_rect_bbox(bounds);
         if placed.overlaps(self.target) {
+            if self.crop.is_some() {
+                return None;
+            }
+            if self.can_crop && self.next == 1 && placed.contains_rect(self.target) {
+                self.crop = layer.crop(self.ctx.width(), self.ctx.height(), transform, bounds);
+                if self.crop.is_some() {
+                    return Some(());
+                }
+            }
             layer.draw(self.ctx, image, transform)?;
             // A whole image has no adjacent tiles that need the same resample.
             if layer.samples.is_some()
@@ -417,6 +441,7 @@ impl<'a> Device<'a> for ImageDevice<'_> {
     }
 
     fn push_clip_rect(&mut self, rect: &Rect) {
+        self.can_crop = false;
         if self.supported {
             self.ctx.set_transform(Affine::IDENTITY);
             self.ctx.set_fill_rule(Fill::NonZero);
@@ -442,6 +467,7 @@ impl<'a> Device<'a> for ImageDevice<'_> {
         _: bool,
         _: bool,
     ) {
+        self.can_crop &= opacity == 1.;
         self.supported &= mask.is_none() && blend == BlendMode::Normal;
         if self.supported {
             self.ctx

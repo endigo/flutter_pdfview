@@ -10,6 +10,10 @@ fn pdf(extra: &str, color: &str) -> Pdf {
 }
 
 fn page(content: &str, color: &str) -> Pdf {
+    image_page(content, color, true)
+}
+
+fn image_page(content: &str, color: &str, interpolate: bool) -> Pdf {
     let data = "abcd1234".repeat(if color == "RGB" { 288 } else { 96 });
     let bytes = format!(
         "%PDF-1.7
@@ -19,13 +23,13 @@ fn page(content: &str, color: &str) -> Pdf {
 /Annots [<< /Type /Annot /Subtype /Link /Rect [1 2 3 4] >>]
 /Resources << /XObject << /I 5 0 R /Ink 6 0 R /Huge 7 0 R /Stamp 8 0 R >>
 /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>
-/ExtGState << /GS << /ca 1 /BM /Normal >> >> >> >> endobj
+/ExtGState << /GS << /ca 1 /BM /Normal >> /Half << /ca 0.5 /BM /Normal >> >> >> >> endobj
 4 0 obj << /Length {} >> stream
 {content}
 endstream
 endobj
 5 0 obj << /Type /XObject /Subtype /Image /Width 32 /Height 24 /ColorSpace /Device{color}
-/BitsPerComponent 8 /Interpolate true /Length {} >> stream
+/BitsPerComponent 8 /Interpolate {interpolate} /Length {} >> stream
 {data}
 endstream
 endobj
@@ -264,4 +268,48 @@ fn combined_source_budget_counts_even_off_tile_images() {
     assert!(Scan::new(&doc.pages()[0]).is_some());
     local.draw(&doc, tile(1., 0)).unwrap();
     assert!(local.scan.is_none());
+}
+
+#[test]
+fn magnified_rgb_samples_match_vello_without_expanding_the_source() {
+    let doc = image_page("q 32 0 0 24 0 0 cm /I Do Q", "RGB", false);
+    let mut cached = Local::default();
+    let mut normal = Local {
+        uses: 1,
+        ..Default::default()
+    };
+    for (scale, x, y, width, height) in [
+        (0.5, 0, 0, 16, 12),
+        (1.25, 3, 7, 35, 18),
+        (9.7, 9, 1, 264, 177),
+        (12.25, 14, 71, 377, 221),
+        (1., 1, 1, 31, 23),
+        (0.5, 0, 0, 16, 12),
+    ] {
+        let request = || Tile {
+            index: 0,
+            scale,
+            x,
+            y,
+            width,
+            height,
+        };
+        let actual = cached.draw(&doc, request()).unwrap();
+        let expected = normal.draw(&doc, request()).unwrap();
+        assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+        let layer = &cached.scan.as_ref().unwrap().layers[0];
+        assert!(layer.samples.is_some());
+        assert!(layer.image.is_none());
+    }
+}
+
+#[test]
+fn magnified_rgb_respects_clipping_and_opacity() {
+    for content in [
+        "q 8 0 16 24 re W n 32 0 0 24 0 0 cm /I Do Q",
+        "q /Half gs 32 0 0 24 0 0 cm /I Do Q",
+    ] {
+        let doc = image_page(content, "RGB", false);
+        compare(&doc, 1);
+    }
 }
