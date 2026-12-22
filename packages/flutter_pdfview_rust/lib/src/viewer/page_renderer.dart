@@ -41,6 +41,7 @@ class PageRenderer extends ChangeNotifier {
   List<ui.Size> _pageSizes = const <ui.Size>[];
   final Map<TileKey, _Job> _active = <TileKey, _Job>{};
   static const int _workers = kIsWeb ? 1 : 2;
+  static bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final List<_Job?> _rendering = List<_Job?>.filled(_workers, null);
   int _pendingPixels = 0;
   List<_Job> _queue = <_Job>[];
@@ -99,7 +100,7 @@ class PageRenderer extends ChangeNotifier {
     }
     final double viewBytes =
         viewport.size.width * viewport.size.height * devicePixelRatio * devicePixelRatio * 4;
-    cache.maxBytes = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+    cache.maxBytes = _android
         ? (viewBytes * 3).round().clamp(32 << 20, 512 << 20)
         : (viewBytes * 5).round().clamp(64 << 20, 512 << 20);
 
@@ -242,7 +243,7 @@ class PageRenderer extends ChangeNotifier {
     // Keep the same grid as the user pans, even if a tile is still in flight.
     final id = (page, scale);
     final _Grid grid = _grids[id] ??= _Grid.cover(pixels, pageWidth, pageHeight);
-    final rows = grid.rows.intersect(pixels.top, pixels.bottom, pageHeight);
+    final rows = grid.rows.intersect(pixels.top, pixels.bottom, pageHeight, split: _android);
     final columns = grid.columns.intersect(pixels.left, pixels.right, pageWidth);
     for (final (int y, int height) in rows) {
       for (final (int x, int width) in columns) {
@@ -381,7 +382,11 @@ class _Job {
   final int y;
   final int width;
   final int height;
-  int get worker => key.page % PageRenderer._workers;
+  int get worker {
+    final int band = PageRenderer._android ? y ~/ PageRenderer.tileSize : 0;
+    return (key.page + band) % PageRenderer._workers;
+  }
+
   int get pixels => width * height;
   PdfRenderTask? task;
   bool fitted = false;
@@ -421,7 +426,7 @@ class _Axis {
   final int origin;
   final int step;
 
-  Iterable<(int, int)> intersect(double start, double end, int length) sync* {
+  Iterable<(int, int)> intersect(double start, double end, int length, {bool split = false}) sync* {
     // Outside the initial view, a pan needs only a strip along its edge.
     const int strip = PageRenderer.tileSize;
     final int first = origin + ((start - origin) / strip).floor() * strip;
@@ -430,7 +435,15 @@ class _Axis {
       yield (left, at + strip - left);
     }
     final int limit = math.min(origin + step, length);
-    if (start < limit && end > origin) yield (origin, limit - origin);
+    // Two tall bands can render and upload independently. Keep their boundary
+    // fixed when panning so the same key always describes the same pixels.
+    if (split && limit - origin >= 2 * strip) {
+      final int middle = origin + strip;
+      if (start < middle && end > origin) yield (origin, strip);
+      if (start < limit && end > middle) yield (middle, limit - middle);
+    } else if (start < limit && end > origin) {
+      yield (origin, limit - origin);
+    }
     final int after = limit + math.max(0, (start - limit) ~/ strip) * strip;
     for (int at = after; at < end && at < length; at += strip) {
       yield (at, math.min(strip, length - at));

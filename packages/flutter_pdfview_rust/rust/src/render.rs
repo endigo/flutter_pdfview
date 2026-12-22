@@ -135,9 +135,20 @@ mod worker {
 
     impl Cache {
         pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
-            // Match PageRenderer: adjacent pages run in parallel, and a zoom
-            // returns to the worker that already decoded that page.
-            let slot = tile.index % self.0.len();
+            // Match PageRenderer's alternating 1024 px bands on Android.
+            // Keep pages with image resources on the worker that decoded them.
+            let band = if cfg!(target_os = "android")
+                && tile.y >= 1024
+                && pdf
+                    .pages()
+                    .get(tile.index)
+                    .is_some_and(|page| page.resources().x_objects.is_empty())
+            {
+                tile.y as usize / 1024
+            } else {
+                0
+            };
+            let slot = (tile.index + band) % self.0.len();
             // Above the viewer's whole-page limit a crop may need a full
             // resolution scan. Release the other worker's cached page.
             if u32::from(tile.width) * u32::from(tile.height) > 2 << 20
