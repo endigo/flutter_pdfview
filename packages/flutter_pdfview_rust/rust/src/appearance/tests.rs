@@ -48,7 +48,11 @@ fn page_with(catalog_extra: &str, annots: &[&str]) -> Vec<u8> {
 }
 
 fn prepared(data: Vec<u8>) -> Pdf {
-    prepare(Pdf::new(data).unwrap(), "")
+    let input = crate::input::Input::from(data);
+    input
+        .backing
+        .prepare(Pdf::new(input.data).unwrap(), "")
+        .unwrap()
 }
 
 fn normal_appearance(pdf: &Pdf, annot: u32) -> Vec<u8> {

@@ -270,10 +270,9 @@ impl Update {
         self.bytes.extend_from_slice(b"\nendstream\nendobj\n");
     }
 
-    /// Appends the update and a cross-reference stream for it to `original`.
+    /// Ends the incremental section with its cross-reference stream.
     pub(super) fn finish(
         mut self,
-        original: &[u8],
         trailer: &Trailer<'_>,
         xref: ObjectIdentifier,
     ) -> Option<Vec<u8>> {
@@ -314,12 +313,7 @@ impl Update {
             self.bytes,
             "\nendstream\nendobj\nstartxref\n{xref_offset}\n%%EOF\n"
         );
-        let mut file = Vec::new();
-        file.try_reserve_exact(original.len() + self.bytes.len())
-            .ok()?;
-        file.extend_from_slice(original);
-        file.extend_from_slice(&self.bytes);
-        Some(file)
+        Some(self.bytes)
     }
 }
 

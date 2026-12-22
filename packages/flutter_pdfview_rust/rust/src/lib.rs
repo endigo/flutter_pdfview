@@ -3,6 +3,7 @@
 mod appearance;
 mod document;
 mod fonts;
+mod input;
 mod limits;
 mod links;
 mod outline;
@@ -15,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 
 use document::Document;
 
@@ -233,13 +234,13 @@ unsafe fn input_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, i
         .map_err(|_| ERR_ARGUMENT)
 }
 
-fn open(owned: PdfData, password: Option<&str>) -> Result<i32, i32> {
-    if owned.as_ref().is_empty() {
+fn open(input: input::Input, password: Option<&str>) -> Result<i32, i32> {
+    if input.data.as_ref().is_empty() {
         return Err(ERR_INVALID);
     }
     let given = password.is_some();
     let password = password.unwrap_or_default();
-    let pdf = Pdf::new_with_password(owned, password).map_err(|error| match error {
+    let pdf = Pdf::new_with_password(input.data, password).map_err(|error| match error {
         LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
             ERR_UNSUPPORTED_ENCRYPTION
         }
@@ -252,7 +253,7 @@ fn open(owned: PdfData, password: Option<&str>) -> Result<i32, i32> {
         }
     })?;
     limits::document(&pdf)?;
-    let pdf = appearance::prepare(pdf, password);
+    let pdf = input.backing.prepare(pdf, password)?;
     let doc = Arc::new(Document::new(pdf, password));
     let mut registry = registry();
     let handle = registry.next.checked_add(1).ok_or(ERR_INTERNAL)?;

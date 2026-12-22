@@ -122,16 +122,8 @@ struct Job {
     change: Change,
 }
 
-/// Returns the document with appearances added, or the document itself when none
-/// were needed or they could not be added.
-pub(super) fn prepare(pdf: Pdf, password: &str) -> Pdf {
-    match add_appearances(&pdf, password) {
-        Some(updated) => updated,
-        None => pdf,
-    }
-}
-
-fn add_appearances(pdf: &Pdf, password: &str) -> Option<Pdf> {
+/// Only the incremental section. No original document bytes are copied here.
+pub(super) fn prepare(pdf: &Pdf) -> Option<Vec<u8>> {
     let jobs = collect(pdf);
     let substitutes = substitution::collect(pdf);
     if jobs.is_empty() && substitutes.is_empty() {
@@ -157,9 +149,7 @@ fn add_appearances(pdf: &Pdf, password: &str) -> Option<Pdf> {
     }
     writer.system_fonts();
     let xref = writer.allocate();
-    let file = writer.update.finish(original, &trailer, xref)?;
-    let updated = Pdf::new_with_password(file, password).ok()?;
-    (updated.pages().len() == pdf.pages().len()).then_some(updated)
+    writer.update.finish(&trailer, xref)
 }
 
 fn collect(pdf: &Pdf) -> Vec<Job> {

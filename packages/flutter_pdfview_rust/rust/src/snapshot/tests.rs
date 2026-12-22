@@ -11,7 +11,7 @@ fn private_copy_survives_a_rewrite() {
     let data = map_private(&snapshot, 8).unwrap();
     drop(snapshot);
     source.set_len(0).unwrap();
-    assert_eq!(data.as_ref(), b"original");
+    assert_eq!(data.data.as_ref(), b"original");
     drop(data);
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 }
@@ -65,7 +65,7 @@ fn compare_snapshots() {
                     disk = private_bytes(&tmp);
                     map_private(&tmp, len).unwrap()
                 };
-                assert!(data.as_ref().starts_with(b"%PDF"));
+                assert!(data.data.as_ref().starts_with(b"%PDF"));
                 times.push(start.elapsed().as_micros());
             }
             times.sort();
@@ -84,8 +84,8 @@ fn missing_cache_falls_back_to_the_original_bytes() {
     drop(source);
     let bytes = load(&path, Some(&dir.path().join("missing")), false).unwrap();
     std::fs::write(path, b"changed").unwrap();
-    assert_eq!(&bytes.as_ref()[..5], b"hello");
-    assert_eq!(bytes.as_ref().len(), COPY_THRESHOLD as usize);
+    assert_eq!(&bytes.data.as_ref()[..5], b"hello");
+    assert_eq!(bytes.data.as_ref().len(), COPY_THRESHOLD as usize);
 }
 
 #[cfg(unix)]
@@ -100,7 +100,7 @@ fn only_an_owned_temporary_file_is_unlinked() {
     let data = load(&path, Some(dir.path()), true).unwrap();
     assert!(!path.exists());
     std::fs::write(&path, b"new file").unwrap();
-    assert_eq!(&data.as_ref()[..4], b"copy");
+    assert_eq!(&data.data.as_ref()[..4], b"copy");
     drop(data);
     assert_eq!(std::fs::read(&path).unwrap(), b"new file");
 }
@@ -117,8 +117,8 @@ fn original_can_change_while_snapshot_is_open() {
     let data = load(&path, Some(dir.path()), false).unwrap();
     assert!(path.exists());
     std::fs::write(&path, b"changed").unwrap();
-    assert!(data.as_ref().starts_with(b"head"));
-    assert!(data.as_ref().ends_with(b"tail"));
+    assert!(data.data.as_ref().starts_with(b"head"));
+    assert!(data.data.as_ref().ends_with(b"tail"));
     drop(data);
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
 }
