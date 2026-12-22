@@ -1,3 +1,8 @@
+## 1.5.0
+
+Add `FlutterPdfViewPlatform.openDocument` and `isDocumentSupported`, to draw pages without a
+viewer. Existing implementations need no changes: they report it as unsupported.
+
 ## 1.4.0
 
 Add the optional `PdfLayoutPlatformController` and `PdfLayoutFeature`, and the optional

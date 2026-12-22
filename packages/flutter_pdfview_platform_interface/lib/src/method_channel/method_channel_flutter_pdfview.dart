@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../flutter_pdfview_platform.dart';
+import '../pdf_document_platform.dart';
 import '../pdf_view_callbacks.dart';
 import '../pdf_view_creation_params.dart';
 import '../pdf_view_platform_controller.dart';
+import 'method_channel_pdf_document.dart';
 import 'method_channel_pdf_view_controller.dart';
 
 /// The view type registered by the native plugins on both platforms.
@@ -19,6 +21,13 @@ const String kPdfViewType = 'plugins.endigo.io/pdfview';
 /// any other platform [buildView] returns an explanatory [Text] instead of a
 /// platform view.
 class MethodChannelFlutterPdfView extends FlutterPdfViewPlatform {
+  @override
+  Future<bool> isDocumentSupported() => MethodChannelPdfDocument.isSupported();
+
+  @override
+  Future<PdfPlatformDocument> openDocument(PdfDocumentParams params) =>
+      MethodChannelPdfDocument.open(params);
+
   @override
   Widget buildView({
     Key? key,
