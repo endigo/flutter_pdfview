@@ -42,6 +42,19 @@ void main() {
       expect(copy.existsSync(), isFalse);
     });
 
+    test('the temporary file lasts through a failed native open', () async {
+      final File copy = File('${directory.path}/copy.pdf')..writeAsBytesSync(<int>[3, 4]);
+      messenger.setMockMethodCallHandler(channel, (MethodCall call) async => copy.path);
+      await expectLater(
+        withContentPath<void>('content://files/1', (String path) async {
+          expect(await File(path).exists(), isTrue);
+          throw const FormatException();
+        }),
+        throwsFormatException,
+      );
+      expect(copy.existsSync(), isFalse);
+    });
+
     test('that cannot be opened says why', () {
       messenger.setMockMethodCallHandler(
         channel,

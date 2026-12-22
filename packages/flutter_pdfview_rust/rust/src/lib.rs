@@ -1,38 +1,35 @@
 //! C ABI over hayro. See `include/flutter_pdfview_engine.h` for the contract.
 
+mod document;
 mod limits;
 mod links;
 mod outline;
 mod render;
+#[cfg(not(target_arch = "wasm32"))]
+mod snapshot;
 mod text;
 
 use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, page::Page};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
+
+use document::Document;
 
 const ERR_INVALID: i32 = -1;
 const ERR_PASSWORD_MISSING: i32 = -2;
 const ERR_PASSWORD_INCORRECT: i32 = -3;
 const ERR_UNSUPPORTED_ENCRYPTION: i32 = -4;
 const ERR_ARGUMENT: i32 = -5;
+const ERR_TOO_LARGE: i32 = -6;
+const ERR_FILE: i32 = -7;
 const ERR_INTERNAL: i32 = -100;
-const MAX_BYTES: usize = 256 * 1024 * 1024;
-
-struct Document {
-    pdf: Arc<Pdf>,
-    checks: Vec<OnceLock<Result<(), i32>>>,
-    cache: render::Cache,
-}
-
-impl Document {
-    fn checked_page(&self, index: usize) -> Result<&Page<'_>, i32> {
-        let page = self.pdf.pages().get(index).ok_or(ERR_ARGUMENT)?;
-        (*self.checks[index].get_or_init(|| limits::content(page)))?;
-        Ok(page)
-    }
-}
+const MAX_BYTES: usize = if cfg!(target_pointer_width = "32") {
+    512 << 20
+} else {
+    1024 << 20
+};
 
 #[derive(Default)]
 struct Registry {
@@ -84,18 +81,19 @@ fn valid<T>(ptr: *const T, count: usize) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fpv_abi_version() -> u32 {
-    2
+    4
 }
 
 // Keep ownership until a matching free. Never reconstruct a Vec from caller data.
-static BUFFERS: LazyLock<Mutex<BTreeMap<usize, Vec<u8>>>> = LazyLock::new(Mutex::default);
+type Buffers = BTreeMap<usize, Arc<Vec<u8>>>;
+static BUFFERS: LazyLock<Mutex<Buffers>> = LazyLock::new(Mutex::default);
 
 fn share(mut bytes: Vec<u8>) -> *mut u8 {
     let ptr = bytes.as_mut_ptr();
     BUFFERS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(ptr.addr(), bytes);
+        .insert(ptr.addr(), Arc::new(bytes));
     ptr
 }
 
@@ -135,50 +133,129 @@ pub unsafe extern "C" fn fpv_open(
     password_len: usize,
 ) -> i32 {
     guard(|| {
-        if !valid(data, len)
-            || len > MAX_BYTES
-            || password_len > 65536
-            || (password_len != 0 && !valid(password, password_len))
-        {
+        if len > MAX_BYTES {
+            return Err(ERR_TOO_LARGE);
+        }
+        if !valid(data, len) {
             return Err(ERR_ARGUMENT);
         }
         let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-        if bytes.is_empty() {
-            return Err(ERR_INVALID);
-        }
-        let given = !password.is_null();
-        let password = if given {
-            std::str::from_utf8(unsafe { std::slice::from_raw_parts(password, password_len) })
-                .map_err(|_| ERR_ARGUMENT)?
-        } else {
-            ""
-        };
+        let password = unsafe { password_str(password, password_len) }?;
         let mut owned = Vec::new();
         owned.try_reserve_exact(len).map_err(|_| ERR_INTERNAL)?;
         owned.extend_from_slice(bytes);
-        let pdf = Pdf::new_with_password(owned, password).map_err(|error| match error {
-            LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
-                ERR_UNSUPPORTED_ENCRYPTION
-            }
-            LoadPdfError::Decryption(DecryptionError::PasswordProtected) if given => {
-                ERR_PASSWORD_INCORRECT
-            }
-            LoadPdfError::Decryption(DecryptionError::PasswordProtected) => ERR_PASSWORD_MISSING,
-            LoadPdfError::Decryption(DecryptionError::InvalidEncryption)
-            | LoadPdfError::Invalid => ERR_INVALID,
-        })?;
-        limits::document(&pdf)?;
-        let doc = Arc::new(Document {
-            checks: (0..pdf.pages().len()).map(|_| OnceLock::new()).collect(),
-            pdf: Arc::new(pdf),
-            cache: render::Cache::default(),
-        });
-        let mut registry = registry();
-        let handle = registry.next.checked_add(1).ok_or(ERR_INTERNAL)?;
-        registry.next = handle;
-        registry.docs.insert(handle, doc);
-        Ok(handle)
+        open(owned.into(), password)
     })
+}
+
+/// # Safety
+/// Stop writing to the allocation before this call. Only fpv_free may
+/// subsequently use the pointer. The password must be readable or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fpv_open_buffer(
+    data: *const u8,
+    len: usize,
+    password: *const u8,
+    password_len: usize,
+) -> i32 {
+    guard(|| {
+        if len > MAX_BYTES {
+            return Err(ERR_TOO_LARGE);
+        }
+        let bytes = BUFFERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&data.addr())
+            .filter(|b| b.len() == len)
+            .cloned()
+            .ok_or(ERR_ARGUMENT)?;
+        open(bytes.into(), unsafe {
+            password_str(password, password_len)
+        }?)
+    })
+}
+
+/// # Safety
+/// The path, cache directory and optional password must be readable UTF-8.
+/// With flag 1 the caller grants exclusive ownership of a temporary copy.
+/// It must have no other writers and may be unlinked by this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fpv_open_path(
+    path: *const u8,
+    len: usize,
+    password: *const u8,
+    password_len: usize,
+    cache: *const u8,
+    cache_len: usize,
+    flags: u32,
+) -> i32 {
+    guard(|| {
+        if flags > 1 || len == 0 {
+            return Err(ERR_ARGUMENT);
+        }
+        let path = unsafe { input_str(path, len) }?.ok_or(ERR_ARGUMENT)?;
+        let cache = unsafe { input_str(cache, cache_len) }?;
+        let password = unsafe { password_str(password, password_len) }?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::path::Path;
+            open(
+                snapshot::load(Path::new(path), cache.map(Path::new), flags == 1)?,
+                password,
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (path, cache, password);
+            Err(ERR_FILE)
+        }
+    })
+}
+
+unsafe fn password_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, i32> {
+    if len > 65536 {
+        return Err(ERR_ARGUMENT);
+    }
+    unsafe { input_str(ptr, len) }
+}
+
+unsafe fn input_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, i32> {
+    if ptr.is_null() && len == 0 {
+        return Ok(None);
+    }
+    if !valid(ptr, len) {
+        return Err(ERR_ARGUMENT);
+    }
+    std::str::from_utf8(unsafe { std::slice::from_raw_parts(ptr, len) })
+        .map(Some)
+        .map_err(|_| ERR_ARGUMENT)
+}
+
+fn open(owned: PdfData, password: Option<&str>) -> Result<i32, i32> {
+    if owned.as_ref().is_empty() {
+        return Err(ERR_INVALID);
+    }
+    let given = password.is_some();
+    let password = password.unwrap_or_default();
+    let pdf = Pdf::new_with_password(owned, password).map_err(|error| match error {
+        LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
+            ERR_UNSUPPORTED_ENCRYPTION
+        }
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) if given => {
+            ERR_PASSWORD_INCORRECT
+        }
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) => ERR_PASSWORD_MISSING,
+        LoadPdfError::Decryption(DecryptionError::InvalidEncryption) | LoadPdfError::Invalid => {
+            ERR_INVALID
+        }
+    })?;
+    limits::document(&pdf)?;
+    let doc = Arc::new(Document::new(pdf, password));
+    let mut registry = registry();
+    let handle = registry.next.checked_add(1).ok_or(ERR_INTERNAL)?;
+    registry.next = handle;
+    registry.docs.insert(handle, doc);
+    Ok(handle)
 }
 
 #[unsafe(no_mangle)]
@@ -192,7 +269,7 @@ pub extern "C" fn fpv_close(doc: i32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fpv_page_count(doc: i32) -> i32 {
-    guard(|| Ok(document(doc)?.pdf.pages().len() as i32))
+    guard(|| Ok(document(doc)?.pdf().pages().len() as i32))
 }
 
 /// # Safety
@@ -200,8 +277,8 @@ pub extern "C" fn fpv_page_count(doc: i32) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fpv_page_sizes(doc: i32, out: *mut f32, capacity: usize) -> i32 {
     guard(|| {
-        let doc = document(doc)?;
-        let pages = doc.pdf.pages();
+        let pdf = document(doc)?.pdf();
+        let pages = pdf.pages();
         if !valid(out, capacity) || capacity < pages.len() * 2 {
             return Err(ERR_ARGUMENT);
         }
@@ -242,8 +319,8 @@ pub unsafe extern "C" fn fpv_render(
         {
             return Err(ERR_ARGUMENT);
         }
-        let doc = document(doc)?;
         let index = page as usize;
+        let doc = document(doc)?.for_page(index)?;
         let page = doc.checked_page(index)?;
         let (w, h) = page.render_dimensions();
         if w.max(h) * scale > 16_777_216.0 {
@@ -307,7 +384,8 @@ pub unsafe extern "C" fn fpv_page_text(
 ) -> i32 {
     guard(|| unsafe {
         output(out, out_len, || {
-            text::extract(document(doc)?.checked_page(page as usize)?)
+            let index = page as usize;
+            text::extract(document(doc)?.for_page(index)?.checked_page(index)?)
         })
     })
 }
@@ -323,7 +401,7 @@ pub unsafe extern "C" fn fpv_page_links(
 ) -> i32 {
     guard(|| unsafe {
         output(out, out_len, || {
-            links::extract(&document(doc)?.pdf, page as usize)
+            links::extract(&document(doc)?.pdf(), page as usize)
         })
     })
 }
@@ -332,5 +410,5 @@ pub unsafe extern "C" fn fpv_page_links(
 /// `out` and `out_len` must be writable and disjoint.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fpv_outline(doc: i32, out: *mut *mut u8, out_len: *mut usize) -> i32 {
-    guard(|| unsafe { output(out, out_len, || outline::extract(&document(doc)?.pdf)) })
+    guard(|| unsafe { output(out, out_len, || outline::extract(&document(doc)?.pdf())) })
 }

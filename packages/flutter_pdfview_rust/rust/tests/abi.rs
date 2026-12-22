@@ -106,7 +106,7 @@ fn near(value: &Value, expected: f64) {
 
 #[test]
 fn fixtures() {
-    assert_eq!(fpv_abi_version(), 2);
+    assert_eq!(fpv_abi_version(), 4);
     assert_eq!(open(&fixture("corrupted"), None), -1);
     for (name, count) in [
         ("coast", 5),
@@ -594,4 +594,40 @@ fn forms_that_multiply_are_refused() {
     objects.push(stream("/Subtype /Form /BBox [0 0 20 20]", "0 0 9 9 re f"));
     let objects: Vec<&str> = objects.iter().map(String::as_str).collect();
     assert_eq!(use_page(&objects), (-1, -1));
+}
+
+#[test]
+fn shared_buffer_requires_an_exact_allocation_and_survives_free() {
+    let bytes = fixture("demo-text");
+    unsafe {
+        let ptr = fpv_alloc(bytes.len());
+        assert!(!ptr.is_null());
+        ptr.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        assert_eq!(fpv_open_buffer(ptr.add(1), bytes.len() - 1, null(), 0), -5);
+        assert_eq!(fpv_open_buffer(ptr, bytes.len() - 1, null(), 0), -5);
+        let doc = Doc(fpv_open_buffer(ptr, bytes.len(), null(), 0));
+        assert!(doc.0 > 0);
+        fpv_free(ptr, bytes.len());
+        assert_eq!(doc.json(0, true)["text"], "Alpha searchable Beta");
+    }
+}
+
+#[test]
+fn snapshot_survives_truncation_and_a_rejected_second_open() {
+    let path = std::env::temp_dir().join(format!("fpv-{}-文.pdf", std::process::id()));
+    let name = path.to_str().unwrap();
+    let load = || unsafe { fpv_open_path(name.as_ptr(), name.len(), null(), 0, null(), 0, 0) };
+    std::fs::write(&path, fixture("demo-text")).unwrap();
+    let doc = Doc(load());
+    assert!(doc.0 > 0);
+    let file = std::fs::File::create(&path).unwrap();
+    assert_eq!(load(), -1);
+    let limit = if usize::BITS == 32 { 512 } else { 1024 } << 20;
+    file.set_len(limit + 1).unwrap();
+    assert_eq!(load(), -6);
+    assert!(fpv_alloc(limit as usize + 1).is_null());
+    drop(file);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(load(), -7);
+    assert_eq!(doc.json(0, true)["text"], "Alpha searchable Beta");
 }

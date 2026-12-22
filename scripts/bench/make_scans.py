@@ -42,19 +42,21 @@ class Document:
         self.objects[1] = b"<< /Type /Pages /Count %d /Kids [%s] >>" % (
             len(self.pages), b" ".join(self.pages)
         )
-        out = bytearray(b"%PDF-1.7\n")
-        offsets = []
-        for number, obj in enumerate(self.objects, 1):
-            offsets.append(len(out))
-            out += b"%d 0 obj\n" % number + obj + b"\nendobj\n"
-        start = len(out)
-        out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(offsets) + 1)
-        for offset in offsets:
-            out += b"%010d 00000 n \n" % offset
-        out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
-            len(offsets) + 1, start
-        )
-        path.write_bytes(out)
+        with path.open("wb") as out:
+            out.write(b"%PDF-1.7\n")
+            offsets = []
+            for number, obj in enumerate(self.objects, 1):
+                offsets.append(out.tell())
+                out.write(b"%d 0 obj\n" % number)
+                out.write(obj)
+                out.write(b"\nendobj\n")
+            start = out.tell()
+            out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(offsets) + 1))
+            for offset in offsets:
+                out.write(b"%010d 00000 n \n" % offset)
+            out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+                len(offsets) + 1, start
+            ))
 
 
 def image(width, height, attrs, data):

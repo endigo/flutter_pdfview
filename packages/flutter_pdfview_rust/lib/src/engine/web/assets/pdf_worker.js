@@ -6,7 +6,9 @@
 // views, so memory views are always re-created after every wasm call.
 'use strict';
 
-const EXPECTED_ABI_VERSION = 2;
+// Bump with _workerProtocolVersion in Dart when messages change incompatibly.
+const WORKER_PROTOCOL_VERSION = 1;
+const EXPECTED_ABI_VERSION = 4;
 const ERR_ARGUMENT = -5;
 const MAX_RENDER_DIM = 8192;
 
@@ -14,7 +16,7 @@ const REQUIRED_EXPORTS = [
   'fpv_abi_version',
   'fpv_alloc',
   'fpv_free',
-  'fpv_open',
+  'fpv_open_buffer',
   'fpv_close',
   'fpv_page_count',
   'fpv_page_sizes',
@@ -27,6 +29,8 @@ const REQUIRED_EXPORTS = [
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: false });
 
+const documents = new Set();
+let compiled = null;
 let exports = null;
 let memory = null;
 let dead = false;
@@ -170,18 +174,24 @@ async function handleInit(msg) {
     };
   }
 
+  compiled = result.module;
   exports = instExports;
   memory = instExports.memory;
   dead = false;
-  return { id: msg.id, ok: true };
+  return { id: msg.id, ok: true, protocolVersion: WORKER_PROTOCOL_VERSION };
 }
 
 function handleOpen(msg) {
   const bytes = new Uint8Array(msg.data);
-  // Allocate at least 1 byte so empty input passes a non-null pointer and
-  // lets the engine classify it as ERR_INVALID rather than ERR_ARGUMENT.
-  const dataAllocLen = Math.max(1, bytes.byteLength);
-  const dataPtr = alloc(dataAllocLen);
+  const dataAllocLen = bytes.byteLength;
+  if (!dataAllocLen) return { reply: { id: msg.id, ok: false, abiError: -1 } };
+  if (dataAllocLen > 512 * 1024 * 1024) {
+    return { reply: { id: msg.id, ok: false, abiError: -6, message: 'PDF exceeds 512 MiB.' } };
+  }
+  const dataPtr = exports.fpv_alloc(dataAllocLen) >>> 0;
+  if (!dataPtr) {
+    return { reply: { id: msg.id, ok: false, abiError: -100, message: 'Cannot allocate PDF buffer.' } };
+  }
 
   let pwPtr = 0;
   let pwLen = 0;
@@ -189,9 +199,7 @@ function handleOpen(msg) {
   let handle = 0;
 
   try {
-    if (bytes.byteLength > 0) {
-      u8().set(bytes, dataPtr);
-    }
+    u8().set(bytes, dataPtr);
 
     if (msg.password !== null && msg.password !== undefined) {
       const pwBytes = textEncoder.encode(msg.password);
@@ -204,7 +212,7 @@ function handleOpen(msg) {
       }
     }
 
-    handle = exports.fpv_open(dataPtr, bytes.byteLength, pwPtr, pwLen) | 0;
+    handle = exports.fpv_open_buffer(dataPtr, bytes.byteLength, pwPtr, pwLen) | 0;
   } finally {
     free(pwPtr, pwAllocLen);
     free(dataPtr, dataAllocLen);
@@ -272,6 +280,15 @@ function tintPixels(pixels, tint) {
   }
 }
 
+function renderAllocationError(id, bytes) {
+  return {
+    reply: {
+      id, ok: false, abiError: -100,
+      message: 'Cannot allocate render output (' + bytes + ' bytes). Try a smaller region.',
+    },
+  };
+}
+
 function handleRender(msg) {
   const width = msg.width | 0;
   const height = msg.height | 0;
@@ -288,7 +305,8 @@ function handleRender(msg) {
   }
 
   const outLen = width * height * 4;
-  const outPtr = alloc(outLen);
+  const outPtr = exports.fpv_alloc(outLen) >>> 0;
+  if (!outPtr) return renderAllocationError(msg.id, outLen);
   try {
     const rc =
       exports.fpv_render(
@@ -308,7 +326,13 @@ function handleRender(msg) {
     }
     // Copy out of linear memory into a standalone buffer so it can be
     // transferred back to the main thread with zero extra copies.
-    const pixels = u8().slice(outPtr, outPtr + outLen);
+    let pixels;
+    try {
+      pixels = u8().slice(outPtr, outPtr + outLen);
+    } catch (err) {
+      if (err instanceof RangeError) return renderAllocationError(msg.id, outLen);
+      throw err;
+    }
     if (msg.tint) {
       tintPixels(pixels, msg.tint);
     }
@@ -383,9 +407,11 @@ self.onmessage = async (event) => {
     switch (msg.type) {
       case 'open':
         outcome = handleOpen(msg);
+        if (outcome.reply.ok) documents.add(outcome.reply.doc);
         break;
       case 'close':
         outcome = handleClose(msg);
+        documents.delete(msg.doc);
         break;
       case 'render':
         outcome = handleRender(msg);
@@ -412,15 +438,20 @@ self.onmessage = async (event) => {
         };
     }
 
+    // Linear memory cannot shrink. Reuse the compiled code but release a
+    // large heap as soon as no other document needs the instance.
+    if (documents.size === 0 && memory.buffer.byteLength >= 128 * 1024 * 1024) {
+      exports = new WebAssembly.Instance(compiled).exports;
+      memory = exports.memory;
+    }
+
     if (outcome.transfer) {
       self.postMessage(outcome.reply, outcome.transfer);
     } else {
       self.postMessage(outcome.reply);
     }
   } catch (err) {
-    // A WebAssembly trap (RuntimeError) or OOM (RangeError) leaves linear
-    // memory and Rust global state poisoned; mark dead so the Dart side
-    // terminates this worker and spawns a clean replacement.
+    // A trap can leave Rust state inconsistent. Dart replaces this worker.
     dead = true;
     exports = null;
     memory = null;

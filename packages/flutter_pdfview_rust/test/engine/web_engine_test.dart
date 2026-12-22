@@ -142,18 +142,26 @@ final Uint8List _demoLandscapePdf = base64Decode(
   'ZWYKMzYwNAolJUVPRgo=',
 );
 
-// Minimal valid 296-byte WebAssembly module implementing the fpv_* ABI whose
+// Minimal valid 303-byte WebAssembly module implementing the fpv_* ABI whose
 // fpv_render executes `unreachable`, triggering a real WebAssembly.RuntimeError.
 final Uint8List _trappingWasm = base64Decode(
   'AGFzbQEAAAABMAdgAAF/YAF/AX9gAn9/AGAEf39/fwF/YAF/AGADf39/AX9gCn9/fX9/f39/f38BfwML'
-  'CgABAgMEAQUGAwMFAwEAAQeoAQwGbWVtb3J5AgAPZnB2X2FiaV92ZXJzaW9uAAAJZnB2X2FsbG9jAAEI'
-  'ZnB2X2ZyZWUAAghmcHZfb3BlbgADCWZwdl9jbG9zZQAEDmZwdl9wYWdlX2NvdW50AAUOZnB2X3BhZ2Vf'
-  'c2l6ZXMABgpmcHZfcmVuZGVyAAcNZnB2X3BhZ2VfdGV4dAAIDmZwdl9wYWdlX2xpbmtzAAkLZnB2X291'
-  'dGxpbmUABgovCgQAQQILBQBBwAALAgALBABBAQsCAAsEAEEBCwQAQQILAwAACwQAQXsLBABBews=',
+  'CgABAgMEAQUGAwMFAwEAAQevAQwGbWVtb3J5AgAPZnB2X2FiaV92ZXJzaW9uAAAJZnB2X2FsbG9jAAEI'
+  'ZnB2X2ZyZWUAAg9mcHZfb3Blbl9idWZmZXIAAwlmcHZfY2xvc2UABA5mcHZfcGFnZV9jb3VudAAFDmZw'
+  'dl9wYWdlX3NpemVzAAYKZnB2X3JlbmRlcgAHDWZwdl9wYWdlX3RleHQACA5mcHZfcGFnZV9saW5rcwAJ'
+  'C2Zwdl9vdXRsaW5lAAYKLwoEAEEECwUAQcAACwIACwQAQQELAgALBABBAQsEAEECCwMAAAsEAEF7CwQA'
+  'QXsL',
 );
 
 Matcher _isEngineError(PdfEngineError error) =>
     isA<PdfEngineException>().having((e) => e.error, 'error', error);
+
+String _workerScript(String source) {
+  final blob = web.Blob(<JSAny>[source.toJS].toJS, web.BlobPropertyBag(type: 'text/javascript'));
+  final url = web.URL.createObjectURL(blob);
+  addTearDown(() => web.URL.revokeObjectURL(url));
+  return url;
+}
 
 void main() {
   group('WebPdfEngine', () {
@@ -281,12 +289,49 @@ void main() {
     test('oversized input leaves other documents usable', () async {
       final doc = await engine.open(_demoTextPdf);
       addTearDown(doc.close);
-      final oversized = JSUint8Array.withLength(256 * 1024 * 1024 + 1);
+      final oversized = JSUint8Array.withLength(512 * 1024 * 1024 + 1);
       await expectLater(
         engine.open(oversized.toDart),
         throwsA(_isEngineError(PdfEngineError.invalidArgument)),
       );
       expect((await doc.pageText(0)).text, contains('Alpha'));
+    });
+
+    test('a failed output copy leaves both documents and queued renders usable', () async {
+      const script = '/packages/flutter_pdfview_rust/src/engine/web/assets/pdf_worker.js';
+      final response = await web.window.fetch(script.toJS).toDart;
+      expect(response.ok, isTrue);
+      final source = (await response.text().toDart).toDart;
+      final url = _workerScript('''
+$source
+const slice = Uint8Array.prototype.slice;
+Uint8Array.prototype.slice = function(start, end) {
+  if (end - start === 64 * 1024 * 1024) throw new RangeError('output allocation failed');
+  return slice.call(this, start, end);
+};
+''');
+      final shared = WebPdfEngine(workerUrl: url);
+      addTearDown(shared.dispose);
+      final first = await shared.open(_demoTextPdf);
+      addTearDown(first.close);
+      final second = await shared.open(_demoLandscapePdf);
+      addTearDown(second.close);
+      // Off-page output exercises the full buffer without rasterizing a large scene.
+      const large = PdfRenderRequest(pageIndex: 0, scale: 1, x: 900, width: 4096, height: 4096);
+      const small = PdfRenderRequest(pageIndex: 0, scale: 1, width: 4, height: 4);
+      await Future.wait<void>([
+        expectLater(
+          first.render(large).pixels,
+          throwsA(
+            isA<PdfEngineException>()
+                .having((e) => e.error, 'error', PdfEngineError.internal)
+                .having((e) => e.message, 'message', contains('render output')),
+          ),
+        ),
+        expectLater(second.render(small).pixels, completion(hasLength(64))),
+      ]);
+      expect((await first.pageText(0)).text, contains('Alpha'));
+      expect(await first.render(small).pixels, hasLength(64));
     });
 
     test('drops cancelled queued renders and handles close during render', () async {
@@ -324,6 +369,41 @@ void main() {
       await expectLater(doc.pageText(0), throwsA(_isEngineError(PdfEngineError.invalidArgument)));
       await expectLater(doc.pageLinks(0), throwsA(_isEngineError(PdfEngineError.invalidArgument)));
     });
+
+    for (final version in <int?>[null, 999]) {
+      test('rejects a cached worker reporting protocol $version before open', () async {
+        final url = _workerScript('''
+self.onmessage = ({data}) => {
+  const reply = {id: data.id, ok: true};
+  if (data.type === 'init') {
+    ${version == null ? '' : 'reply.protocolVersion = $version;'}
+  } else {
+    reply.doc = 1;
+    reply.pageSizes = new Float32Array([100, 100]).buffer;
+  }
+  self.postMessage(reply);
+};
+''');
+        final stale = WebPdfEngine(workerUrl: url, wasmUrlProvider: () => 'unused.wasm');
+        addTearDown(stale.dispose);
+        await expectLater(
+          stale.open(_demoTextPdf),
+          throwsA(
+            isA<PdfEngineException>()
+                .having((e) => e.error, 'error', PdfEngineError.unavailable)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  allOf(
+                    contains('protocol version mismatch'),
+                    contains('pdf_worker.js'),
+                    contains(version?.toString() ?? 'no version'),
+                  ),
+                ),
+          ),
+        );
+      });
+    }
 
     test('reports a clear unavailable error when the wasm binary is missing', () async {
       final missingEngine = WebPdfEngine(wasmUrlProvider: () => 'does_not_exist_engine.wasm');
