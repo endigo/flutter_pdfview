@@ -47,6 +47,22 @@ class _Render extends PdfPlatformRender {
 
   Future<void> _start(PdfEngineDocument document, PdfPageRenderParams params) async {
     try {
+      if (params.pageIndex < 0 ||
+          params.pageIndex >= document.pageSizes.length ||
+          !params.scale.isFinite ||
+          params.scale <= 0 ||
+          params.width <= 0 ||
+          params.height <= 0 ||
+          params.width > PdfPageRenderParams.maxSide ||
+          params.height > PdfPageRenderParams.maxSide ||
+          params.width * params.height > PdfPageRenderParams.maxPixels ||
+          params.x < -0x80000000 ||
+          params.x > 0x7fffffff ||
+          params.y < -0x80000000 ||
+          params.y > 0x7fffffff ||
+          params.colorMode == PdfColorMode.system) {
+        throw const PdfEngineException(PdfEngineError.invalidArgument);
+      }
       final PdfRenderTask task = _task = document.render(
         PdfRenderRequest(
           pageIndex: params.pageIndex,

@@ -90,6 +90,9 @@ void main() {
   });
 
   test('says why a source cannot be read', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMessageHandler('flutter/assets', (_) async => null);
+    addTearDown(() => messenger.setMockMessageHandler('flutter/assets', null));
     await expectLater(
       platform.openDocument(const PdfDocumentParams(assetPath: 'missing.pdf')),
       _failsWith(PdfDocumentError.notFound, 'Asset not found'),
@@ -102,6 +105,28 @@ void main() {
       platform.openDocument(PdfDocumentParams(pdfData: Uint8List(0))),
       _failsWith(PdfDocumentError.invalid, 'empty'),
     );
+  });
+
+  test('rejects invalid regions before the engine allocates pixels', () async {
+    final PdfPlatformDocument document = await open();
+    engine.renderGate = Completer<void>();
+    for (final PdfPageRenderParams params in const <PdfPageRenderParams>[
+      PdfPageRenderParams(pageIndex: 0, scale: 1, width: 4096, height: 4097),
+      PdfPageRenderParams(pageIndex: 0, scale: 1, width: 8193, height: 1),
+      PdfPageRenderParams(pageIndex: 0, scale: 1, width: 1, height: 1, x: 0x100000000),
+      PdfPageRenderParams(
+        pageIndex: 0,
+        scale: 1,
+        width: 1,
+        height: 1,
+        colorMode: PdfColorMode.system,
+      ),
+    ]) {
+      final PdfPlatformRender render = document.render(params);
+      expect(engine.document.tasks, isEmpty);
+      await expectLater(render.pixels, _failsWith(PdfDocumentError.invalidArgument));
+    }
+    await document.close();
   });
 
   test('a page that cannot be drawn fails', () async {
