@@ -62,7 +62,7 @@ class RustEngine:
     """Thin ctypes wrapper matching include/flutter_pdfview_engine.h (ABI v4)."""
 
     def __init__(self, lib_path: Path) -> None:
-        lib = ctypes.CDLL(str(lib_path))
+        lib = ctypes.CDLL(str(lib_path.resolve()))
         self.lib = lib
 
         lib.fpv_abi_version.argtypes = []
@@ -431,7 +431,7 @@ def missing_system_text(fixture: str, image: Image.Image, scale: float) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compare Rust (hayro) and PDFium rendering.")
-    parser.add_argument("--pdfs", type=Path, default=DEFAULT_PDFS, help="Directory with PDFs")
+    parser.add_argument("--pdfs", type=Path, help="Directory with PDFs")
     parser.add_argument("--out", type=Path, default=DEFAULT_REPORT, help="Output directory for report")
     parser.add_argument("--lib", type=Path, default=default_lib_path(), help="Path to Rust cdylib")
     parser.add_argument("--build", action="store_true", help="Build Rust engine with cargo first")
@@ -444,13 +444,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.build or not args.lib.exists():
         args.lib = build_rust_lib()
 
-    if not args.pdfs.exists() or not any(args.pdfs.glob("*.pdf")):
-        generate_all(args.pdfs, args.only)
-
-    pdf_files = sorted(args.pdfs.glob("*.pdf"))
-    if args.only:
-        only_set = set(args.only)
-        pdf_files = [p for p in pdf_files if p.stem in only_set]
+    if args.pdfs is None:
+        pdf_files = sorted(generate_all(DEFAULT_PDFS, args.only))
+    else:
+        pdf_files = sorted(args.pdfs.glob("*.pdf"))
+        if args.only:
+            only_set = set(args.only)
+            pdf_files = [p for p in pdf_files if p.stem in only_set]
     if not pdf_files:
         raise SystemExit(f"No PDFs found in {args.pdfs}")
 
