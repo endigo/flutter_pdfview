@@ -1,0 +1,434 @@
+//! Maps the original file under a read lease. The kernel makes anyone who opens
+//! the file for writing, or truncates it, wait until the lease is released. The
+//! watcher thread copies the file first and maps the copy at the same addresses,
+//! so readers never see a page change or fault.
+
+use std::{
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
+    mem::MaybeUninit,
+    os::{
+        fd::{AsRawFd, FromRawFd, RawFd},
+        unix::fs::FileExt,
+    },
+    path::{Path, PathBuf},
+    ptr::NonNull,
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc},
+};
+
+use hayro::hayro_syntax::PdfData;
+
+use crate::{
+    ERR_INTERNAL,
+    input::{Backing, Input},
+};
+
+const F_SETSIG: libc::c_int = 10;
+const F_SETOWN_EX: libc::c_int = 15;
+const F_OWNER_TID: libc::c_int = 0;
+// Ignored by default, so a break reported before the watcher owns the lease is harmless.
+const BREAK_SIGNAL: libc::c_int = libc::SIGURG;
+
+#[repr(C)]
+struct OwnerEx {
+    kind: libc::c_int,
+    pid: libc::pid_t,
+}
+
+pub(crate) struct Original(Arc<Leased>);
+
+pub(super) fn map(file: &File, len: u64, cache: &Path) -> io::Result<Input> {
+    if !on_local_disk(file) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let watcher = watcher().ok_or(io::ErrorKind::Unsupported)?;
+    let lease = Lease::acquire(file.try_clone()?, watcher.thread)?;
+    let metadata = lease.file.metadata()?;
+    if !metadata.is_file() || metadata.len() != len {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let leased = Arc::new(Leased {
+        cache: cache.to_owned(),
+        state: Mutex::new(State {
+            lease: Some(lease),
+            private: None,
+            len: len as usize,
+            regions: Vec::new(),
+        }),
+    });
+    let view = leased.lock().map_original(&leased)?;
+    watcher.watch(&leased);
+    Ok(Input {
+        data: Arc::new(view).into(),
+        backing: Backing::Original(Original(leased)),
+    })
+}
+
+impl Original {
+    /// Before a break, only the last partial page and the tail go to the private
+    /// file; the rest still maps the leased original.
+    pub fn append(self, len: usize, tail: &[u8]) -> Result<PdfData, i32> {
+        let leased = self.0;
+        let mut state = leased.lock();
+        debug_assert_eq!(len, state.len);
+        let view = state
+            .map_appended(&leased, tail)
+            .or_else(|_| state.map_original(&leased))
+            .map_err(|_| ERR_INTERNAL)?;
+        drop(state);
+        Ok(Arc::new(view).into())
+    }
+
+    #[cfg(test)]
+    pub fn is_leased(&self) -> bool {
+        self.0.lock().lease.is_some()
+    }
+}
+
+pub(super) fn on_local_disk(file: &File) -> bool {
+    let mut stat = MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // Network, FUSE and stacked file systems either refuse leases or let writes
+    // through another path reach the same data without breaking them.
+    #[allow(
+        clippy::unnecessary_cast,
+        reason = "f_type has a different type per target"
+    )]
+    let kind = unsafe { stat.assume_init() }.f_type as u32;
+    [
+        libc::EXT4_SUPER_MAGIC as u32,
+        libc::F2FS_SUPER_MAGIC as u32,
+        libc::XFS_SUPER_MAGIC as u32,
+        libc::BTRFS_SUPER_MAGIC as u32,
+        libc::TMPFS_MAGIC as u32,
+    ]
+    .contains(&kind)
+}
+
+struct Lease {
+    file: File,
+}
+
+impl Lease {
+    fn acquire(file: File, watcher: libc::pid_t) -> io::Result<Self> {
+        let fd = file.as_raw_fd();
+        fcntl(fd, F_SETSIG, BREAK_SIGNAL as libc::c_long)?;
+        fcntl(fd, libc::F_SETLEASE, libc::F_RDLCK as libc::c_long)?;
+        let lease = Self { file };
+        let owner = OwnerEx {
+            kind: F_OWNER_TID,
+            pid: watcher,
+        };
+        fcntl(fd, F_SETOWN_EX, (&raw const owner).addr() as libc::c_long)?;
+        Ok(lease)
+    }
+
+    fn is_held(&self) -> bool {
+        fcntl(self.file.as_raw_fd(), libc::F_GETLEASE, 0).ok() == Some(libc::F_RDLCK)
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = fcntl(
+            self.file.as_raw_fd(),
+            libc::F_SETLEASE,
+            libc::F_UNLCK as libc::c_long,
+        );
+    }
+}
+
+fn fcntl(fd: RawFd, command: libc::c_int, argument: libc::c_long) -> io::Result<libc::c_int> {
+    let result = unsafe { libc::fcntl(fd, command, argument) };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(result)
+}
+
+struct Leased {
+    cache: PathBuf,
+    state: Mutex<State>,
+}
+
+impl Leased {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn release_if_breaking(&self) {
+        let mut state = self.lock();
+        if state.lease.as_ref().is_some_and(|lease| !lease.is_held()) {
+            state.detach(&self.cache);
+        }
+    }
+}
+
+struct State {
+    lease: Option<Lease>,
+    /// Holds bytes at their offsets in the document: the appended tail, and
+    /// after a break also the copy of the original.
+    private: Option<File>,
+    len: usize,
+    regions: Vec<Region>,
+}
+
+/// A mapping whose first `original` bytes still come from the leased file.
+struct Region {
+    address: usize,
+    original: usize,
+}
+
+impl State {
+    fn map_original(&mut self, leased: &Arc<Leased>) -> io::Result<View> {
+        let file = match &self.lease {
+            Some(lease) => &lease.file,
+            None => self.private.as_ref().ok_or(io::ErrorKind::NotFound)?,
+        };
+        let mapping = Mapping::new(self.len, file)?;
+        if self.lease.is_some() {
+            self.track(&mapping, self.len);
+        }
+        Ok(View::new(mapping, leased))
+    }
+
+    fn map_appended(&mut self, leased: &Arc<Leased>, tail: &[u8]) -> io::Result<View> {
+        let total = self.len + tail.len();
+        let Some(lease) = &self.lease else {
+            let private = self.private.as_ref().ok_or(io::ErrorKind::NotFound)?;
+            private.write_all_at(tail, self.len as u64)?;
+            return Ok(View::new(Mapping::new(total, private)?, leased));
+        };
+        let split = self.len / page_size() * page_size();
+        let mut last_page = vec![0; self.len - split];
+        lease.file.read_exact_at(&mut last_page, split as u64)?;
+        if self.private.is_none() {
+            self.private = Some(private_file(&leased.cache)?);
+        }
+        let private = self.private.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        private.write_all_at(&last_page, split as u64)?;
+        private.write_all_at(tail, self.len as u64)?;
+        let mapping = Mapping::new(total, private)?;
+        if split > 0 {
+            mapping.replace(split, &lease.file)?;
+            self.track(&mapping, split);
+        }
+        Ok(View::new(mapping, leased))
+    }
+
+    fn track(&mut self, mapping: &Mapping, original: usize) {
+        self.regions.push(Region {
+            address: mapping.address.as_ptr().expose_provenance(),
+            original,
+        });
+    }
+
+    fn detach(&mut self, cache: &Path) {
+        let Some(lease) = self.lease.take() else {
+            return;
+        };
+        let copy = self
+            .private
+            .take()
+            .ok_or(io::ErrorKind::NotFound.into())
+            .and_then(|existing| copy_into(&lease.file, existing, self.len))
+            .or_else(|_| copy_into(&lease.file, private_file(cache)?, self.len))
+            .or_else(|_| copy_into(&lease.file, memory_file()?, self.len));
+        for region in self.regions.drain(..) {
+            let address = std::ptr::with_exposed_provenance_mut::<u8>(region.address);
+            let swapped = match &copy {
+                Ok(private) => replace(address, region.original, Some(private)),
+                Err(_) => Err(io::ErrorKind::NotFound.into()),
+            };
+            // Without any copy, blank pages are the only way to avoid a fault.
+            if swapped.is_err() {
+                let _ = replace(address, region.original, None);
+            }
+        }
+        self.private = copy.ok();
+        drop(lease);
+    }
+}
+
+fn copy_into(original: &File, private: File, len: usize) -> io::Result<File> {
+    let mut source = original;
+    let mut target = &private;
+    source.seek(SeekFrom::Start(0))?;
+    target.seek(SeekFrom::Start(0))?;
+    if io::copy(&mut source.take(len as u64), &mut target)? != len as u64 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(private)
+}
+
+fn private_file(cache: &Path) -> io::Result<File> {
+    tempfile::tempfile_in(cache).or_else(|_| memory_file())
+}
+
+fn memory_file() -> io::Result<File> {
+    let fd = unsafe { libc::syscall(libc::SYS_memfd_create, c"pdf".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { File::from_raw_fd(fd as RawFd) })
+}
+
+fn page_size() -> usize {
+    static PAGE: OnceLock<usize> = OnceLock::new();
+    *PAGE.get_or_init(|| unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize)
+}
+
+/// Maps `file` read-only over the first `len` bytes at `address`, or anonymous
+/// zero pages without a file. Readers of the range see either mapping.
+fn replace(address: *mut u8, len: usize, file: Option<&File>) -> io::Result<()> {
+    let (flags, fd) = match file {
+        Some(file) => (libc::MAP_SHARED, file.as_raw_fd()),
+        None => (libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1),
+    };
+    let flags = flags | libc::MAP_FIXED;
+    let mapped = unsafe { libc::mmap(address.cast(), len, libc::PROT_READ, flags, fd, 0) };
+    if mapped == libc::MAP_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+struct Mapping {
+    address: NonNull<u8>,
+    len: usize,
+}
+
+impl Mapping {
+    fn new(len: usize, file: &File) -> io::Result<Self> {
+        let flags = libc::MAP_SHARED;
+        let fd = file.as_raw_fd();
+        let address =
+            unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, flags, fd, 0) };
+        if address == libc::MAP_FAILED {
+            return Err(io::Error::last_os_error());
+        }
+        let address = NonNull::new(address.cast()).ok_or(io::ErrorKind::InvalidData)?;
+        Ok(Self { address, len })
+    }
+
+    fn replace(&self, len: usize, file: &File) -> io::Result<()> {
+        replace(self.address.as_ptr(), len, Some(file))
+    }
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        unsafe { libc::munmap(self.address.as_ptr().cast(), self.len) };
+    }
+}
+
+struct View {
+    mapping: Mapping,
+    leased: Arc<Leased>,
+}
+
+// The mapping is read-only and stays valid until drop.
+unsafe impl Send for View {}
+unsafe impl Sync for View {}
+
+impl View {
+    fn new(mapping: Mapping, leased: &Arc<Leased>) -> Self {
+        Self {
+            mapping,
+            leased: leased.clone(),
+        }
+    }
+}
+
+impl AsRef<[u8]> for View {
+    fn as_ref(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.mapping.address.as_ptr(), self.mapping.len) }
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        let address = self.mapping.address.as_ptr().addr();
+        self.leased
+            .lock()
+            .regions
+            .retain(|region| region.address != address);
+    }
+}
+
+struct Watcher {
+    thread: libc::pid_t,
+    leases: Arc<Mutex<Vec<Weak<Leased>>>>,
+}
+
+impl Watcher {
+    fn watch(&self, leased: &Arc<Leased>) {
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
+        leases.retain(|lease| lease.strong_count() > 0);
+        leases.push(Arc::downgrade(leased));
+        drop(leases);
+        // A break that started before the watcher owned the lease sent no signal to it.
+        if leased
+            .lock()
+            .lease
+            .as_ref()
+            .is_some_and(|lease| !lease.is_held())
+        {
+            unsafe {
+                libc::syscall(libc::SYS_tgkill, libc::getpid(), self.thread, BREAK_SIGNAL);
+            }
+        }
+    }
+}
+
+fn watcher() -> Option<&'static Watcher> {
+    static WATCHER: OnceLock<Option<Watcher>> = OnceLock::new();
+    WATCHER
+        .get_or_init(|| {
+            let leases = Arc::new(Mutex::new(Vec::new()));
+            let (started, thread) = mpsc::channel();
+            let watched = leases.clone();
+            std::thread::Builder::new()
+                .name("pdf-lease-watcher".into())
+                .spawn(move || watch(&started, &watched))
+                .ok()?;
+            Some(Watcher {
+                thread: thread.recv().ok()?,
+                leases,
+            })
+        })
+        .as_ref()
+}
+
+fn watch(started: &mpsc::Sender<libc::pid_t>, leases: &Mutex<Vec<Weak<Leased>>>) {
+    let mut signals = MaybeUninit::<libc::sigset_t>::uninit();
+    let blocked = unsafe {
+        libc::sigemptyset(signals.as_mut_ptr());
+        libc::sigaddset(signals.as_mut_ptr(), BREAK_SIGNAL);
+        libc::pthread_sigmask(libc::SIG_BLOCK, signals.as_ptr(), std::ptr::null_mut())
+    };
+    if blocked != 0 {
+        return;
+    }
+    let thread = unsafe { libc::syscall(libc::SYS_gettid) } as libc::pid_t;
+    if started.send(thread).is_err() {
+        return;
+    }
+    loop {
+        let waited =
+            unsafe { libc::sigtimedwait(signals.as_ptr(), std::ptr::null_mut(), std::ptr::null()) };
+        if waited < 0 {
+            continue;
+        }
+        let watched = leases
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        // Signals coalesce, so check every lease.
+        for leased in watched.iter().filter_map(Weak::upgrade) {
+            leased.release_if_breaking();
+        }
+    }
+}

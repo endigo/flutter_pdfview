@@ -42,34 +42,88 @@ fn private_bytes(file: &File) -> u64 {
     u64::from_ne_bytes(result[4..].try_into().unwrap())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "linux")]
+fn private_bytes(file: &File) -> u64 {
+    std::os::unix::fs::MetadataExt::blocks(&file.metadata().unwrap()) * 512
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn disk_bytes(input: &Input) -> u64 {
+    match &input.backing {
+        crate::input::Backing::Private(private) => private_bytes(private),
+        _ => 0,
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn snapshot(mode: &str, file: &mut File, len: u64, cache: &Path) -> io::Result<Input> {
+    match mode {
+        "read" => Ok(read(file.try_clone()?, len).unwrap()),
+        "copy" => map_private(&copy(file, len, cache)?, len),
+        "copy+sync" => {
+            let private = copy(file, len, cache)?;
+            private.sync_data()?;
+            map_private(&private, len)
+        }
+        #[cfg(target_os = "macos")]
+        "clone" => map_private(&duplicate(file, len, cache)?, len),
+        #[cfg(target_os = "linux")]
+        "reflink" => map_private(&reflink(file, cache)?, len),
+        #[cfg(target_os = "linux")]
+        "lease" => lease::map(file, len, cache),
+        _ => unreachable!(),
+    }
+}
+
+/// LARGE_DIR overrides the folder. DROP_CACHES=1 (Linux, root) times cold reads.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
-#[ignore = "requires scripts/bench/make_large.py and APFS"]
+#[ignore = "requires scripts/bench/make_large.py"]
 fn compare_snapshots() {
+    use hayro::hayro_syntax::Pdf;
     use std::time::Instant;
+    let large = std::env::var("LARGE_DIR").unwrap_or_else(|_| "../../../build/large".into());
+    let cold = std::env::var_os("DROP_CACHES").is_some();
     let cache = tempfile::tempdir().unwrap();
+    let modes: &[&str] = if cfg!(target_os = "macos") {
+        &["read", "clone", "copy", "copy+sync"]
+    } else {
+        &["read", "reflink", "lease", "copy", "copy+sync"]
+    };
     for size in [50, 250, 800] {
-        let path = format!("../../../build/large/scan{size}.pdf");
-        for mode in ["read", "clone", "copy"] {
-            let mut times = Vec::new();
+        let path = format!("{large}/scan{size}.pdf");
+        for mode in modes {
+            let mut snapshots = Vec::new();
+            let mut parses = Vec::new();
             let mut disk = 0;
             for _ in 0..3 {
+                if cold {
+                    std::fs::write("/proc/sys/vm/drop_caches", "3").unwrap();
+                }
                 let mut file = File::open(&path).unwrap();
                 let len = file.metadata().unwrap().len();
                 let start = Instant::now();
-                let data = if mode == "read" {
-                    read(file, len).unwrap()
-                } else {
-                    let create = if mode == "clone" { duplicate } else { copy };
-                    let tmp = create(&mut file, len, cache.path()).unwrap();
-                    disk = private_bytes(&tmp);
-                    map_private(&tmp, len).unwrap()
+                let Ok(data) = snapshot(mode, &mut file, len, cache.path()) else {
+                    break;
                 };
-                assert!(data.data.as_ref().starts_with(b"%PDF"));
-                times.push(start.elapsed().as_micros());
+                let mapped = start.elapsed();
+                disk = disk_bytes(&data);
+                let pdf = Pdf::new(data.data).unwrap();
+                assert!(!pdf.pages().is_empty());
+                snapshots.push(mapped.as_micros());
+                parses.push((start.elapsed() - mapped).as_micros());
             }
-            times.sort();
-            println!("{size} MB {mode} {} us {disk} private bytes", times[1]);
+            if snapshots.is_empty() {
+                println!("{size} MB {mode} unavailable");
+                continue;
+            }
+            snapshots.sort();
+            parses.sort();
+            let middle = snapshots.len() / 2;
+            println!(
+                "{size} MB {mode} snapshot {} us, parse {} us, {disk} private bytes",
+                snapshots[middle], parses[middle]
+            );
         }
     }
 }
@@ -121,4 +175,183 @@ fn original_can_change_while_snapshot_is_open() {
     assert!(data.data.as_ref().ends_with(b"tail"));
     drop(data);
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod leased {
+    use super::*;
+    use crate::input::Backing;
+    use std::{os::unix::fs::FileExt, path::PathBuf, thread};
+
+    const LEN: usize = COPY_THRESHOLD as usize + 4;
+
+    /// The kernel only tracks writers on local file systems.
+    fn leasable_dir() -> Option<tempfile::TempDir> {
+        let dir = tempfile::tempdir().unwrap();
+        if lease::on_local_disk(&File::open(dir.path()).unwrap()) {
+            return Some(dir);
+        }
+        eprintln!("skipped: {} cannot be leased", dir.path().display());
+        None
+    }
+
+    fn large_file(dir: &Path) -> PathBuf {
+        let path = dir.join("source");
+        let file = File::create(&path).unwrap();
+        file.write_all_at(b"head", 0).unwrap();
+        file.write_all_at(b"tail", COPY_THRESHOLD).unwrap();
+        path
+    }
+
+    fn leased(path: &Path, cache: &Path) -> Input {
+        lease::map(&File::open(path).unwrap(), LEN as u64, cache).unwrap()
+    }
+
+    fn assert_original(data: &[u8]) {
+        assert_eq!(data.len(), LEN);
+        assert!(data.starts_with(b"head"));
+        assert!(data.ends_with(b"tail"));
+        // A page that still mapped a truncated original would fault here.
+        let first_bytes: usize = data.iter().step_by(4096).map(|&b| b as usize).sum();
+        assert_eq!(first_bytes, b'h' as usize + b't' as usize);
+    }
+
+    fn is_leased(input: &Input) -> bool {
+        matches!(&input.backing, Backing::Original(original) if original.is_leased())
+    }
+
+    fn in_another_thread(change: impl FnOnce() + Send + 'static) {
+        thread::spawn(change).join().unwrap();
+    }
+
+    #[test]
+    fn rewriting_waits_until_the_copy_replaces_the_original() {
+        let Some(dir) = leasable_dir() else { return };
+        let path = large_file(dir.path());
+        let input = leased(&path, dir.path());
+        assert!(is_leased(&input));
+        let target = path.clone();
+        in_another_thread(move || std::fs::write(target, b"changed").unwrap());
+        assert!(!is_leased(&input));
+        assert_original(input.data.as_ref());
+        assert_eq!(std::fs::read(&path).unwrap(), b"changed");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[test]
+    fn truncating_by_path_and_writing_in_place_wait_for_the_copy() {
+        let Some(dir) = leasable_dir() else { return };
+        let path = large_file(dir.path());
+        let truncated = leased(&path, dir.path());
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        in_another_thread(move || assert_eq!(unsafe { libc::truncate(name.as_ptr(), 0) }, 0));
+        assert_original(truncated.data.as_ref());
+
+        let path = large_file(dir.path());
+        let overwritten = leased(&path, dir.path());
+        let target = path.clone();
+        in_another_thread(move || {
+            let file = File::options().write(true).open(target).unwrap();
+            file.write_all_at(b"HEAD", 0).unwrap();
+        });
+        assert_original(overwritten.data.as_ref());
+    }
+
+    #[test]
+    fn replacing_or_deleting_keeps_the_lease() {
+        let Some(dir) = leasable_dir() else { return };
+        let path = large_file(dir.path());
+        let input = leased(&path, dir.path());
+        let replacement = dir.path().join("replacement");
+        std::fs::write(&replacement, b"new").unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(is_leased(&input));
+        assert_original(input.data.as_ref());
+    }
+
+    #[test]
+    fn closing_releases_the_lease() {
+        let Some(dir) = leasable_dir() else { return };
+        let path = large_file(dir.path());
+        let inode = std::os::unix::fs::MetadataExt::ino(&path.metadata().unwrap());
+        let held = || {
+            std::fs::read_to_string("/proc/locks")
+                .unwrap()
+                .lines()
+                .any(|line| line.contains("LEASE") && line.contains(&format!(":{inode} ")))
+        };
+        let input = leased(&path, dir.path());
+        assert!(held());
+        drop(input);
+        // The watcher may be checking this lease for another test's break.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        while held() && std::time::Instant::now() < deadline {
+            thread::yield_now();
+        }
+        assert!(!held());
+    }
+
+    #[test]
+    fn an_open_writer_leads_to_a_copy() {
+        let Some(dir) = leasable_dir() else { return };
+        let path = large_file(dir.path());
+        let writer = File::options().write(true).open(&path).unwrap();
+        let refused = lease::map(&File::open(&path).unwrap(), LEN as u64, dir.path());
+        assert_eq!(refused.err().unwrap().kind(), io::ErrorKind::WouldBlock);
+        let input = load(&path, Some(dir.path()), false).unwrap();
+        assert!(!matches!(input.backing, Backing::Original(_)));
+        writer.set_len(0).unwrap();
+        assert_original(input.data.as_ref());
+    }
+
+    fn append(input: Input, tail: &[u8]) -> hayro::hayro_syntax::PdfData {
+        drop(input.data);
+        let Backing::Original(original) = input.backing else {
+            panic!("not leased");
+        };
+        original.append(LEN, tail).unwrap()
+    }
+
+    fn assert_appended(data: &[u8]) {
+        assert_eq!(&data[LEN..], b"update");
+        assert_original(&data[..LEN]);
+    }
+
+    #[test]
+    fn update_appended_before_a_rewrite_survives_it() {
+        let Some(dir) = leasable_dir() else { return };
+        let path = large_file(dir.path());
+        let first = leased(&path, dir.path());
+        let earlier = first.data.clone();
+        let updated = append(first, b"update");
+        assert_appended(updated.as_ref());
+        let target = path.clone();
+        in_another_thread(move || std::fs::write(target, b"changed").unwrap());
+        assert_appended(updated.as_ref());
+        assert_original(earlier.as_ref());
+    }
+
+    #[test]
+    fn update_appended_after_a_rewrite_uses_the_copy() {
+        let Some(dir) = leasable_dir() else { return };
+        let path = large_file(dir.path());
+        let input = leased(&path, dir.path());
+        let target = path.clone();
+        in_another_thread(move || std::fs::write(target, b"changed").unwrap());
+        assert_appended(append(input, b"update").as_ref());
+    }
+
+    #[test]
+    fn private_bytes_go_to_memory_without_a_cache_folder() {
+        let Some(dir) = leasable_dir() else { return };
+        let path = large_file(dir.path());
+        let input = leased(&path, &dir.path().join("missing"));
+        let earlier = input.data.clone();
+        let updated = append(input, b"update");
+        let target = path.clone();
+        in_another_thread(move || std::fs::write(target, b"changed").unwrap());
+        assert_appended(updated.as_ref());
+        assert_original(earlier.as_ref());
+    }
 }

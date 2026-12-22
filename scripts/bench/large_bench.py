@@ -1,4 +1,5 @@
-"""macOS. Run from repo root after make_large.py and cargo build --release.
+"""macOS and Linux. Run from repo root after make_large.py and cargo build --release.
+FPV_LIB names another engine library. DROP_CACHES=1 (Linux, root) times cold reads.
 uv venv build/compare-venv
 uv pip install --python build/compare-venv/bin/python pypdfium2 psutil pillow fonttools
 build/compare-venv/bin/python scripts/bench/large_bench.py [c flutter pdfium]
@@ -18,8 +19,11 @@ import psutil
 from scan_bench import engine
 
 PACKAGE = Path("packages/flutter_pdfview_rust")
-LIB = PACKAGE / "rust/target/release/libflutter_pdfview_engine.dylib"
+MACOS = sys.platform == "darwin"
+LIB = Path(os.environ.get("FPV_LIB", PACKAGE / "rust/target/release/libflutter_pdfview_engine"
+                          f"{'.dylib' if MACOS else '.so'}"))
 MIB = 1 << 20
+MAXRSS_UNIT = 1 if MACOS else 1024
 
 
 class Native:
@@ -65,6 +69,8 @@ class MallocStats(ffi.Structure):
 
 
 def live_heap():
+    if not MACOS:
+        return None
     stats = MallocStats()
     ffi.CDLL(None).malloc_zone_statistics(None, ffi.byref(stats))
     return round(stats.used / MIB, 2)
@@ -88,7 +94,7 @@ def measure(open_doc, path, count, cycles):
             timing = f"error({error}) -"
         if cycles == 1:
             time.sleep(.25)
-        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * MAXRSS_UNIT
         settled = process.memory_info().rss
         sample = cycle == 0 or (cycle + 1) % 20 == 0 or cycle == cycles - 1
         live = live_heap() if sample and cycles > 1 else None
@@ -108,6 +114,8 @@ def matrix(backends):
     for backend in backends:
         for path in sorted(Path("build/large").glob("*.pdf")):
             for count in (1, 2):
+                if os.environ.get("DROP_CACHES"):
+                    Path("/proc/sys/vm/drop_caches").write_text("3")
                 if backend == "flutter":
                     run = subprocess.run([
                         "flutter", "test", "--no-pub", "-r", "expanded", "tool/large_bench.dart",
