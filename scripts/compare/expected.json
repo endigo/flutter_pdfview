@@ -143,6 +143,13 @@
       "classification": "pass",
       "notes": "Comb text field with /AP matches."
     },
+    "form_quadding_noap:p0": {
+      "classification": "acceptable",
+      "source": "our_code",
+      "spec": "PDF 1.7 §12.7.3.3, §12.7.4.3",
+      "max_diff_pct": 0.6,
+      "notes": "Both engines use the same comb cells with slightly different baselines. Rust applies the form's right alignment to the list. PDFium aligns the list to the left."
+    },
     "form_comb_noap:p0": {
       "classification": "acceptable",
       "source": "our_code",

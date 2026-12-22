@@ -428,6 +428,7 @@ def _build_form_pdf(
     setup: Callable[[PdfBuilder, int, int, int], tuple[list[int], list[int]]],
     need_appearances: bool | None = None,
     extra_dr: dict[str, int] | None = None,
+    quadding: int | None = None,
 ) -> bytes:
     pdf = PdfBuilder()
     helv = pdf.add_std_font("Helvetica")
@@ -439,6 +440,8 @@ def _build_form_pdf(
         na = " /NeedAppearances true"
     elif need_appearances is False:
         na = " /NeedAppearances false"
+    if quadding is not None:
+        na += f" /Q {quadding}"
     f_refs = " ".join(f"{f} 0 R" for f in fields)
     extra = "".join(f" /{name} {ref} 0 R" for name, ref in (extra_dr or {}).items())
     pdf.catalog_extras["AcroForm"] = (
@@ -714,6 +717,23 @@ def make_form_comb_ap() -> bytes:
 
     body = "0 g BT /F1 12 Tf 24 130 Td (Code:) Tj ET\n"
     return _build_form_pdf("Form: comb field (with AP)", body, setup)
+
+
+def make_form_quadding_noap() -> bytes:
+    def setup(pdf: PdfBuilder, helv: int, zadb: int, page: int) -> tuple[list[int], list[int]]:
+        fields = [
+            _text_widget(
+                pdf, page, f"/FT /Tx /T (comb{q}) /Rect [24 {y} 184 {y + 28}] "
+                f"/Ff 16777216 /MaxLen 4 /V (A) /Q {q} {_FIELD_BOX}"
+            )
+            for q, y in enumerate((166, 122, 78))
+        ]
+        fields.append(_text_widget(
+            pdf, page, f"/FT /Ch /T (list) /Rect [200 78 296 194] /Opt [(One) (Two)] {_FIELD_BOX}"
+        ))
+        return fields, fields
+
+    return _build_form_pdf("Form: comb and list alignment", "", setup, quadding=2)
 
 
 def make_form_comb_noap() -> bytes:
@@ -2207,6 +2227,7 @@ GENERATORS: dict[str, Callable[[], bytes]] = {
     "form_list_noap": make_form_list_noap,
     "form_comb_ap": make_form_comb_ap,
     "form_comb_noap": make_form_comb_noap,
+    "form_quadding_noap": make_form_quadding_noap,
     # Annotation flags
     "flag_hidden": make_flag_hidden,
     "flag_noview": make_flag_noview,
