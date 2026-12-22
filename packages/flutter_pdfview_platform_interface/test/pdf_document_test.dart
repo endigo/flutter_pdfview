@@ -101,6 +101,45 @@ void main() {
     ]);
   });
 
+  test('closes an open handle with unusable page sizes', () async {
+    for (final List<double> sizes in <List<double>>[
+      <double>[],
+      <double>[1, 2, 3],
+      <double>[0, 2],
+      <double>[1, double.nan],
+    ]) {
+      calls.clear();
+      mockPlatform(
+        (call) => call.method == 'open'
+            ? <String, Object?>{'id': 7, 'pageSizes': Float64List.fromList(sizes)}
+            : null,
+      );
+      await expectLater(
+        platform.openDocument(const PdfDocumentParams(filePath: 'a.pdf')),
+        _throwsError(PdfDocumentError.invalid),
+      );
+      expect(calls.last.method, 'close');
+      expect(calls.last.arguments, <String, Object?>{'id': 7});
+    }
+  });
+
+  test('a malformed render reply completes with an error', () async {
+    mockPlatform((call) => call.method == 'render' ? 'bad pixels' : reply(call));
+    final PdfPlatformDocument document = await platform.openDocument(
+      const PdfDocumentParams(filePath: 'a.pdf'),
+    );
+    await expectLater(
+      document.render(region).pixels.timeout(const Duration(seconds: 2)),
+      _throwsError(PdfDocumentError.internal),
+    );
+    await document.close();
+  });
+
+  test('reports a failed capability check as a document error', () async {
+    mockPlatform((_) => throw PlatformException(code: 'other'));
+    await expectLater(platform.isDocumentSupported(), _throwsError(PdfDocumentError.internal));
+  });
+
   test('names errors, and unknown ones are internal', () async {
     String code = 'passwordIncorrect';
     mockPlatform((_) => throw PlatformException(code: code));

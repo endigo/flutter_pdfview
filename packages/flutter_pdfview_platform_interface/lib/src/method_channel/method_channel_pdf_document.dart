@@ -34,9 +34,11 @@ class MethodChannelPdfDocument extends PdfPlatformDocument {
   /// this channel.
   static Future<bool> isSupported() async {
     try {
-      return await kPdfDocumentsChannel.invokeMethod<bool>('isSupported') ?? false;
-    } on MissingPluginException {
-      return false;
+      return await _guard<bool?>(() => kPdfDocumentsChannel.invokeMethod<bool>('isSupported')) ??
+          false;
+    } on PdfDocumentException catch (error) {
+      if (error.error == PdfDocumentError.unsupported) return false;
+      rethrow;
     }
   }
 
@@ -46,9 +48,17 @@ class MethodChannelPdfDocument extends PdfPlatformDocument {
       'open',
       params.toMap(),
     ))!;
-    final Float64List sizes = reply['pageSizes']! as Float64List;
+    final int id = reply['id']! as int;
+    final Object? sizes = reply['pageSizes'];
+    if (sizes is! Float64List ||
+        sizes.isEmpty ||
+        sizes.length.isOdd ||
+        sizes.any((side) => !side.isFinite || side <= 0)) {
+      await kPdfDocumentsChannel.invokeMethod<void>('close', <String, Object?>{'id': id});
+      throw const PdfDocumentException(PdfDocumentError.invalid, 'Invalid PDF page sizes.');
+    }
     return MethodChannelPdfDocument._(
-      reply['id']! as int,
+      id,
       List<Size>.unmodifiable(<Size>[
         for (int i = 0; i + 1 < sizes.length; i += 2) Size(sizes[i], sizes[i + 1]),
       ]),
@@ -91,6 +101,10 @@ class MethodChannelPdfDocument extends PdfPlatformDocument {
       );
     } on MissingPluginException {
       throw const PdfDocumentException(PdfDocumentError.unsupported);
+    } on PdfDocumentException {
+      rethrow;
+    } catch (error) {
+      throw PdfDocumentException(PdfDocumentError.internal, '$error');
     }
   }
 }
