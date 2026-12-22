@@ -97,3 +97,22 @@ is created, so give the `PDFView` a new `Key` to change them: `defaultPage`, `fi
 A new `source` recreates the viewer underneath the same `PDFView`: the old controller is
 disposed, and `onViewCreated` hands you a new one. Keep that one, not the controller of the
 previous document.
+
+## Without a viewer
+
+[Pages as images](/guides/pages-as-images/) work on Android's default engine, iOS, the web, desktop
+and with `flutter_pdfview_android_rust`, but not with the PDFium engine.
+
+| `PdfDocument` | Default |
+|:-----|:-----|
+| `open(source, password:)` | no password |
+| `render(pageIndex, width:, height:)` | one pixel per point |
+| `render(pageIndex, crop:)` | the whole page |
+| `render(pageIndex, colorMode:)` | `PdfColorMode.light` |
+
+| `PdfPageThumbnail` | Default |
+|:-----|:-----|
+| `document`, `pageIndex` | required |
+| `colorMode` | `PdfColorMode.system`, which follows your app's theme |
+| `placeholder` | an empty page |
+| `errorBuilder` | keeps the old image, or the placeholder if there is none |

@@ -18,6 +18,7 @@ it draws them with a [renderer written in Rust](#web-and-desktop), which Android
 - **Dark mode** that follows your app's theme, without turning photos into negatives, and sepia pages
 - **Two pages side by side** on tablets and wide windows, and right-to-left reading ([Page layout](#page-layout))
 - **Table of contents** read from the document ([Contents](#contents-outline))
+- **Pages as images,** without a viewer, for thumbnails and covers ([Pages as images](#pages-as-images))
 - **Paging, zoom, fit and alignment** controls, driven from Dart through `PDFViewController`
 
 ## Screenshots
@@ -61,7 +62,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 - [Navigating and zooming](#navigating-and-zooming) · [Page layout](#page-layout) · [Contents](#contents-outline)
 - [Android engines](#android-engines) · [Web and desktop](#web-and-desktop)
 - [All options](#all-options) · [Controller methods](#controller-methods)
-- [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer) · [Highlights and markers](#highlights-and-markers)
+- [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer) · [Highlights and markers](#highlights-and-markers) · [Pages as images](#pages-as-images)
 - [Migrating from 1.x](#migrating-from-1x)
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
@@ -70,7 +71,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.4.1
+  flutter_pdfview: ^2.5.0
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -428,7 +429,7 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.4.1
+  flutter_pdfview: ^2.5.0
   flutter_pdfview_android_rust: ^0.1.2
   # or: flutter_pdfview_android_pdfium: ^1.2.0
 ```
@@ -562,7 +563,7 @@ Notes:
 - Give exactly one of `source`, `filePath` and `pdfData` — see [Loading documents](#loading-documents). `placeholder` shows while a `PdfSource.network` document downloads.
 - `enableTextSelection` and `enableCopy` work everywhere except with the PDFium engine. With `flutter_pdfview_android_pdfium` there is no text layer, so they have no effect — see [Text layer](#text-layer), and always check `isTextLayerSupported()` before offering that UI.
 - `pageMode`, `rtl` and `animatePageChanges` are explained in [Page layout](#page-layout). On iOS, two pages side by side and right-to-left pages always turn page by page when `swipeHorizontal` is set, also with `pageFling: false`. Before iOS 27, where PDFKit cannot slide pairs, the next pair appears at the end of the swipe, as with `animatePageChanges: false`. An engine that cannot do `pageMode` or `rtl` ignores it and says so once in the log.
-- `enableDoubleTap: false` turns off zooming with a double tap. On Android's default engine it also turns off zooming by dragging after a double tap. A double click with a mouse still selects a word.
+- `enableDoubleTap: false` turns off zooming with a double tap. On Android's default engine it also turns off zooming by dragging after a double tap. A double click with a mouse still selects a word. With the Rust viewer, it also makes `onTap` and `onPageTap` report touches at once, instead of after 300 ms.
 - `swipeHorizontal`, `pageFling` and `pageSnap` need `flutter_pdfview_android_rust` or `flutter_pdfview_android_pdfium` on Android: the default engine scrolls vertically only. `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio` are PDFium-engine settings and are ignored by every other engine. See [Android engines](#android-engines).
 - `colorMode` themes page content and the gutter on every platform. Values: `PdfColorMode.light`, `PdfColorMode.dark`, `PdfColorMode.sepia` (black on warm paper), `PdfColorMode.system` (default). `system` follows the app `Theme` brightness (or platform brightness when no `Theme` is present) and is resolved in Dart before being sent to the native view. That is the `Theme` from `package:material_ui`; an app still on the deprecated `package:flutter/material.dart` has a different `Theme` type, so `system` follows the platform brightness there — pass `light` or `dark` explicitly to follow such an app's theme. Dark mode uses a luminance-preserving inversion (hue kept; photos do not become pure negatives). Live updates apply without remounting the platform view.
 - `backgroundColor` can be updated at runtime together with `colorMode`. Setting it back to `null` after a non-null value leaves the previous color on screen.
@@ -753,6 +754,79 @@ where the reader taps, use the position from `onPageTap`.
 **The marks are not saved in the PDF.** Your app keeps them: `annotation.toMap()` gives a map you can
 store as JSON, and `PdfAnnotation.fromMap()` reads it back. Other PDF apps do not see them. The example
 app's [`annotate_screen.dart`](example/lib/src/annotate_screen.dart) shows all of this together.
+
+## Pages as images
+
+`PdfDocument` opens a document without a `PDFView` and draws its pages into images:
+
+```dart
+import 'dart:ui' as ui;
+import 'package:flutter_pdfview/flutter_pdfview.dart';
+
+Future<ui.Image?> drawCover(PdfSource source) async {
+  final PdfDocument document = await PdfDocument.open(source);
+  try {
+    // 600 pixels wide, as high as the page needs.
+    return await document.render(0, width: 600).image;
+  } finally {
+    await document.close();
+  }
+}
+```
+
+Show the image with `RawImage`, or save it with `image.toByteData(format: ui.ImageByteFormat.png)`.
+It is yours: call `dispose()` when you no longer need it. It stays valid after the document closes.
+
+Use any [`PdfSource`](#loading-documents) supported on the target platform.
+`PdfSource.network` downloads the file first. To reuse a download, pass a shared
+[`PdfDownloadCache`](#download-progress-and-caching).
+
+- **`width` and `height`** are the size of the image in pixels. With one of them, the other follows
+  from the shape of the page. With both, the image is the largest that fits inside them: it is never
+  stretched or padded, so one side can be smaller than you asked. With neither, one point is one pixel.
+  A single dimension is rounded before scaling. With both, each side is rounded after fitting.
+- **`crop`** draws only a part of the page, in points from the top left corner of the page as shown.
+  `width` and `height` are then the size of that part. It may reach beyond the page, where the image
+  has the color of the paper.
+- **`colorMode`** is `light` unless you say otherwise. `PdfColorMode.system` follows the brightness
+  of the device, not your app's theme.
+- **`cancel()`** on what `render` returns stops a render you no longer need. Its `image` is null
+  if cancellation or closing finishes first. Dispose any image you receive even after cancellation.
+
+The limits are 8,192 pixels per side (`PdfDocument.maxImageSide`) and 16,777,216 pixels per image
+(`PdfDocument.maxImagePixels`). Use `crop` for larger pages. Even with a crop, the full page at
+the requested scale must fit within 16,777,216 pixels per side. The Rust engine accepts PDFs up to 256 MiB.
+
+`PdfPageThumbnail` draws a page as large as it is laid out, for page previews and grids:
+
+```dart
+GridView.builder(
+  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 160),
+  itemCount: document.pageCount,
+  itemBuilder: (context, index) => PdfPageThumbnail(document: document, pageIndex: index),
+)
+```
+
+The thumbnails share one open document. Disposing a thumbnail cancels any pending render.
+Close the document when the grid is gone, even if `open` finishes later. `colorMode` follows
+your app's theme, `placeholder` shows until the page is drawn, and `errorBuilder` gets a `retry`
+callback.
+
+An empty password counts as no password. If `open` or a render’s `image` fails, the
+`error` field of the `PdfDocumentException` says why.
+
+| `PdfDocumentError` | Meaning |
+|:--|:--|
+| `notFound` | The source cannot be read, or the download failed |
+| `invalid` | It is not a PDF that can be read |
+| `passwordMissing`, `passwordIncorrect` | Open it again with `password:` |
+| `unsupported` | The engine cannot do this |
+| `invalidArgument` | The document is closed, there is no such page, or the crop or size is not possible |
+| `internal` | The engine failed |
+
+`PdfDocument.isSupported()` is `false` with `flutter_pdfview_android_pdfium`. The example app's
+[`pages_screen.dart`](example/lib/src/pages_screen.dart) shows every page in a grid, and opens the
+reader at the page you tap.
 
 ## Detecting taps (`onTap`)
 
@@ -1063,6 +1137,7 @@ PDF; see [AcroForm / fillable form fields](#acroform--fillable-form-fields).
   size are right, and so is the normal horizontal paging.
 - **Zoomed pages on the PDFium engine:** with `animatePageChanges: false`, a zoomed page is
   dragged into the next one as before.
+- **[Pages as images](#pages-as-images)** do not work with the PDFium engine.
 - **Platform view:** some Flutter effects do not apply to the native view on iOS
   ([details](#backdropfilter--colorfiltered-over-pdfview-ios)).
 

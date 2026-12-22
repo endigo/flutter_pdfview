@@ -63,7 +63,8 @@ hooks:
   *Select all*, call `BrowserContextMenu.disableContextMenu()` in your app.
 - No special headers are needed. The module does not use `SharedArrayBuffer`.
 - Apps built with `flutter build web` and `flutter build web --wasm` both work.
-- `getScreenshot` returns an empty string, as there are no files.
+- `getScreenshot` returns an empty string, as there are no files. To get a picture of a page, use
+  [`PdfDocument.render`](/guides/pages-as-images/).
 
 ### Content-Security-Policy
 

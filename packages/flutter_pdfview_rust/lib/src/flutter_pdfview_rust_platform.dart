@@ -3,6 +3,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
+import 'document/document_opener.dart';
+import 'document/rust_pdf_document.dart';
 import 'viewer/rust_pdf_view.dart';
 import 'viewer/viewer_services.dart';
 
@@ -39,5 +41,19 @@ class FlutterPdfViewRust extends FlutterPdfViewPlatform {
       layoutDirection: layoutDirection,
       services: services,
     );
+  }
+
+  @override
+  Future<bool> isDocumentSupported() async => true;
+
+  @override
+  Future<PdfPlatformDocument> openDocument(PdfDocumentParams params) async {
+    final DocumentOpener opener = DocumentOpener(
+      filePath: params.filePath,
+      assetPath: params.assetPath,
+      pdfData: params.pdfData,
+      createEngine: services.createEngine,
+    );
+    return RustPdfDocument(await opener.open(await opener.read(), password: params.password));
   }
 }

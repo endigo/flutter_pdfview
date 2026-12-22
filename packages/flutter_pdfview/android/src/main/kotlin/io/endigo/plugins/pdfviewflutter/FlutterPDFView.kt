@@ -16,8 +16,6 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
-import android.os.Build
-import android.os.ext.SdkExtensions
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -41,7 +39,6 @@ import androidx.pdf.PdfDocument
 import androidx.pdf.PdfPasswordException
 import androidx.pdf.PdfPoint
 import androidx.pdf.PdfRect
-import androidx.pdf.SandboxedPdfLoader
 import androidx.pdf.content.ExternalLink
 import androidx.pdf.event.PdfTrackingEvent
 import androidx.pdf.event.RequestFailureEvent
@@ -55,7 +52,6 @@ import androidx.pdf.view.PdfView
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicReference
 
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -100,7 +96,7 @@ class FlutterPDFView(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val displayDensity = context.resources.displayMetrics.density
-    private val viewId = id
+    private val source = PdfSource(context, id)
     private var pdfContext = themedPdfContext(context, isDarkMode = params["colorMode"] == "dark")
 
     private val container = TouchInterceptLayout(context)
@@ -142,13 +138,6 @@ class FlutterPDFView(
     private var pageWidths = FloatArray(0)
     private var pageHeights = FloatArray(0)
     private var maxPageHeight = 0f
-
-    /**
-     * Copy of `pdfData` or of an asset on disk: `PdfRenderer` needs a seekable
-     * file descriptor, which neither bytes nor a (possibly compressed) APK
-     * asset can provide.
-     */
-    private var dataFile: File? = null
 
     private var activeUnlockCanceller: (() -> Unit)? = null
 
@@ -234,16 +223,7 @@ class FlutterPDFView(
     private class SearchMatch(val page: Int, val bounds: List<RectF>, val text: String)
 
     /** Whether this device's renderer can search / select (see [ViewportMath.textLayerAvailable]). */
-    private val textLayerAvailable: Boolean =
-        ViewportMath.textLayerAvailable(Build.VERSION.SDK_INT, sExtensionVersion())
-
-    /**
-     * Whether the renderer can open a document with a password. Same platform
-     * requirement as the text layer (LoadParams: Android 15, or S extension
-     * 13). Found on the Android 9 emulator: there, a wrong password fails
-     * normally but an open that would succeed with a password never returns.
-     */
-    private val passwordOpenAvailable: Boolean = textLayerAvailable
+    private val textLayerAvailable = supportsTextAndPasswords()
 
     private var searchMatches: List<SearchMatch> = emptyList()
     private var currentSearchIndex = -1
@@ -270,7 +250,7 @@ class FlutterPDFView(
         }
 
         requestedBackgroundColor = (params["backgroundColor"] as? Number)?.toInt()
-        colorMatrix = matrixForColorMode(params["colorMode"] as? String)
+        colorMatrix = PdfColorMatrix.forMode(params["colorMode"] as? String)
 
         installContainerListeners()
         pdfView = createPdfView()
@@ -341,53 +321,6 @@ class FlutterPDFView(
 
     private fun passwordParam(): String? = (params["password"] as? String)?.takeIf { it.isNotEmpty() }
 
-    /**
-     * URI of the document to open. `pdfData` and Flutter assets are written to
-     * a private file first (once per view; deleted on dispose).
-     */
-    private suspend fun documentUri(): Uri? {
-        val filePath = params["filePath"] as? String
-        if (filePath != null) {
-            return getURI(filePath)
-        }
-        val existing = dataFile
-        if (existing != null && existing.exists()) {
-            return Uri.fromFile(existing)
-        }
-        val assetPath = params["assetPath"] as? String
-        val data = params["pdfData"] as? ByteArray
-        if (assetPath == null && data == null) return null
-        val pendingFile = AtomicReference<File?>()
-        try {
-            val file = withContext(Dispatchers.IO) {
-                val dir = File(context.cacheDir, DATA_DIR).apply { mkdirs() }
-                val temp = File.createTempFile("pdfview_${viewId}_", ".pdf", dir)
-                pendingFile.set(temp)
-                if (assetPath != null) {
-                    val input = try {
-                        context.assets.open(assetLookupKey(assetPath))
-                    } catch (e: java.io.FileNotFoundException) {
-                        throw java.io.FileNotFoundException(assetNotFoundMessage(assetPath))
-                    }
-                    input.use {
-                        FileOutputStream(temp).use { output -> it.copyTo(output) }
-                    }
-                } else {
-                    temp.writeBytes(data!!)
-                }
-                temp
-            }
-            if (disposed) {
-                return null
-            }
-            dataFile = file
-            pendingFile.set(null)
-            return Uri.fromFile(file)
-        } finally {
-            pendingFile.getAndSet(null)?.delete()
-        }
-    }
-
     private fun isActiveOpen(generation: Long): Boolean = !disposed && generation == openGeneration
 
     private fun closeQuietly(doc: PdfDocument, reason: String) {
@@ -397,10 +330,6 @@ class FlutterPDFView(
             Log.w(TAG, "$reason: close document", e)
         }
     }
-
-    // androidx.pdf does not guard a document's pages against simultaneous requests: one can
-    // close a page that another is drawing, which leaves it blank or with a default size.
-    private fun newLoader() = SandboxedPdfLoader(context, Dispatchers.IO.limitedParallelism(1))
 
     private fun openDocument(password: String?, result: Result?) {
         val generation = ++openGeneration
@@ -426,7 +355,7 @@ class FlutterPDFView(
         loadJob = scope.launch {
             var opened: PdfDocument? = null
             try {
-                val uri = documentUri()
+                val uri = source.uri(params)
                 if (!isActiveOpen(generation)) {
                     settle(false)
                     return@launch
@@ -436,16 +365,14 @@ class FlutterPDFView(
                     settle(false)
                     return@launch
                 }
-                // Never hand a password to a renderer that cannot use one (it
-                // would hang); an unencrypted file still opens without it.
-                val effectivePassword = if (passwordOpenAvailable) password else null
+                val effectivePassword = effectivePassword(password)
                 Log.i(
                     TAG,
                     "Opening $uri (password: ${password != null}, used: ${effectivePassword != null})",
                 )
                 // NonCancellable ensures a doc returned right at cancellation is recorded and closed.
                 val doc = withContext(NonCancellable) {
-                    newLoader().openDocument(uri, effectivePassword).also { opened = it }
+                    newPdfLoader(context).openDocument(uri, effectivePassword).also { opened = it }
                 }
                 Log.i(TAG, "Opened document: ${doc.pageCount} pages")
                 if (!isActiveOpen(generation)) {
@@ -466,7 +393,7 @@ class FlutterPDFView(
             } catch (e: PdfPasswordException) {
                 Log.i(TAG, "Password required or incorrect: ${e.message}")
                 if (isActiveOpen(generation)) {
-                    if (password != null && !passwordOpenAvailable) {
+                    if (password != null && !supportsTextAndPasswords()) {
                         reportError(PASSWORD_UNSUPPORTED_MESSAGE)
                     } else {
                         notifyPasswordRequired(passwordSupplied = !password.isNullOrEmpty())
@@ -1162,13 +1089,6 @@ class FlutterPDFView(
         colorFilter = ColorMatrixColorFilter(ColorMatrix(matrix.copyOf()))
     }
 
-    private fun matrixForColorMode(mode: String?): FloatArray? =
-        when (mode) {
-            "dark" -> PdfColorMatrix.LUMINANCE_INVERT
-            "sepia" -> PdfColorMatrix.SEPIA
-            else -> null
-        }
-
     // ================================================================ method channel
 
     override fun onMethodCall(methodCall: MethodCall, result: Result) {
@@ -1365,7 +1285,7 @@ class FlutterPDFView(
             when (key) {
                 "enableSwipe" -> enableSwipe = getBoolean(settings, key, true)
                 "colorMode" -> {
-                    colorMatrix = matrixForColorMode(value as? String)
+                    colorMatrix = PdfColorMatrix.forMode(value as? String)
                     pdfContext = themedPdfContext(context, isDarkMode = value == "dark")
                     colorThemeDirty = true
                 }
@@ -1561,13 +1481,6 @@ class FlutterPDFView(
         )
     }
 
-    private fun sExtensionVersion(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S)
-        } else {
-            0
-        }
-
     private fun selectedText(): String? {
         if (!enableTextSelection) return null
         return (pdfView?.currentSelection as? TextSelection)?.text?.toString()
@@ -1758,8 +1671,7 @@ class FlutterPDFView(
         val doc = document
         document = null
         doc?.let { closeQuietly(it, "dispose") }
-        dataFile?.delete()
-        dataFile = null
+        source.close()
     }
 
     /** Dart [PageAlignment] mirrored for creation-param parsing. */
@@ -1779,7 +1691,6 @@ class FlutterPDFView(
         /** When to refresh the pages after the view last moved; see [refreshPagesSoon]. */
         private val PAGE_REFRESH_DELAYS_MS = longArrayOf(100L, 300L, 700L, 1500L, 3000L)
         private const val MAX_STALL_RESTARTS = 1
-        private const val DATA_DIR = "flutter_pdfview"
 
         /** Matches Dart [PDFView.enableTextSelection] default. */
         const val DEFAULT_ENABLE_TEXT_SELECTION = true
@@ -1929,28 +1840,14 @@ class FlutterPDFView(
                 else -> FitPolicy.BOTH
             }
 
-        /** Where Flutter packs the asset [asset] inside the APK. */
         @JvmStatic
-        fun assetLookupKey(asset: String): String =
-            io.flutter.FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(asset)
+        fun assetLookupKey(asset: String): String = PdfSource.assetLookupKey(asset)
 
         @JvmStatic
-        fun assetNotFoundMessage(asset: String): String =
-            "cannot create document: Asset not found: $asset. Is it listed under flutter/assets in pubspec.yaml?"
+        fun assetNotFoundMessage(asset: String): String = PdfSource.assetNotFoundMessage(asset)
 
         @JvmStatic
         @VisibleForTesting
-        fun getURI(uri: String?): Uri {
-            if (uri == null || uri.isEmpty()) return Uri.EMPTY
-            // Absolute filesystem paths without a scheme (path_provider / temp
-            // downloads) must use file:// (#266 "No content provider").
-            if (uri.startsWith("/") || uri.startsWith("file:/")) {
-                if (uri.startsWith("file:")) return Uri.parse(uri)
-                return Uri.fromFile(File(uri))
-            }
-            val parsed = Uri.parse(uri)
-            if (parsed.scheme.isNullOrEmpty()) return Uri.fromFile(File(uri))
-            return parsed
-        }
+        fun getURI(uri: String?): Uri = PdfSource.getURI(uri)
     }
 }

@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfOutlineEntry;
+    show PdfOutlineEntry, kPdfSepiaPaper;
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +71,25 @@ void main() {
       }
     }
     expect(different, 0);
+    await document.close();
+  });
+
+  test('multiplies every pixel with a tint', () async {
+    final PdfEngineDocument document = await engine.open(fixture('coast.pdf'));
+    final Uint8List pixels = (await document
+        .render(
+          const PdfRenderRequest(
+            pageIndex: 0,
+            scale: 1,
+            width: 400,
+            height: 600,
+            tint: kPdfSepiaPaper,
+          ),
+        )
+        .pixels)!;
+    // The sky and the paper of the test above, times #f4ecd8.
+    expect(pixel(pixels, 400, 5, 5), <int>[0xf4, 0xa3, 0x6e, 0xff]);
+    expect(pixel(pixels, 400, 5, 595), <int>[0xf4, 0xe6, 0xc8, 0xff]);
     await document.close();
   });
 

@@ -1,3 +1,8 @@
+## 0.1.6
+
+Draw pages without a viewer, for `PdfDocument` and `PdfPageThumbnail` in flutter_pdfview 2.5.0. The
+engine library is the same.
+
 ## 0.1.5
 
 - **Web fix**: PDFs did not open on the web, because 0.1.3 and 0.1.4 were published without the

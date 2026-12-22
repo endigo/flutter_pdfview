@@ -22,7 +22,7 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml title="pubspec.yaml"
 dependencies:
-  flutter_pdfview: ^2.4.1
+  flutter_pdfview: ^2.5.0
   flutter_pdfview_android_rust: ^0.1.2
   # or: flutter_pdfview_android_pdfium: ^1.2.0
 ```
@@ -41,6 +41,7 @@ Nothing else changes in your code, and other platforms are unaffected.
 | Two pages side by side (`pageMode`) | ✅ | ✅ | ❌ |
 | Right to left (`rtl`) | ❌ | ✅ | ❌ |
 | Contents (`getOutline`) | ❌ (`UnsupportedError`) | ✅ | ✅ without `target` and `uri` |
+| [Pages as images](/guides/pages-as-images/) (`PdfDocument`, `PdfPageThumbnail`) | ✅ | ✅ | ❌ (`PdfDocumentError.unsupported`) |
 | `thumbnailRatio`, `useBestQuality`, `enableAntialiasing`, `enableRenderDuringScale` | Ignored (managed by Android) | Ignored | ✅ |
 | `setPage(withAnimation:)` | Ignored | ✅ | ✅ |
 | Drawn as | Platform view | Flutter widget | Platform view |

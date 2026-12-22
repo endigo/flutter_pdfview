@@ -497,44 +497,6 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// Resolves a Flutter-provided path or `file:` / `file://` URI to a file URL.
-    ///
-    /// `URL(string:)` returns nil for unescaped characters (spaces, etc.). Falling
-    /// back to `URL(fileURLWithPath:)` on the full `file://...` string would treat
-    /// the scheme as part of the filesystem path and fail to open the document.
-    private static func pdfURL(fromFilePath filePath: String) -> URL {
-        guard filePath.hasPrefix("file:") else {
-            return URL(fileURLWithPath: filePath)
-        }
-
-        if let url = URL(string: filePath), url.isFileURL, !url.path.isEmpty {
-            return url
-        }
-
-        // Strip file: / file:// and optional host, then treat the remainder as a path.
-        var path = filePath
-        if path.hasPrefix("file://") {
-            path = String(path.dropFirst(7))
-        } else {
-            path = String(path.dropFirst(5))
-        }
-
-        // file://localhost/Users/... → /Users/...
-        if path.hasPrefix("localhost/") {
-            path = String(path.dropFirst(9))
-        } else if !path.isEmpty, !path.hasPrefix("/") {
-            // file://hostname/path → /path
-            if let slash = path.firstIndex(of: "/") {
-                path = String(path[slash...])
-            }
-        }
-
-        if let decoded = path.removingPercentEncoding {
-            path = decoded
-        }
-        return URL(fileURLWithPath: path)
-    }
-
     private func loadDocument(arguments args: [String: Any]?) {
         autoSpacing = args?.bool("autoSpacing") ?? false
         fitPolicy = Self.fitPolicy(fromArguments: args)
@@ -555,70 +517,18 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
         defaultPageIndex = args?.integer("defaultPage") ?? 0
 
-        // A Flutter asset is opened in place from the app bundle: no copy, and
-        // the bytes never pass through Dart.
-        var assetFilePath: String?
-        if args?["filePath"] as? String == nil, let asset = args?["assetPath"] as? String {
-            guard let path = controller?.bundlePath(forAsset: asset) else {
-                reportError(
-                    "cannot create document: Asset not found: \(asset). Is it listed under flutter/assets in pubspec.yaml?"
-                )
-                return
-            }
-            assetFilePath = path
-        }
-
-        if let filePath = (args?["filePath"] as? String) ?? assetFilePath {
-            // Support plain paths and file:// URIs (#266 parity with Android).
-            // URL(string:) returns nil for unescaped characters (spaces, etc.);
-            // never fall back to fileURLWithPath on a full "file://..." string.
-            let url = Self.pdfURL(fromFilePath: filePath)
-            // Harden open path (#190): missing / unreadable files used to leave a
-            // blank PDFView with no onError until the app was backgrounded.
-            var isDirectory: ObjCBool = false
-            let exists = FileManager.default.fileExists(
-                atPath: url.path,
-                isDirectory: &isDirectory
-            )
-            if !exists || isDirectory.boolValue {
-                reportError(
-                    "cannot create document: File not found at \(url.path)."
-                )
-                return
-            }
-            if !FileManager.default.isReadableFile(atPath: url.path) {
-                reportError(
-                    "cannot create document: File is not readable at \(url.path)."
-                )
-                return
-            }
-            document = FPVPDFDocument(url: url)
-            if document == nil {
-                reportError(
-                    "cannot create document: File not in PDF format or corrupted."
-                )
-                return
-            }
-        } else if let pdfData = args?["pdfData"] as? FlutterStandardTypedData {
-            if pdfData.data.isEmpty {
-                reportError("cannot create document: pdfData is empty.")
-                return
-            }
-            document = FPVPDFDocument(data: pdfData.data)
-            if document == nil {
-                reportError(
-                    "cannot create document: File not in PDF format or corrupted."
-                )
-                return
-            }
-        }
-
-        guard let document else {
-            reportError(
-                "cannot create document: No filePath, assetPath or pdfData provided."
-            )
+        let opened = FPVDocumentSource.from(arguments: args) { [weak controller] asset in
+            controller?.bundlePath(forAsset: asset)
+        }.flatMap { $0.open() }
+        let document: FPVPDFDocument
+        switch opened {
+        case let .success(openedDocument):
+            document = openedDocument
+        case let .failure(failure):
+            reportError("cannot create document: \(failure.message)")
             return
         }
+        self.document = document
 
         // Pages are instantiated lazily on first access, so the delegate that
         // supplies `FPVThemedPage` has to be in place before anything — including
@@ -1062,7 +972,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         // A last page on its own is measured as if it had a partner of its own
         // size, so it does not become larger than the pages of a pair.
         let right = document.page(at: index - index % 2 + 1) ?? left
-        let sizes = [left, right].map { Self.rotatedSize(of: $0, box: pdfView.displayBox) }
+        let sizes = [left, right].map { $0.shownSize(for: pdfView.displayBox) }
         let height = max(sizes[0].height, sizes[1].height)
         if pdfView.displayMode == .twoUpContinuous {
             // All rows are as wide as the widest pages of the document need.
@@ -2517,7 +2427,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             // Last resort (no layout yet): fit the current page into the viewport,
             // preserving aspect and centering it.
             guard let page = pdfView.currentPage else { return }
-            let pageSize = Self.rotatedSize(of: page, box: box)
+            let pageSize = page.shownSize(for: box)
             guard pageSize.width > 0, pageSize.height > 0 else { return }
             let scale = min(size.width / pageSize.width, size.height / pageSize.height)
             let drawWidth = pageSize.width * scale
@@ -2535,22 +2445,12 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         }
     }
 
-    /// Size of `box` as displayed, i.e. with width and height swapped for a
-    /// page rotated by 90° or 270°.
     /// Where `point`, given in the coordinates of the PDF, is on the page as it is
     /// shown: from its top left corner, with the crop box and `/Rotate` applied.
     private static func displayedPoint(
         _ point: CGPoint, of page: PDFPage, box: PDFDisplayBox
     ) -> CGPoint {
         point.applying(page.displayTransform(for: box).inverted())
-    }
-
-    private static func rotatedSize(of page: PDFPage, box: PDFDisplayBox) -> CGSize {
-        let bounds = page.bounds(for: box)
-        let quarterTurns = ((page.rotation % 360) + 360) % 360 / 90
-        return quarterTurns % 2 == 1
-            ? CGSize(width: bounds.height, height: bounds.width)
-            : bounds.size
     }
 
     /// Draws `page` so its displayed (rotated) `box` exactly fills `rect`, given
@@ -2572,7 +2472,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         selection: PDFSelection? = nil,
         selectionColor: UIColor = .clear
     ) -> Bool {
-        let pageSize = rotatedSize(of: page, box: box)
+        let pageSize = page.shownSize(for: box)
         guard pageSize.width > 0, pageSize.height > 0 else { return false }
         context.saveGState()
         // A themed page paints all of the clip.

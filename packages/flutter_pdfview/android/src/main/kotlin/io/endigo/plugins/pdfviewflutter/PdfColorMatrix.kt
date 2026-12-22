@@ -52,6 +52,13 @@ object PdfColorMatrix {
         0f, 0f, 0f, 1f, 0f
     )
 
+    fun forMode(mode: String?): FloatArray? =
+        when (mode) {
+            "dark" -> LUMINANCE_INVERT
+            "sepia" -> SEPIA
+            else -> null
+        }
+
     /**
      * Apply a 4×5 color matrix to an ARGB packed color (components 0–255).
      * Result channels are clamped to [0, 255].

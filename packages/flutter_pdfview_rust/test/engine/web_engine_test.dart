@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfOutlineEntry;
+    show PdfOutlineEntry, kPdfSepiaPaper;
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
 import 'package:flutter_pdfview_rust/src/engine/outline_codec.dart';
@@ -198,6 +198,21 @@ void main() {
       expect(bannerPixels[2], inInclusiveRange(155, 175));
       expect(bannerPixels[3], 255);
 
+      final tinted = await doc
+          .render(
+            const PdfRenderRequest(
+              pageIndex: 0,
+              scale: 1.0,
+              x: 4,
+              y: 4,
+              width: 1,
+              height: 1,
+              tint: kPdfSepiaPaper,
+            ),
+          )
+          .pixels;
+      expect(tinted, <int>[0xf4, 0xec, 0xd8, 0xff]);
+
       // Text and links endpoints round-trip cleanly.
       final text = await doc.pageText(0);
       expect(text.boxes.length, text.text.length);
@@ -261,6 +276,17 @@ void main() {
       );
       await expectLater(doc.pageText(-1), throwsA(_isEngineError(PdfEngineError.invalidArgument)));
       await expectLater(doc.pageLinks(99), throwsA(_isEngineError(PdfEngineError.invalidArgument)));
+    });
+
+    test('oversized input leaves other documents usable', () async {
+      final doc = await engine.open(_demoTextPdf);
+      addTearDown(doc.close);
+      final oversized = JSUint8Array.withLength(256 * 1024 * 1024 + 1);
+      await expectLater(
+        engine.open(oversized.toDart),
+        throwsA(_isEngineError(PdfEngineError.invalidArgument)),
+      );
+      expect((await doc.pageText(0)).text, contains('Alpha'));
     });
 
     test('drops cancelled queued renders and handles close during render', () async {

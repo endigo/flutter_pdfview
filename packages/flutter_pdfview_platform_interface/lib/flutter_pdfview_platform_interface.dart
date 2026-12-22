@@ -8,8 +8,10 @@ library;
 
 export 'src/flutter_pdfview_platform.dart';
 export 'src/method_channel/method_channel_flutter_pdfview.dart';
+export 'src/method_channel/method_channel_pdf_document.dart';
 export 'src/method_channel/method_channel_pdf_view_controller.dart';
 export 'src/pdf_annotation.dart';
+export 'src/pdf_document_platform.dart';
 export 'src/pdf_outline.dart';
 export 'src/pdf_view_callbacks.dart';
 export 'src/pdf_view_creation_params.dart';

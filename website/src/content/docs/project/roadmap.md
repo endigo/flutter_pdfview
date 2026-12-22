@@ -9,28 +9,23 @@ lists what has shipped. If you need something here, or something that is missing
 [open an issue](https://github.com/endigo/flutter_pdfview/issues) and describe what you are
 building.
 
-## 1. Render pages without a viewer
-
-Open a document, render any page at the size and crop you choose, and close it again. A thumbnail
-widget would build on that, for page previews and document lists.
-
-## 2. More ways to work with a page
+## 1. More ways to work with a page
 
 - Convert between places on the screen and places on a page
 - Text of a whole page, with the position of each part
 - Your own actions for selected text
 - Your own Flutter widgets placed on pages
 
-[Highlights, markers](/guides/annotations/) and [page taps](/guides/gestures/#where-the-tap-was)
-are the first part of this.
+[Highlights, markers](/guides/annotations/), [page taps](/guides/gestures/#where-the-tap-was) and
+[pages as images](/guides/pages-as-images/) are the first part of this.
 
-## 3. Large documents
+## 2. Large documents
 
 Measure first: the time until the first page is sharp, jumps, zooming, dropped frames, memory and
 app size. The results decide what to improve, and whether loading only parts of a remote file is
 worth adding.
 
-## 4. Editing, as an option
+## 3. Editing, as an option
 
 Notes, drawing and image stamps, if enough people need them. Saving them into the PDF, filling in
 forms and signing need code that writes PDFs. That would probably be a separate package, so that

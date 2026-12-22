@@ -529,29 +529,6 @@ class _PDFViewState extends State<PDFView> {
     _prepareSource();
   }
 
-  /// Resolves [PdfColorMode.system] to [PdfColorMode.light] or
-  /// [PdfColorMode.dark]; other modes are returned as they are.
-  ///
-  /// Called from [build] so [Theme]/[MediaQuery] dependencies stick. Also used
-  /// when pushing settings updates after [didUpdateWidget]/[didChangeDependencies].
-  PdfColorMode _resolveColorMode(BuildContext context) {
-    if (widget.colorMode != PdfColorMode.system) {
-      return widget.colorMode;
-    }
-    // Prefer Theme when a Theme widget is actually an ancestor. Theme.of alone
-    // returns ThemeData.fallback() (light) when none is present, which would
-    // hide platform dark mode.
-    final Theme? themeWidget = context.findAncestorWidgetOfExactType<Theme>();
-    if (themeWidget != null) {
-      return Theme.of(context).brightness == Brightness.dark
-          ? PdfColorMode.dark
-          : PdfColorMode.light;
-    }
-    return MediaQuery.platformBrightnessOf(context) == Brightness.dark
-        ? PdfColorMode.dark
-        : PdfColorMode.light;
-  }
-
   /// Coalesces didUpdateWidget + didChangeDependencies in one frame: both schedule
   /// through the same [_controller] future and re-read [widget]/theme at callback
   /// time so the first send carries the union and a second sees an empty diff.
@@ -560,7 +537,10 @@ class _PDFViewState extends State<PDFView> {
       if (!mounted) {
         return;
       }
-      controller._updateWidget(widget, resolvedColorMode: _resolveColorMode(context));
+      controller._updateWidget(
+        widget,
+        resolvedColorMode: _resolveColorMode(context, widget.colorMode),
+      );
     });
   }
 
@@ -600,7 +580,7 @@ class _PDFViewState extends State<PDFView> {
     // Resolve here (not only in didChangeDependencies) so Theme/MediaQuery
     // dependencies register correctly: StatefulElement.performRebuild clears
     // _dependencies before build().
-    final PdfColorMode resolvedColorMode = _resolveColorMode(context);
+    final PdfColorMode resolvedColorMode = _resolveColorMode(context, widget.colorMode);
 
     String? filePath;
     String? assetPath;

@@ -3,7 +3,7 @@ part of '../flutter_pdfview.dart';
 /// Builds the settings snapshot the platform interface consumes from [widget].
 ///
 /// [resolvedColorMode] must never be [PdfColorMode.system]; see
-/// [_PDFViewState._resolveColorMode].
+/// [_resolveColorMode].
 PdfViewSettings _settingsFromWidget(PDFView widget, {required PdfColorMode resolvedColorMode}) {
   assert(
     resolvedColorMode != PdfColorMode.system,
@@ -92,3 +92,24 @@ PdfViewCallbacks _callbacksFromWidget(PDFView widget) {
     onSearchResultChanged: widget.onSearchResultChanged,
   );
 }
+
+/// Resolves [PdfColorMode.system] to [PdfColorMode.light] or
+/// [PdfColorMode.dark]; other modes are returned as they are.
+///
+/// Call it from `build` so [Theme]/[MediaQuery] dependencies stick.
+PdfColorMode _resolveColorMode(BuildContext context, PdfColorMode mode) {
+  if (mode != PdfColorMode.system) return mode;
+  // Prefer Theme when a Theme widget is actually an ancestor. Theme.of alone
+  // returns ThemeData.fallback() (light) when none is present, which would
+  // hide platform dark mode.
+  final bool hasTheme = context.findAncestorWidgetOfExactType<Theme>() != null;
+  return _resolveBrightness(
+    mode,
+    hasTheme ? Theme.of(context).brightness : MediaQuery.platformBrightnessOf(context),
+  );
+}
+
+PdfColorMode _resolveBrightness(PdfColorMode mode, Brightness brightness) => switch (mode) {
+  PdfColorMode.system => brightness == Brightness.dark ? PdfColorMode.dark : PdfColorMode.light,
+  _ => mode,
+};

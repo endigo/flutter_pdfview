@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 import 'method_channel/method_channel_flutter_pdfview.dart';
+import 'pdf_document_platform.dart';
 import 'pdf_view_callbacks.dart';
 import 'pdf_view_creation_params.dart';
 import 'pdf_view_platform_controller.dart';
@@ -53,4 +54,13 @@ abstract class FlutterPdfViewPlatform extends PlatformInterface {
   }) {
     throw UnimplementedError('buildView() has not been implemented.');
   }
+
+  /// Whether [openDocument] works here. False unless an implementation says so.
+  Future<bool> isDocumentSupported() async => false;
+
+  /// Opens a document without a viewer, to draw its pages.
+  ///
+  /// Throws a [PdfDocumentException] when it cannot be opened.
+  Future<PdfPlatformDocument> openDocument(PdfDocumentParams params) async =>
+      throw const PdfDocumentException(PdfDocumentError.unsupported);
 }

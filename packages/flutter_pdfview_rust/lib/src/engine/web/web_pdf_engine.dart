@@ -74,6 +74,11 @@ final class WebPdfEngine implements PdfEngine {
     if (_disposed) {
       throw const PdfEngineException(PdfEngineError.unavailable, 'Engine has been disposed.');
     }
+    // Above the engine's MAX_BYTES, fpv_alloc returns null just as for an
+    // out-of-memory failure, which would restart the worker for every document.
+    if (bytes.length > 256 * 1024 * 1024) {
+      throw const PdfEngineException(PdfEngineError.invalidArgument, 'PDF exceeds 256 MiB.');
+    }
     await _ensureWorkerReady();
     final generation = _generation;
 
@@ -590,6 +595,7 @@ final class _WebPdfDocument implements PdfEngineDocument {
         width: request.width,
         height: request.height,
         flags: flags,
+        tint: request.tint?.toARGB32(),
       ),
     );
     final replyFuture = _engine._enqueueOp(op);
@@ -805,6 +811,7 @@ extension type _WorkerRequest._(JSObject _) implements JSObject {
     required int width,
     required int height,
     required int flags,
+    int? tint,
   });
 
   external factory _WorkerRequest.pageQuery({
