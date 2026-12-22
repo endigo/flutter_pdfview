@@ -107,6 +107,10 @@ void main() {
 
   testDocument('draws a crop, also of rotated and cropped pages', (WidgetTester tester) async {
     final PdfDocument document = await open('demo-outline.pdf');
+    expect(document.pageSize(0), const Size(400, 600));
+    expect(document.pageSize(3), const Size(600, 400));
+    expect(document.pageSize(4), const Size(300, 400));
+    expect(document.pageSize(5), const Size(460, 360));
     for (final MapEntry<int, Offset>(key: int page, value: Offset center) in squares.entries) {
       final Drawing inside = await Drawing.of(
         document.render(
@@ -145,6 +149,10 @@ void main() {
 
   testDocument('opens a protected document with its password only', (WidgetTester tester) async {
     await expectLater(open('demo-protected.pdf'), failsWith(PdfDocumentError.passwordMissing));
+    await expectLater(
+      open('demo-protected.pdf', password: ''),
+      failsWith(PdfDocumentError.passwordMissing),
+    );
     await expectLater(
       open('demo-protected.pdf', password: 'wrong'),
       failsWith(PdfDocumentError.passwordIncorrect),

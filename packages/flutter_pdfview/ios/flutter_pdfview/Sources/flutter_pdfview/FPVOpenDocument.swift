@@ -79,7 +79,11 @@ final class FPVOpenDocument {
         password: String?,
         completion: @escaping (Result<FPVOpenDocument, FPVDocumentFailure>) -> Void
     ) {
-        let queue = DispatchQueue(label: "io.endigo.plugins.pdfviewflutter.document", qos: .userInitiated)
+        let queue = DispatchQueue(
+            label: "io.endigo.plugins.pdfviewflutter.document",
+            qos: .userInitiated,
+            autoreleaseFrequency: .workItem
+        )
         queue.async {
             let opened = catchingPDFKitExceptions {
                 source.open().flatMap { document in
@@ -144,7 +148,7 @@ final class FPVOpenDocument {
 
     private static func unlock(_ document: PDFDocument, with password: String?) -> Result<Void, FPVDocumentFailure> {
         guard document.isLocked else { return .success(()) }
-        guard let password else {
+        guard let password, !password.isEmpty else {
             return .failure(FPVDocumentFailure(error: .passwordMissing, message: "The document needs a password."))
         }
         guard document.unlock(withPassword: password) else {
@@ -156,11 +160,19 @@ final class FPVOpenDocument {
     }
 
     private static func shownPageSizes(of document: PDFDocument) -> Result<[CGSize], FPVDocumentFailure> {
-        let pages = (0..<document.pageCount).compactMap(document.page(at:))
-        guard !pages.isEmpty, pages.count == document.pageCount else {
+        let count = document.pageCount
+        guard count > 0 else {
             return .failure(FPVDocumentFailure(error: .invalid, message: "PDF has no pages."))
         }
-        return .success(pages.map { $0.shownSize(for: .cropBox) })
+        var sizes: [CGSize] = []
+        for index in 0..<count {
+            let size = autoreleasepool { document.page(at: index)?.shownSize(for: .cropBox) }
+            guard let size, size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
+                return .failure(FPVDocumentFailure(error: .invalid, message: "Invalid PDF page \(index)."))
+            }
+            sizes.append(size)
+        }
+        return .success(sizes)
     }
 }
 
