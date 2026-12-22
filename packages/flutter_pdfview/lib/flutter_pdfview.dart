@@ -22,6 +22,9 @@
 /// )
 /// ```
 ///
+/// To draw pages without a viewer, open a [PdfDocument], or show page previews
+/// with [PdfPageThumbnail].
+///
 /// Importing `package:flutter_pdfview/flutter_pdfview.dart` exposes the entire
 /// public API of the plugin; the libraries under `src/` are implementation
 /// details and must not be imported directly.
@@ -32,6 +35,8 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -60,6 +65,8 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         PasswordRequiredCallback,
         PdfAnnotation,
         PdfColorMode,
+        PdfDocumentError,
+        PdfDocumentException,
         PdfHighlight,
         PdfMarker,
         PdfOutlineEntry,
@@ -72,6 +79,8 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         TextSelectionChangedCallback;
 
 part 'src/download/cache.dart';
+part 'src/pdf_document.dart';
+part 'src/pdf_page_thumbnail.dart';
 part 'src/pdf_source.dart';
 part 'src/pdf_view.dart';
 part 'src/pdf_view_controller.dart';
