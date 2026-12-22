@@ -10,11 +10,13 @@ entered or saved.
 |:---------|:-------|:---------------------------------|
 | Android  | Android's PDF renderer (default), or PDFium in `flutter_pdfview_android_pdfium` | Widget appearance streams (`/AP`) are painted. Neither regenerates appearances from `/V` and `/DA` the way Adobe Reader does. |
 | iOS      | PDFKit | The system renderer, usually more tolerant of incomplete appearances. |
-| Web, desktop, `flutter_pdfview_android_rust` | hayro | Widget appearance streams (`/AP`) are painted. |
+| Web, desktop, `flutter_pdfview_android_rust` | Our Rust engine, on hayro | Appearance streams are painted, and missing ones are drawn from the field's value. |
 
 ## Fields that do not show on Android
 
-If a form field's `/AP` entry is missing, empty or **broken**, Android can leave out that field
+`flutter_pdfview_android_rust` draws fields whose `/AP` is missing, so try that engine first.
+
+With the other engines, if a form field's `/AP` entry is missing, empty or **broken**, Android can leave out that field
 even when Adobe Reader shows it. A common cause, seen with PDFBox, incremental saves and digital
 signing, is an object-number collision: the field's `/AP` reference is later reused for an XRef
 stream. The value is still in the file, but the appearance object is no longer valid
@@ -31,5 +33,5 @@ Fix it where the PDF is made, for example in Apache PDFBox:
 4. Optionally set `/NeedAppearances true` on the AcroForm dictionary. Some viewers honor it;
    PDFium generally still needs a real appearance stream.
 
-The plugin cannot repair malformed form appearances without a full PDF rewriting library, which is
-out of scope for a viewer.
+The plugin does not repair the file itself: that needs a PDF writing library, which is out of scope
+for a viewer.

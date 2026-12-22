@@ -71,7 +71,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.5.0
+  flutter_pdfview: ^2.6.0
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -429,8 +429,8 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.5.0
-  flutter_pdfview_android_rust: ^0.1.2
+  flutter_pdfview: ^2.6.0
+  flutter_pdfview_android_rust: ^0.1.3
   # or: flutter_pdfview_android_pdfium: ^1.2.0
 ```
 
@@ -796,9 +796,7 @@ Use any [`PdfSource`](#loading-documents) supported on the target platform.
 The limits are 8,192 pixels per side (`PdfDocument.maxImageSide`) and 16,777,216 pixels per image
 (`PdfDocument.maxImagePixels`). Use `crop` for larger pages. Even with a crop, the full page at
 the requested scale must fit within 16,777,216 pixels per side. The Rust engine accepts PDFs
-up to 1 GiB on 64-bit native platforms and 512 MiB on 32-bit Android and the web. Opening and
-drawing a PDF can require more memory than its file size. On Android, Linux and Windows,
-the Rust engine can use up to the file size in temporary storage for large local files.
+up to 1 GiB, or 512 MiB on 32-bit Android and the web.
 
 `PdfPageThumbnail` draws a page as large as it is laid out, for page previews and grids:
 
@@ -939,7 +937,7 @@ This plugin is a **viewer**, not a form editor. Platform behavior:
 |:---------|:-------|:---------------------------------|
 | Android  | Android's PDF renderer (default, via `androidx.pdf`) or Pdfium (via [AndroidPdfViewer](https://github.com/barteksc/AndroidPdfViewer) in `flutter_pdfview_android_pdfium`) | Widget appearance streams (`/AP`) are painted. Neither regenerates appearances from `/V` + `/DA` the way Adobe Reader does. |
 | iOS      | PDFKit | Uses the system renderer; typically more tolerant of incomplete appearances. |
-| Web and desktop | hayro | Widget appearance streams (`/AP`) are painted. |
+| Web, desktop and `flutter_pdfview_android_rust` | Our Rust engine, on hayro | Appearance streams are painted, and missing ones are drawn from the field's value. |
 
 **Implication:** if a PDF’s form field has a missing, empty, or **broken** `/AP` entry, Android can omit that field even when Adobe shows it. A common producer-side failure mode (seen with PDFBox + incremental saves / digital signing) is an object-number collision where the field’s `/AP` indirect reference is later reused for an XRef stream — the field value is still in the file, but the appearance object is no longer valid. See [#303](https://github.com/endigo/flutter_pdfview/issues/303).
 

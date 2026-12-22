@@ -22,8 +22,8 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml title="pubspec.yaml"
 dependencies:
-  flutter_pdfview: ^2.5.0
-  flutter_pdfview_android_rust: ^0.1.2
+  flutter_pdfview: ^2.6.0
+  flutter_pdfview_android_rust: ^0.1.3
   # or: flutter_pdfview_android_pdfium: ^1.2.0
 ```
 

@@ -84,9 +84,18 @@ header but the `.js` files do not.
 
 ## Limitations
 
+- PDFs can be up to 1 GiB, or 512 MiB on 32-bit Android and the web.
+- Large files stay on disk, as a private copy: the document stays intact when the file changes
+  or is deleted. On Android, Linux and Windows, files from 128 MiB need as much free space in the
+  cache folder; without it, the file is read into memory.
+- A search stops after 100,000 matches.
 - Blend modes inside isolated or knockout transparency groups may look different from other
   viewers.
 - Form fields are drawn but cannot be filled in.
+- Text without an embedded font uses the fonts of the system. The web has none: there, letters
+  outside the Latin alphabet show as boxes in form fields and notes, and Chinese, Japanese and Korean
+  page text without its font stays blank.
+- In form fields and notes the viewer has to draw itself, Hindi and Thai are not fully shaped.
 - Text can be searched and selected only if the document contains it. Scanned pages without a
   text layer have none.
 - Text in right-to-left scripts is found in the order the document stores it.
