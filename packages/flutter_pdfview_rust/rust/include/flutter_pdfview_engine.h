@@ -1,4 +1,4 @@
-/* C ABI of flutter_pdfview_engine, version 3.
+/* C ABI of flutter_pdfview_engine, version 4.
  *
  * The same functions are exported by the native libraries and, unmangled and
  * without any imports, by the WebAssembly module (size_t is 32 bits there).
@@ -36,8 +36,13 @@ int32_t fpv_open(const uint8_t *data, size_t len, const uint8_t *password, size_
 /* Shares an exact fpv_alloc buffer. Stop writing before this call and call
  * fpv_free afterwards on success or failure. The document holds its own reference. */
 int32_t fpv_open_buffer(const uint8_t *data, size_t len, const uint8_t *password, size_t password_len);
-/* Reads a snapshot of a regular file. UTF-8 path, no terminator. FPV_ERR_FILE on wasm. */
-int32_t fpv_open_path(const uint8_t *path, size_t len, const uint8_t *password, size_t password_len);
+/* Reads a snapshot of a regular file. UTF-8 paths, no terminator. Null cache
+ * selects the system default. FPV_ERR_FILE on wasm. Normally flags must be 0.
+ * FPV_TEMPORARY grants permission to unlink an exclusively owned private copy
+ * with no other writers. Caller removes it if it still exists upon return. */
+#define FPV_TEMPORARY 1u
+int32_t fpv_open_path(const uint8_t *path, size_t len, const uint8_t *password, size_t password_len,
+                      const uint8_t *cache, size_t cache_len, uint32_t flags);
 void fpv_close(int32_t doc);
 
 int32_t fpv_page_count(int32_t doc);

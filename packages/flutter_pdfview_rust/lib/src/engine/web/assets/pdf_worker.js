@@ -8,7 +8,7 @@
 
 // Bump with _workerProtocolVersion in Dart when messages change incompatibly.
 const WORKER_PROTOCOL_VERSION = 1;
-const EXPECTED_ABI_VERSION = 3;
+const EXPECTED_ABI_VERSION = 4;
 const ERR_ARGUMENT = -5;
 const MAX_RENDER_DIM = 8192;
 

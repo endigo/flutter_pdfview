@@ -7,7 +7,7 @@ const module = new WebAssembly.Module(
 );
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const api = new WebAssembly.Instance(module).exports;
-assert.equal(api.fpv_abi_version(), 3);
+assert.equal(api.fpv_abi_version(), 4);
 assert.equal(api.fpv_open(api.memory.buffer.byteLength, 10, 0, 0), -5);
 
 function copy(bytes) {

@@ -1,0 +1,139 @@
+use std::{
+    fs::File,
+    io::{self, Read, Seek},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use hayro::hayro_syntax::PdfData;
+use memmap2::Mmap;
+
+use crate::{ERR_FILE, ERR_INTERNAL, ERR_TOO_LARGE, MAX_BYTES};
+
+const MAP_THRESHOLD: u64 = 32 << 20;
+const COPY_THRESHOLD: u64 = 128 << 20;
+
+pub(super) fn load(path: &Path, cache: Option<&Path>, temporary: bool) -> Result<PdfData, i32> {
+    let mut file = File::open(path).map_err(|_| ERR_FILE)?;
+    let metadata = file.metadata().map_err(|_| ERR_FILE)?;
+    if !metadata.is_file() {
+        return Err(ERR_FILE);
+    }
+    let len = metadata.len();
+    if len > MAX_BYTES as u64 {
+        return Err(ERR_TOO_LARGE);
+    }
+
+    if len >= MAP_THRESHOLD {
+        #[cfg(unix)]
+        if temporary
+            && std::fs::remove_file(path).is_ok()
+            && let Ok(data) = map_private(&file, len)
+        {
+            return Ok(data);
+        }
+        if !temporary && (cfg!(target_vendor = "apple") || len >= COPY_THRESHOLD) {
+            let directory = cache.map(Path::to_owned).unwrap_or_else(cache_dir);
+            if let Ok(private) = duplicate(&mut file, len, &directory)
+                && let Ok(data) = map_private(&private, len)
+            {
+                return Ok(data);
+            }
+            // A failed copy may have advanced the original's file position.
+            file.rewind().map_err(|_| ERR_FILE)?;
+        }
+    }
+    read(file, len)
+}
+
+fn cache_dir() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        && dir.is_absolute()
+        && dir.is_dir()
+    {
+        return dir;
+    }
+    std::env::temp_dir()
+}
+
+fn read(file: File, len: u64) -> Result<PdfData, i32> {
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len as usize)
+        .map_err(|_| ERR_INTERNAL)?;
+    let read = file
+        .take(len)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ERR_FILE)?;
+    if read as u64 != len {
+        return Err(ERR_FILE);
+    }
+    Ok(bytes.into())
+}
+
+fn map_private(file: &File, len: u64) -> io::Result<PdfData> {
+    let meta = file.metadata()?;
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&meta) != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if !meta.is_file() || meta.len() != len {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    // Only private unlinked files (Windows: exclusive delete-on-close).
+    // No writer survives. An external file could fault even with MAP_PRIVATE.
+    let map = unsafe { Mmap::map(file) }?;
+    Ok(Arc::new(map).into())
+}
+
+#[cfg(target_vendor = "apple")]
+fn duplicate(file: &mut File, _: u64, cache: &Path) -> io::Result<File> {
+    use std::os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::PermissionsExt,
+    };
+
+    let dir = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in(cache)?;
+    let parent = File::open(dir.path())?;
+    let fd = parent.as_raw_fd();
+    let name = c"pdf".as_ptr();
+    // Clone the checked descriptor even if the original path was replaced.
+    const CLONE_NOOWNERCOPY: u32 = 2;
+    if unsafe { libc::fclonefileat(file.as_raw_fd(), fd, name, CLONE_NOOWNERCOPY) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let raw = unsafe { libc::openat(fd, name, flags) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let copy = unsafe { File::from_raw_fd(raw) };
+    if unsafe { libc::unlinkat(fd, name, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(copy)
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn duplicate(file: &mut File, len: u64, cache: &Path) -> io::Result<File> {
+    copy(file, len, cache)
+}
+
+#[cfg(any(not(target_vendor = "apple"), test))]
+fn copy(file: &mut File, len: u64, cache: &Path) -> io::Result<File> {
+    let mut snapshot = tempfile::tempfile_in(cache)?;
+    let mut source = io::BufReader::with_capacity(256 << 10, file.take(len));
+    if io::copy(&mut source, &mut snapshot)? != len {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    snapshot.sync_data()?;
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests;

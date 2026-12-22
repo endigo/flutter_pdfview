@@ -9,12 +9,13 @@ const bool canWriteFiles = true;
 
 /// Reads the document that `PdfViewCreationParams.filePath` names: a path, a
 /// `file:` URI or, on Android, a `content:` URI.
-Future<Uint8List> readDocumentFile(String filePath) => withDocumentPath(filePath, _readFile);
+Future<Uint8List> readDocumentFile(String filePath) =>
+    withDocumentPath(filePath, (String path, bool temporary) => _readFile(path));
 
 /// Resolves a local path for the duration of [use], including Android copies.
-Future<T> withDocumentPath<T>(String filePath, Future<T> Function(String) use) async {
+Future<T> withDocumentPath<T>(String filePath, Future<T> Function(String, bool) use) async {
   if (Platform.isAndroid && filePath.toLowerCase().startsWith('content:')) {
-    return withContentPath(filePath, use);
+    return withContentPath(filePath, (String copy) => use(copy, true));
   }
   if (RegExp('^[a-z][a-z0-9+.-]+://', caseSensitive: false).hasMatch(filePath) &&
       !_isFileUri(filePath)) {
@@ -30,7 +31,7 @@ Future<T> withDocumentPath<T>(String filePath, Future<T> Function(String) use) a
       'cannot create document: File not found at $path.',
     );
   }
-  return use(path);
+  return use(path, false);
 }
 
 Future<Uint8List> _readFile(String path) async {

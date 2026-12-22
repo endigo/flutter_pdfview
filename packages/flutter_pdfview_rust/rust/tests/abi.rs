@@ -106,7 +106,7 @@ fn near(value: &Value, expected: f64) {
 
 #[test]
 fn fixtures() {
-    assert_eq!(fpv_abi_version(), 3);
+    assert_eq!(fpv_abi_version(), 4);
     assert_eq!(open(&fixture("corrupted"), None), -1);
     for (name, count) in [
         ("coast", 5),
@@ -616,7 +616,7 @@ fn shared_buffer_requires_an_exact_allocation_and_survives_free() {
 fn snapshot_survives_truncation_and_a_rejected_second_open() {
     let path = std::env::temp_dir().join(format!("fpv-{}-文.pdf", std::process::id()));
     let name = path.to_str().unwrap();
-    let load = || unsafe { fpv_open_path(name.as_ptr(), name.len(), null(), 0) };
+    let load = || unsafe { fpv_open_path(name.as_ptr(), name.len(), null(), 0, null(), 0, 0) };
     std::fs::write(&path, fixture("demo-text")).unwrap();
     let doc = Doc(load());
     assert!(doc.0 > 0);

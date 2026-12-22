@@ -5,6 +5,8 @@ mod limits;
 mod links;
 mod outline;
 mod render;
+#[cfg(not(target_arch = "wasm32"))]
+mod snapshot;
 mod text;
 
 use std::collections::{BTreeMap, HashMap};
@@ -79,7 +81,7 @@ fn valid<T>(ptr: *const T, count: usize) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fpv_abi_version() -> u32 {
-    3
+    4
 }
 
 // Keep ownership until a matching free. Never reconstruct a Vec from caller data.
@@ -174,62 +176,54 @@ pub unsafe extern "C" fn fpv_open_buffer(
 }
 
 /// # Safety
-/// The path and optional password must be readable UTF-8 for their lengths.
+/// The path, cache directory and optional password must be readable UTF-8.
+/// With flag 1 the caller grants exclusive ownership of a temporary copy.
+/// It must have no other writers and may be unlinked by this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fpv_open_path(
     path: *const u8,
     len: usize,
     password: *const u8,
     password_len: usize,
+    cache: *const u8,
+    cache_len: usize,
+    flags: u32,
 ) -> i32 {
     guard(|| {
-        if !valid(path, len) || len == 0 {
+        if flags > 1 || len == 0 {
             return Err(ERR_ARGUMENT);
         }
-        let path = std::str::from_utf8(unsafe { std::slice::from_raw_parts(path, len) })
-            .map_err(|_| ERR_ARGUMENT)?;
+        let path = unsafe { input_str(path, len) }?.ok_or(ERR_ARGUMENT)?;
+        let cache = unsafe { input_str(cache, cache_len) }?;
         let password = unsafe { password_str(password, password_len) }?;
-        open(snapshot(path)?.into(), password)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::path::Path;
+            open(
+                snapshot::load(Path::new(path), cache.map(Path::new), flags == 1)?,
+                password,
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (path, cache, password);
+            Err(ERR_FILE)
+        }
     })
 }
 
-#[cfg(target_arch = "wasm32")]
-fn snapshot(_: &str) -> Result<Vec<u8>, i32> {
-    Err(ERR_FILE)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn snapshot(path: &str) -> Result<Vec<u8>, i32> {
-    use std::fs::File;
-    use std::io::Read;
-
-    // Even a private mapping can fault if another process truncates the file.
-    let file = File::open(path).map_err(|_| ERR_FILE)?;
-    let metadata = file.metadata().map_err(|_| ERR_FILE)?;
-    if !metadata.is_file() {
-        return Err(ERR_FILE);
-    }
-    if metadata.len() > MAX_BYTES as u64 {
-        return Err(ERR_TOO_LARGE);
-    }
-    let len = metadata.len() as usize;
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(len).map_err(|_| ERR_INTERNAL)?;
-    let read = file
-        .take(metadata.len())
-        .read_to_end(&mut bytes)
-        .map_err(|_| ERR_FILE)?;
-    if read != len {
-        return Err(ERR_FILE);
-    }
-    Ok(bytes)
-}
-
 unsafe fn password_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, i32> {
+    if len > 65536 {
+        return Err(ERR_ARGUMENT);
+    }
+    unsafe { input_str(ptr, len) }
+}
+
+unsafe fn input_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, i32> {
     if ptr.is_null() && len == 0 {
         return Ok(None);
     }
-    if len > 65536 || !valid(ptr, len) {
+    if !valid(ptr, len) {
         return Err(ERR_ARGUMENT);
     }
     std::str::from_utf8(unsafe { std::slice::from_raw_parts(ptr, len) })

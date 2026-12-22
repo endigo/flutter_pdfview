@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'bindings.dart' as native;
 
-export 'bindings.dart' show kEngineAbiVersion, kRenderDark;
+export 'bindings.dart' show kEngineAbiVersion, kRenderDark, kTemporary;
 
 /// The engine on Android, where `flutter_pdfview_android_rust` bundles it.
 ///
@@ -46,10 +46,10 @@ final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int) fpvOpenBuffer =
     native.fpvOpenBuffer;
 
 /// `fpv_open_path`.
-final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int) fpvOpenPath =
+final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, int) fpvOpenPath =
     _android?.lookupFunction<
-      Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
-      int Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
+      Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint32),
+      int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, int)
     >('fpv_open_path') ??
     native.fpvOpenPath;
 

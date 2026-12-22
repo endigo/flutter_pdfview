@@ -42,8 +42,10 @@ final class _FfiEngine implements PdfFileEngine {
   }
 
   @override
-  Future<PdfEngineDocument> openFile(String path, {String? password}) =>
-      withDocumentPath(path, (String local) => _open(OpenJob.path(local, password)));
+  Future<PdfEngineDocument> openFile(String path, {String? password}) => withDocumentPath(
+    path,
+    (String local, bool temporary) => _open(OpenJob.path(local, password, temporary: temporary)),
+  );
 
   Future<PdfEngineDocument> _open(OpenJob job) async {
     final OpenedDocument? opened = await _pool.submit(job, urgent: true).result;

@@ -9,7 +9,8 @@ library;
 import 'dart:ffi';
 
 /// The ABI version these bindings are written for.
-const int kEngineAbiVersion = 3;
+const int kEngineAbiVersion = 4;
+const int kTemporary = 1;
 
 /// Render flag: invert luminance, keep hue.
 const int kRenderDark = 1;
@@ -26,8 +27,18 @@ external Pointer<Uint8> fpvAlloc(int len);
 @Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size)>(symbol: 'fpv_open_buffer')
 external int fpvOpenBuffer(Pointer<Uint8> data, int len, Pointer<Uint8> password, int passwordLen);
 
-@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size)>(symbol: 'fpv_open_path')
-external int fpvOpenPath(Pointer<Uint8> data, int len, Pointer<Uint8> password, int passwordLen);
+@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint32)>(
+  symbol: 'fpv_open_path',
+)
+external int fpvOpenPath(
+  Pointer<Uint8> path,
+  int len,
+  Pointer<Uint8> password,
+  int passwordLen,
+  Pointer<Uint8> cache,
+  int cacheLen,
+  int flags,
+);
 
 @Native<Void Function(Int32)>(symbol: 'fpv_close')
 external void fpvClose(int doc);

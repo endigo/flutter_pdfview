@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi' hide Size;
 import 'dart:ffi' as ffi show Size;
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Color, Offset, Rect, Size;
 
@@ -59,10 +60,13 @@ void checkLibrary() {
 /// Opens a file or a shared engine buffer on a worker.
 final class OpenJob extends WorkerJob<OpenedDocument> {
   /// The caller holds the buffer until the job completes.
-  const OpenJob.buffer(this.address, this.length, this.password) : path = null;
+  const OpenJob.buffer(this.address, this.length, this.password) : path = null, temporary = false;
 
   /// Reads a snapshot from [path].
-  const OpenJob.path(this.path, this.password) : address = 0, length = 0;
+  const OpenJob.path(this.path, this.password, {required this.temporary}) : address = 0, length = 0;
+
+  /// Only the private Android content URI copy can be unlinked.
+  final bool temporary;
 
   /// Local path, if any.
   final String? path;
@@ -93,7 +97,19 @@ final class OpenJob extends WorkerJob<OpenedDocument> {
         final Uint8List name = utf8.encode(path);
         final Pointer<Uint8> data = arena<Uint8>(name.length)
           ..asTypedList(name.length).setAll(0, name);
-        final int result = fpvOpenPath(data, name.length, secret, secretLength);
+        final Uint8List? cache = Platform.isAndroid ? utf8.encode(Directory.systemTemp.path) : null;
+        final Pointer<Uint8> directory = cache == null
+            ? nullptr
+            : (arena<Uint8>(cache.length)..asTypedList(cache.length).setAll(0, cache));
+        final int result = fpvOpenPath(
+          data,
+          name.length,
+          secret,
+          secretLength,
+          directory,
+          cache?.length ?? 0,
+          temporary ? kTemporary : 0,
+        );
         if (result == -7) {
           throw PdfDocumentException(
             PdfDocumentError.notFound,

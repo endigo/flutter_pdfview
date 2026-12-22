@@ -26,7 +26,8 @@ class Native:
     def __init__(self, path):
         if lib.fpv_abi_version() >= 3:
             name = bytes(path)
-            self.doc = lib.fpv_open_path(name, len(name), None, 0)
+            options = (None, 0, 0) if lib.fpv_abi_version() >= 4 else ()
+            self.doc = lib.fpv_open_path(name, len(name), None, 0, *options)
         else:
             data = path.read_bytes()
             self.doc = lib.fpv_open(data, len(data), None, 0)
@@ -131,7 +132,8 @@ if __name__ == "__main__":
         if backend == "c":
             lib = engine(LIB)
             if lib.fpv_abi_version() >= 3:
-                lib.fpv_open_path.argtypes = lib.fpv_open.argtypes
+                options = [ffi.c_char_p, ffi.c_size_t, ffi.c_uint32] if lib.fpv_abi_version() >= 4 else []
+                lib.fpv_open_path.argtypes = lib.fpv_open.argtypes + options
         else:
             import pypdfium2 as pdfium
         measure(Native if backend == "c" else Pdfium, Path(name), int(number),
