@@ -74,6 +74,11 @@ documents, add this to `macos/Runner/DebugProfile.entitlements` and
 
 ## Limitations
 
+- The input limit is 1 GiB on 64-bit native platforms and 512 MiB on 32-bit Android
+  and the web. Available memory can be lower. Native file opens keep one snapshot
+  in memory, so changing or deleting the file after open leaves the document intact.
+- A search exceeding 100,000 matches, 250,000 highlight rectangles or 8,388,608
+  matched UTF-16 code units throws a `StateError`. Use a narrower query.
 - Blend modes inside isolated or knockout transparency groups may look different
   from other viewers.
 - Form fields are drawn but cannot be filled in.

@@ -58,7 +58,9 @@ final ui.Image? image = await render.image;
 
 The limits are 8,192 pixels per side (`PdfDocument.maxImageSide`) and 16,777,216 pixels per image
 (`PdfDocument.maxImagePixels`). Use `crop` for larger pages. Even with a crop, the full page at
-the requested scale must fit within 16,777,216 pixels per side. The Rust engine accepts PDFs up to 256 MiB.
+the requested scale must fit within 16,777,216 pixels per side. The Rust engine accepts PDFs
+up to 1 GiB on 64-bit native platforms and 512 MiB on 32-bit Android and the web. Opening and
+drawing a PDF can require more memory than its file size.
 
 ## Thumbnails
 
