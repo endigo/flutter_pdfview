@@ -2,6 +2,13 @@
   "schema_version": 1,
   "description": "Expected Rust (hayro) vs PDFium comparison results for the corpus in scripts/compare/make_pdfs.py at scale=2.0. Classifications: pass, rust_wrong, pdfium_wrong, acceptable. CI fails on any unclassified difference, pass->diff regression, or diff_pct exceeding max_diff_pct.",
   "scale": 2.0,
+  "linux_system_fonts": {
+    "text_cjk_system:p0": 2.5,
+    "text_cjk_system:p1": 2.5,
+    "text_cjk_system:p2": 2.5,
+    "text_cjk_system:p3": 2.5,
+    "text_nonembedded_alphabets:p0": 8.0
+  },
   "pages": {
     "annot_circle_ap:p0": {
       "classification": "pass",

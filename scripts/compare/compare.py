@@ -59,7 +59,7 @@ def build_rust_lib() -> Path:
 
 
 class RustEngine:
-    """Thin ctypes wrapper matching include/flutter_pdfview_engine.h (ABI v2)."""
+    """Thin ctypes wrapper matching include/flutter_pdfview_engine.h (ABI v4)."""
 
     def __init__(self, lib_path: Path) -> None:
         lib = ctypes.CDLL(str(lib_path))
@@ -95,8 +95,8 @@ class RustEngine:
         lib.fpv_render.restype = ctypes.c_int32
 
         version = lib.fpv_abi_version()
-        if version != 2:
-            raise RuntimeError(f"Expected fpv_abi_version == 2, got {version}")
+        if version != 4:
+            raise RuntimeError(f"Expected fpv_abi_version == 4, got {version}")
 
     def render_pdf(self, pdf_bytes: bytes, scale: float) -> list[tuple[tuple[float, float], Image.Image]]:
         doc = self.lib.fpv_open(pdf_bytes, len(pdf_bytes), None, 0)
@@ -389,6 +389,8 @@ def evaluate_ci(
     size_mismatch: bool,
     expected: dict | None,
 ) -> tuple[str, str, str]:
+    if size_mismatch:
+        return ("", "", "FAIL:SIZE")
     if expected is None:
         return ("", "", "FAIL:NEW_DIFF" if has_diff else "OK")
 
@@ -407,6 +409,24 @@ def evaluate_ci(
     if max_pct is not None and diff_pct > max_pct:
         return (cls, notes, f"FAIL:WORSE>{max_pct:.2f}%")
     return (cls, notes, "OK")
+
+
+def missing_system_text(fixture: str, image: Image.Image, scale: float) -> bool:
+    # The samples have different outlines across platforms. Each line below
+    # the heading must still contain ink, including the CJK and Type0 runs.
+    if fixture == "text_cjk_system":
+        lines = [(125, 30)]
+    elif fixture == "text_nonembedded_alphabets":
+        lines = [(y, 18) for y in (170, 144, 108, 82, 46)]
+    else:
+        return False
+    gray = np.asarray(image.convert("L"))
+    for baseline, size in lines:
+        start = image.height - round((baseline + size) * scale)
+        stop = image.height - round((baseline - 4) * scale)
+        if np.count_nonzero(gray[start:stop] < 160) < 100 * scale**2:
+            return True
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -438,6 +458,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.expected.exists():
         data = json.loads(args.expected.read_text(encoding="utf-8"))
         expected_map = data.get("pages", {})
+        if platform.system() == "Linux":
+            for key, maximum in data.get("linux_system_fonts", {}).items():
+                expected_map[key] = {
+                    **expected_map.get(key, {}),
+                    "classification": "acceptable",
+                    "max_diff_pct": maximum,
+                }
 
     engine = RustEngine(args.lib)
     img_dir = args.out / "images"
@@ -467,6 +494,8 @@ def main(argv: list[str] | None = None) -> int:
             exp_cls, exp_notes, ci_status = evaluate_ci(
                 has_diff, diff_pct, size_mismatch, expected_map.get(key)
             )
+            if missing_system_text(fixture, r_img, args.scale):
+                ci_status = "FAIL:MISSING_TEXT"
             results.append(
                 PageResult(
                     key=key,

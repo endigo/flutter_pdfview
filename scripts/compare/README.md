@@ -11,13 +11,13 @@ Create the Python venv under `build/` (ignored by git):
 
 ```bash
 uv venv build/compare-venv
-uv pip install --python build/compare-venv/bin/python pypdfium2 pillow numpy
+uv pip install --python build/compare-venv/bin/python pypdfium2==5.16.0 pillow==13.0.0 numpy==2.5.5
 ```
 
 ## Usage
 
 ```bash
-# Generate the 54 deterministic PDFs into build/compare/pdfs/
+# Generate the 67 deterministic PDFs into build/compare/pdfs/
 build/compare-venv/bin/python scripts/compare/make_pdfs.py
 
 # Build the Rust engine (if needed), compare all pages, write HTML report,
@@ -26,3 +26,7 @@ build/compare-venv/bin/python scripts/compare/compare.py --build --check
 ```
 
 HTML report and rendered PNGs are written to `build/compare/report/index.html`.
+
+Linux CI installs DejaVu and Noto including CJK. The five pages that compare
+non-embedded page fonts use separate Linux tolerances for differences in glyph
+outlines. Each sample line must also contain ink. A page size mismatch always fails.
