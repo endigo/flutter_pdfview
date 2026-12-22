@@ -1,6 +1,8 @@
 //! C ABI over hayro. See `include/flutter_pdfview_engine.h` for the contract.
 
+mod appearance;
 mod document;
+mod fonts;
 mod limits;
 mod links;
 mod outline;
@@ -250,6 +252,7 @@ fn open(owned: PdfData, password: Option<&str>) -> Result<i32, i32> {
         }
     })?;
     limits::document(&pdf)?;
+    let pdf = appearance::prepare(pdf, password);
     let doc = Arc::new(Document::new(pdf, password));
     let mut registry = registry();
     let handle = registry.next.checked_add(1).ok_or(ERR_INTERNAL)?;

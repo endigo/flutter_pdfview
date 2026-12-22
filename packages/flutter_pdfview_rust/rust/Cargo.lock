@@ -179,6 +179,7 @@ name = "flutter_pdfview_engine"
 version = "0.2.1"
 dependencies = [
  "hayro",
+ "hayro-font",
  "libc",
  "memmap2",
  "miniz_oxide 0.8.9",
@@ -186,6 +187,7 @@ dependencies = [
  "self_cell",
  "serde",
  "serde_json",
+ "skrifa 0.50.0",
  "tempfile",
 ]
 

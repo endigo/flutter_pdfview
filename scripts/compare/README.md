@@ -1,0 +1,28 @@
+# Rust (hayro) vs PDFium Comparison Corpus
+
+Deterministic single-feature PDFs and a comparison harness that renders every
+page with both the Rust engine (`packages/flutter_pdfview_rust/rust`, C ABI via
+`ctypes`) and PDFium (`pypdfium2`), writes an HTML report, and validates against
+`expected.json` so CI only fails on new regressions.
+
+## Setup
+
+Create the Python venv under `build/` (ignored by git):
+
+```bash
+uv venv build/compare-venv
+uv pip install --python build/compare-venv/bin/python pypdfium2 pillow numpy
+```
+
+## Usage
+
+```bash
+# Generate the 54 deterministic PDFs into build/compare/pdfs/
+build/compare-venv/bin/python scripts/compare/make_pdfs.py
+
+# Build the Rust engine (if needed), compare all pages, write HTML report,
+# and fail only on new/worse differences vs scripts/compare/expected.json:
+build/compare-venv/bin/python scripts/compare/compare.py --build --check
+```
+
+HTML report and rendered PNGs are written to `build/compare/report/index.html`.
