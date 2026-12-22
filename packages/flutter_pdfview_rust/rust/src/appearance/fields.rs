@@ -113,8 +113,8 @@ pub(super) fn appearance(widget: &Dict<'_>, form: &AcroForm<'_>) -> Option<Appea
     let has_normal = super::has_normal_appearance(widget);
     let stale = !has_normal || form.need_appearances;
     match &*kind {
-        b"Tx" if stale => Some(single(text_field(&field, form, &Look::new(widget)?))),
-        b"Ch" if stale => Some(single(choice_field(&field, form, &Look::new(widget)?))),
+        b"Tx" if stale => text_field(&field, form, &Look::new(widget)?).map(single),
+        b"Ch" if stale => choice_field(&field, form, &Look::new(widget)?).map(single),
         b"Btn" if !has_normal => button(&field, form, &Look::new(widget)?),
         _ => None,
     }
@@ -382,7 +382,7 @@ impl<'l, 'a> TextStyle<'l, 'a> {
         }
     }
 
-    fn shape(&mut self, text: &str, multiline: bool) -> Vec<Cluster> {
+    fn shape(&mut self, text: &str, multiline: bool) -> Option<Vec<Cluster>> {
         self.typesetter.shape(text, multiline)
     }
 
@@ -427,7 +427,7 @@ fn single_line_size(clusters: &[Cluster], width: f64, height: f64) -> f32 {
     by_height.min(by_width).max(1.) as f32
 }
 
-fn text_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> AppearanceStream {
+fn text_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Option<AppearanceStream> {
     let flags = field.flags();
     let mut stream = look.stream();
     let da = field.default_appearance(form);
@@ -445,12 +445,19 @@ fn text_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Appearance
     } else {
         String::new()
     };
-    let clusters = style.shape(&value, flags & MULTILINE != 0);
+    let clusters = style.shape(&value, flags & MULTILINE != 0)?;
     if !clusters.is_empty() {
         stream.content.op("q");
         look.clip_inside(&mut stream.content);
         if comb {
-            show_comb(&mut stream, &mut style, look, &clusters, max_len);
+            show_comb(
+                &mut stream,
+                &mut style,
+                look,
+                &clusters,
+                max_len,
+                field.quadding(form),
+            );
         } else if flags & MULTILINE != 0 {
             show_multiline(
                 &mut stream,
@@ -471,7 +478,7 @@ fn text_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Appearance
         stream.content.op("Q");
     }
     stream.content.op("EMC");
-    stream
+    Some(stream)
 }
 
 fn draw_comb_dividers(content: &mut Content, look: &Look, cells: usize) {
@@ -552,10 +559,17 @@ fn show_comb(
     look: &Look,
     clusters: &[Cluster],
     max_len: usize,
+    quadding: i64,
 ) {
     let cells = max_len.min(MAX_COMB_CELLS);
     let cell = look.width / cells as f64;
     let clusters = &clusters[..clusters.len().min(cells)];
+    let free = cells - clusters.len();
+    let first = match quadding {
+        1 => free / 2,
+        2 => free,
+        _ => 0,
+    };
     let inset = look.inset();
     if style.size == 0. {
         let widest = clusters.iter().map(|c| c.advance).fold(0., f32::max);
@@ -574,7 +588,7 @@ fn show_comb(
             let advance = f64::from(cluster.advance * style.size / 1000.);
             (
                 cluster.marks.as_slice(),
-                cell * i as f64 + (cell - advance) / 2.,
+                cell * (first + i) as f64 + (cell - advance) / 2.,
             )
         })
         .collect();
@@ -630,7 +644,7 @@ fn selected_values(field: &Field<'_>) -> Vec<String> {
     }
 }
 
-fn choice_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> AppearanceStream {
+fn choice_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Option<AppearanceStream> {
     let mut stream = look.stream();
     let da = field.default_appearance(form);
     let mut style = TextStyle::new(&da, form);
@@ -647,7 +661,7 @@ fn choice_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Appearan
                 .find(|o| &o.export == value)
                 .map_or(value.as_str(), |o| o.display.as_str())
         });
-        let clusters = style.shape(shown.unwrap_or_default(), false);
+        let clusters = style.shape(shown.unwrap_or_default(), false)?;
         if !clusters.is_empty() {
             show_single_line(
                 &mut stream,
@@ -658,10 +672,18 @@ fn choice_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Appearan
             );
         }
     } else {
-        show_list(&mut stream, &mut style, look, field, &options, &values);
+        show_list(
+            &mut stream,
+            &mut style,
+            look,
+            field,
+            &options,
+            &values,
+            field.quadding(form),
+        )?;
     }
     stream.content.op("Q").op("EMC");
-    stream
+    Some(stream)
 }
 
 fn show_list(
@@ -671,7 +693,8 @@ fn show_list(
     field: &Field<'_>,
     options: &[Choice],
     values: &[String],
-) {
+    quadding: i64,
+) -> Option<()> {
     if style.size == 0. {
         style.size = DEFAULT_SIZE;
     }
@@ -705,9 +728,8 @@ fn show_list(
             content.op("f");
         }
     }
-    let quadding = field.get::<i64>(b"Q").unwrap_or(0);
     for (row, (_, option)) in rows.enumerate() {
-        let clusters = style.shape(&option.display, false);
+        let clusters = style.shape(&option.display, false)?;
         let x = aligned_x(
             quadding,
             padding,
@@ -717,12 +739,13 @@ fn show_list(
         let y = style.centered_baseline(row_bottom(row), leading);
         style.show(stream, &clusters, x, y);
     }
+    Some(())
 }
 
 fn button(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Option<Appearance> {
     let flags = field.flags();
     if flags & PUSHBUTTON != 0 {
-        return Some(single(push_button(field, form, look)));
+        return push_button(field, form, look).map(single);
     }
     let radio = flags & RADIO != 0;
     let widget = field.widget();
@@ -825,17 +848,17 @@ fn check_box(
     stream
 }
 
-fn push_button(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> AppearanceStream {
+fn push_button(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Option<AppearanceStream> {
     let mut stream = look.stream();
     look.draw_box(&mut stream.content);
     let da = field.default_appearance(form);
     let mut style = TextStyle::new(&da, form);
-    let clusters = style.shape(look.caption.as_deref().unwrap_or_default(), false);
+    let clusters = style.shape(look.caption.as_deref().unwrap_or_default(), false)?;
     if !clusters.is_empty() {
         stream.content.op("q");
         look.clip_inside(&mut stream.content);
         show_single_line(&mut stream, &mut style, look, &clusters, 1);
         stream.content.op("Q");
     }
-    stream
+    Some(stream)
 }

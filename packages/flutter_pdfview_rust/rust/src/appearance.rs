@@ -250,7 +250,7 @@ fn job<'a>(id: ObjectIdentifier, annot: &Dict<'a>, form: &fields::AcroForm<'_>) 
     let optional_content = if has_optional_content {
         update::dict_entries(raw)?
             .into_iter()
-            .find(|(key, _)| *key == b"OC")
+            .find(|(key, _)| Name::new(key).as_deref() == Some(b"OC"))
             .map(|(_, value)| value)
     } else {
         None
@@ -613,7 +613,7 @@ impl<'a> Writer<'a> {
 fn rewritten(raw: &[u8], replaced: &[&[u8]], added: &[u8]) -> Option<Vec<u8>> {
     let mut body = b"<<".to_vec();
     for (key, value) in update::dict_entries(raw)? {
-        if !replaced.contains(&key) {
+        if !replaced.contains(&Name::new(key)?.as_ref()) {
             body.push(b'/');
             body.extend_from_slice(key);
             body.push(b' ');

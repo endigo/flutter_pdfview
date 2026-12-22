@@ -143,7 +143,7 @@ fn regenerates_a_stale_field_when_appearances_are_needed() {
         "/AcroForm << /NeedAppearances true /DA (/Helv 10 Tf 0 g) >>",
         &[
             "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 100 20] /V (New) \
-             /AP << /N 5 0 R >> >>",
+             /A#50 << /N 5 0 R >> >>",
             "<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Length 9 >>\nstream\n(Old) Tj \nendstream",
         ],
     ));
@@ -232,7 +232,7 @@ fn hides_annotations_on_a_hidden_layer() {
     let catalog = "/OCProperties << /OCGs [6 0 R 7 0 R] /D << /OFF [7 0 R] >> >>";
     let square = |layer: u32, x: u32| {
         format!(
-            "<< /Type /Annot /Subtype /Square /Rect [{x} 10 {} 90] /IC [0 0 1] /C [] /OC {layer} 0 R >>",
+            "<< /Type /Annot /Subtype /Square /Rect [{x} 10 {} 90] /IC [0 0 1] /C [] /O#43 {layer} 0 R >>",
             x + 40
         )
     };
@@ -488,7 +488,7 @@ fn many_long_inherited_values_have_a_document_budget() {
     let value = " ".repeat(20_000);
     let parent = format!("<< /FT /Tx /V ({value}) >>");
     let mut objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /NeedAppearances true >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
     ];
     let ids = (5..2005).map(|id| format!("{id} 0 R ")).collect::<String>();
@@ -498,7 +498,74 @@ fn many_long_inherited_values_have_a_document_budget() {
         "<< /Subtype /Widget /Rect [1 1 99 99] /Parent 4 0 R >>",
         2000,
     ));
+    objects[104] = "<< /Subtype /Widget /Rect [1 1 99 99] /Parent 4 0 R /AP << /N 2005 0 R >> >>";
+    objects.push("<< /Type /XObject /Subtype /Form /BBox [0 0 98 98] /Length 9 >>\nstream\n(Old) Tj \nendstream");
     let pdf = prepared(file(&objects));
     assert!(!normal_appearance(&pdf, 5).is_empty());
+    assert!(!normal_appearance(&pdf, 104).is_empty());
+    assert!(contains(&normal_appearance(&pdf, 105), b"Old"));
     assert!(normal_appearance(&pdf, 2004).is_empty());
+}
+
+#[test]
+fn comb_quadding_positions_whole_cells() {
+    for (q, x) in [(0, 0), (1, 25), (2, 75)] {
+        let widget = format!(
+            "<< /Subtype/Widget /FT/Tx /Rect[0 0 100 20] /Ff 16777216 /MaxLen 4 /V(A) /Q {q} >>"
+        );
+        let pdf = prepared(page_with(
+            "/AcroForm << /DA (/Helv 10 Tf 0 g) >>",
+            &[&widget],
+        ));
+        assert!(has_dark_pixel(&pdf, x + 8..x + 17, 85..95), "Q={q}");
+    }
+}
+
+#[test]
+fn list_uses_form_quadding_unless_overridden() {
+    let widget = |q: &str| format!("<< /Subtype/Widget /FT/Ch /Rect[0 0 100 40] /Opt[(A)] {q} >>");
+    let pdf = prepared(page_with(
+        "/AcroForm << /Q 2 >>",
+        &[&widget(""), &widget("/Q 2"), &widget("/Q 0")],
+    ));
+    assert_eq!(normal_appearance(&pdf, 4), normal_appearance(&pdf, 5));
+    assert_ne!(normal_appearance(&pdf, 4), normal_appearance(&pdf, 6));
+}
+
+#[test]
+fn replaces_escaped_keys_and_preserves_unrelated_spellings() {
+    let raw = b"<</A#53/Off/Base#46ont/Arial/T#20x(abc)>>";
+    assert_eq!(
+        rewritten(raw, &[b"AS", b"BaseFont"], b"/AS/Yes").unwrap(),
+        b"<</T#20x (abc)/AS/Yes>>"
+    );
+}
+
+#[test]
+fn custom_cmap_without_code_zero() {
+    let encoding = "begincmap\n1 begincodespacerange <8100><81FF> endcodespacerange\n1 begincidchar <8141> 34 endcidchar\nendcmap";
+    let unicode = to_unicode_cmap(2, [(0x8141, 'Ж')].into_iter());
+    let stream = |text: &str| format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len());
+    let data = file(&[
+        "<< /Type/Catalog /Pages 2 0 R /AcroForm << /DR << /Font << /F 5 0 R >> >> >> >>",
+        "<< /Type/Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type/Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F 5 0 R >> >> /Annots [4 0 R] >>",
+        "<< /Subtype/Widget /FT/Tx /Rect[0 0 100 20] /DA (/F 12 Tf 0 g) /V <FEFF0416> >>",
+        "<< /Type/Font /Subtype/Type0 /BaseFont/ArialMT /Encoding 6 0 R /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>",
+        &stream(encoding),
+        "<< /Type/Font /Subtype/CIDFontType2 /BaseFont/ArialMT /CIDSystemInfo << /Registry(Adobe) /Ordering(Identity) /Supplement 0 >> >>",
+        &stream(std::str::from_utf8(&unicode).unwrap()),
+    ]);
+    let pdf = prepared(data);
+    assert!(contains(&normal_appearance(&pdf, 4), b"<8141>"));
+    if system_font_for('Ж') {
+        let font = pdf
+            .xref()
+            .get::<Dict<'_>>(ObjectIdentifier::new(5, 0))
+            .unwrap();
+        assert_ne!(
+            font.get::<Name<'_>>(b"BaseFont").unwrap().as_ref(),
+            b"ArialMT"
+        );
+    }
 }
