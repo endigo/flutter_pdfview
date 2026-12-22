@@ -54,6 +54,7 @@ export default defineConfig({
 						{ label: 'Installation', slug: 'start/installation' },
 						{ label: 'Quick start', slug: 'start/quick-start' },
 						{ label: 'Migrating from 1.x', slug: 'start/migrating' },
+						{ label: 'Compared with others', slug: 'start/comparison' },
 						{ label: 'Live demo', link: '/demo/', attrs: { target: '_blank' }, badge: { text: 'Web', variant: 'tip' } },
 					],
 				},
@@ -101,6 +102,7 @@ export default defineConfig({
 				{
 					label: 'Project',
 					items: [
+						{ label: 'Roadmap', slug: 'project/roadmap' },
 						{ label: 'How it is built', slug: 'project/architecture' },
 						{ label: 'Contributing', slug: 'project/contributing' },
 					],

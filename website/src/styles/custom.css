@@ -25,3 +25,7 @@
 	box-shadow: var(--sl-shadow-md);
 	margin-block-end: 0.5rem;
 }
+/* Text stays readable on pages that widen --sl-content-width for a table. */
+.sl-markdown-content > :is(p, ul, ol) {
+	max-width: 46rem;
+}
