@@ -183,10 +183,15 @@ fn job(id: ObjectIdentifier, annot: &Dict<'_>, form: &fields::AcroForm<'_>) -> O
     } else {
         None
     };
+    let has_optional_content = annot.contains_key(b"OC");
+    if generated.is_none() && !has_optional_content {
+        return None;
+    }
     let raw = annot.data();
-    let optional_content = update::dict_entries(raw)?
+    let entries = update::dict_entries(raw)?;
+    let optional_content = entries
         .into_iter()
-        .find(|(key, _)| *key == b"OC")
+        .find(|(key, _)| has_optional_content && *key == b"OC")
         .map(|(_, value)| value.to_vec());
     let change = match generated {
         Some(appearance) => Change::Generated(appearance),

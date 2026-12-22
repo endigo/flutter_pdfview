@@ -106,11 +106,10 @@ pub(super) fn appearance(widget: &Dict<'_>, form: &AcroForm<'_>) -> Option<Appea
     let kind = field.get::<Name<'_>>(b"FT")?;
     let has_normal = super::has_normal_appearance(widget);
     let stale = !has_normal || form.need_appearances;
-    let look = Look::new(widget)?;
     match &*kind {
-        b"Tx" if stale => Some(single(text_field(&field, form, &look))),
-        b"Ch" if stale => Some(single(choice_field(&field, form, &look))),
-        b"Btn" if !has_normal => button(&field, form, &look),
+        b"Tx" if stale => Some(single(text_field(&field, form, &Look::new(widget)?))),
+        b"Ch" if stale => Some(single(choice_field(&field, form, &Look::new(widget)?))),
+        b"Btn" if !has_normal => button(&field, form, &Look::new(widget)?),
         _ => None,
     }
 }
