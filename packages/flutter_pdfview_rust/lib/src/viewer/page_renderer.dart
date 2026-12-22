@@ -40,7 +40,8 @@ class PageRenderer extends ChangeNotifier {
   PdfEngineDocument? _document;
   List<ui.Size> _pageSizes = const <ui.Size>[];
   final Map<TileKey, _Job> _active = <TileKey, _Job>{};
-  _Job? _rendering;
+  static const int _workers = kIsWeb ? 1 : 2;
+  final List<_Job?> _rendering = List<_Job?>.filled(_workers, null);
   int _pendingPixels = 0;
   List<_Job> _queue = <_Job>[];
   final Set<TileKey> _failed = <TileKey>{};
@@ -48,6 +49,7 @@ class PageRenderer extends ChangeNotifier {
   final Map<(int, double), _Grid> _grids = {};
   double? _lastOffset;
   bool _prefetch = false;
+  bool _jump = false;
   double _zoom = 1;
   double _devicePixelRatio = 1;
   bool _dark = false;
@@ -84,11 +86,11 @@ class PageRenderer extends ChangeNotifier {
     }
     final double offset = viewport.mainOffset;
     final double extent = viewport.horizontal ? viewport.size.width : viewport.size.height;
-    // Only prefetch on a scroll. A speculative page change evicts the worker's decoded scan.
     if (!settled || viewport.zoom != _zoom) {
       _prefetch = false;
     } else if (_lastOffset != null && offset != _lastOffset) {
-      _prefetch = (offset - _lastOffset!).abs() < extent;
+      _jump = (offset - _lastOffset!).abs() >= extent;
+      _prefetch = !kIsWeb || !_jump;
     }
     _lastOffset = offset;
     if (settled) {
@@ -97,7 +99,9 @@ class PageRenderer extends ChangeNotifier {
     }
     final double viewBytes =
         viewport.size.width * viewport.size.height * devicePixelRatio * devicePixelRatio * 4;
-    cache.maxBytes = (viewBytes * 5).round().clamp(64 << 20, 512 << 20);
+    cache.maxBytes = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? (viewBytes * 3).round().clamp(32 << 20, 512 << 20)
+        : (viewBytes * 5).round().clamp(64 << 20, 512 << 20);
 
     final ui.Rect view = ui.Offset.zero & viewport.size;
     final double margin = extent / 2;
@@ -110,6 +114,8 @@ class PageRenderer extends ChangeNotifier {
       if (extra > 0 && !_prefetch) break;
       final (:int first, :int last) = viewport.visiblePages(extra);
       void addPage(int page) {
+        // After a jump keep the current scan decoded for a zoom.
+        if (extra > 0 && _jump && page % _workers == current % _workers) return;
         final ui.Rect rect = viewport.pageRect(page);
         final ui.Rect shown = rect.intersect(area);
         if (shown.isEmpty) return;
@@ -119,12 +125,17 @@ class PageRenderer extends ChangeNotifier {
         final int height = _pixels(size.height);
         final bool whole =
             width <= _maxEdge && height <= _maxEdge && width * height <= _wholePagePixels;
-        if (!settled || opening || !whole) {
+        if (!settled || (opening && kIsWeb) || !whole) {
           _addPreview(wanted, page, scale);
         }
         if (!settled) return;
         if (whole) {
-          _addPageImage(wanted, page, scale);
+          final _Job fitted = _pageImage(page, scale);
+          wanted.putIfAbsent(fitted.key, () => fitted).fitted = true;
+          if (_failed.contains(fitted.key) && fitted.pixels > 1) {
+            final _Job fallback = _fallback(fitted);
+            wanted.putIfAbsent(fallback.key, () => fallback);
+          }
         } else {
           _addTiles(wanted, page, scale, shown.shift(-rect.topLeft), width, height);
         }
@@ -134,11 +145,17 @@ class PageRenderer extends ChangeNotifier {
       for (int page = first; page <= last; page++) {
         if (page != current) addPage(page);
       }
+      if (extra == 0) {
+        for (final _Job job in wanted.values) {
+          job.visible = true;
+        }
+      }
     }
 
     // Requests are in display priority order. Pinned images cannot be evicted.
     int remaining = cache.maxBytes;
     wanted.removeWhere((TileKey key, _Job job) {
+      if (_failed.contains(key)) return false;
       final int bytes = job.pixels * 4;
       if (bytes > remaining) return true;
       remaining -= bytes;
@@ -147,7 +164,13 @@ class PageRenderer extends ChangeNotifier {
     cache.pinned = wanted.keys.toSet();
     _failed.retainAll(cache.pinned);
     for (final MapEntry<TileKey, _Job> entry in _active.entries.toList()) {
-      if (!wanted.containsKey(entry.key)) _cancel(entry.value);
+      final _Job? next = wanted[entry.key];
+      if (next == null) {
+        _cancel(entry.value);
+      } else {
+        entry.value.visible = next.visible;
+        entry.value.fitted = next.fitted;
+      }
     }
     wanted.keys.forEach(cache.touch);
     cache.trim();
@@ -163,7 +186,8 @@ class PageRenderer extends ChangeNotifier {
     ];
     // When both pages need one draw each, finish on the current page so
     // a zoom can reuse its decoded scan.
-    if (settled &&
+    if (kIsWeb &&
+        settled &&
         !_prefetch &&
         !opening &&
         _queue.length == 2 &&
@@ -182,16 +206,23 @@ class PageRenderer extends ChangeNotifier {
   void _addPreview(Map<TileKey, _Job> wanted, int page, double target) {
     // A fitted page already in memory can stand in for a low resolution preview.
     final Tile? cached = cache.tilesOf(page).where((tile) => tile.key.isPreview).firstOrNull;
-    _addPageImage(wanted, page, cached?.key.scale ?? _previewScale(page, target));
+    final TileKey? pending = _active.keys
+        .where((key) => key.page == page && key.dark == _dark && key.isPreview)
+        .firstOrNull;
+    final preview = _pageImage(
+      page,
+      cached?.key.scale ?? pending?.scale ?? _previewScale(page, target),
+    );
+    wanted.putIfAbsent(preview.key, () => preview);
   }
 
-  void _addPageImage(Map<TileKey, _Job> wanted, int page, double scale) {
+  _Job _fallback(_Job job) =>
+      _pageImage(job.key.page, _previewScale(job.key.page, job.key.scale / 2));
+
+  _Job _pageImage(int page, double scale) {
     final TileKey key = TileKey.preview(page: page, scale: scale, dark: _dark);
     final ui.Size size = _pageSizes[page] * scale;
-    wanted.putIfAbsent(
-      key,
-      () => _Job(key, x: 0, y: 0, width: _pixels(size.width), height: _pixels(size.height)),
-    );
+    return _Job(key, x: 0, y: 0, width: _pixels(size.width), height: _pixels(size.height));
   }
 
   void _addTiles(
@@ -236,14 +267,18 @@ class PageRenderer extends ChangeNotifier {
   }
 
   void _pump() {
-    // Each document has one render worker. Keep the next request here until
-    // that worker is free so a jump can still replace it during a slow render.
-    if (_rendering != null || _active.length >= maxConcurrent || _queue.isEmpty) return;
-    if (_pendingPixels + _queue.first.pixels > _maxPixels) return;
-    final _Job job = _queue.removeAt(0);
-    _pendingPixels += job.pixels;
-    _active[job.key] = _rendering = job;
-    unawaited(_run(job));
+    // Keep work here until its native worker is free so jumps can replace it.
+    while (_active.length < maxConcurrent && _queue.isNotEmpty) {
+      final int index = _queue.indexWhere((job) => _rendering[job.worker] == null);
+      if (index < 0) return;
+      final _Job job = _queue[index];
+      if (!job.visible && (index != 0 || _pendingPixels != 0)) return;
+      if (_pendingPixels + job.pixels > _maxPixels) return;
+      _queue.removeAt(index);
+      _pendingPixels += job.pixels;
+      _active[job.key] = _rendering[job.worker] = job;
+      unawaited(_run(job));
+    }
   }
 
   Future<Uint8List?> _render(_Job job) async {
@@ -261,8 +296,8 @@ class PageRenderer extends ChangeNotifier {
       );
       return await task.pixels;
     } finally {
-      if (_rendering == job) {
-        _rendering = null;
+      if (_rendering[job.worker] == job) {
+        _rendering[job.worker] = null;
         _pump();
       }
     }
@@ -289,6 +324,16 @@ class PageRenderer extends ChangeNotifier {
     } on Exception catch (error) {
       if (!job.cancelled) {
         _failed.add(job.key);
+        if (job.fitted && job.pixels > 1) {
+          final fallback = _fallback(job)..visible = job.visible;
+          if (cache.pinned.add(fallback.key) && !cache.contains(fallback.key)) {
+            if (job.visible) {
+              _queue.insert(0, fallback);
+            } else {
+              _queue.add(fallback);
+            }
+          }
+        }
         if (_reportedPages.add(job.key.page)) onPageError(job.key.page, error);
       }
     }
@@ -308,7 +353,8 @@ class PageRenderer extends ChangeNotifier {
   /// Drops every image and pending render, and forgets failures.
   void reset() {
     _queue = <_Job>[];
-    _rendering = null;
+    _rendering.fillRange(0, _workers, null);
+    _jump = false;
     _active.values.toList().forEach(_cancel);
     _grids.clear();
     _lastOffset = null;
@@ -335,8 +381,11 @@ class _Job {
   final int y;
   final int width;
   final int height;
+  int get worker => key.page % PageRenderer._workers;
   int get pixels => width * height;
   PdfRenderTask? task;
+  bool fitted = false;
+  bool visible = false;
   bool cancelled = false;
 }
 

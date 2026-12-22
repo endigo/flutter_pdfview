@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../engine/engine.dart';
@@ -25,7 +25,20 @@ class ViewerServices {
   /// Opens a link outside the app and returns whether that worked.
   final Future<bool> Function(Uri url) openUrl;
 
+  static bool _deferUpload = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   static Future<ui.Image> _decodePixels(Uint8List pixels, int width, int height) {
+    if (_deferUpload) {
+      try {
+        return Future.value(
+          ui.decodeImageFromPixelsSync(pixels, width, height, ui.PixelFormat.rgba8888),
+        );
+      } on String catch (error) {
+        // Flutter throws a string when the device falls back to Skia.
+        if (!error.contains('not implemented on Skia')) rethrow;
+        _deferUpload = false;
+      }
+    }
     final Completer<ui.Image> image = Completer<ui.Image>();
     ui.decodeImageFromPixels(pixels, width, height, ui.PixelFormat.rgba8888, image.complete);
     return image.future;

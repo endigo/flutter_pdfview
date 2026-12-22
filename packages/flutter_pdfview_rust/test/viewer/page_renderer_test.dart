@@ -64,27 +64,27 @@ class Rig {
 }
 
 void main() {
-  test('opening still shows a preview before the fitted page', () async {
+  test('opening draws a fitted page only once', () async {
     final Rig rig = Rig()..update(opening: true);
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request);
-    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [(0, 512, 768), (0, 800, 1200)]);
+    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [(0, 800, 1200)]);
     rig.renderer.dispose();
   });
 
-  test('a jump renders the fitted page once and scrolling resumes prefetch', () async {
+  test('a jump prefetches only after the fitted page uploads', () async {
     final Rig rig = Rig(ratio: 2.7)..update();
     await rig.finish();
+    final gate = rig.decoder.gate = Completer<void>();
     rig.viewport.scrollTo(rig.viewport.pageOffset(3));
     rig.update();
-    await rig.finish();
+    await pumpEventQueue();
     final requests = rig.document.tasks.map((task) => task.request);
     expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [
       (0, 1080, 1620),
       (3, 1080, 1620),
     ]);
-    rig.viewport.scrollTo(rig.viewport.offset + const ui.Offset(0, 2));
-    rig.update();
+    gate.complete();
     await rig.finish();
     expect(requests.map((r) => r.pageIndex), containsAll([2, 4]));
     rig.renderer.dispose();
@@ -210,15 +210,38 @@ void main() {
     rig.renderer.dispose();
   });
 
-  test('a jump showing two pages leaves the current scan in the worker', () async {
+  test('adjacent pages start together and a jump replaces both queues', () async {
     final Rig rig = Rig()..update();
     await rig.finish();
+    final gate = rig.engine.renderGate = Completer<void>();
     rig.viewport.scrollTo(const ui.Offset(0, 2 * 608 + 450));
     rig.update();
+    final tasks = rig.document.tasks;
+    expect(tasks.map((task) => task.request.pageIndex), [0, 3, 2]);
+    rig.viewport.scrollTo(const ui.Offset(0, 30));
+    rig.update();
+    expect(tasks.skip(1).every((task) => task.cancelled), isTrue);
+    gate.complete();
     await rig.finish();
-    final requests = rig.document.tasks.map((task) => task.request);
-    expect(rig.viewport.currentPage, 3);
-    expect(requests.map((r) => r.pageIndex), [0, 2, 3]);
+    expect(tasks.map((task) => task.request.pageIndex), [0, 3, 2, 1]);
+    rig.renderer.dispose();
+  });
+
+  test('idle prefetch after a jump preserves the current page worker', () async {
+    final rig = Rig(
+      pageSizes: List.filled(12, const ui.Size(400, 600)),
+      size: const ui.Size(400, 830),
+    )..update();
+    await rig.finish();
+    rig.viewport.scrollTo(rig.viewport.pageOffset(6));
+    rig.update();
+    await rig.finish();
+    final pages = rig.document.tasks.map((task) => task.request.pageIndex);
+    expect(pages, [0, 1, 6, 7, 5]);
+    rig.viewport.scrollTo(rig.viewport.offset + const ui.Offset(0, 2));
+    rig.update();
+    await rig.finish();
+    expect(pages.last, 8);
     rig.renderer.dispose();
   });
 
@@ -262,6 +285,33 @@ void main() {
     expect(rig.cached.every((TileKey key) => key.dark), isTrue);
     expect(rig.cached, hasLength(count));
     expect(rig.document.tasks.last.request.dark, isTrue);
+  });
+
+  test('a failed fitted jump falls back once and keeps the smaller image', () async {
+    final rig = Rig()..update();
+    await rig.finish();
+    rig.engine.maxRenderPixels = 500000;
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    rig.update();
+    await rig.finish();
+    rig.update();
+    await rig.finish();
+    final requests = rig.document.tasks.map((task) => task.request).where((r) => r.pageIndex == 3);
+    expect(requests.map((r) => (r.width, r.height)), [(800, 1200), (400, 600)]);
+    expect(rig.renderer.cache.tilesOf(3).single.key.scale, 1);
+    expect(rig.errors.where((page) => page == 3), [3]);
+    rig.renderer.dispose();
+  });
+
+  test('a failed preview cannot schedule a chain of smaller retries', () async {
+    final rig = Rig()..engine.brokenPages.add(0);
+    for (int i = 0; i < 3; i++) {
+      rig.update();
+      await rig.finish();
+    }
+    expect(rig.document.tasks, hasLength(2));
+    expect(rig.errors, [0]);
+    rig.renderer.dispose();
   });
 
   test('reports a page that fails once and goes on with the others', () async {

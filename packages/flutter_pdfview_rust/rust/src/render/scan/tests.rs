@@ -95,6 +95,18 @@ fn scan_reuses_samples_and_scaled_image_across_tiles() {
 }
 
 #[test]
+fn a_fitted_scan_keeps_only_the_source_for_zoom() {
+    let doc = pdf("", "RGB");
+    let mut local = Local::default();
+    local.draw(&doc, tile(0.5, 0)).unwrap();
+    let layer = &local.scan.as_ref().unwrap().layers[0];
+    assert!(layer.samples.is_some());
+    assert!(layer.image.is_none());
+    local.draw(&doc, tile(0.5, 4)).unwrap();
+    assert!(local.scan.as_ref().unwrap().layers[0].image.is_some());
+}
+
+#[test]
 fn ordinary_text_and_paths_skip_scan_probe() {
     for extra in [
         "/Stamp Do",
@@ -247,8 +259,8 @@ fn unsupported_paint_discards_partial_draw_and_stays_on_hayro() {
 
 #[test]
 fn combined_source_budget_counts_even_off_tile_images() {
-    let mut local = Local::default();
     let doc = pdf("q 1 0 0 1 100 100 cm /Huge Do /Huge Do Q", "Gray");
+    let mut local = Local::default();
     assert!(Scan::new(&doc.pages()[0]).is_some());
     local.draw(&doc, tile(1., 0)).unwrap();
     assert!(local.scan.is_none());

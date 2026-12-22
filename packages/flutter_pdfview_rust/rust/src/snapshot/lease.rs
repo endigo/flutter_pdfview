@@ -1,7 +1,7 @@
 //! Maps the original file under a read lease. The kernel makes anyone who opens
 //! the file for writing, or truncates it, wait until the lease is released. The
-//! watcher thread copies the file first and maps the copy at the same addresses,
-//! so readers never see a page change or fault.
+//! watcher thread copies the file first and maps the copy at the same addresses
+//! before releasing the writer. A forced lease expiry can still race a reader.
 
 use std::{
     fs::File,
@@ -14,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
     ptr::NonNull,
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc},
+    time::SystemTime,
 };
 
 use hayro::hayro_syntax::PdfData;
@@ -35,10 +36,13 @@ struct OwnerEx {
     pid: libc::pid_t,
 }
 
-pub(crate) struct Original(Arc<Leased>);
+pub(crate) struct Original {
+    leased: Arc<Leased>,
+    index_view: Weak<View>,
+}
 
 pub(super) fn map(file: &File, len: u64, cache: &Path) -> io::Result<Input> {
-    if !on_local_disk(file) {
+    if !on_local_disk(file) || !cfg!(panic = "unwind") {
         return Err(io::ErrorKind::Unsupported.into());
     }
     let watcher = watcher().ok_or(io::ErrorKind::Unsupported)?;
@@ -47,33 +51,62 @@ pub(super) fn map(file: &File, len: u64, cache: &Path) -> io::Result<Input> {
     if !metadata.is_file() || metadata.len() != len {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    #[cfg(target_os = "android")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // A frozen app cannot answer an external writer. Limit exposure to
+        // files owned by this app and writable only by its UID.
+        if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o022 != 0 {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+    }
     let leased = Arc::new(Leased {
         cache: cache.to_owned(),
         state: Mutex::new(State {
             lease: Some(lease),
             private: None,
             len: len as usize,
+            modified: metadata.modified()?,
+            failed: false,
             regions: Vec::new(),
         }),
     });
-    let view = leased.lock().map_original(&leased)?;
+    let view = Arc::new(leased.lock().map_original(&leased)?);
+    // Page dictionaries can be separated by megabytes of image data.
+    // Reading ahead for each fault during indexing pulls in those images.
+    view.mapping.advise(libc::MADV_RANDOM);
     watcher.watch(&leased);
     Ok(Input {
-        data: Arc::new(view).into(),
-        backing: Backing::Original(Original(leased)),
+        backing: Backing::Original(Original {
+            leased,
+            index_view: Arc::downgrade(&view),
+        }),
+        data: view.into(),
     })
+}
+
+impl Drop for Original {
+    fn drop(&mut self) {
+        // Rendering reads whole streams. Appended views already use the default.
+        if let Some(view) = self.index_view.upgrade() {
+            view.mapping.advise(libc::MADV_NORMAL);
+        }
+    }
 }
 
 impl Original {
     /// Before a break, only the last partial page and the tail go to the private
     /// file; the rest still maps the leased original.
     pub fn append(self, len: usize, tail: &[u8]) -> Result<PdfData, i32> {
-        let leased = self.0;
+        let leased = &self.leased;
         let mut state = leased.lock();
+        if state.failed {
+            return Err(crate::ERR_FILE);
+        }
         debug_assert_eq!(len, state.len);
         let view = state
-            .map_appended(&leased, tail)
-            .or_else(|_| state.map_original(&leased))
+            .map_appended(leased, tail)
+            .or_else(|_| state.map_original(leased))
             .map_err(|_| ERR_INTERNAL)?;
         drop(state);
         Ok(Arc::new(view).into())
@@ -81,7 +114,7 @@ impl Original {
 
     #[cfg(test)]
     pub fn is_leased(&self) -> bool {
-        self.0.lock().lease.is_some()
+        self.leased.lock().lease.is_some()
     }
 }
 
@@ -158,11 +191,12 @@ impl Leased {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn release_if_breaking(&self) {
+    fn check(&self) -> bool {
         let mut state = self.lock();
         if state.lease.as_ref().is_some_and(|lease| !lease.is_held()) {
             state.detach(&self.cache);
         }
+        !state.failed
     }
 }
 
@@ -172,6 +206,8 @@ struct State {
     /// after a break also the copy of the original.
     private: Option<File>,
     len: usize,
+    modified: SystemTime,
+    failed: bool,
     regions: Vec<Region>,
 }
 
@@ -229,25 +265,39 @@ impl State {
         let Some(lease) = self.lease.take() else {
             return;
         };
-        let copy = self
-            .private
-            .take()
-            .ok_or(io::ErrorKind::NotFound.into())
-            .and_then(|existing| copy_into(&lease.file, existing, self.len))
-            .or_else(|_| copy_into(&lease.file, private_file(cache)?, self.len))
-            .or_else(|_| copy_into(&lease.file, memory_file()?, self.len));
+        // A suspended process can miss the entire break interval. Do not
+        // accept a copy of bytes written after the kernel released the writer.
+        let unchanged = || {
+            lease.file.metadata().is_ok_and(|m| {
+                m.len() == self.len as u64 && m.modified().ok() == Some(self.modified)
+            })
+        };
+        let copy = if unchanged() {
+            self.private
+                .take()
+                .ok_or(io::ErrorKind::NotFound.into())
+                .and_then(|existing| copy_into(&lease.file, existing, self.len))
+                .or_else(|_| copy_into(&lease.file, private_file(cache)?, self.len))
+                .or_else(|_| copy_into(&lease.file, memory_file()?, self.len))
+                .ok()
+                .filter(|_| unchanged())
+        } else {
+            None
+        };
+        self.failed = copy.is_none();
         for region in self.regions.drain(..) {
             let address = std::ptr::with_exposed_provenance_mut::<u8>(region.address);
             let swapped = match &copy {
-                Ok(private) => replace(address, region.original, Some(private)),
-                Err(_) => Err(io::ErrorKind::NotFound.into()),
+                Some(private) => replace(address, region.original, Some(private)),
+                None => Err(io::ErrorKind::NotFound.into()),
             };
-            // Without any copy, blank pages are the only way to avoid a fault.
+            // Anonymous pages only protect outstanding borrows from SIGBUS.
             if swapped.is_err() {
+                self.failed = true;
                 let _ = replace(address, region.original, None);
             }
         }
-        self.private = copy.ok();
+        self.private = copy;
         drop(lease);
     }
 }
@@ -313,6 +363,10 @@ impl Mapping {
         Ok(Self { address, len })
     }
 
+    fn advise(&self, advice: libc::c_int) {
+        unsafe { libc::madvise(self.address.as_ptr().cast(), self.len, advice) };
+    }
+
     fn replace(&self, len: usize, file: &File) -> io::Result<()> {
         replace(self.address.as_ptr(), len, Some(file))
     }
@@ -344,6 +398,9 @@ impl View {
 
 impl AsRef<[u8]> for View {
     fn as_ref(&self) -> &[u8] {
+        if !self.leased.check() {
+            return &[];
+        }
         unsafe { std::slice::from_raw_parts(self.mapping.address.as_ptr(), self.mapping.len) }
     }
 }
@@ -428,7 +485,114 @@ fn watch(started: &mpsc::Sender<libc::pid_t>, leases: &Mutex<Vec<Weak<Leased>>>)
             .clone();
         // Signals coalesce, so check every lease.
         for leased in watched.iter().filter_map(Weak::upgrade) {
-            leased.release_if_breaking();
+            leased.check();
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::{process::Command, ptr, thread};
+
+    fn source(dir: &Path) -> (PathBuf, Input) {
+        let path = dir.join("source");
+        let bytes = include_bytes!("../../../../flutter_pdfview/example/assets/demo-text.pdf");
+        std::fs::write(&path, bytes).unwrap();
+        let input = map(&File::open(&path).unwrap(), bytes.len() as u64, dir).unwrap();
+        (path, input)
+    }
+
+    #[test]
+    fn lost_lease_is_checked_before_accessing_a_truncated_mapping() {
+        let dir = tempfile::tempdir().unwrap();
+        if !on_local_disk(&File::open(dir.path()).unwrap()) {
+            return;
+        }
+        let (path, input) = source(dir.path());
+        let Backing::Original(original) = &input.backing else {
+            unreachable!()
+        };
+        // Simulate expiry without changing the machine's lease timeout.
+        let state = original.leased.lock();
+        let fd = state.lease.as_ref().unwrap().file.as_raw_fd();
+        fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK as libc::c_long).unwrap();
+        std::fs::write(path, []).unwrap();
+        drop(state);
+        assert!(input.data.as_ref().is_empty());
+    }
+
+    #[test]
+    fn failed_detach_invalidates_running_and_future_calls() {
+        const CHILD: &str = "FPV_TEST_FILE_LIMIT";
+        if std::env::var_os(CHILD).is_none() {
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "snapshot::lease::tests::failed_detach_invalidates_running_and_future_calls",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        if !on_local_disk(&File::open(dir.path()).unwrap()) {
+            eprintln!("skipped: no local leases");
+            return;
+        }
+        let (path, input) = source(dir.path());
+        let handle = crate::open(input, None).unwrap();
+        let count = crate::fpv_page_count(handle);
+        assert!(count > 0);
+        let mut sizes = vec![0.; count as usize * 2];
+        // An off-page render normally succeeds without reading any more bytes.
+        let render = move || {
+            let mut pixels = [0; 16];
+            unsafe {
+                crate::fpv_render(
+                    handle,
+                    0,
+                    1.,
+                    10000,
+                    0,
+                    2,
+                    2,
+                    0,
+                    pixels.as_mut_ptr(),
+                    pixels.len(),
+                )
+            }
+        };
+        let limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        unsafe {
+            assert_ne!(libc::signal(libc::SIGXFSZ, libc::SIG_IGN), libc::SIG_ERR);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+        }
+        let doc = crate::document(handle).unwrap();
+        let running = doc.during_first_page_check(
+            || thread::spawn(render),
+            || {
+                std::fs::write(path, []).unwrap();
+            },
+        );
+        assert_eq!(running.join().unwrap(), ERR_INTERNAL);
+        assert_eq!(render(), crate::ERR_FILE);
+        assert!(crate::fpv_page_count(handle) < 0);
+        let mut out = ptr::null_mut();
+        let mut len = 0;
+        unsafe {
+            assert!(crate::fpv_page_sizes(handle, sizes.as_mut_ptr(), sizes.len()) < 0);
+            assert!(crate::fpv_page_text(handle, 0, &mut out, &mut len) < 0);
+            assert!(crate::fpv_page_links(handle, 0, &mut out, &mut len) < 0);
+            assert!(crate::fpv_outline(handle, &mut out, &mut len) < 0);
+        }
+        assert!(out.is_null());
+        crate::fpv_close(handle);
     }
 }

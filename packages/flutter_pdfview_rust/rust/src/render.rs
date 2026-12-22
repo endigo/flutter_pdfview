@@ -88,7 +88,10 @@ mod worker {
         mpsc::{self, SyncSender},
     };
 
-    struct Request(Tile, SyncSender<Result<Pixmap, i32>>);
+    enum Request {
+        Draw(Tile, SyncSender<Result<Pixmap, i32>>),
+        Trim,
+    }
 
     struct Worker {
         sender: SyncSender<Request>,
@@ -102,7 +105,11 @@ mod worker {
             .stack_size(8 << 20)
             .spawn(move || {
                 let mut local = Local::default();
-                while let Ok(Request(tile, reply)) = rx.recv() {
+                while let Ok(request) = rx.recv() {
+                    let Request::Draw(tile, reply) = request else {
+                        local = Local::default();
+                        continue;
+                    };
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         local.draw(&pdf, tile)
                     }))
@@ -118,19 +125,28 @@ mod worker {
     }
 
     #[derive(Default)]
-    pub(crate) struct Cache(OnceLock<Option<Worker>>);
+    pub(crate) struct Cache([OnceLock<Option<Worker>>; 2]);
 
     impl Cache {
         pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
-            let worker = self
-                .0
+            // Match PageRenderer: adjacent pages run in parallel, and a zoom
+            // returns to the worker that already decoded that page.
+            let slot = tile.index % self.0.len();
+            // Above the viewer's whole-page limit a crop may need a full
+            // resolution scan. Release the other worker's cached page.
+            if u32::from(tile.width) * u32::from(tile.height) > 2 << 20
+                && let Some(Some(other)) = self.0[1 - slot].get()
+            {
+                let _ = other.sender.try_send(Request::Trim);
+            }
+            let worker = self.0[slot]
                 .get_or_init(|| start(pdf.clone()))
                 .as_ref()
                 .ok_or(ERR_INTERNAL)?;
             let (tx, rx) = mpsc::sync_channel(1);
             worker
                 .sender
-                .send(Request(tile, tx))
+                .send(Request::Draw(tile, tx))
                 .map_err(|_| ERR_INTERNAL)?;
             rx.recv().map_err(|_| ERR_INTERNAL)?
         }
@@ -138,7 +154,7 @@ mod worker {
 
     impl Drop for Cache {
         fn drop(&mut self) {
-            if let Some(Some(worker)) = self.0.take() {
+            for worker in self.0.iter_mut().filter_map(|slot| slot.take().flatten()) {
                 drop(worker.sender);
                 let _ = worker.thread.join();
             }
@@ -225,19 +241,21 @@ mod tests {
         let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
         let pdf = Arc::new(Pdf::new(bytes.to_vec()).unwrap());
         let cache = Cache::default();
-        cache
-            .render(
-                &pdf,
-                Tile {
-                    index: 0,
-                    scale: 1.,
-                    x: 0,
-                    y: 0,
-                    width: 10,
-                    height: 10,
-                },
-            )
-            .unwrap();
+        for index in [0, 1] {
+            cache
+                .render(
+                    &pdf,
+                    Tile {
+                        index,
+                        scale: 1.,
+                        x: 0,
+                        y: 0,
+                        width: 10,
+                        height: 10,
+                    },
+                )
+                .unwrap();
+        }
         let weak = Arc::downgrade(&pdf);
         drop(pdf);
         assert!(weak.upgrade().is_some());

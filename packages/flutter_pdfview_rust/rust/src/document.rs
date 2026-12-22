@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use hayro::hayro_syntax::{Pdf, page::Page};
+use hayro::hayro_syntax::{Pdf, PdfData, page::Page};
 
 use crate::{ERR_ARGUMENT, ERR_INTERNAL, limits, render};
 
@@ -11,6 +11,47 @@ use crate::{ERR_ARGUMENT, ERR_INTERNAL, limits, render};
 // Rebuild the page tree over the same immutable bytes before visiting another
 // new page once this much content has accumulated. In-flight calls keep their tree.
 const STREAM_BUDGET: usize = 64 << 20;
+
+// Cached pages and outlines can be returned without Hayro consulting the
+// backing bytes again. Check the backing on entry and before returning even
+// those results. The C ABI's guard turns an invalidated read into ERR_INTERNAL.
+pub(super) struct Read<T> {
+    value: T,
+    data: PdfData,
+}
+
+impl<T> Read<T> {
+    fn new(value: T, data: &PdfData) -> Self {
+        Self {
+            value,
+            data: data.clone(),
+        }
+    }
+}
+
+fn validate(data: &PdfData) {
+    if data.as_ref().is_empty() {
+        // Revocation can happen inside an infallible query. Only builds
+        // with an unwinding ABI guard enable revocable mappings.
+        std::panic::resume_unwind(Box::new(crate::ERR_FILE));
+    }
+}
+
+impl<T> std::ops::Deref for Read<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> Drop for Read<T> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            validate(&self.data);
+        }
+    }
+}
 
 pub(super) struct Document {
     active: Mutex<Arc<Parsed>>,
@@ -25,16 +66,22 @@ impl Document {
         }
     }
 
-    pub fn pdf(&self) -> Arc<Pdf> {
-        self.active
+    pub fn pdf(&self) -> Read<Arc<Pdf>> {
+        let pdf = self
+            .active
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pdf
-            .clone()
+            .clone();
+        validate(pdf.data());
+        Read::new(pdf.clone(), pdf.data())
     }
 
-    pub fn for_page(&self, index: usize) -> Result<Arc<Parsed>, i32> {
+    pub fn for_page(&self, index: usize) -> Result<Read<Arc<Parsed>>, i32> {
         let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        if active.pdf.data().as_ref().is_empty() {
+            return Err(crate::ERR_FILE);
+        }
         if active.decoded.load(Ordering::Relaxed) >= STREAM_BUDGET
             && active
                 .checks
@@ -48,7 +95,7 @@ impl Document {
             limits::document(&pdf)?;
             *active = Arc::new(Parsed::new(pdf));
         }
-        Ok(active.clone())
+        Ok(Read::new(active.clone(), active.pdf.data()))
     }
 }
 
@@ -73,6 +120,30 @@ impl Parsed {
         let page = self.pdf.pages().get(index).ok_or(ERR_ARGUMENT)?;
         (*self.checks[index].get_or_init(|| limits::content(page, &self.decoded)))?;
         Ok(page)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl Document {
+    pub(crate) fn during_first_page_check<T>(
+        &self,
+        start: impl FnOnce() -> T,
+        detach: impl FnOnce(),
+    ) -> T {
+        let parsed = self.active.lock().unwrap().clone();
+        let mut task = None;
+        let _ = parsed.checks[0].get_or_init(|| {
+            let readers = Arc::strong_count(&parsed);
+            task = Some(start());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while Arc::strong_count(&parsed) == readers {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            detach();
+            Ok(())
+        });
+        task.unwrap()
     }
 }
 

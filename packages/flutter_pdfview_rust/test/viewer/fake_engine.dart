@@ -62,6 +62,7 @@ class FakeEngine implements PdfEngine {
 
   /// Pages that cannot be drawn.
   final Set<int> brokenPages = <int>{};
+  int? maxRenderPixels;
 
   final List<String?> openedWith = <String?>[];
   final List<FakeDocument> documents = <FakeDocument>[];
@@ -140,7 +141,9 @@ class FakeRenderTask implements PdfRenderTask {
     await document.engine.renderGate?.future;
     if (cancelled) return null;
     if (document.closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
-    if (document.engine.brokenPages.contains(request.pageIndex)) {
+    final int? limit = document.engine.maxRenderPixels;
+    if (document.engine.brokenPages.contains(request.pageIndex) ||
+        (limit != null && request.width * request.height > limit)) {
       throw const PdfEngineException(PdfEngineError.internal, 'broken page');
     }
     return Uint8List(request.width * request.height * 4);
