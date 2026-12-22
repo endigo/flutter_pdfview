@@ -1,0 +1,201 @@
+use super::*;
+use crate::render::{Local, Tile};
+use hayro::hayro_syntax::Pdf;
+
+fn pdf(extra: &str, color: &str) -> Pdf {
+    page(&format!("q 32 0 0 24 0 0 cm /I Do Q {extra}"), color)
+}
+
+fn page(content: &str, color: &str) -> Pdf {
+    let data = "abcd1234".repeat(if color == "RGB" { 288 } else { 96 });
+    let bytes = format!(
+        "%PDF-1.7
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 32 24] /Contents 4 0 R
+/Annots [<< /Type /Annot /Subtype /Link /Rect [1 2 3 4] >>]
+/Resources << /XObject << /I 5 0 R /Ink 6 0 R /Huge 7 0 R /Stamp 8 0 R >>
+/Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>
+/ExtGState << /GS << /ca 1 /BM /Normal >> >> >> >> endobj
+4 0 obj << /Length {} >> stream
+{content}
+endstream
+endobj
+5 0 obj << /Type /XObject /Subtype /Image /Width 32 /Height 24 /ColorSpace /Device{color}
+/BitsPerComponent 8 /Interpolate true /Length {} >> stream
+{data}
+endstream
+endobj
+6 0 obj << /Type /XObject /Subtype /Image /Width 8 /Height 4
+/ImageMask true /BitsPerComponent 1 /Length 4 >> stream
+azby
+endstream
+endobj
+7 0 obj << /Type /XObject /Subtype /Image /Width 2500 /Height 2000
+/ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >> stream
+x
+endstream
+endobj
+8 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 32 24] /Length 12 >> stream
+0 0 8 8 re f
+endstream
+endobj
+trailer << /Root 1 0 R /Size 9 >>
+%%EOF",
+        content.len(),
+        data.len()
+    );
+    Pdf::new(bytes.into_bytes()).unwrap()
+}
+
+#[test]
+fn scan_reuses_samples_and_scaled_image_across_tiles() {
+    for color in ["RGB", "Gray"] {
+        let scan = pdf("", color);
+        let reference = pdf("0 0 m n", color);
+        let mut cached = Local::default();
+        let mut normal = Local::default();
+        for (scale, x) in [
+            (0.5, 0),
+            (0.75, 0),
+            (0.75, 7),
+            (2.5, 1),
+            (2.5, 14),
+            (0.5, -1),
+        ] {
+            let tile = || Tile {
+                index: 0,
+                scale,
+                x,
+                y: 2,
+                width: 18,
+                height: 19,
+            };
+            let previous = cached.scan.as_ref().and_then(|s| s.layers[0].image.clone());
+            let actual = cached.draw(&scan, tile()).unwrap();
+            let expected = normal.draw(&reference, tile()).unwrap();
+            assert!(normal.scan.is_none());
+            assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+            let cache = &cached.scan.as_ref().unwrap().layers[0];
+            assert_eq!(
+                cache.samples.is_some(),
+                scale <= 0.5 || (scale < 1. && color == "Gray")
+            );
+            if x == 7 || x == 14 {
+                assert!(Arc::ptr_eq(
+                    &previous.unwrap(),
+                    cache.image.as_ref().unwrap()
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn ordinary_text_and_paths_skip_scan_probe() {
+    for extra in [
+        "/Stamp Do",
+        "0 0 10 10 re f",
+        "0 0 m 2 2 l S",
+        "BT /F 10 Tf 0 Tr (visible) Tj ET",
+        "q BT 3 Tr ET Q BT /F 10 Tf 1 5 Td (visible) Tj ET",
+    ] {
+        let doc = pdf(extra, "RGB");
+        assert!(Scan::new(&doc.pages()[0]).is_none());
+    }
+}
+
+#[test]
+fn in_place_conversion_handles_partial_blocks() {
+    let data: Vec<_> = (0..800).map(|i| i as u8).collect();
+    for n in [1, 255, 256, 257] {
+        let rgb = expand_in_place(data[..3 * n].to_vec(), |&[r, g, b]| [r, g, b, 255]);
+        let gray = expand_in_place(data[..n].to_vec(), |&[v]| [v, v, v, 255]);
+        for i in 0..n {
+            assert_eq!(
+                rgb[i * 4..][..4],
+                [data[3 * i], data[3 * i + 1], data[3 * i + 2], 255]
+            );
+            assert_eq!(gray[i * 4..][..4], [data[i], data[i], data[i], 255]);
+        }
+    }
+}
+
+fn tile(scale: f32, x: i32) -> Tile {
+    Tile {
+        index: 0,
+        scale,
+        x,
+        y: 0,
+        width: 16,
+        height: 24,
+    }
+}
+
+fn compare(doc: &Pdf, layers: usize) {
+    let mut cached = Local::default();
+    let mut normal = Local {
+        uses: 1,
+        ..Default::default()
+    };
+    for (scale, x) in [(0.5, 0), (1., 16), (1., 0), (2.5, 24), (2.5, 35)] {
+        let actual = cached.draw(doc, tile(scale, x)).unwrap();
+        let expected = normal.draw(doc, tile(scale, x)).unwrap();
+        assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+        assert_eq!(cached.scan.as_ref().unwrap().layers.len(), layers);
+    }
+}
+
+#[test]
+fn clipped_marked_scan_with_invisible_text_and_link() {
+    let ocr = "BT /F 10 Tf 3 Tr 1 5 Td (sample) Tj ET";
+    let scan = "/Figure << /MCID 0 >> BDC q 3 0 24 24 re W n /GS gs 32 0 0 24 0 0 cm /I Do Q EMC";
+    for content in [format!("{ocr} {scan}"), format!("{scan} {ocr}")] {
+        compare(&page(&content, "RGB"), 1);
+    }
+}
+
+#[test]
+fn off_tile_strips_keep_their_own_placement() {
+    let doc = page(
+        "q 16 0 0 24 0 0 cm /I Do Q q 16 0 0 24 16 0 cm /I Do Q",
+        "RGB",
+    );
+    compare(&doc, 2);
+}
+
+#[test]
+fn repeated_stencil_keeps_each_ink_color() {
+    let doc = pdf(
+        "q 0.8 0 0 rg 16 0 0 12 0 0 cm /Ink Do Q
+                   q 0 0 0.7 rg 16 0 0 12 16 0 cm /Ink Do Q",
+        "Gray",
+    );
+    compare(&doc, 3);
+}
+
+#[test]
+fn unsupported_paint_discards_partial_draw_and_stays_on_hayro() {
+    let doc = pdf("0 0 8 8 re B", "RGB");
+    assert!(Scan::new(&doc.pages()[0]).is_some());
+    let mut cached = Local::default();
+    let mut normal = Local {
+        uses: 1,
+        ..Default::default()
+    };
+    let expected = normal.draw(&doc, tile(1., 0)).unwrap();
+    for _ in 0..66 {
+        let actual = cached.draw(&doc, tile(1., 0)).unwrap();
+        assert!(cached.scan.is_none());
+        assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+    }
+}
+
+#[test]
+fn combined_source_budget_counts_even_off_tile_images() {
+    let mut local = Local::default();
+    let doc = pdf("q 1 0 0 1 100 100 cm /Huge Do /Huge Do Q", "Gray");
+    assert!(Scan::new(&doc.pages()[0]).is_some());
+    local.draw(&doc, tile(1., 0)).unwrap();
+    assert!(local.scan.is_none());
+}

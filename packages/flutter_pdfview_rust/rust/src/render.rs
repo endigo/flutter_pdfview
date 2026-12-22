@@ -46,11 +46,15 @@ impl<'a> Local<'a> {
             * Affine::scale(f64::from(tile.scale))
             * page.initial_transform(true).to_kurbo();
         let mut context = RenderContext::new(tile.width, tile.height);
-        if !self
+        if self
             .scan
             .as_mut()
-            .is_some_and(|scan| scan.draw(page, &mut context, transform))
+            .is_some_and(|scan| !scan.draw(page, &mut context, transform))
         {
+            self.scan = None;
+            context = RenderContext::new(tile.width, tile.height);
+        }
+        if self.scan.is_none() {
             render_into(
                 page,
                 &self.cache,
