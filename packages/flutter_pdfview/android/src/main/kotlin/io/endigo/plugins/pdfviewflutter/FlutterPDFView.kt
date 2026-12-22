@@ -99,7 +99,9 @@ class FlutterPDFView(
     private val methodChannel = MethodChannel(messenger, "plugins.endigo.io/pdfview_$id")
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val loader = SandboxedPdfLoader(context, Dispatchers.IO)
+    // androidx.pdf does not guard its pages against simultaneous requests: one can close
+    // a page that another is drawing, which leaves it blank or with a default size.
+    private val loader = SandboxedPdfLoader(context, Dispatchers.IO.limitedParallelism(1))
     private val displayDensity = context.resources.displayMetrics.density
     private val viewId = id
     private var pdfContext = themedPdfContext(context, isDarkMode = params["colorMode"] == "dark")
