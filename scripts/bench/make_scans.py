@@ -143,8 +143,17 @@ def add_pages(docs, profile, seed):
                       zlib.compress(mask)),
     })
     icon = {b"Scan": image(1, 1, b"/ColorSpace /DeviceGray /BitsPerComponent 8", bytes([seed]))}
-    for name, extra in [("text", text(seed)), ("vector", vectors(seed))]:
+    for name, extra in [
+        ("text", text(seed)),
+        ("vector", vectors(seed)),
+        ("explicit_text", text(seed).replace(b"BT ", b"BT 0 Tr ")),
+        ("restored_text", b"q BT 3 Tr ET Q " + text(seed)),
+        ("fallback", b"12 12 48 48 re B"),
+    ]:
         docs[name].page(b"q 5 0 0 5 0 0 cm /Scan Do Q " + extra, icon)
+
+    stamp = stream(b"/Type /XObject /Subtype /Form /BBox [0 0 595 842]", text(seed))
+    docs["form_text"].page(b"q 5 0 0 5 0 0 cm /Scan Do Q /Stamp Do", {**icon, b"Stamp": stamp})
 
 
 def main():
@@ -155,7 +164,7 @@ def main():
     args.directory.mkdir(parents=True, exist_ok=True)
     docs = {name: Document() for name in (
         "plain", "ocr_above", "ocr_below", "clip", "state", "marked", "empty_annots", "link",
-        "icc", "strips", "mrc", "text", "vector",
+        "icc", "strips", "mrc", "text", "vector", "explicit_text", "restored_text", "fallback", "form_text",
     )}
     for seed in (1, 2):
         add_pages(docs, args.icc.read_bytes(), seed)
