@@ -1,6 +1,9 @@
 use super::*;
 use crate::render::{Local, Tile};
+use hayro::hayro_interpret::font::StandardFont;
 use hayro::hayro_syntax::Pdf;
+use miniz_oxide::deflate::compress_to_vec_zlib;
+use std::time::Instant;
 
 fn pdf(extra: &str, color: &str) -> Pdf {
     page(&format!("q 32 0 0 24 0 0 cm /I Do Q {extra}"), color)
@@ -119,6 +122,57 @@ fn in_place_conversion_handles_partial_blocks() {
             assert_eq!(gray[i * 4..][..4], [data[i], data[i], data[i], 255]);
         }
     }
+}
+
+fn page_with_slow_hidden_font() -> Pdf {
+    let mut font = StandardFont::Helvetica
+        .get_font_data()
+        .0
+        .as_ref()
+        .as_ref()
+        .to_vec();
+    font.resize(24 << 20, 0);
+    let font = compress_to_vec_zlib(&font, 1);
+    let mut bytes = format!(
+        "%PDF-1.7
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 32 24] /Contents 4 0 R
+/Resources << /XObject << /I 5 0 R >> /Font << /F << /Type /Font /Subtype /Type1
+/BaseFont /Slow /FirstChar 97 /LastChar 97 /Widths [500]
+/FontDescriptor << /Type /FontDescriptor /FontName /Slow /Flags 32 /FontFile 6 0 R >> >> >> >> >> endobj
+4 0 obj << /Length 60 >> stream
+q 32 0 0 24 0 0 cm /I Do Q BT /F 10 Tf 3 Tr 1 5 Td (a) Tj ET
+endstream
+endobj
+5 0 obj << /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray
+/BitsPerComponent 8 /Length 1 >> stream
+a
+endstream
+endobj
+6 0 obj << /Filter /FlateDecode /Length {} >> stream
+",
+        font.len()
+    )
+    .into_bytes();
+    bytes.extend(font);
+    bytes.extend(b"\nendstream\nendobj\ntrailer << /Root 1 0 R /Size 7 >>\n%%EOF");
+    Pdf::new(bytes).unwrap()
+}
+
+#[test]
+fn hidden_text_loads_its_font_once() {
+    let doc = page_with_slow_hidden_font();
+    let mut local = Local::default();
+    let mut draw = || {
+        let start = Instant::now();
+        local.draw(&doc, tile(1., 0)).unwrap();
+        start.elapsed()
+    };
+    let first = draw();
+    let later = (0..5).map(|_| draw()).min().unwrap();
+    assert!(local.scan.is_some());
+    assert!(later * 4 < first, "first {first:?}, later {later:?}");
 }
 
 fn tile(scale: f32, x: i32) -> Tile {

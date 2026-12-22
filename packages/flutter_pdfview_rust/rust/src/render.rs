@@ -27,7 +27,7 @@ struct Local<'a> {
     cache: RenderCache<'a>,
     page: usize,
     uses: u8,
-    scan: Option<scan::Scan>,
+    scan: Option<scan::Scan<'a>>,
 }
 
 impl<'a> Local<'a> {

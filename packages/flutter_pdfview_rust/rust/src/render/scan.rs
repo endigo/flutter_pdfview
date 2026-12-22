@@ -21,11 +21,12 @@ const MAX_LAYERS: usize = 256;
 const PIXEL_BUDGET: usize = MAX_BYTES - MAX_LAYERS * size_of::<Layer>();
 
 #[derive(Default)]
-pub(super) struct Scan {
+pub(super) struct Scan<'a> {
     layers: Vec<Layer>,
+    fonts_and_colors: InterpreterCache<'a>,
 }
 
-impl Scan {
+impl<'a> Scan<'a> {
     pub(super) fn new(page: &Page<'_>) -> Option<Self> {
         if page.resources().x_objects.is_empty() {
             return None;
@@ -62,7 +63,7 @@ impl Scan {
 
     pub(super) fn draw(
         &mut self,
-        page: &Page<'_>,
+        page: &Page<'a>,
         ctx: &mut RenderContext,
         transform: Affine,
     ) -> bool {
@@ -70,7 +71,7 @@ impl Scan {
         let mut state = Context::new(
             transform,
             target,
-            &InterpreterCache::new(),
+            &self.fonts_and_colors,
             page.xref(),
             InterpreterSettings::default(),
         );
