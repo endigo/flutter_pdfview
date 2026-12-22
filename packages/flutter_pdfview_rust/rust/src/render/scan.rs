@@ -350,8 +350,13 @@ impl ImageDevice<'_> {
             return None;
         }
         let bounds = Rect::new(0., 0., w.into(), h.into());
-        if transform.transform_rect_bbox(bounds).overlaps(self.target) {
+        let placed = transform.transform_rect_bbox(bounds);
+        if placed.overlaps(self.target) {
             layer.draw(self.ctx, image, transform)?;
+            // A whole image has no adjacent tiles that need the same resample.
+            if layer.samples.is_some() && self.target.contains_rect(placed) {
+                layer.image = None;
+            }
         }
         Some(())
     }

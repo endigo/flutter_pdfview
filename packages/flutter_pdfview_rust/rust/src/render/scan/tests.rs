@@ -95,6 +95,18 @@ fn scan_reuses_samples_and_scaled_image_across_tiles() {
 }
 
 #[test]
+fn a_fitted_scan_keeps_only_the_source_for_zoom() {
+    let doc = pdf("", "RGB");
+    let mut local = Local::default();
+    local.draw(&doc, tile(0.5, 0)).unwrap();
+    let layer = &local.scan.as_ref().unwrap().layers[0];
+    assert!(layer.samples.is_some());
+    assert!(layer.image.is_none());
+    local.draw(&doc, tile(0.5, 4)).unwrap();
+    assert!(local.scan.as_ref().unwrap().layers[0].image.is_some());
+}
+
+#[test]
 fn ordinary_text_and_paths_skip_scan_probe() {
     for extra in [
         "/Stamp Do",
