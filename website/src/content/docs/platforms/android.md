@@ -33,6 +33,25 @@ Nothing else changes in your code, and other platforms are unaffected.
 
 | | Default (`androidx.pdf`) | `flutter_pdfview_android_rust` | `flutter_pdfview_android_pdfium` |
 |---|---|---|---|
+| Minimum Android | 9 (API 28) | 7.0 (API 24) | 5.0 (API 21) |
+| Bundled native PDF libraries | None | 4–7 MB per CPU architecture | PDFium, several MB per CPU architecture |
+| Text layer (search, selection, copy control) | ✅ on Android 15+, or Android 11+ with the PDF system update; ❌ on Android 9–10 | ✅ | ❌ (`UnsupportedError`) |
+| Password-protected PDFs | ✅ on Android 15+, or Android 11+ with the PDF system update; on Android 9–10 `onError` explains why it cannot open them | ✅ | ✅ |
+| Horizontal paging (`swipeHorizontal`, `pageFling`, `pageSnap`) | ❌ vertical only | ✅ | ✅ |
+| Two pages side by side (`pageMode`) | ✅ | ✅ | ❌ |
+| Right to left (`rtl`) | ❌ | ✅ | ❌ |
+| Contents (`getOutline`) | ❌ (`UnsupportedError`) | ✅ | ✅ without `target` and `uri` |
+| [Pages as images](/guides/pages-as-images/) (`PdfDocument`, `PdfPageThumbnail`) | ✅ | ✅ | ❌ (`PdfDocumentError.unsupported`) |
+| `thumbnailRatio`, `useBestQuality`, `enableAntialiasing`, `enableRenderDuringScale` | Ignored (managed by Android) | Ignored | ✅ |
+| `setPage(withAnimation:)` | Ignored | ✅ | ✅ |
+| Drawn as | Platform view | Flutter widget | Platform view |
+
+## Speed, memory and size
+
+Lower is better, and the best of each row is bold:
+
+| | Default (`androidx.pdf`) | `flutter_pdfview_android_rust` | `flutter_pdfview_android_pdfium` |
+|---|---|---|---|
 | Open a 36-page guide | 316 ms | **67 ms** | 114 ms |
 | Open 1000 pages of text | 1049 ms | **81 ms** | 147 ms |
 | Open a scan (300 dpi) | 586 ms | **165 ms** | 233 ms |
