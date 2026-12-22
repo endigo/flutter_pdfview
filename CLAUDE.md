@@ -106,7 +106,8 @@ Push the interface's tag first when a release needs a new interface version. Pub
 automated publishing enabled on pub.dev with the matching tag pattern (`v{{version}}`, etc.).
 
 To publish by hand instead, run from the package directory, never the workspace root (the root
-is `publish_to: none`):
+is `publish_to: none`). For `flutter_pdfview_rust`, run `tool/build_wasm.sh` first: git does not
+have the web engine, and pub does not warn when it is missing:
 
 ```bash
 cd packages/flutter_pdfview
