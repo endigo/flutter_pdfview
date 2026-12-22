@@ -75,8 +75,12 @@ documents, add this to `macos/Runner/DebugProfile.entitlements` and
 ## Limitations
 
 - PDFs can be up to 1 GiB, or 512 MiB on 32-bit Android and the web.
-- Large local files stay on disk, as a private copy: the document stays intact when the file changes
-  or is deleted. Assets, bytes and everything on the web are held in memory. On Android, Linux and Windows, files from 128 MiB need as much free space in the
+- Large local files stay on disk, and the document stays intact when the file changes or is deleted.
+  Assets, bytes and everything on the web are held in memory.
+- On Android and Linux, a file of 128 MB or more is read in place where the system allows it, instead
+  of being copied first. A program that writes to the file while it is open waits until the engine has
+  copied it, which can take seconds. Do that away from the main thread, or save to a new file and
+  rename it. On Android, Linux and Windows, files from 128 MiB need as much free space in the
   cache folder; without it, the file is read into memory.
 - A search stops after 100,000 matches.
 - Blend modes inside isolated or knockout transparency groups may look different

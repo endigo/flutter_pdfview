@@ -85,8 +85,11 @@ header but the `.js` files do not.
 ## Limitations
 
 - PDFs can be up to 1 GiB, or 512 MiB on 32-bit Android and the web.
-- Large local files stay on disk, as a private copy: the document stays intact when the file changes
-  or is deleted. Assets, bytes and everything on the web are held in memory. On Android, Linux and Windows, files from 128 MiB need as much free space in the
+- Large local files stay on disk, and the document stays intact when the file changes or is deleted.
+  Assets, bytes and everything on the web are held in memory.
+- On Linux, a file of 128 MB or more is read in place where the file system allows it. A program that
+  writes to the file while it is open waits until the engine has copied it. Save to a new file and
+  rename it to avoid the wait. On Android, Linux and Windows, files from 128 MiB need as much free space in the
   cache folder; without it, the file is read into memory.
 - A search stops after 100,000 matches.
 - Blend modes inside isolated or knockout transparency groups may look different from other
