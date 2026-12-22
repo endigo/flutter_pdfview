@@ -388,22 +388,22 @@
       "classification": "acceptable",
       "source": "our_code",
       "spec": "PDF 1.7 §12.7.3.3",
-      "max_diff_pct": 8.0,
-      "notes": "Field values in Polish, Greek, Cyrillic, CJK and mixed scripts, with alignment, automatic size, wrapping, comb and a combo box. Rust takes letters the DA font lacks from system fonts (Arial, Songti, Hiragino, Apple SD Gothic Neo on macOS); PDFium substitutes a bold serif for CJK and drops the arrow in the button caption. The rest is the layout difference of form_text_layout_noap."
+      "max_diff_pct": 10.0,
+      "notes": "Field values in Polish, Greek, Cyrillic, CJK and mixed scripts, with alignment, automatic size, wrapping, comb and a combo box. Rust takes letters the DA font lacks from system fonts (Arial, Songti, Hiragino, Apple SD Gothic Neo on macOS); PDFium substitutes a bold serif for CJK and drops the arrow in the button caption. The rest is the layout difference of form_text_layout_noap. On Linux PDFium takes the first match in the order the disk lists the fonts, so the difference varies between machines."
     },
     "form_rtl_noap:p0": {
       "classification": "pdfium_wrong",
       "source": "pdfium",
       "spec": "PDF 1.7 §12.7.3.3",
-      "max_diff_pct": 4.0,
-      "notes": "PDFium draws no Devanagari, keeps brackets unmirrored in Hebrew and puts the Arabic digits of the mixed field in the wrong place. Rust joins Arabic letters through presentation forms and reorders mixed lines with a simplified bidi algorithm; it does not shape Devanagari (no conjuncts, the i matra stays after its consonant)."
+      "max_diff_pct": 5.0,
+      "notes": "PDFium draws no Devanagari, keeps brackets unmirrored in Hebrew and puts the Arabic digits of the mixed field in the wrong place. Rust joins Arabic letters through presentation forms and reorders mixed lines with a simplified bidi algorithm; it does not shape Devanagari (no conjuncts, the i matra stays after its consonant). On Linux PDFium takes the first match in the order the disk lists the fonts, so the difference varies between machines."
     },
     "form_embedded_font_noap:p0": {
       "classification": "pdfium_wrong",
       "source": "pdfium",
       "spec": "PDF 1.7 §12.7.3.3",
-      "max_diff_pct": 4.0,
-      "notes": "The DA names an embedded TrueType font that has only some capitals and digits. Both draw those from it; PDFium shows .notdef boxes for the letters it lacks, Rust takes them from the standard and system fonts."
+      "max_diff_pct": 5.0,
+      "notes": "The DA names an embedded TrueType font that has only some capitals and digits. Both draw those from it; PDFium shows .notdef boxes for the letters it lacks, Rust takes them from the standard and system fonts. On Linux PDFium takes the first match in the order the disk lists the fonts, so the difference varies between machines."
     },
     "annot_freetext_scripts_noap:p0": {
       "classification": "pdfium_wrong",

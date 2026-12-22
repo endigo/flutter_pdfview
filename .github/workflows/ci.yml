@@ -236,6 +236,7 @@ jobs:
         run: dart pub add 'flutter_pdfview_android_${{ matrix.engine }}:{"path":"../../flutter_pdfview_android_${{ matrix.engine }}"}'
       - name: Resolve workspace
         run: flutter pub get
+      - uses: ./.github/actions/install-ndk
       - name: Build example APK
         working-directory: packages/flutter_pdfview/example
         run: flutter build apk --debug
@@ -346,6 +347,7 @@ jobs:
         run: dart pub add 'flutter_pdfview_android_${{ matrix.engine }}:{"path":"../../flutter_pdfview_android_${{ matrix.engine }}"}'
       - name: Resolve workspace
         run: flutter pub get
+      - uses: ./.github/actions/install-ndk
       - name: Pre-build the test APK
         # Building outside the emulator step keeps the emulator's lifetime short.
         working-directory: packages/flutter_pdfview/example
