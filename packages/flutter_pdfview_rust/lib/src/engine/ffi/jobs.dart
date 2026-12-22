@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:ffi' hide Size;
 import 'dart:ffi' as ffi show Size;
 import 'dart:typed_data';
-import 'dart:ui' show Offset, Rect, Size;
+import 'dart:ui' show Color, Offset, Rect, Size;
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
@@ -11,6 +11,7 @@ import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
 import '../engine.dart';
 import '../outline_codec.dart';
 import 'library.dart';
+import 'tint.dart';
 import 'worker_pool.dart';
 
 /// A document as opened by the engine.
@@ -140,6 +141,7 @@ final class RenderJob extends WorkerJob<int> {
           length,
         ),
       );
+      if (request.tint case final Color tint) tintPixels(pixels.asTypedList(length), tint);
     } catch (_) {
       malloc.free(pixels);
       rethrow;

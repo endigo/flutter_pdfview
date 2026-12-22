@@ -590,6 +590,7 @@ final class _WebPdfDocument implements PdfEngineDocument {
         width: request.width,
         height: request.height,
         flags: flags,
+        tint: request.tint?.toARGB32(),
       ),
     );
     final replyFuture = _engine._enqueueOp(op);
@@ -805,6 +806,7 @@ extension type _WorkerRequest._(JSObject _) implements JSObject {
     required int width,
     required int height,
     required int flags,
+    int? tint,
   });
 
   external factory _WorkerRequest.pageQuery({

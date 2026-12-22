@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfOutlineEntry;
+    show PdfOutlineEntry, kPdfSepiaPaper;
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
 import 'package:flutter_pdfview_rust/src/engine/outline_codec.dart';
@@ -197,6 +197,21 @@ void main() {
       expect(bannerPixels[1], inInclusiveRange(80, 100));
       expect(bannerPixels[2], inInclusiveRange(155, 175));
       expect(bannerPixels[3], 255);
+
+      final tinted = await doc
+          .render(
+            const PdfRenderRequest(
+              pageIndex: 0,
+              scale: 1.0,
+              x: 4,
+              y: 4,
+              width: 1,
+              height: 1,
+              tint: kPdfSepiaPaper,
+            ),
+          )
+          .pixels;
+      expect(tinted, <int>[0xf4, 0xec, 0xd8, 0xff]);
 
       // Text and links endpoints round-trip cleanly.
       final text = await doc.pageText(0);
