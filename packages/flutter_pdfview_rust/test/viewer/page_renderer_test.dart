@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 import 'package:flutter_pdfview_rust/src/viewer/page_layout.dart';
 import 'package:flutter_pdfview_rust/src/viewer/page_renderer.dart';
@@ -72,7 +73,7 @@ void main() {
     rig.renderer.dispose();
   });
 
-  test('a jump prefetches only after the fitted page uploads', () async {
+  test('a jump waits for scrolling before prefetching', () async {
     final Rig rig = Rig(ratio: 2.7)..update();
     await rig.finish();
     final gate = rig.decoder.gate = Completer<void>();
@@ -86,11 +87,43 @@ void main() {
     ]);
     gate.complete();
     await rig.finish();
+    expect(requests.map((r) => r.pageIndex), [0, 3]);
+    rig.viewport.scrollTo(rig.viewport.offset + const ui.Offset(0, 2));
+    rig.update();
+    await rig.finish();
     expect(requests.map((r) => r.pageIndex), containsAll([2, 4]));
     rig.renderer.dispose();
   });
 
-  test('a phone zoom uses one tile and panning adds only adjacent tiles', () async {
+  test('tall Android crops dispatch two adjoining bands before either finishes', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final rig = Rig(pageSizes: const [ui.Size(595, 842)], size: const ui.Size(360, 800), ratio: 3)
+      ..update();
+    await rig.finish();
+    final gate = rig.engine.renderGate = Completer<void>();
+    rig.viewport.zoomTo(2.5, const ui.Offset(180, 400));
+    rig.update();
+    final requests = rig.document.tasks.skip(1).map((task) => task.request);
+    expect(requests, hasLength(2));
+    final top = requests.first;
+    final bottom = requests.last;
+    expect((top.x, top.width), (bottom.x, bottom.width));
+    expect(top.y + top.height, bottom.y);
+    expect(top.y, lessThanOrEqualTo(710));
+    expect(bottom.y + bottom.height, greaterThanOrEqualTo(3110));
+    gate.complete();
+    await rig.finish();
+    rig.viewport.scrollTo(rig.viewport.maxOffset);
+    rig.update();
+    await rig.finish();
+    expect(requests.where((r) => r.x == top.x && r.y == bottom.y), hasLength(1));
+    rig.renderer.dispose();
+  }, skip: kIsWeb);
+
+  test('a desktop zoom uses one tile and panning adds only adjacent tiles', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final Rig rig = Rig(
       pageSizes: const [ui.Size(595, 842)],
       size: const ui.Size(360, 800),
@@ -172,7 +205,10 @@ void main() {
       rig.update();
       await pumpEventQueue();
     }
-    expect(rig.document.tasks, hasLength(2));
+    final bands = rig.document.tasks.skip(1).map((task) => task.request);
+    expect(bands, isNotEmpty);
+    expect(bands.map((r) => r.scale), everyElement(closeTo(2700 / 595, 1e-9)));
+    expect(bands.fold<int>(0, (sum, r) => sum + r.width * r.height), 1280 * 2416);
     gate.complete();
     await rig.finish();
     expect(rig.document.tasks.last.request.scale, closeTo(3240 / 595, 1e-9));
@@ -217,17 +253,17 @@ void main() {
     rig.viewport.scrollTo(const ui.Offset(0, 2 * 608 + 450));
     rig.update();
     final tasks = rig.document.tasks;
-    expect(tasks.map((task) => task.request.pageIndex), [0, 3, 2]);
+    expect(tasks.map((task) => task.request.pageIndex), [0, 2, 3]);
     rig.viewport.scrollTo(const ui.Offset(0, 30));
     rig.update();
     expect(tasks.skip(1).every((task) => task.cancelled), isTrue);
     gate.complete();
     await rig.finish();
-    expect(tasks.map((task) => task.request.pageIndex), [0, 3, 2, 1]);
+    expect(tasks.map((task) => task.request.pageIndex), [0, 2, 3, 1]);
     rig.renderer.dispose();
   });
 
-  test('idle prefetch after a jump preserves the current page worker', () async {
+  test('a jump dispatches both visible pages and requests the current page last', () async {
     final rig = Rig(
       pageSizes: List.filled(12, const ui.Size(400, 600)),
       size: const ui.Size(400, 830),
@@ -237,13 +273,27 @@ void main() {
     rig.update();
     await rig.finish();
     final pages = rig.document.tasks.map((task) => task.request.pageIndex);
-    expect(pages, [0, 1, 6, 7, 5]);
+    expect(pages, [1, 0, 7, 6]);
     rig.viewport.scrollTo(rig.viewport.offset + const ui.Offset(0, 2));
     rig.update();
     await rig.finish();
     expect(pages.last, 8);
     rig.renderer.dispose();
   });
+
+  test('a short jump fills a single gap only after visible pages arrive', () async {
+    final rig = Rig(size: const ui.Size(400, 830))..update();
+    await rig.finish();
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    rig.update();
+    await rig.finish();
+    final pages = rig.document.tasks.map((task) => task.request.pageIndex);
+    expect(pages, [1, 0, 4, 3]);
+    rig.update();
+    await rig.finish();
+    expect(pages, [1, 0, 4, 3, 2]);
+    rig.renderer.dispose();
+  }, skip: kIsWeb);
 
   test('only visible previews start during a zoom', () async {
     final Rig rig = Rig()..update(settled: false);

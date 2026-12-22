@@ -41,6 +41,7 @@ class PageRenderer extends ChangeNotifier {
   List<ui.Size> _pageSizes = const <ui.Size>[];
   final Map<TileKey, _Job> _active = <TileKey, _Job>{};
   static const int _workers = kIsWeb ? 1 : 2;
+  static bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final List<_Job?> _rendering = List<_Job?>.filled(_workers, null);
   int _pendingPixels = 0;
   List<_Job> _queue = <_Job>[];
@@ -87,10 +88,12 @@ class PageRenderer extends ChangeNotifier {
     final double offset = viewport.mainOffset;
     final double extent = viewport.horizontal ? viewport.size.width : viewport.size.height;
     if (!settled || viewport.zoom != _zoom) {
-      _prefetch = false;
+      _prefetch = _jump = false;
     } else if (_lastOffset != null && offset != _lastOffset) {
+      // After a jump either worker's next scan can evict the current page.
+      // Resume prefetch when the viewport starts scrolling again.
       _jump = (offset - _lastOffset!).abs() >= extent;
-      _prefetch = !kIsWeb || !_jump;
+      _prefetch = !_jump;
     }
     _lastOffset = offset;
     if (settled) {
@@ -99,7 +102,7 @@ class PageRenderer extends ChangeNotifier {
     }
     final double viewBytes =
         viewport.size.width * viewport.size.height * devicePixelRatio * devicePixelRatio * 4;
-    cache.maxBytes = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+    cache.maxBytes = _android
         ? (viewBytes * 3).round().clamp(32 << 20, 512 << 20)
         : (viewBytes * 5).round().clamp(64 << 20, 512 << 20);
 
@@ -114,8 +117,6 @@ class PageRenderer extends ChangeNotifier {
       if (extra > 0 && !_prefetch) break;
       final (:int first, :int last) = viewport.visiblePages(extra);
       void addPage(int page) {
-        // After a jump keep the current scan decoded for a zoom.
-        if (extra > 0 && _jump && page % _workers == current % _workers) return;
         final ui.Rect rect = viewport.pageRect(page);
         final ui.Rect shown = rect.intersect(area);
         if (shown.isEmpty) return;
@@ -152,6 +153,10 @@ class PageRenderer extends ChangeNotifier {
       }
     }
 
+    if (_jump && !kIsWeb && settled) {
+      _fillGap(wanted, viewport, current);
+    }
+
     // Requests are in display priority order. Pinned images cannot be evicted.
     int remaining = cache.maxBytes;
     wanted.removeWhere((TileKey key, _Job job) {
@@ -184,10 +189,9 @@ class PageRenderer extends ChangeNotifier {
         if (!cache.contains(job.key) && !_active.containsKey(job.key) && !_failed.contains(job.key))
           job,
     ];
-    // When both pages need one draw each, finish on the current page so
-    // a zoom can reuse its decoded scan.
-    if (kIsWeb &&
-        settled &&
+    // Request the current page last so its scan can stay decoded for zoom.
+    // Native workers still draw adjacent pages concurrently.
+    if (settled &&
         !_prefetch &&
         !opening &&
         _queue.length == 2 &&
@@ -198,6 +202,30 @@ class PageRenderer extends ChangeNotifier {
     }
     _pump();
     if (settled) _dropStaleScales(viewport);
+  }
+
+  // A short jump can leave one missing page between two cached stretches.
+  // Complete that stretch only if it fits without displacing another tile.
+  void _fillGap(Map<TileKey, _Job> wanted, ViewportModel viewport, int current) {
+    if (wanted.isEmpty || wanted.values.any((job) => !job.fitted || !cache.contains(job.key))) {
+      return;
+    }
+    final (:first, :last) = viewport.visiblePages();
+    for (final (page, beyond) in [(first - 1, first - 2), (last + 1, last + 2)]) {
+      if (beyond < 0 || beyond >= _pageSizes.length || page % _workers == current % _workers) {
+        continue;
+      }
+      if (!cache.contains(_pageImage(beyond, targetScale(viewport, beyond)).key)) continue;
+      final job = _pageImage(page, targetScale(viewport, page));
+      if (job.width <= _maxEdge &&
+          job.height <= _maxEdge &&
+          job.pixels <= _wholePagePixels &&
+          job.pixels * 4 <= cache.maxBytes - cache.bytes &&
+          !cache.contains(job.key)) {
+        wanted[job.key] = job..fitted = true;
+        return;
+      }
+    }
   }
 
   double _previewScale(int page, double target) =>
@@ -242,7 +270,7 @@ class PageRenderer extends ChangeNotifier {
     // Keep the same grid as the user pans, even if a tile is still in flight.
     final id = (page, scale);
     final _Grid grid = _grids[id] ??= _Grid.cover(pixels, pageWidth, pageHeight);
-    final rows = grid.rows.intersect(pixels.top, pixels.bottom, pageHeight);
+    final rows = grid.rows.intersect(pixels.top, pixels.bottom, pageHeight, split: _android);
     final columns = grid.columns.intersect(pixels.left, pixels.right, pageWidth);
     for (final (int y, int height) in rows) {
       for (final (int x, int width) in columns) {
@@ -354,11 +382,10 @@ class PageRenderer extends ChangeNotifier {
   void reset() {
     _queue = <_Job>[];
     _rendering.fillRange(0, _workers, null);
-    _jump = false;
     _active.values.toList().forEach(_cancel);
     _grids.clear();
     _lastOffset = null;
-    _prefetch = false;
+    _prefetch = _jump = false;
     _failed.clear();
     _reportedPages.clear();
     cache.clear();
@@ -381,7 +408,11 @@ class _Job {
   final int y;
   final int width;
   final int height;
-  int get worker => key.page % PageRenderer._workers;
+  int get worker {
+    final int band = PageRenderer._android ? y ~/ PageRenderer.tileSize : 0;
+    return (key.page + band) % PageRenderer._workers;
+  }
+
   int get pixels => width * height;
   PdfRenderTask? task;
   bool fitted = false;
@@ -421,7 +452,7 @@ class _Axis {
   final int origin;
   final int step;
 
-  Iterable<(int, int)> intersect(double start, double end, int length) sync* {
+  Iterable<(int, int)> intersect(double start, double end, int length, {bool split = false}) sync* {
     // Outside the initial view, a pan needs only a strip along its edge.
     const int strip = PageRenderer.tileSize;
     final int first = origin + ((start - origin) / strip).floor() * strip;
@@ -430,7 +461,15 @@ class _Axis {
       yield (left, at + strip - left);
     }
     final int limit = math.min(origin + step, length);
-    if (start < limit && end > origin) yield (origin, limit - origin);
+    // Two tall bands can render and upload independently. Keep their boundary
+    // fixed when panning so the same key always describes the same pixels.
+    if (split && limit - origin >= 2 * strip) {
+      final int middle = origin + strip;
+      if (start < middle && end > origin) yield (origin, strip);
+      if (start < limit && end > middle) yield (middle, limit - middle);
+    } else if (start < limit && end > origin) {
+      yield (origin, limit - origin);
+    }
     final int after = limit + math.max(0, (start - limit) ~/ strip) * strip;
     for (int at = after; at < end && at < length; at += strip) {
       yield (at, math.min(strip, length - at));
