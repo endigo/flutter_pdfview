@@ -10,11 +10,12 @@ entered or saved.
 |:---------|:-------|:---------------------------------|
 | Android  | Android's PDF renderer (default), or PDFium in `flutter_pdfview_android_pdfium` | Widget appearance streams (`/AP`) are painted. Neither regenerates appearances from `/V` and `/DA` the way Adobe Reader does. |
 | iOS      | PDFKit | The system renderer, usually more tolerant of incomplete appearances. |
-| Web, desktop, `flutter_pdfview_android_rust` | Our Rust engine, on hayro | Appearance streams are painted, and missing ones are drawn from the field's value. |
+| Web, desktop, `flutter_pdfview_android_rust` | Our Rust engine, on hayro | Appearance streams are painted, and missing ones are drawn for text fields, lists, check boxes, radio buttons and push buttons. Signature fields without one stay empty. |
 
 ## Fields that do not show on Android
 
-`flutter_pdfview_android_rust` draws fields whose `/AP` is missing, so try that engine first.
+`flutter_pdfview_android_rust` draws most fields whose `/AP` is missing, but not signatures, so try
+that engine first.
 
 With the other engines, if a form field's `/AP` entry is missing, empty or **broken**, Android can leave out that field
 even when Adobe Reader shows it. A common cause, seen with PDFBox, incremental saves and digital
