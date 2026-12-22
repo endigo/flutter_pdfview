@@ -10,11 +10,10 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Runs on the same ref queue rather than cancel each other, so a long
-# emulator run still reports its logs when a newer commit lands.
+# A new commit replaces the run of the one before it, except on main.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dart:
@@ -25,7 +24,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+          pub-cache: true
       - name: Resolve workspace
         run: flutter pub get
       - name: Analyze
@@ -53,6 +52,10 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
+      - uses: ./.github/actions/cache-engine
+        with:
+          path: packages/flutter_pdfview_rust/rust/target
+          variant: tests
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -70,7 +73,11 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+          pub-cache: true
+      - uses: ./.github/actions/cache-engine
+        with:
+          path: packages/flutter_pdfview_rust/rust/target
+          variant: wasm
       - name: Build the WebAssembly engine
         run: |
           rustup target add wasm32-unknown-unknown
@@ -112,7 +119,7 @@ jobs:
         if: matrix.arch != 'arm64'
         with:
           channel: stable
-          cache: true
+          pub-cache: true
       - name: Install Flutter
         # No Windows arm64 archive is published. A clone of stable downloads the
         # arm64 Dart SDK; it needs the tags to know its version.
@@ -143,6 +150,7 @@ jobs:
             rm rustup-init.exe
             echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
           fi
+      - uses: ./.github/actions/cache-engine
       - name: Resolve workspace
         run: flutter pub get
       - name: Engine tests
@@ -189,16 +197,24 @@ jobs:
           java-version: '21'
           # Caches ~/.gradle so dependencies are not downloaded on every run.
           cache: gradle
+      - name: Use the Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp .github/gradle/maven-central-mirror.init.gradle ~/.gradle/init.d/
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+          pub-cache: true
       - name: Install Rust for Android
         if: matrix.engine == 'rust'
         run: |
           rustup toolchain install stable --profile minimal \
             --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
           rustup default stable
+      - uses: ./.github/actions/cache-engine
+        if: matrix.engine == 'rust'
+        with:
+          variant: android
       - name: Opt the example into the engine
         if: matrix.engine != 'bundled'
         working-directory: packages/flutter_pdfview/example
@@ -236,9 +252,7 @@ jobs:
       - name: Android unit tests
         env:
           ANDROID_MODULE: ${{ matrix.module }}
-        # The mirror applies to this standalone module build only: the
-        # example app's Flutter settings reject repositories added this way.
-        run: ./scripts/run_android_unit_tests.sh --init-script "$GITHUB_WORKSPACE/.github/gradle/maven-central-mirror.gradle"
+        run: ./scripts/run_android_unit_tests.sh
 
   emulator:
     # Drives example/integration_test against the real native viewer.
@@ -294,16 +308,23 @@ jobs:
           java-version: '17'
           # Caches ~/.gradle so dependencies are not downloaded on every run.
           cache: gradle
+      - name: Use the Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp .github/gradle/maven-central-mirror.init.gradle ~/.gradle/init.d/
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+          pub-cache: true
       - name: Install Rust for Android
         if: matrix.engine == 'rust'
         run: |
-          rustup toolchain install stable --profile minimal \
-            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustup toolchain install stable --profile minimal --target x86_64-linux-android
           rustup default stable
+      - uses: ./.github/actions/cache-engine
+        if: matrix.engine == 'rust'
+        with:
+          variant: emulator
       - name: Opt the example into the engine
         if: matrix.engine != 'androidx'
         working-directory: packages/flutter_pdfview/example
@@ -313,7 +334,7 @@ jobs:
       - name: Pre-build the test APK
         # Building outside the emulator step keeps the emulator's lifetime short.
         working-directory: packages/flutter_pdfview/example
-        run: flutter build apk --debug
+        run: flutter build apk --debug --target-platform android-x64
       - name: Run integration tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -342,7 +363,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+          pub-cache: true
       - name: Resolve workspace
         run: flutter pub get
       - name: Boot an iPhone simulator
