@@ -25,7 +25,7 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 ```yaml title="pubspec.yaml"
 dependencies:
-  flutter_pdfview: ^2.4.0
+  flutter_pdfview: ^2.5.0
 ```
 
 ```dart
@@ -47,6 +47,10 @@ PDFView(source: const PdfSource.asset('assets/manual.pdf'))
 	<Card title="Reader building blocks" icon="open-book">
 		A [page scrubber, zoom presets and saved reading state](/guides/reader-controls/), plus a
 		[table of contents](/guides/outline/).
+	</Card>
+	<Card title="Pages as images" icon="seti:image">
+		[Thumbnails and covers](/guides/pages-as-images/) without a viewer, at the size and crop you
+		choose.
 	</Card>
 	<Card title="Books and tablets" icon="laptop">
 		[Two pages side by side](/guides/page-layout/) where there is room, right-to-left reading,

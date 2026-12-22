@@ -1,9 +1,8 @@
 import 'dart:js_interop';
 import 'dart:typed_data';
 
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 import 'package:web/web.dart' as web;
-
-import 'source_exception.dart';
 
 /// Whether [writeImageFile] can work on this platform.
 const bool canWriteFiles = false;
@@ -14,7 +13,8 @@ const bool canWriteFiles = false;
 Future<Uint8List> readDocumentFile(String filePath) async {
   const Set<String> schemes = <String>{'http', 'https', 'blob', 'data'};
   if (!schemes.contains(Uri.tryParse(filePath)?.scheme)) {
-    throw PdfSourceException(
+    throw PdfDocumentException(
+      PdfDocumentError.notFound,
       'cannot create document: A browser cannot open the file path $filePath. '
       'Use an asset, bytes, or an http(s), blob or data URL.',
     );
@@ -24,10 +24,14 @@ Future<Uint8List> readDocumentFile(String filePath) async {
     response = await web.window.fetch(filePath.toJS).toDart;
   } on Object catch (error) {
     // The browser does not say whether the network or CORS refused it.
-    throw PdfSourceException('cannot create document: Could not fetch the document: $error');
+    throw PdfDocumentException(
+      PdfDocumentError.notFound,
+      'cannot create document: Could not fetch the document: $error',
+    );
   }
   if (!response.ok) {
-    throw PdfSourceException(
+    throw PdfDocumentException(
+      PdfDocumentError.notFound,
       'cannot create document: The server answered with HTTP status ${response.status}.',
     );
   }

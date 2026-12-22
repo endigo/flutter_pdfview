@@ -259,6 +259,19 @@ function handleClose(msg) {
   return { reply: { id: msg.id, ok: true } };
 }
 
+// Multiplies opaque RGBA pixels with a 0xAARRGGBB color, like ffi/tint.dart.
+function tintPixels(pixels, tint) {
+  const channels = [16, 8, 0].map((shift) => {
+    const factor = ((tint >>> shift) & 255) / 255;
+    return Uint8Array.from({ length: 256 }, (_, value) => Math.round(value * factor));
+  });
+  for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i] = channels[0][pixels[i]];
+    pixels[i + 1] = channels[1][pixels[i + 1]];
+    pixels[i + 2] = channels[2][pixels[i + 2]];
+  }
+}
+
 function handleRender(msg) {
   const width = msg.width | 0;
   const height = msg.height | 0;
@@ -296,6 +309,9 @@ function handleRender(msg) {
     // Copy out of linear memory into a standalone buffer so it can be
     // transferred back to the main thread with zero extra copies.
     const pixels = u8().slice(outPtr, outPtr + outLen);
+    if (msg.tint) {
+      tintPixels(pixels, msg.tint);
+    }
     return {
       reply: { id: msg.id, ok: true, pixels: pixels.buffer },
       transfer: [pixels.buffer],

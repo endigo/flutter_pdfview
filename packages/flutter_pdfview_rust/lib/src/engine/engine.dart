@@ -1,5 +1,5 @@
 import 'dart:typed_data';
-import 'dart:ui' show Offset, Rect, Size;
+import 'dart:ui' show Color, Offset, Rect, Size;
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
     show PdfOutlineEntry;
@@ -53,6 +53,7 @@ final class PdfRenderRequest {
     this.x = 0,
     this.y = 0,
     this.dark = false,
+    this.tint,
   });
 
   /// Zero-based page index.
@@ -75,6 +76,9 @@ final class PdfRenderRequest {
 
   /// Whether to invert luminance and keep hue, as in `PdfColorMode.dark`.
   final bool dark;
+
+  /// Multiplied with every pixel, as in `PdfColorMode.sepia`.
+  final Color? tint;
 }
 
 /// A render in progress.

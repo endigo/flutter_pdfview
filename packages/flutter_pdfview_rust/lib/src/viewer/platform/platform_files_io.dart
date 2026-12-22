@@ -2,8 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-
-import 'source_exception.dart';
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
 /// Whether [writeImageFile] can work on this platform.
 const bool canWriteFiles = true;
@@ -16,18 +15,23 @@ Future<Uint8List> readDocumentFile(String filePath) async {
   }
   if (RegExp('^[a-z][a-z0-9+.-]+://', caseSensitive: false).hasMatch(filePath) &&
       !_isFileUri(filePath)) {
-    throw PdfSourceException(
+    throw PdfDocumentException(
+      PdfDocumentError.notFound,
       'cannot create document: Only file paths and file: URIs can be opened, not $filePath.',
     );
   }
   final String path = localPath(filePath);
   if (await FileSystemEntity.type(path) != FileSystemEntityType.file) {
-    throw PdfSourceException('cannot create document: File not found at $path.');
+    throw PdfDocumentException(
+      PdfDocumentError.notFound,
+      'cannot create document: File not found at $path.',
+    );
   }
   try {
     return await File(path).readAsBytes();
   } on FileSystemException catch (error) {
-    throw PdfSourceException(
+    throw PdfDocumentException(
+      PdfDocumentError.notFound,
       'cannot create document: File is not readable at $path: '
       '${error.osError?.message ?? error.message}.',
     );
@@ -46,13 +50,19 @@ Future<Uint8List> readContentUri(String uri) async {
   try {
     path = (await _android.invokeMethod<String>('copyContent', uri))!;
   } on PlatformException catch (error) {
-    throw PdfSourceException('cannot create document: Could not open $uri: ${error.message}.');
+    throw PdfDocumentException(
+      PdfDocumentError.notFound,
+      'cannot create document: Could not open $uri: ${error.message}.',
+    );
   }
   final File copy = File(path);
   try {
     return await copy.readAsBytes();
   } on FileSystemException catch (error) {
-    throw PdfSourceException('cannot create document: Could not read $uri: ${error.message}.');
+    throw PdfDocumentException(
+      PdfDocumentError.notFound,
+      'cannot create document: Could not read $uri: ${error.message}.',
+    );
   } finally {
     await copy.delete().then<void>((_) {}, onError: (_) {});
   }

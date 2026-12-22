@@ -1,3 +1,17 @@
+## 2.5.0
+
+Draw pages without a viewer.
+
+- **`PdfDocument`** opens any `PdfSource`, and `render` draws a page, or a part of it with `crop`,
+  into an image at the size you choose. Renders can be cancelled, and closing the document cancels
+  what is left
+- **`PdfPageThumbnail`** shows a page as large as it is laid out. Many of them can share one
+  document, also in a fast-scrolling grid
+- Not with `flutter_pdfview_android_pdfium`: `PdfDocument.isSupported()` tells, and `open` throws a
+  `PdfDocumentException`
+- **Example app**: a "Page grid" screen that opens the reader at the page you tap
+- Requires `flutter_pdfview_platform_interface ^1.5.0` and `flutter_pdfview_rust ^0.1.6`
+
 ## 2.4.1
 
 - **Android fix**: with the default engine, a page could stay blank, or have the wrong size on
