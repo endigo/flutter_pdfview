@@ -65,6 +65,16 @@ enum FPVPageMark: Equatable {
 }
 
 extension PDFPage {
+    /// The size of `box` as shown: width and height swap for a page rotated by
+    /// 90° or 270°.
+    func shownSize(for box: PDFDisplayBox) -> CGSize {
+        let bounds = bounds(for: box)
+        let quarterTurns = ((rotation % 360) + 360) % 360 / 90
+        return quarterTurns % 2 == 1
+            ? CGSize(width: bounds.height, height: bounds.width)
+            : bounds.size
+    }
+
     /// Turns a place on the page as it is shown, counted from its top left corner,
     /// into the coordinates of the PDF, which know nothing of the crop box and
     /// `/Rotate`.

@@ -49,6 +49,42 @@ enum FPVColorMatrix {
     /// Alpha passes through untouched.
     static let luminanceInvertA = CIVector(x: 0, y: 0, z: 0, w: 1)
     static let luminanceInvertBias = CIVector(x: 1, y: 1, z: 1, w: 0)
+
+    /// Shared because `CIContext` creation is expensive and it is thread-safe —
+    /// PDFKit renders pages off the main thread.
+    private static let ciContext: CIContext = {
+        // Apply the matrix to sRGB-encoded values, which is what the coefficients
+        // were authored against and what Android's ColorMatrixColorFilter does.
+        // CoreImage would otherwise convert to its linear working space first and
+        // produce a different (and no longer involutive) result.
+        let space = CGColorSpaceCreateDeviceRGB()
+        return CIContext(options: [
+            .workingColorSpace: space,
+            .outputColorSpace: space,
+            .cacheIntermediates: false,
+        ])
+    }()
+
+    static func invertingLuminance(of image: CGImage) -> CGImage? {
+        let filter = CIFilter.colorMatrix()
+        filter.inputImage = CIImage(cgImage: image)
+        filter.rVector = luminanceInvertR
+        filter.gVector = luminanceInvertG
+        filter.bVector = luminanceInvertB
+        filter.aVector = luminanceInvertA
+        filter.biasVector = luminanceInvertBias
+        guard let output = filter.outputImage else { return nil }
+        return ciContext.createCGImage(output, from: output.extent)
+    }
+
+    /// Multiplies what `rect` of `context` holds by `sepiaPaper`.
+    static func tintSepia(_ context: CGContext, in rect: CGRect) {
+        context.saveGState()
+        context.setBlendMode(.multiply)
+        context.setFillColor(sepiaPaper.cgColor)
+        context.fill(rect)
+        context.restoreGState()
+    }
 }
 
 /// Non-UIKit `PDFDocumentDelegate` so background render threads never retain `FlutterPDFView`.
@@ -133,21 +169,6 @@ final class FPVThemedPage: PDFPage {
     /// screenfuls; anything above this is pathological and renders untransformed
     /// rather than risking the allocation.
     private static let maxOffscreenPixels = 16 * 1024 * 1024
-
-    /// Shared because `CIContext` creation is expensive and it is thread-safe —
-    /// PDFKit renders pages off the main thread.
-    private static let ciContext: CIContext = {
-        // Apply the matrix to sRGB-encoded values, which is what the coefficients
-        // were authored against and what Android's ColorMatrixColorFilter does.
-        // CoreImage would otherwise convert to its linear working space first and
-        // produce a different (and no longer involutive) result.
-        let space = CGColorSpaceCreateDeviceRGB()
-        return CIContext(options: [
-            .workingColorSpace: space,
-            .outputColorSpace: space,
-            .cacheIntermediates: false,
-        ])
-    }()
 
     override func draw(with box: PDFDisplayBox, to context: CGContext) {
         let bridge = document?.delegate as? FPVDocumentThemeBridge
@@ -244,13 +265,11 @@ final class FPVThemedPage: PDFPage {
         super.draw(with: box, to: offscreen)
 
         if mode == .sepia {
-            offscreen.setBlendMode(.multiply)
-            offscreen.setFillColor(FPVColorMatrix.sepiaPaper.cgColor)
-            offscreen.fill(clipRect)
+            FPVColorMatrix.tintSepia(offscreen, in: clipRect)
         }
 
         guard let rendered = offscreen.makeImage(),
-              let themed = mode == .dark ? Self.applyLuminanceInversion(to: rendered) : rendered
+              let themed = mode == .dark ? FPVColorMatrix.invertingLuminance(of: rendered) : rendered
         else { return false }
 
         context.saveGState()
@@ -261,17 +280,5 @@ final class FPVThemedPage: PDFPage {
         context.draw(themed, in: deviceRect)
         context.restoreGState()
         return true
-    }
-
-    private static func applyLuminanceInversion(to image: CGImage) -> CGImage? {
-        let filter = CIFilter.colorMatrix()
-        filter.inputImage = CIImage(cgImage: image)
-        filter.rVector = FPVColorMatrix.luminanceInvertR
-        filter.gVector = FPVColorMatrix.luminanceInvertG
-        filter.bVector = FPVColorMatrix.luminanceInvertB
-        filter.aVector = FPVColorMatrix.luminanceInvertA
-        filter.biasVector = FPVColorMatrix.luminanceInvertBias
-        guard let output = filter.outputImage else { return nil }
-        return ciContext.createCGImage(output, from: output.extent)
     }
 }
