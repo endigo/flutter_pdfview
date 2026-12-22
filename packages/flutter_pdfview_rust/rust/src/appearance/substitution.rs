@@ -3,6 +3,7 @@
 //! standard font, and every non-embedded composite font whose name it knows one too, so
 //! such a font is rewritten to name the system face instead.
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 use hayro::hayro_syntax::Pdf;
@@ -41,11 +42,10 @@ pub(super) fn collect(pdf: &Pdf) -> Vec<Substitute> {
     if !fonts::has_system_faces() {
         return Vec::new();
     }
-    let cache = FontCache::new();
     let mut scan = Scan {
         pdf,
-        standard_chars: standard_chars(&cache),
-        cache,
+        cache: FontCache::new(),
+        standard_chars: OnceCell::new(),
         fonts_seen: HashSet::new(),
         forms_seen: HashSet::new(),
         pending: Vec::new(),
@@ -55,7 +55,7 @@ pub(super) fn collect(pdf: &Pdf) -> Vec<Substitute> {
         let resources = page.resources();
         scan.resources(&resources.fonts, &resources.x_objects);
         let annots = page.raw().get::<Array<'_>>(b"Annots").unwrap_or_default();
-        for annot in annots.iter::<Dict<'_>>() {
+        for annot in annots.iter::<Dict<'_>>().filter(may_show_text) {
             scan.appearances(&annot);
         }
         while let Some(resources) = scan.pending.pop() {
@@ -70,7 +70,7 @@ pub(super) fn collect(pdf: &Pdf) -> Vec<Substitute> {
 struct Scan<'a> {
     pdf: &'a Pdf,
     cache: FontCache<'a>,
-    standard_chars: HashSet<char>,
+    standard_chars: OnceCell<HashSet<char>>,
     fonts_seen: HashSet<ObjectIdentifier>,
     forms_seen: HashSet<ObjectIdentifier>,
     /// Resources of forms still to scan.
@@ -139,7 +139,10 @@ impl<'a> Scan<'a> {
             b"Type0" => true,
             _ => return None,
         };
-        if is_embedded(dict) || composite && is_cjk(dict) {
+        if is_embedded(dict)
+            || composite && is_cjk(dict)
+            || !composite && has_standard_characters(dict)
+        {
             return None;
         }
         let settings = fonts::settings();
@@ -163,13 +166,19 @@ impl<'a> Scan<'a> {
                 chars.push((value as u8, c));
             }
             let lacking = if composite {
-                !self.standard_chars.contains(&c)
+                !self
+                    .standard_chars
+                    .get_or_init(|| standard_chars(&self.cache))
+                    .contains(&c)
             } else {
-                !drawable(&font, glyph, code)
+                glyph == GlyphId::NOTDEF
             };
             if lacking && !c.is_whitespace() && !missing.contains(&c) {
                 missing.push(c);
             }
+        }
+        if missing.is_empty() {
+            return None;
         }
         let base_font = dict
             .get::<Name<'_>>(b"BaseFont")
@@ -193,6 +202,25 @@ impl<'a> Scan<'a> {
         };
         Some(Substitute { id, face, kind })
     }
+}
+
+/// Whether a simple font's characters all come from an encoding that the standard
+/// fonts cover.
+fn has_standard_characters(dict: &Dict<'_>) -> bool {
+    let encoding = dict.get::<Name<'_>>(b"Encoding");
+    !dict.contains_key(b"ToUnicode")
+        && matches!(
+            encoding.as_deref(),
+            Some(b"WinAnsiEncoding" | b"StandardEncoding")
+        )
+}
+
+/// Whether an annotation's appearance may show text, unlike those drawn from geometry.
+fn may_show_text(annot: &Dict<'_>) -> bool {
+    matches!(
+        annot.get::<Name<'_>>(b"Subtype").as_deref(),
+        Some(b"Widget" | b"FreeText" | b"Stamp" | b"Redact")
+    )
 }
 
 /// Whether a composite font uses a Chinese, Japanese or Korean character collection,
@@ -223,11 +251,6 @@ fn unicode(font: &Font<'_>, glyph: GlyphId, code: CharCode) -> Option<char> {
         BfString::Char(c) => Some(c),
         BfString::String(s) => s.chars().next(),
     }
-}
-
-fn drawable(font: &Font<'_>, glyph: GlyphId, code: CharCode) -> bool {
-    glyph != GlyphId::NOTDEF
-        && matches!(font.glyph(glyph, code), FontGlyph::Outline(outline) if !outline.outline().elements().is_empty())
 }
 
 /// The system face, in the font's style, with the most of the missing characters.

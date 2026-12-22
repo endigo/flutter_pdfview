@@ -100,7 +100,7 @@ pub(crate) fn candidates(script: Script, style: Style) -> Vec<FaceId> {
 /// A loaded system face.
 #[derive(Clone)]
 pub(crate) struct Face {
-    data: Arc<Vec<u8>>,
+    data: FontData,
     index: u32,
 }
 
@@ -113,12 +113,12 @@ pub(crate) struct VerticalMetrics {
 impl Face {
     pub(crate) fn load(id: FaceId) -> Option<Self> {
         let (data, index) = system::load(id)?;
-        FontRef::from_index(&data, index).ok()?;
+        FontRef::from_index((*data).as_ref(), index).ok()?;
         Some(Self { data, index })
     }
 
     fn font(&self) -> FontRef<'_> {
-        FontRef::from_index(&self.data, self.index).expect("checked when loaded")
+        FontRef::from_index((*self.data).as_ref(), self.index).expect("checked when loaded")
     }
 
     /// The glyph for `c` and its advance in thousandths of the font size.
@@ -272,13 +272,11 @@ struct FaceEntry {
 
 #[cfg(target_arch = "wasm32")]
 mod system {
-    use std::sync::Arc;
-
-    use super::{FaceEntry, FaceId};
+    use super::{FaceEntry, FaceId, FontData};
 
     pub(super) const FACES: [FaceEntry; 0] = [];
 
-    pub(super) fn load(_: FaceId) -> Option<(Arc<Vec<u8>>, u32)> {
+    pub(super) fn load(_: FaceId) -> Option<(FontData, u32)> {
         None
     }
 }
@@ -291,14 +289,17 @@ mod system {
 
     use super::Script::*;
     use super::Style::{Mono, Sans, Serif};
-    use super::{FaceEntry, FaceId, Script};
+    use super::{FaceEntry, FaceId, FontData, Script};
 
-    /// Larger files are not fonts that this engine should hold in memory.
+    /// Larger files are not fonts.
     const MAX_FONT_BYTES: u64 = 96 << 20;
 
-    static LOADED: LazyLock<Mutex<HashMap<FaceId, Weak<Vec<u8>>>>> = LazyLock::new(Mutex::default);
+    type SharedFontData = dyn AsRef<[u8]> + Send + Sync;
 
-    pub(super) fn load(id: FaceId) -> Option<(Arc<Vec<u8>>, u32)> {
+    static LOADED: LazyLock<Mutex<HashMap<FaceId, Weak<SharedFontData>>>> =
+        LazyLock::new(Mutex::default);
+
+    pub(super) fn load(id: FaceId) -> Option<(FontData, u32)> {
         let entry = FACES.get(usize::from(id.0))?;
         let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(data) = loaded.get(&id).and_then(Weak::upgrade) {
@@ -310,10 +311,19 @@ mod system {
             if !metadata.is_file() || metadata.len() > MAX_FONT_BYTES {
                 return None;
             }
-            std::fs::read(&path).ok().map(Arc::new)
+            map(&path)
         })?;
         loaded.insert(id, Arc::downgrade(&data));
         Some((data, entry.index))
+    }
+
+    /// Maps a font file, so that only the parts of it that are read take memory.
+    fn map(path: &Path) -> Option<FontData> {
+        let file = std::fs::File::open(path).ok()?;
+        // SAFETY: the mapping is read only, and the system replaces font files rather
+        // than rewriting them in place, so the mapped bytes do not change under it.
+        let mapped = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+        Some(Arc::new(mapped))
     }
 
     fn resolve(path: &str) -> PathBuf {
