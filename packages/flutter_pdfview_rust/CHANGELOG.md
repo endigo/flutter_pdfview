@@ -1,4 +1,4 @@
-## Unreleased
+## 0.1.4
 
 - `onTap`, `onPageTap` and `onAnnotationTap` no longer wait 300 ms for a second tap where a
   double tap does nothing: for mouse clicks away from text, and for touches with
