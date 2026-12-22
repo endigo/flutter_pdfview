@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use hayro::hayro_interpret::{
     BlendMode, CacheKey, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageData,
-    ImageDrawProps, InterpreterCache, InterpreterSettings, Paint, RectExt, SoftMask,
-    font::GlyphRun, interpret_page, util::x_y_advances,
+    ImageDrawProps, InterpreterCache, Paint, RectExt, SoftMask, font::GlyphRun, interpret_page,
+    util::x_y_advances,
 };
 use hayro::hayro_syntax::{Filter, content::ops::TypedInstruction, object::Name, page::Page};
 use hayro::kurbo::{Affine, BezPath, Rect};
@@ -73,7 +73,7 @@ impl<'a> Scan<'a> {
             target,
             &self.fonts_and_colors,
             page.xref(),
-            InterpreterSettings::default(),
+            crate::fonts::settings().clone(),
         );
         // Match the crop tolerance in hayro::render_into.
         let crop = page.intersected_crop_box().to_kurbo();

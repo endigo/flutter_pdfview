@@ -22,6 +22,11 @@ def scans():
             doc.page(DRAW, image)
             size += len(image[b"Scan"])
         doc.write(OUT / f"scan{mb}.pdf")
+        if mb == 800:
+            square = doc.add(b"<< /Type /Annot /Subtype /Square /Rect [0 0 200 200] /IC [0 1 0] >>")
+            page = int(doc.pages[0].split()[0]) - 1
+            doc.objects[page] = doc.objects[page][:-2] + b"/Annots [%s] >>" % square
+            doc.write(OUT / "annotated800.pdf")
 
 
 def fonts():

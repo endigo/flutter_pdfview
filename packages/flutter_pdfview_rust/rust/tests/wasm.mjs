@@ -100,6 +100,38 @@ for (const file of readdirSync(assets).filter(name => name.endsWith('.pdf'))) {
   api.fpv_close(doc);
   assert.equal(api.fpv_page_count(doc), -5);
 }
+// Without system fonts, letters that no font has still show, as boxes.
+const objects = [
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /DR << /Font << /Helv 5 0 R >> >> >> >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>',
+  '<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [10 40 90 60] /DA (/Helv 12 Tf 0 g) /V <FEFF041604430439> >>',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+];
+let form = '%PDF-1.7\n';
+const offsets = objects.map((body, i) => {
+  const offset = form.length;
+  form += (i + 1) + ' 0 obj\n' + body + '\nendobj\n';
+  return offset;
+});
+const xref = form.length;
+form += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
+form += offsets.map(offset => String(offset).padStart(10, '0') + ' 00000 n \n').join('');
+form += 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+const formBytes = Buffer.from(form, 'ascii');
+const formPtr = copy(formBytes);
+const formDoc = api.fpv_open(formPtr, formBytes.length, 0, 0);
+api.fpv_free(formPtr, formBytes.length);
+assert.ok(formDoc > 0);
+assert.equal(api.fpv_render(formDoc, 0, 1, 0, 0, 128, 128, 0, tile, tileSize), 0);
+const pixels = new Uint8Array(api.memory.buffer, tile, tileSize);
+let dark = 0;
+for (let y = 40; y < 60; y++) {
+  for (let x = 12; x < 60; x++) if (pixels[(y * 128 + x) * 4] < 128) dark++;
+}
+assert.ok(dark > 20, 'field value is visible');
+api.fpv_close(formDoc);
+
 api.fpv_free(tile, tileSize);
 api.fpv_free(outputs, 8);
 api.fpv_free(password, 7);

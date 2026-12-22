@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use hayro::hayro_syntax::PdfData;
+use crate::input::{Backing, Input};
 use memmap2::Mmap;
 
 use crate::{ERR_FILE, ERR_INTERNAL, ERR_TOO_LARGE, MAX_BYTES};
@@ -13,8 +13,13 @@ use crate::{ERR_FILE, ERR_INTERNAL, ERR_TOO_LARGE, MAX_BYTES};
 const MAP_THRESHOLD: u64 = 32 << 20;
 const COPY_THRESHOLD: u64 = 128 << 20;
 
-pub(super) fn load(path: &Path, cache: Option<&Path>, temporary: bool) -> Result<PdfData, i32> {
-    let mut file = File::open(path).map_err(|_| ERR_FILE)?;
+pub(super) fn load(path: &Path, cache: Option<&Path>, temporary: bool) -> Result<Input, i32> {
+    let mut file = File::options()
+        .read(true)
+        .write(temporary)
+        .open(path)
+        .or_else(|_| File::open(path))
+        .map_err(|_| ERR_FILE)?;
     let metadata = file.metadata().map_err(|_| ERR_FILE)?;
     if !metadata.is_file() {
         return Err(ERR_FILE);
@@ -59,7 +64,7 @@ fn cache_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
-fn read(file: File, len: u64) -> Result<PdfData, i32> {
+fn read(file: File, len: u64) -> Result<Input, i32> {
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(len as usize)
@@ -74,7 +79,7 @@ fn read(file: File, len: u64) -> Result<PdfData, i32> {
     Ok(bytes.into())
 }
 
-fn map_private(file: &File, len: u64) -> io::Result<PdfData> {
+fn map_private(file: &File, len: u64) -> io::Result<Input> {
     let meta = file.metadata()?;
     #[cfg(unix)]
     if std::os::unix::fs::MetadataExt::nlink(&meta) != 0 {
@@ -86,7 +91,10 @@ fn map_private(file: &File, len: u64) -> io::Result<PdfData> {
     // Only private unlinked files (Windows: exclusive delete-on-close).
     // No writer survives. An external file could fault even with MAP_PRIVATE.
     let map = unsafe { Mmap::map(file) }?;
-    Ok(Arc::new(map).into())
+    Ok(Input {
+        data: Arc::new(map).into(),
+        backing: Backing::Private(file.try_clone()?),
+    })
 }
 
 #[cfg(target_vendor = "apple")]
@@ -107,7 +115,7 @@ fn duplicate(file: &mut File, _: u64, cache: &Path) -> io::Result<File> {
     if unsafe { libc::fclonefileat(file.as_raw_fd(), fd, name, CLONE_NOOWNERCOPY) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let flags = libc::O_RDWR | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let raw = unsafe { libc::openat(fd, name, flags) };
     if raw < 0 {
         return Err(io::Error::last_os_error());
