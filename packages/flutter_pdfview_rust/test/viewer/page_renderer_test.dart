@@ -287,6 +287,33 @@ void main() {
     expect(rig.document.tasks.last.request.dark, isTrue);
   });
 
+  test('a failed fitted jump falls back once and keeps the smaller image', () async {
+    final rig = Rig()..update();
+    await rig.finish();
+    rig.engine.maxRenderPixels = 500000;
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    rig.update();
+    await rig.finish();
+    rig.update();
+    await rig.finish();
+    final requests = rig.document.tasks.map((task) => task.request).where((r) => r.pageIndex == 3);
+    expect(requests.map((r) => (r.width, r.height)), [(800, 1200), (400, 600)]);
+    expect(rig.renderer.cache.tilesOf(3).single.key.scale, 1);
+    expect(rig.errors.where((page) => page == 3), [3]);
+    rig.renderer.dispose();
+  });
+
+  test('a failed preview cannot schedule a chain of smaller retries', () async {
+    final rig = Rig()..engine.brokenPages.add(0);
+    for (int i = 0; i < 3; i++) {
+      rig.update();
+      await rig.finish();
+    }
+    expect(rig.document.tasks, hasLength(2));
+    expect(rig.errors, [0]);
+    rig.renderer.dispose();
+  });
+
   test('reports a page that fails once and goes on with the others', () async {
     final Rig rig = Rig()..engine.brokenPages.add(0);
     rig.viewport.scrollTo(const ui.Offset(0, 100));

@@ -130,7 +130,12 @@ class PageRenderer extends ChangeNotifier {
         }
         if (!settled) return;
         if (whole) {
-          _addPageImage(wanted, page, scale);
+          final _Job fitted = _pageImage(page, scale);
+          wanted.putIfAbsent(fitted.key, () => fitted).fitted = true;
+          if (_failed.contains(fitted.key) && fitted.pixels > 1) {
+            final _Job fallback = _fallback(fitted);
+            wanted.putIfAbsent(fallback.key, () => fallback);
+          }
         } else {
           _addTiles(wanted, page, scale, shown.shift(-rect.topLeft), width, height);
         }
@@ -150,6 +155,7 @@ class PageRenderer extends ChangeNotifier {
     // Requests are in display priority order. Pinned images cannot be evicted.
     int remaining = cache.maxBytes;
     wanted.removeWhere((TileKey key, _Job job) {
+      if (_failed.contains(key)) return false;
       final int bytes = job.pixels * 4;
       if (bytes > remaining) return true;
       remaining -= bytes;
@@ -158,7 +164,13 @@ class PageRenderer extends ChangeNotifier {
     cache.pinned = wanted.keys.toSet();
     _failed.retainAll(cache.pinned);
     for (final MapEntry<TileKey, _Job> entry in _active.entries.toList()) {
-      if (!wanted.containsKey(entry.key)) _cancel(entry.value);
+      final _Job? next = wanted[entry.key];
+      if (next == null) {
+        _cancel(entry.value);
+      } else {
+        entry.value.visible = next.visible;
+        entry.value.fitted = next.fitted;
+      }
     }
     wanted.keys.forEach(cache.touch);
     cache.trim();
@@ -197,16 +209,20 @@ class PageRenderer extends ChangeNotifier {
     final TileKey? pending = _active.keys
         .where((key) => key.page == page && key.dark == _dark && key.isPreview)
         .firstOrNull;
-    _addPageImage(wanted, page, cached?.key.scale ?? pending?.scale ?? _previewScale(page, target));
+    final preview = _pageImage(
+      page,
+      cached?.key.scale ?? pending?.scale ?? _previewScale(page, target),
+    );
+    wanted.putIfAbsent(preview.key, () => preview);
   }
 
-  void _addPageImage(Map<TileKey, _Job> wanted, int page, double scale) {
+  _Job _fallback(_Job job) =>
+      _pageImage(job.key.page, _previewScale(job.key.page, job.key.scale / 2));
+
+  _Job _pageImage(int page, double scale) {
     final TileKey key = TileKey.preview(page: page, scale: scale, dark: _dark);
     final ui.Size size = _pageSizes[page] * scale;
-    wanted.putIfAbsent(
-      key,
-      () => _Job(key, x: 0, y: 0, width: _pixels(size.width), height: _pixels(size.height)),
-    );
+    return _Job(key, x: 0, y: 0, width: _pixels(size.width), height: _pixels(size.height));
   }
 
   void _addTiles(
@@ -308,6 +324,16 @@ class PageRenderer extends ChangeNotifier {
     } on Exception catch (error) {
       if (!job.cancelled) {
         _failed.add(job.key);
+        if (job.fitted && job.pixels > 1) {
+          final fallback = _fallback(job)..visible = job.visible;
+          if (cache.pinned.add(fallback.key) && !cache.contains(fallback.key)) {
+            if (job.visible) {
+              _queue.insert(0, fallback);
+            } else {
+              _queue.add(fallback);
+            }
+          }
+        }
         if (_reportedPages.add(job.key.page)) onPageError(job.key.page, error);
       }
     }
@@ -358,6 +384,7 @@ class _Job {
   int get worker => key.page % PageRenderer._workers;
   int get pixels => width * height;
   PdfRenderTask? task;
+  bool fitted = false;
   bool visible = false;
   bool cancelled = false;
 }
