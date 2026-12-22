@@ -106,11 +106,10 @@ class _PageGrid extends StatelessWidget {
         ),
         itemCount: document.pageCount,
         itemBuilder: (BuildContext context, int index) => Semantics(
+          container: true,
           button: true,
           label: 'Page ${index + 1}',
-          excludeSemantics: true,
-          onTap: () => onTap(index),
-          child: GestureDetector(
+          child: InkWell(
             onTap: () => onTap(index),
             child: Column(
               children: <Widget>[
@@ -128,7 +127,7 @@ class _PageGrid extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text('${index + 1}'),
+                ExcludeSemantics(child: Text('${index + 1}')),
               ],
             ),
           ),
