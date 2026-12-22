@@ -210,13 +210,15 @@ void main() {
     rig.renderer.dispose();
   });
 
-  test('renders the current page before the other visible pages', () async {
-    final Rig rig = Rig();
-    rig.viewport.scrollTo(const ui.Offset(0, 450));
+  test('a jump showing two pages leaves the current scan in the worker', () async {
+    final Rig rig = Rig()..update();
+    await rig.finish();
+    rig.viewport.scrollTo(const ui.Offset(0, 2 * 608 + 450));
     rig.update();
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request);
-    expect(requests.map((r) => (r.pageIndex, r.height)), [(1, 1200), (0, 1200)]);
+    expect(rig.viewport.currentPage, 3);
+    expect(requests.map((r) => r.pageIndex), [0, 2, 3]);
     rig.renderer.dispose();
   });
 

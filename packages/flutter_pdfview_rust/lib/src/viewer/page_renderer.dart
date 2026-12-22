@@ -161,6 +161,17 @@ class PageRenderer extends ChangeNotifier {
         if (!cache.contains(job.key) && !_active.containsKey(job.key) && !_failed.contains(job.key))
           job,
     ];
+    // When both pages need one draw each, finish on the current page so
+    // a zoom can reuse its decoded scan.
+    if (settled &&
+        !_prefetch &&
+        !opening &&
+        _queue.length == 2 &&
+        _queue.first.key.page == current &&
+        _queue.last.key.page != current &&
+        _queue.every((job) => job.key.isPreview)) {
+      _queue = _queue.reversed.toList();
+    }
     _pump();
     if (settled) _dropStaleScales(viewport);
   }
@@ -170,14 +181,8 @@ class PageRenderer extends ChangeNotifier {
 
   void _addPreview(Map<TileKey, _Job> wanted, int page, double target) {
     // A fitted page already in memory can stand in for a low resolution preview.
-    final double scale =
-        cache
-            .tilesOf(page)
-            .where((tile) => tile.key.isPreview)
-            .map((tile) => tile.key.scale)
-            .firstOrNull ??
-        _previewScale(page, target);
-    _addPageImage(wanted, page, scale);
+    final Tile? cached = cache.tilesOf(page).where((tile) => tile.key.isPreview).firstOrNull;
+    _addPageImage(wanted, page, cached?.key.scale ?? _previewScale(page, target));
   }
 
   void _addPageImage(Map<TileKey, _Job> wanted, int page, double scale) {
@@ -204,10 +209,8 @@ class PageRenderer extends ChangeNotifier {
       shown.bottom * _devicePixelRatio,
     );
     // Keep the same grid as the user pans, even if a tile is still in flight.
-    final _Grid grid = _grids.putIfAbsent((
-      page,
-      scale,
-    ), () => _Grid.cover(pixels, pageWidth, pageHeight));
+    final id = (page, scale);
+    final _Grid grid = _grids[id] ??= _Grid.cover(pixels, pageWidth, pageHeight);
     final rows = grid.rows.intersect(pixels.top, pixels.bottom, pageHeight);
     final columns = grid.columns.intersect(pixels.left, pixels.right, pageWidth);
     for (final (int y, int height) in rows) {
