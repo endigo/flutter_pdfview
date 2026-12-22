@@ -207,6 +207,7 @@ class ViewerCore {
     }
     if (page >= text.pageCount) return false;
     navigator.goToPage(page, animate: animate);
+    if (!motion.isActive) settleZoom();
     return true;
   }
 
@@ -304,6 +305,8 @@ class ViewerCore {
   void settleZoom() {
     _settleTimer?.cancel();
     _settleTimer = null;
+    // Let the worker start during the wait for vsync. Callbacks stay after paint.
+    if (!_renderPending && !_disposed) _renderViewport();
     _scheduleUpdate();
   }
 
@@ -332,15 +335,18 @@ class ViewerCore {
     } else {
       _reportDraw();
     }
-    final bool settled = _settleTimer == null;
+    _renderViewport(opening: opening);
+    _loadContent(linksToo: _settleTimer == null && !motion.isActive);
+  }
+
+  void _renderViewport({bool opening = false}) {
     renderer.update(
       viewport: viewport,
       devicePixelRatio: devicePixelRatio,
       dark: options.dark,
-      settled: settled,
+      settled: _settleTimer == null,
       opening: opening,
     );
-    _loadContent(linksToo: settled && !motion.isActive);
   }
 
   void _loadContent({required bool linksToo}) {
