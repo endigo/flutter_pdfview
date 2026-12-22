@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
+# Whether the reporter named anything but the loading of the suite.
+tests_started() {
+  grep -E '^([0-9]+:)+[0-9]+ \+[0-9]+' "$test_log" |
+    grep -vE ': (loading .*|Some tests failed\.|No tests ran\.)$|: loading .* \[E\]$' >/dev/null
+}
+
 test_log="$(mktemp)" || exit 1
 trap 'rm -f "$test_log"' EXIT
 for attempt in 1 2 3; do
@@ -19,7 +25,7 @@ for attempt in 1 2 3; do
   timeout 30 adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E flutter:W | tail -n 250
 
   retry=false
-  if ! grep -qF '(setUpAll)' "$test_log" &&
+  if ! tests_started &&
     grep -qE 'Failed to start Dart Development Service|No tests ran\.|Connecting to the VM Service timed out|The VM Service is not available on the test device|Service connection disposed|VmServiceDisappearedException' "$test_log"; then
     retry=true
   elif [[ "$rc" -eq 124 ]] &&
