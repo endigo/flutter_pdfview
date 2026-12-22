@@ -93,11 +93,12 @@ mod worker {
     use super::*;
     use std::sync::{
         OnceLock,
+        atomic::{AtomicU64, Ordering},
         mpsc::{self, SyncSender},
     };
 
     enum Request {
-        Draw(Tile, SyncSender<Result<Pixmap, i32>>),
+        Draw(Tile, u64, SyncSender<Result<Pixmap, i32>>),
         Trim,
     }
 
@@ -114,7 +115,7 @@ mod worker {
             .spawn(move || {
                 let mut local = Local::default();
                 while let Ok(request) = rx.recv() {
-                    let Request::Draw(tile, reply) = request else {
+                    let Request::Draw(tile, order, reply) = request else {
                         scans.clear(slot);
                         local = Local::default();
                         continue;
@@ -125,7 +126,7 @@ mod worker {
                         }
                         let result = local.draw(&pdf, tile);
                         if let Some(scan) = &mut local.scan {
-                            scans.retain(slot, scan);
+                            scans.retain(slot, order, scan);
                         }
                         result
                     }))
@@ -144,6 +145,7 @@ mod worker {
     pub(crate) struct Cache {
         workers: [OnceLock<Option<Worker>>; 2],
         scans: Arc<scan::Store>,
+        order: AtomicU64,
     }
 
     impl Cache {
@@ -153,6 +155,7 @@ mod worker {
         }
 
         pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
+            let order = self.order.fetch_add(1, Ordering::Relaxed);
             // Match PageRenderer's alternating 1024 px bands on Android.
             // Keep pages with image resources on the worker that decoded them.
             let band = if cfg!(target_os = "android")
@@ -181,7 +184,7 @@ mod worker {
             let (tx, rx) = mpsc::sync_channel(1);
             worker
                 .sender
-                .send(Request::Draw(tile, tx))
+                .send(Request::Draw(tile, order, tx))
                 .map_err(|_| ERR_INTERNAL)?;
             rx.recv().map_err(|_| ERR_INTERNAL)?
         }
