@@ -1,0 +1,840 @@
+//! Appearances of form field widgets (PDF 1.7 §12.7.3.3, §12.7.4).
+
+use hayro::hayro_syntax::object::{self, Array, Dict, Name, Object};
+use hayro::kurbo::Point;
+
+use super::content::{Color, Content, WHITE};
+use super::text::{DefaultAppearance, Font, decode_text, wrap};
+use super::{Appearance, AppearanceStream, Normal};
+
+const MAX_ANCESTORS: usize = 32;
+/// Lines of a list box or multiline field past this many are not drawn.
+const MAX_LINES: usize = 500;
+const MAX_COMB_CELLS: usize = 500;
+
+const MULTILINE: u32 = 1 << 12;
+const PASSWORD: u32 = 1 << 13;
+const RADIO: u32 = 1 << 15;
+const PUSHBUTTON: u32 = 1 << 16;
+const COMBO: u32 = 1 << 17;
+const FILE_SELECT: u32 = 1 << 20;
+const COMB: u32 = 1 << 24;
+
+/// Leading of multiline text and list items, relative to the font size.
+const LINE_SPACING: f32 = 1.15;
+/// Font size of automatically sized multiline text and list boxes before shrinking.
+const DEFAULT_SIZE: f32 = 12.;
+const SELECTION: Color = Color::Rgb([0.6, 0.757, 0.855]);
+
+/// The document-wide form settings.
+pub(super) struct AcroForm<'a> {
+    need_appearances: bool,
+    default_appearance: Option<Vec<u8>>,
+    quadding: i64,
+    pub(super) fonts: Option<Dict<'a>>,
+}
+
+impl<'a> AcroForm<'a> {
+    pub(super) fn new(catalog: &Dict<'a>) -> Self {
+        let form = catalog.get::<Dict<'_>>(b"AcroForm").unwrap_or_default();
+        Self {
+            need_appearances: form.get::<bool>(b"NeedAppearances").unwrap_or(false),
+            default_appearance: form
+                .get::<object::String<'_>>(b"DA")
+                .map(|s| s.as_bytes().to_vec()),
+            quadding: form.get::<i64>(b"Q").unwrap_or(0),
+            fonts: form
+                .get::<Dict<'_>>(b"DR")
+                .and_then(|resources| resources.get::<Dict<'_>>(b"Font")),
+        }
+    }
+
+    pub(super) fn default_appearance(&self, own: Option<&[u8]>) -> DefaultAppearance {
+        DefaultAppearance::parse(own.or(self.default_appearance.as_deref()).unwrap_or(b""))
+    }
+}
+
+/// A widget and the fields above it, from which it inherits attributes.
+struct Field<'a> {
+    chain: Vec<Dict<'a>>,
+}
+
+impl<'a> Field<'a> {
+    fn new(widget: &Dict<'a>) -> Self {
+        let mut chain = vec![widget.clone()];
+        while chain.len() <= MAX_ANCESTORS {
+            let Some(parent) = chain.last().and_then(|d| d.get::<Dict<'_>>(b"Parent")) else {
+                break;
+            };
+            if chain
+                .iter()
+                .any(|d| d.data().as_ptr() == parent.data().as_ptr())
+            {
+                break;
+            }
+            chain.push(parent);
+        }
+        Self { chain }
+    }
+
+    fn widget(&self) -> &Dict<'a> {
+        &self.chain[0]
+    }
+
+    fn get<T: TryFrom<Object<'a>>>(&self, key: &[u8]) -> Option<T> {
+        self.chain
+            .iter()
+            .find_map(|d| T::try_from(d.get::<Object<'a>>(key)?).ok())
+    }
+
+    fn flags(&self) -> u32 {
+        self.get::<u32>(b"Ff").unwrap_or(0)
+    }
+
+    fn default_appearance(&self, form: &AcroForm<'_>) -> DefaultAppearance {
+        let own = self.get::<object::String<'_>>(b"DA");
+        form.default_appearance(own.as_ref().map(|s| s.as_bytes()))
+    }
+
+    fn quadding(&self, form: &AcroForm<'_>) -> i64 {
+        self.get::<i64>(b"Q").unwrap_or(form.quadding)
+    }
+}
+
+pub(super) fn appearance(widget: &Dict<'_>, form: &AcroForm<'_>) -> Option<Appearance> {
+    let field = Field::new(widget);
+    let kind = field.get::<Name<'_>>(b"FT")?;
+    let has_normal = widget
+        .get::<Dict<'_>>(b"AP")
+        .and_then(|ap| ap.get::<Object<'_>>(b"N"))
+        .is_some();
+    let stale = !has_normal || form.need_appearances;
+    let look = Look::new(widget)?;
+    match &*kind {
+        b"Tx" if stale => Some(single(text_field(&field, form, &look))),
+        b"Ch" if stale => Some(single(choice_field(&field, form, &look))),
+        b"Btn" if !has_normal => button(&field, form, &look),
+        _ => None,
+    }
+}
+
+fn single(stream: AppearanceStream) -> Appearance {
+    Appearance {
+        normal: Normal::Single(stream),
+        state: None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum BorderStyle {
+    Solid,
+    Dashed,
+    Beveled,
+    Inset,
+    Underline,
+}
+
+struct Border {
+    width: f64,
+    style: BorderStyle,
+    dash: Vec<f32>,
+    color: Color,
+}
+
+/// What the widget's own dictionary says about its box.
+struct Look {
+    width: f64,
+    height: f64,
+    matrix: Option<[f64; 6]>,
+    border: Option<Border>,
+    background: Option<Color>,
+    caption: Option<String>,
+}
+
+fn color(dict: Option<&Dict<'_>>, key: &[u8]) -> Option<Color> {
+    let components: Vec<f32> = dict?.get::<Array<'_>>(key)?.iter::<f32>().collect();
+    Color::from_components(&components)
+}
+
+impl Look {
+    fn new(widget: &Dict<'_>) -> Option<Self> {
+        let [x0, y0, x1, y1] = widget.get::<[f64; 4]>(b"Rect")?;
+        let (width, height) = ((x1 - x0).abs(), (y1 - y0).abs());
+        if !(width > 0. && height > 0. && width.is_finite() && height.is_finite()) {
+            return None;
+        }
+        let characteristics = widget.get::<Dict<'_>>(b"MK");
+        let rotation = characteristics
+            .as_ref()
+            .and_then(|mk| mk.get::<i64>(b"R"))
+            .unwrap_or(0)
+            .rem_euclid(360);
+        let (width, height, matrix) = match rotation {
+            90 => (height, width, Some([0., 1., -1., 0., width, 0.])),
+            180 => (width, height, Some([-1., 0., 0., -1., width, height])),
+            270 => (height, width, Some([0., -1., 1., 0., 0., height])),
+            _ => (width, height, None),
+        };
+        let border = color(characteristics.as_ref(), b"BC").and_then(|color| {
+            let (width, style, dash) = border_style(widget);
+            (width > 0.).then_some(Border {
+                width,
+                style,
+                dash,
+                color,
+            })
+        });
+        let caption = characteristics
+            .as_ref()
+            .and_then(|mk| mk.get::<object::String<'_>>(b"CA"))
+            .map(|s| decode_text(s.as_bytes()));
+        Some(Self {
+            width,
+            height,
+            matrix,
+            border,
+            background: color(characteristics.as_ref(), b"BG"),
+            caption,
+        })
+    }
+
+    fn stream(&self) -> AppearanceStream {
+        let mut stream = AppearanceStream::new([0., 0., self.width, self.height]);
+        stream.matrix = self.matrix;
+        stream
+    }
+
+    /// The border's thickness, doubled for the beveled and inset styles.
+    fn inset(&self) -> f64 {
+        self.border.as_ref().map_or(0., |b| match b.style {
+            BorderStyle::Beveled | BorderStyle::Inset => 2. * b.width,
+            _ => b.width,
+        })
+    }
+
+    fn padding(&self) -> f64 {
+        2. * self.inset().max(1.)
+    }
+
+    fn draw_box(&self, content: &mut Content) {
+        let (w, h) = (self.width, self.height);
+        if let Some(background) = &self.background {
+            content.fill_color(background).rect(0., 0., w, h).op("f");
+        }
+        let Some(border) = &self.border else {
+            return;
+        };
+        let bw = border.width;
+        content.stroke_color(&border.color).line_width(bw);
+        match border.style {
+            BorderStyle::Underline => {
+                content.move_to(Point::new(0., bw / 2.));
+                content.line_to(Point::new(w, bw / 2.)).op("S");
+                return;
+            }
+            BorderStyle::Dashed => {
+                content.dash(&border.dash);
+            }
+            _ => {}
+        }
+        content.rect(bw / 2., bw / 2., w - bw, h - bw).op("S");
+        if border.style == BorderStyle::Dashed {
+            content.dash(&[]);
+        }
+        self.draw_bevel(content, border);
+    }
+
+    fn draw_bevel(&self, content: &mut Content, border: &Border) {
+        let (light, dark) = match border.style {
+            BorderStyle::Beveled => (
+                WHITE,
+                self.background
+                    .as_ref()
+                    .map_or(Color::Gray(0.75), |b| b.scaled(0.5)),
+            ),
+            BorderStyle::Inset => (Color::Gray(0.5), Color::Gray(0.75)),
+            _ => return,
+        };
+        let (w, h, b) = (self.width, self.height, border.width);
+        let p = Point::new;
+        content.fill_color(&light).polygon(&[
+            p(b, b),
+            p(b, h - b),
+            p(w - b, h - b),
+            p(w - 2. * b, h - 2. * b),
+            p(2. * b, h - 2. * b),
+            p(2. * b, 2. * b),
+        ]);
+        content.op("f");
+        content.fill_color(&dark).polygon(&[
+            p(b, b),
+            p(w - b, b),
+            p(w - b, h - b),
+            p(w - 2. * b, h - 2. * b),
+            p(w - 2. * b, 2. * b),
+            p(2. * b, 2. * b),
+        ]);
+        content.op("f");
+    }
+
+    fn draw_round_box(&self, content: &mut Content) {
+        let size = self.width.min(self.height);
+        let (x0, y0) = ((self.width - size) / 2., (self.height - size) / 2.);
+        if let Some(background) = &self.background {
+            content.fill_color(background);
+            content.ellipse(x0, y0, x0 + size, y0 + size).op("f");
+        }
+        if let Some(border) = &self.border {
+            let half = border.width / 2.;
+            content.stroke_color(&border.color).line_width(border.width);
+            content.ellipse(x0 + half, y0 + half, x0 + size - half, y0 + size - half);
+            content.op("S");
+        }
+    }
+
+    fn clip_inside(&self, content: &mut Content) {
+        let inset = self.inset();
+        content.rect(
+            inset,
+            inset,
+            (self.width - 2. * inset).max(0.),
+            (self.height - 2. * inset).max(0.),
+        );
+        content.op("W").op("n");
+    }
+}
+
+/// The border width, style and dash pattern from /BS, else the older /Border array.
+pub(super) fn border_style(annot: &Dict<'_>) -> (f64, BorderStyle, Vec<f32>) {
+    let dash_of = |array: Option<Array<'_>>| -> Vec<f32> {
+        let dash: Vec<f32> = array
+            .map(|a| a.iter::<f32>().take(16).collect())
+            .unwrap_or_default();
+        if dash.iter().all(|d| d.is_finite() && *d >= 0.) && dash.iter().any(|d| *d > 0.) {
+            dash
+        } else {
+            vec![3.]
+        }
+    };
+    if let Some(bs) = annot.get::<Dict<'_>>(b"BS") {
+        let width = bs.get::<f64>(b"W").unwrap_or(1.);
+        let style = match bs.get::<Name<'_>>(b"S").as_deref() {
+            Some(b"D") => BorderStyle::Dashed,
+            Some(b"B") => BorderStyle::Beveled,
+            Some(b"I") => BorderStyle::Inset,
+            Some(b"U") => BorderStyle::Underline,
+            _ => BorderStyle::Solid,
+        };
+        let dash = if style == BorderStyle::Dashed {
+            dash_of(bs.get::<Array<'_>>(b"D"))
+        } else {
+            Vec::new()
+        };
+        return (sane_width(width), style, dash);
+    }
+    if let Some(border) = annot.get::<Array<'_>>(b"Border") {
+        let width = border.iter::<f64>().nth(2).unwrap_or(1.);
+        let dash = border.iter::<Array<'_>>().next();
+        return match dash {
+            Some(dash) => (sane_width(width), BorderStyle::Dashed, dash_of(Some(dash))),
+            None => (sane_width(width), BorderStyle::Solid, Vec::new()),
+        };
+    }
+    (1., BorderStyle::Solid, Vec::new())
+}
+
+fn sane_width(width: f64) -> f64 {
+    if width.is_finite() {
+        width.clamp(0., 100.)
+    } else {
+        1.
+    }
+}
+
+fn text_value(value: Option<Object<'_>>) -> Option<String> {
+    match value? {
+        Object::String(s) => Some(decode_text(s.as_bytes())),
+        Object::Name(n) => Some(n.as_str().to_owned()),
+        Object::Array(a) => text_value(a.iter::<Object<'_>>().next()),
+        _ => None,
+    }
+}
+
+struct TextStyle {
+    font_name: Vec<u8>,
+    font: Font,
+    size: f32,
+    color: Color,
+}
+
+impl TextStyle {
+    fn new(da: &DefaultAppearance, form: &AcroForm<'_>, stream: &mut AppearanceStream) -> Self {
+        let font = Font::from_resources(form.fonts.as_ref(), da.font.as_deref().unwrap_or(b"Helv"));
+        Self {
+            font_name: stream.font(&font.source),
+            font,
+            size: da.size,
+            color: da.color.clone(),
+        }
+    }
+
+    fn begin(&self, content: &mut Content) {
+        content
+            .op("BT")
+            .name(&self.font_name)
+            .number(f64::from(self.size));
+        content.op("Tf").fill_color(&self.color);
+    }
+
+    fn show(&self, content: &mut Content, x: f64, y: f64, codes: &[u8]) {
+        content
+            .number(1.)
+            .number(0.)
+            .number(0.)
+            .number(1.)
+            .number(x)
+            .number(y);
+        content.op("Tm").string(codes).op("Tj");
+    }
+
+    fn advance(&self, codes: &[u8]) -> f64 {
+        f64::from(self.font.width(codes) * self.size / 1000.)
+    }
+
+    /// The baseline that centres the font's ascent and descent in a band.
+    fn centered_baseline(&self, bottom: f64, height: f64) -> f64 {
+        let ascent = f64::from(self.font.ascent * self.size / 1000.);
+        let descent = f64::from(self.font.descent * self.size / 1000.);
+        bottom + (height - (ascent - descent)) / 2. - descent
+    }
+
+    fn leading(&self) -> f64 {
+        f64::from(self.size * LINE_SPACING)
+    }
+}
+
+fn aligned_x(quadding: i64, left: f64, right: f64, advance: f64) -> f64 {
+    match quadding {
+        1 => (left + right - advance) / 2.,
+        2 => right - advance,
+        _ => left,
+    }
+}
+
+/// Size for one line that fills the height, then shrinks until the text fits.
+fn single_line_size(style: &TextStyle, codes: &[u8], width: f64, height: f64) -> f32 {
+    let by_height = height / 1.35;
+    let advance = f64::from(style.font.width(codes)) / 1000.;
+    let by_width = if advance > 0. {
+        width / advance
+    } else {
+        by_height
+    };
+    by_height.min(by_width).max(1.) as f32
+}
+
+fn text_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> AppearanceStream {
+    let flags = field.flags();
+    let mut stream = look.stream();
+    let da = field.default_appearance(form);
+    let mut style = TextStyle::new(&da, form, &mut stream);
+    let max_len = field.get::<u32>(b"MaxLen").unwrap_or(0) as usize;
+    let comb =
+        flags & COMB != 0 && flags & (MULTILINE | PASSWORD | FILE_SELECT) == 0 && max_len > 0;
+    look.draw_box(&mut stream.content);
+    if comb {
+        draw_comb_dividers(&mut stream.content, look, max_len.min(MAX_COMB_CELLS));
+    }
+    stream.content.name(b"Tx").op("BMC");
+    let value = if flags & PASSWORD == 0 {
+        text_value(field.get::<Object<'_>>(b"V")).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let codes = if flags & MULTILINE != 0 {
+        style.font.encode(&value)
+    } else {
+        style.font.encode_line(&value)
+    };
+    if !codes.is_empty() {
+        stream.content.op("q");
+        look.clip_inside(&mut stream.content);
+        if comb {
+            show_comb(&mut stream.content, &mut style, look, &codes, max_len);
+        } else if flags & MULTILINE != 0 {
+            show_multiline(
+                &mut stream.content,
+                &mut style,
+                look,
+                &codes,
+                field.quadding(form),
+            );
+        } else {
+            show_single_line(
+                &mut stream.content,
+                &mut style,
+                look,
+                &codes,
+                field.quadding(form),
+            );
+        }
+        stream.content.op("Q");
+    }
+    stream.content.op("EMC");
+    stream
+}
+
+fn draw_comb_dividers(content: &mut Content, look: &Look, cells: usize) {
+    let Some(border) = &look.border else {
+        return;
+    };
+    let cell = look.width / cells as f64;
+    content.stroke_color(&border.color).line_width(border.width);
+    for i in 1..cells {
+        let x = cell * i as f64;
+        content
+            .move_to(Point::new(x, 0.))
+            .line_to(Point::new(x, look.height));
+    }
+    content.op("S");
+}
+
+fn show_single_line(
+    content: &mut Content,
+    style: &mut TextStyle,
+    look: &Look,
+    codes: &[u8],
+    quadding: i64,
+) {
+    let (padding, inset) = (look.padding(), look.inset());
+    let inner_width = look.width - 2. * padding;
+    let inner_height = look.height - 2. * inset;
+    if style.size == 0. {
+        style.size = single_line_size(style, codes, inner_width, inner_height);
+    }
+    let x = aligned_x(
+        quadding,
+        padding,
+        look.width - padding,
+        style.advance(codes),
+    );
+    let y = style.centered_baseline(inset, inner_height);
+    style.begin(content);
+    style.show(content, x, y, codes);
+    content.op("ET");
+}
+
+fn show_multiline(
+    content: &mut Content,
+    style: &mut TextStyle,
+    look: &Look,
+    codes: &[u8],
+    quadding: i64,
+) {
+    let padding = look.padding();
+    let inner_width = (look.width - 2. * padding).max(1.) as f32;
+    let inner_height = look.height - 2. * look.inset();
+    if style.size == 0. {
+        style.size = DEFAULT_SIZE;
+        while style.size > 4. {
+            let lines = wrap(&style.font, codes, style.size, inner_width, MAX_LINES);
+            if lines.len() as f64 * style.leading() <= inner_height {
+                break;
+            }
+            style.size -= 1.;
+        }
+    }
+    let lines = wrap(&style.font, codes, style.size, inner_width, MAX_LINES);
+    let first = look.height - padding - f64::from(style.font.ascent * style.size / 1000.);
+    style.begin(content);
+    for (i, line) in lines.iter().enumerate() {
+        let y = first - i as f64 * style.leading();
+        if y < -style.leading() {
+            break;
+        }
+        let x = aligned_x(quadding, padding, look.width - padding, style.advance(line));
+        style.show(content, x, y, line);
+    }
+    content.op("ET");
+}
+
+fn show_comb(
+    content: &mut Content,
+    style: &mut TextStyle,
+    look: &Look,
+    codes: &[u8],
+    max_len: usize,
+) {
+    let cells = max_len.min(MAX_COMB_CELLS);
+    let cell = look.width / cells as f64;
+    let codes = &codes[..codes.len().min(cells)];
+    let inset = look.inset();
+    if style.size == 0. {
+        let widest = codes
+            .iter()
+            .map(|&c| style.font.width(&[c]))
+            .fold(0., f32::max);
+        let by_width = if widest > 0. {
+            cell * 1000. / f64::from(widest)
+        } else {
+            cell
+        };
+        style.size = ((look.height - 2. * inset) / 1.35).min(by_width).max(1.) as f32;
+    }
+    let y = style.centered_baseline(inset, look.height - 2. * inset);
+    style.begin(content);
+    for (i, &code) in codes.iter().enumerate() {
+        let x = cell * i as f64 + (cell - style.advance(&[code])) / 2.;
+        style.show(content, x, y, &[code]);
+    }
+    content.op("ET");
+}
+
+struct Choice {
+    export: String,
+    display: String,
+}
+
+fn options(field: &Field<'_>) -> Vec<Choice> {
+    let Some(opt) = field.get::<Array<'_>>(b"Opt") else {
+        return Vec::new();
+    };
+    opt.iter::<Object<'_>>()
+        .take(10_000)
+        .filter_map(|item| match item {
+            Object::Array(pair) => {
+                let mut parts = pair.iter::<Object<'_>>();
+                let export = text_value(parts.next())?;
+                let display = text_value(parts.next()).unwrap_or_else(|| export.clone());
+                Some(Choice { export, display })
+            }
+            other => text_value(Some(other)).map(|text| Choice {
+                export: text.clone(),
+                display: text,
+            }),
+        })
+        .collect()
+}
+
+fn selected_values(field: &Field<'_>) -> Vec<String> {
+    match field.get::<Object<'_>>(b"V") {
+        Some(Object::Array(values)) => values
+            .iter::<Object<'_>>()
+            .take(10_000)
+            .filter_map(|v| text_value(Some(v)))
+            .collect(),
+        value => text_value(value).into_iter().collect(),
+    }
+}
+
+fn choice_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> AppearanceStream {
+    let mut stream = look.stream();
+    let da = field.default_appearance(form);
+    let mut style = TextStyle::new(&da, form, &mut stream);
+    let options = options(field);
+    let values = selected_values(field);
+    look.draw_box(&mut stream.content);
+    stream.content.name(b"Tx").op("BMC");
+    stream.content.op("q");
+    look.clip_inside(&mut stream.content);
+    if field.flags() & COMBO != 0 {
+        let shown = values.first().map(|value| {
+            options
+                .iter()
+                .find(|o| &o.export == value)
+                .map_or(value.as_str(), |o| o.display.as_str())
+        });
+        let codes = style.font.encode_line(shown.unwrap_or_default());
+        if !codes.is_empty() {
+            show_single_line(
+                &mut stream.content,
+                &mut style,
+                look,
+                &codes,
+                field.quadding(form),
+            );
+        }
+    } else {
+        show_list(
+            &mut stream.content,
+            &mut style,
+            look,
+            field,
+            &options,
+            &values,
+        );
+    }
+    stream.content.op("Q").op("EMC");
+    stream
+}
+
+fn show_list(
+    content: &mut Content,
+    style: &mut TextStyle,
+    look: &Look,
+    field: &Field<'_>,
+    options: &[Choice],
+    values: &[String],
+) {
+    if style.size == 0. {
+        style.size = DEFAULT_SIZE;
+    }
+    let indices: Vec<usize> = field
+        .get::<Array<'_>>(b"I")
+        .map(|a| a.iter::<usize>().take(10_000).collect())
+        .unwrap_or_default();
+    let is_selected = |i: usize, option: &Choice| {
+        if indices.is_empty() {
+            values.contains(&option.export)
+        } else {
+            indices.contains(&i)
+        }
+    };
+    let top = field.get::<usize>(b"TI").unwrap_or(0).min(options.len());
+    let (inset, padding) = (look.inset(), look.padding());
+    let leading = style.leading();
+    let visible = ((look.height - 2. * inset) / leading).ceil().max(0.) as usize;
+    let rows = options
+        .iter()
+        .enumerate()
+        .skip(top)
+        .take(visible.min(MAX_LINES));
+    let row_bottom = |row: usize| look.height - inset - (row + 1) as f64 * leading;
+    for (row, (i, option)) in rows.clone().enumerate() {
+        if is_selected(i, option) {
+            content.fill_color(&SELECTION);
+            content.rect(inset, row_bottom(row), look.width - 2. * inset, leading);
+            content.op("f");
+        }
+    }
+    style.begin(content);
+    let quadding = field.get::<i64>(b"Q").unwrap_or(0);
+    for (row, (_, option)) in rows.enumerate() {
+        let codes = style.font.encode_line(&option.display);
+        let x = aligned_x(
+            quadding,
+            padding,
+            look.width - padding,
+            style.advance(&codes),
+        );
+        let y = style.centered_baseline(row_bottom(row), leading);
+        style.show(content, x, y, &codes);
+    }
+    content.op("ET");
+}
+
+fn button(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Option<Appearance> {
+    let flags = field.flags();
+    if flags & PUSHBUTTON != 0 {
+        return Some(single(push_button(field, form, look)));
+    }
+    let radio = flags & RADIO != 0;
+    let widget = field.widget();
+    let current = widget.get::<Name<'_>>(b"AS").map(|n| n.to_vec());
+    let on_name = on_state(widget, current.as_deref())
+        .or_else(|| {
+            (!radio)
+                .then(|| field.get::<Name<'_>>(b"V").map(|n| n.to_vec()))
+                .flatten()
+        })
+        .filter(|name| name.as_slice() != b"Off")
+        .or_else(|| (!radio).then(|| b"Yes".to_vec()));
+    let is_on = match &current {
+        Some(state) => state.as_slice() != b"Off",
+        None => {
+            let value = field.get::<Name<'_>>(b"V");
+            on_name.is_some() && value.as_deref() == on_name.as_deref()
+        }
+    };
+    let caption = look
+        .caption
+        .as_deref()
+        .and_then(|c| c.bytes().next())
+        .unwrap_or(if radio { b'l' } else { b'4' });
+    let round = radio && caption == b'l';
+    let da = field.default_appearance(form);
+    let mut states = vec![(b"Off".to_vec(), check_box(look, round, None, &da))];
+    if let Some(on_name) = &on_name {
+        states.insert(
+            0,
+            (on_name.clone(), check_box(look, round, Some(caption), &da)),
+        );
+    }
+    let state = current.is_none().then(|| match (&on_name, is_on) {
+        (Some(on_name), true) => on_name.clone(),
+        _ => b"Off".to_vec(),
+    });
+    Some(Appearance {
+        normal: Normal::States(states),
+        state,
+    })
+}
+
+/// The name of a button's on state from an appearance dictionary or its current state.
+fn on_state(widget: &Dict<'_>, current: Option<&[u8]>) -> Option<Vec<u8>> {
+    let appearances = widget.get::<Dict<'_>>(b"AP");
+    let listed = [b"N".as_slice(), b"D"].into_iter().find_map(|key| {
+        let states = appearances.as_ref()?.get::<Dict<'_>>(key)?;
+        states.keys().find(|k| &**k != b"Off").map(|k| k.to_vec())
+    });
+    listed.or_else(|| current.filter(|c| *c != b"Off").map(<[u8]>::to_vec))
+}
+
+fn check_box(
+    look: &Look,
+    round: bool,
+    symbol: Option<u8>,
+    da: &DefaultAppearance,
+) -> AppearanceStream {
+    let mut stream = look.stream();
+    if round {
+        look.draw_round_box(&mut stream.content);
+    } else {
+        look.draw_box(&mut stream.content);
+    }
+    let Some(symbol) = symbol else {
+        return stream;
+    };
+    let font = Font::standard("ZapfDingbats");
+    let name = stream.font(&font.source);
+    let advance = f64::from(font.width(&[symbol])) / 1000.;
+    let inset = look.inset();
+    let inner = (look.width.min(look.height) - 2. * inset).max(0.);
+    let size = if da.size > 0. {
+        f64::from(da.size)
+    } else {
+        let fill = if round { 0.5 } else { 0.8 };
+        fill * inner / advance.max(0.7)
+    };
+    const SYMBOL_HEIGHT: f64 = 0.7;
+    let x = (look.width - advance * size) / 2.;
+    let y = (look.height - SYMBOL_HEIGHT * size) / 2.;
+    let content = &mut stream.content;
+    content.op("q").op("BT").name(&name).number(size).op("Tf");
+    content.fill_color(&da.color);
+    content
+        .number(x)
+        .number(y)
+        .op("Td")
+        .string(&[symbol])
+        .op("Tj");
+    content.op("ET").op("Q");
+    stream
+}
+
+fn push_button(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> AppearanceStream {
+    let mut stream = look.stream();
+    look.draw_box(&mut stream.content);
+    let da = field.default_appearance(form);
+    let mut style = TextStyle::new(&da, form, &mut stream);
+    let codes = style
+        .font
+        .encode_line(look.caption.as_deref().unwrap_or_default());
+    if !codes.is_empty() {
+        stream.content.op("q");
+        look.clip_inside(&mut stream.content);
+        show_single_line(&mut stream.content, &mut style, look, &codes, 1);
+        stream.content.op("Q");
+    }
+    stream
+}

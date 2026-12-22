@@ -1,5 +1,6 @@
 //! C ABI over hayro. See `include/flutter_pdfview_engine.h` for the contract.
 
+mod appearance;
 mod limits;
 mod links;
 mod outline;
@@ -168,6 +169,7 @@ pub unsafe extern "C" fn fpv_open(
             | LoadPdfError::Invalid => ERR_INVALID,
         })?;
         limits::document(&pdf)?;
+        let pdf = appearance::prepare(pdf, password);
         let doc = Arc::new(Document {
             checks: (0..pdf.pages().len()).map(|_| OnceLock::new()).collect(),
             pdf: Arc::new(pdf),

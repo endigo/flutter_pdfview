@@ -1,0 +1,334 @@
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+
+use super::*;
+
+/// Builds a file with a classic cross-reference table from numbered object bodies.
+fn file(objects: &[&str]) -> Vec<u8> {
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(data.len());
+        data.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = data.len();
+    data.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
+    for offset in offsets {
+        data.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    data.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    data
+}
+
+/// A 100 by 100 page whose annotations are objects 4 onwards.
+fn page_with(catalog_extra: &str, annots: &[&str]) -> Vec<u8> {
+    let refs: Vec<String> = (0..annots.len())
+        .map(|i| format!("{} 0 R", i + 4))
+        .collect();
+    let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>");
+    let page = format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [{}] >>",
+        refs.join(" ")
+    );
+    let mut objects = vec![
+        catalog.as_str(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        page.as_str(),
+    ];
+    objects.extend_from_slice(annots);
+    file(&objects)
+}
+
+fn prepared(data: Vec<u8>) -> Pdf {
+    prepare(Pdf::new(data).unwrap(), "")
+}
+
+fn normal_appearance(pdf: &Pdf, annot: u32) -> Vec<u8> {
+    let annot = pdf
+        .xref()
+        .get::<Dict<'_>>(ObjectIdentifier::new(annot, 0))
+        .unwrap();
+    selected_appearance(&annot)
+        .map(|s| s.decoded().unwrap().to_vec())
+        .unwrap_or_default()
+}
+
+fn pixel(pdf: &Pdf, x: u16, y: u16) -> [u8; 4] {
+    let pixmap = render(
+        &pdf.pages()[0],
+        &RenderCache::new(),
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings {
+            bg_color: WHITE,
+            ..Default::default()
+        },
+    );
+    let index = (usize::from(y) * usize::from(pixmap.width()) + usize::from(x)) * 4;
+    pixmap.data_as_u8_slice()[index..index + 4]
+        .try_into()
+        .unwrap()
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+#[test]
+fn a_page_without_annotations_is_left_alone() {
+    let data = page_with("", &[]);
+    let length = data.len();
+    assert_eq!(prepared(data).data().as_ref().len(), length);
+}
+
+#[test]
+fn an_annotation_with_an_appearance_is_left_alone() {
+    let data = file(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>",
+        "<< /Type /Annot /Subtype /Square /Rect [10 10 90 90] /AP << /N 5 0 R >> >>",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream",
+    ]);
+    let length = data.len();
+    assert_eq!(prepared(data).data().as_ref().len(), length);
+}
+
+#[test]
+fn draws_a_highlight_from_its_quad_points() {
+    let pdf = prepared(page_with(
+        "",
+        &["<< /Type /Annot /Subtype /Highlight /Rect [0 0 100 100] \
+           /QuadPoints [10 60 90 60 10 40 90 40] /C [1 0 0] >>"],
+    ));
+    assert_eq!(pixel(&pdf, 50, 50), [255, 0, 0, 255]);
+    assert_eq!(pixel(&pdf, 50, 20), [255, 255, 255, 255]);
+}
+
+#[test]
+fn hidden_annotations_get_nothing() {
+    let data = page_with(
+        "",
+        &["<< /Type /Annot /Subtype /Square /Rect [10 10 90 90] /F 2 >>"],
+    );
+    let length = data.len();
+    assert_eq!(prepared(data).data().as_ref().len(), length);
+}
+
+#[test]
+fn regenerates_a_stale_field_when_appearances_are_needed() {
+    let pdf = prepared(page_with(
+        "/AcroForm << /NeedAppearances true /DA (/Helv 10 Tf 0 g) >>",
+        &[
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 100 20] /V (New) \
+             /AP << /N 5 0 R >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Length 9 >>\nstream\n(Old) Tj \nendstream",
+        ],
+    ));
+    let content = normal_appearance(&pdf, 4);
+    assert!(contains(&content, b"<4E6577>"));
+    assert!(!contains(&content, b"Old"));
+}
+
+#[test]
+fn keeps_a_field_appearance_unless_appearances_are_needed() {
+    let data = page_with(
+        "/AcroForm << /DA (/Helv 10 Tf 0 g) >>",
+        &[
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 100 20] /V (New) \
+             /AP << /N 5 0 R >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Length 0 >>\nstream\n\nendstream",
+        ],
+    );
+    let length = data.len();
+    assert_eq!(prepared(data).data().as_ref().len(), length);
+}
+
+#[test]
+fn a_password_field_never_shows_its_value() {
+    let pdf = prepared(page_with(
+        "/AcroForm << /DA (/Helv 10 Tf 0 g) >>",
+        &["<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 8192 /Rect [0 0 100 20] /V (secret) >>"],
+    ));
+    let content = normal_appearance(&pdf, 4);
+    assert!(contains(&content, b"/Tx BMC"));
+    assert!(!contains(&content, b"Tj"));
+}
+
+#[test]
+fn inherits_type_value_and_appearance_from_the_parent_field() {
+    let pdf = prepared(page_with(
+        "/AcroForm << /Fields [5 0 R] >>",
+        &[
+            "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [0 0 100 20] >>",
+            "<< /FT /Tx /V (Kid) /DA (/Helv 0 Tf 1 0 0 rg) /Q 2 /Kids [4 0 R] /Parent 5 0 R >>",
+        ],
+    ));
+    let content = normal_appearance(&pdf, 4);
+    assert!(contains(&content, b"<4B6964>"));
+    assert!(contains(&content, b"1 0 0 rg"));
+}
+
+#[test]
+fn checks_a_box_whose_value_names_its_on_state() {
+    let pdf = prepared(page_with(
+        "",
+        &[
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /V /Agree /Rect [0 0 20 20] \
+           /MK << /BC [0 0 0] >> >>",
+        ],
+    ));
+    let annot = pdf
+        .xref()
+        .get::<Dict<'_>>(ObjectIdentifier::new(4, 0))
+        .unwrap();
+    assert_eq!(annot.get::<Name<'_>>(b"AS").as_deref(), Some(&b"Agree"[..]));
+    let content = normal_appearance(&pdf, 4);
+    assert!(contains(&content, b"<34> Tj"));
+}
+
+#[test]
+fn hides_annotations_on_a_hidden_layer() {
+    let catalog = "/OCProperties << /OCGs [6 0 R 7 0 R] /D << /OFF [7 0 R] >> >>";
+    let square = |layer: u32, x: u32| {
+        format!(
+            "<< /Type /Annot /Subtype /Square /Rect [{x} 10 {} 90] /IC [0 0 1] /C [] /OC {layer} 0 R >>",
+            x + 40
+        )
+    };
+    let (visible, hidden) = (square(6, 5), square(7, 55));
+    let pdf = prepared(page_with(
+        catalog,
+        &[
+            visible.as_str(),
+            hidden.as_str(),
+            "<< /Type /OCG /Name (On) >>",
+            "<< /Type /OCG /Name (Off) >>",
+        ],
+    ));
+    assert_eq!(pixel(&pdf, 25, 50), [0, 0, 255, 255]);
+    assert_eq!(pixel(&pdf, 75, 50), [255, 255, 255, 255]);
+}
+
+#[test]
+fn hides_existing_appearances_on_a_hidden_layer() {
+    let pdf = prepared(page_with(
+        "/OCProperties << /OCGs [6 0 R] /D << /OFF [6 0 R] >> >>",
+        &[
+            "<< /Type /Annot /Subtype /Square /Rect [10 10 90 90] /OC 6 0 R /AP << /N 5 0 R >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 15 >>\nstream\n0 0 1 1 re f   \nendstream",
+            "<< /Type /OCG /Name (Off) >>",
+        ],
+    ));
+    assert_eq!(pixel(&pdf, 50, 50), [255, 255, 255, 255]);
+}
+
+#[test]
+fn rotates_a_widget_by_its_rotation_entry() {
+    let pdf = prepared(page_with(
+        "",
+        &[
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 20 100] /V (x) \
+           /MK << /R 90 /BG [0 1 0] >> >>",
+        ],
+    ));
+    let annot = pdf
+        .xref()
+        .get::<Dict<'_>>(ObjectIdentifier::new(4, 0))
+        .unwrap();
+    let stream = selected_appearance(&annot).unwrap();
+    assert_eq!(
+        stream.dict().get::<[f64; 4]>(b"BBox"),
+        Some([0., 0., 100., 20.])
+    );
+    assert_eq!(pixel(&pdf, 10, 50), [0, 255, 0, 255]);
+}
+
+#[test]
+fn survives_cycles_and_oversized_input() {
+    let long_value = format!("({})", "W ".repeat(50_000));
+    let comb = format!(
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 16777216 /MaxLen 999999999 \
+         /Rect [0 0 100 20] /V {long_value} >>"
+    );
+    let multiline = format!(
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 4096 /Rect [0 0 100 100] /V {long_value} >>"
+    );
+    let ink_points = "1 2 ".repeat(200_000);
+    let ink =
+        format!("<< /Type /Annot /Subtype /Ink /Rect [0 0 100 100] /InkList [[{ink_points}]] >>");
+    let pdf = prepared(page_with(
+        "",
+        &[
+            "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /FT /Tx /Rect [0 0 1 1] >>",
+            comb.as_str(),
+            multiline.as_str(),
+            ink.as_str(),
+            "<< /Type /Annot /Subtype /Square /Rect [0 0 0 0] >>",
+            "<< /Type /Annot /Subtype /Square /Rect [0 0 1e300 1e300] /BS << /W 1e30 >> >>",
+            "<< /Type /Annot /Subtype /Highlight /Rect [0 0 9 9] /QuadPoints [1 1 1 1 1 1 1 1] >>",
+        ],
+    ));
+    assert!(pdf.data().as_ref().len() < 8 << 20);
+    assert!(contains(&normal_appearance(&pdf, 5), b"Tj"));
+    pixel(&pdf, 0, 0);
+}
+
+#[test]
+fn extends_a_file_with_a_cross_reference_stream() {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>",
+        "<< /Type /Annot /Subtype /Square /Rect [10 10 90 90] /IC [0 1 0] >>",
+    ];
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(data.len());
+        data.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = data.len();
+    let mut rows = vec![0u8, 0, 0, 0, 0, 0xFF, 0xFF];
+    for offset in offsets {
+        rows.push(1);
+        rows.extend_from_slice(&(offset as u32).to_be_bytes());
+        rows.extend_from_slice(&[0, 0]);
+    }
+    data.extend_from_slice(
+        format!(
+            "5 0 obj\n<< /Type /XRef /Size 6 /W [1 4 2] /Root 1 0 R /Length {} >>\nstream\n",
+            rows.len() + 7
+        )
+        .as_bytes(),
+    );
+    rows.extend_from_slice(&[1]);
+    rows.extend_from_slice(&(xref as u32).to_be_bytes());
+    rows.extend_from_slice(&[0, 0]);
+    data.extend_from_slice(&rows);
+    data.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    let pdf = prepared(data);
+    assert_eq!(pixel(&pdf, 50, 50), [0, 255, 0, 255]);
+}
+
+#[test]
+fn falls_back_when_the_cross_reference_is_broken() {
+    let mut data = page_with(
+        "",
+        &["<< /Type /Annot /Subtype /Square /Rect [10 10 90 90] /IC [0 1 0] >>"],
+    );
+    let at = data.windows(9).rposition(|w| w == b"startxref").unwrap();
+    data.truncate(at);
+    data.extend_from_slice(b"startxref\n12\n%%EOF\n");
+    let pdf = prepared(data);
+    assert_eq!(pixel(&pdf, 50, 50), [0, 255, 0, 255]);
+}
