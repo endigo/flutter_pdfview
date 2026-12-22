@@ -100,20 +100,18 @@ class FakeRender extends PdfPlatformRender {
   }
 }
 
-/// Counts the images that are not disposed, clones included.
+/// Counts images. Zero once every image and its clones are disposed.
 class LiveImages {
   LiveImages() {
-    ui.Image.onCreate = _images.add;
-    ui.Image.onDispose = _images.remove;
+    ui.Image.onCreate = (_) => count++;
+    ui.Image.onDispose = (_) => count--;
     addTearDown(() {
       ui.Image.onCreate = null;
       ui.Image.onDispose = null;
     });
   }
 
-  final Set<ui.Image> _images = Set<ui.Image>.identity();
-
-  int get count => _images.length;
+  int count = 0;
 }
 
 Matcher failsWith(PdfDocumentError error) => throwsA(

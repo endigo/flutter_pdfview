@@ -47,7 +47,7 @@ void main() {
   Future<void> decode(WidgetTester tester) async {
     for (int step = 0; step < 8; step++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1));
     }
   }
 
