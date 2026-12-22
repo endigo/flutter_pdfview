@@ -1,0 +1,29 @@
+--- a/hayro-interpret/src/x_object/mod.rs
++++ b/hayro-interpret/src/x_object/mod.rs
+@@ -59,7 +59,7 @@
+     }
+ }
+ 
+-fn xobject_oc(dict: &Dict<'_>, context: &mut Context<'_>) -> bool {
++pub(crate) fn xobject_oc(dict: &Dict<'_>, context: &mut Context<'_>) -> bool {
+     let Some(oc_dict) = dict.get::<Dict<'_>>(OC) else {
+         return false;
+     };
+--- a/hayro-interpret/src/interpret/mod.rs
++++ b/hayro-interpret/src/interpret/mod.rs
+@@ -127,6 +127,15 @@
+         return;
+     }
+ 
++    let has_oc = crate::x_object::xobject_oc(annot, context);
++    let visible = context.ocg_state.is_visible();
++    if has_oc {
++        context.ocg_state.end_marked_content();
++    }
++    if !visible {
++        return;
++    }
++
+     if let Some(apx) = appearance_stream(annot).and_then(|o| FormXObject::new(&o)) {
+         let Some(rect) = annot.get::<Rect>(RECT) else {
+             return;
