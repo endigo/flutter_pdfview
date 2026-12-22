@@ -264,7 +264,7 @@ fn copy_into(original: &File, private: File, len: usize) -> io::Result<File> {
 }
 
 fn private_file(cache: &Path) -> io::Result<File> {
-    tempfile::tempfile_in(cache)
+    tempfile::tempfile_in(cache).or_else(|_| memory_file())
 }
 
 fn memory_file() -> io::Result<File> {

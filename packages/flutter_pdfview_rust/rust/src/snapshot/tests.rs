@@ -343,12 +343,15 @@ mod leased {
     }
 
     #[test]
-    fn copy_goes_to_memory_without_a_cache_folder() {
+    fn private_bytes_go_to_memory_without_a_cache_folder() {
         let Some(dir) = leasable_dir() else { return };
         let path = large_file(dir.path());
         let input = leased(&path, &dir.path().join("missing"));
+        let earlier = input.data.clone();
+        let updated = append(input, b"update");
         let target = path.clone();
         in_another_thread(move || std::fs::write(target, b"changed").unwrap());
-        assert_original(input.data.as_ref());
+        assert_appended(updated.as_ref());
+        assert_original(earlier.as_ref());
     }
 }
