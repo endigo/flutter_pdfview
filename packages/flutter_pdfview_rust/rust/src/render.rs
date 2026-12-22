@@ -88,7 +88,10 @@ mod worker {
         mpsc::{self, SyncSender},
     };
 
-    struct Request(Tile, SyncSender<Result<Pixmap, i32>>);
+    enum Request {
+        Draw(Tile, SyncSender<Result<Pixmap, i32>>),
+        Trim,
+    }
 
     struct Worker {
         sender: SyncSender<Request>,
@@ -102,7 +105,11 @@ mod worker {
             .stack_size(8 << 20)
             .spawn(move || {
                 let mut local = Local::default();
-                while let Ok(Request(tile, reply)) = rx.recv() {
+                while let Ok(request) = rx.recv() {
+                    let Request::Draw(tile, reply) = request else {
+                        local = Local::default();
+                        continue;
+                    };
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         local.draw(&pdf, tile)
                     }))
@@ -124,14 +131,22 @@ mod worker {
         pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
             // Match PageRenderer: adjacent pages run in parallel, and a zoom
             // returns to the worker that already decoded that page.
-            let worker = self.0[tile.index % self.0.len()]
+            let slot = tile.index % self.0.len();
+            // Above the viewer's whole-page limit a crop may need a full
+            // resolution scan. Release the other worker's cached page.
+            if u32::from(tile.width) * u32::from(tile.height) > 2 << 20
+                && let Some(Some(other)) = self.0[1 - slot].get()
+            {
+                let _ = other.sender.try_send(Request::Trim);
+            }
+            let worker = self.0[slot]
                 .get_or_init(|| start(pdf.clone()))
                 .as_ref()
                 .ok_or(ERR_INTERNAL)?;
             let (tx, rx) = mpsc::sync_channel(1);
             worker
                 .sender
-                .send(Request(tile, tx))
+                .send(Request::Draw(tile, tx))
                 .map_err(|_| ERR_INTERNAL)?;
             rx.recv().map_err(|_| ERR_INTERNAL)?
         }

@@ -99,9 +99,9 @@ class PageRenderer extends ChangeNotifier {
     }
     final double viewBytes =
         viewport.size.width * viewport.size.height * devicePixelRatio * devicePixelRatio * 4;
-    cache.maxBytes = kIsWeb
-        ? (viewBytes * 5).round().clamp(64 << 20, 512 << 20)
-        : (viewBytes * 4).round().clamp(32 << 20, 512 << 20);
+    cache.maxBytes = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? (viewBytes * 3).round().clamp(32 << 20, 512 << 20)
+        : (viewBytes * 5).round().clamp(64 << 20, 512 << 20);
 
     final ui.Rect view = ui.Offset.zero & viewport.size;
     final double margin = extent / 2;

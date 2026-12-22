@@ -113,6 +113,39 @@ struct Layer {
     ink: Option<[u8; 3]>,
 }
 
+#[cfg(target_os = "android")]
+fn discard_samples(bytes: &mut [u8]) {
+    if bytes.len() < 1 << 20 {
+        return;
+    }
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+    if !page.is_power_of_two() {
+        return;
+    }
+    let offset = bytes.as_ptr().align_offset(page);
+    if offset >= bytes.len() {
+        return;
+    }
+    let pages = &mut bytes[offset..];
+    let len = pages.len() / page * page;
+    // Android can retain freed multi-megabyte scans in its allocator. Only
+    // discard complete pages inside a buffer we're about to release.
+    unsafe { libc::madvise(pages.as_mut_ptr().cast(), len, libc::MADV_DONTNEED) };
+}
+
+#[cfg(target_os = "android")]
+impl Drop for Scan<'_> {
+    fn drop(&mut self) {
+        for layer in &mut self.layers {
+            match &mut layer.samples {
+                Some(ImageData::Rgb(rgb)) => discard_samples(&mut rgb.data),
+                Some(ImageData::Luma(gray)) => discard_samples(&mut gray.data),
+                None => {}
+            }
+        }
+    }
+}
+
 impl Layer {
     fn draw(
         &mut self,
@@ -354,7 +387,12 @@ impl ImageDevice<'_> {
         if placed.overlaps(self.target) {
             layer.draw(self.ctx, image, transform)?;
             // A whole image has no adjacent tiles that need the same resample.
-            if layer.samples.is_some() && self.target.contains_rect(placed) {
+            if layer.samples.is_some()
+                && self
+                    .target
+                    .inflate(1. / 256., 1. / 256.)
+                    .contains_rect(placed)
+            {
                 layer.image = None;
             }
         }
