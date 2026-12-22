@@ -75,6 +75,10 @@ void main() {
     });
   });
 
+  test('an empty password is no password', () {
+    expect(const PdfDocumentParams(filePath: 'a.pdf', password: '').password, isNull);
+  });
+
   test('closing cancels renders, and later ones fail', () async {
     final Completer<Object?> never = Completer<Object?>();
     mockPlatform((MethodCall call) => call.method == 'render' ? never.future : reply(call));

@@ -12,6 +12,10 @@ import kotlinx.coroutines.ensureActive
 // AndroidX returns a Bitmap in each Binder reply. Keep even an inline tile to 256 KiB.
 private const val TILE = 256
 
+// PdfPageRenderParams.maxSide and maxPixels in Dart.
+private const val MAX_SIDE = 8192
+private const val MAX_PIXELS = 16 * 1024 * 1024
+
 internal class PdfRegion(args: Map<*, *>, pageSizes: DoubleArray) {
     private val page = args.int("pageIndex")
     private val x = args.int("x")
@@ -23,7 +27,7 @@ internal class PdfRegion(args: Map<*, *>, pageSizes: DoubleArray) {
 
     init {
         require(page in 0 until pageSizes.size / 2)
-        require(width > 0 && height > 0 && width.toLong() * height <= Int.MAX_VALUE / 4)
+        require(width in 1..MAX_SIDE && height in 1..MAX_SIDE && width * height <= MAX_PIXELS)
         require(args["colorMode"] in listOf("light", "dark", "sepia"))
         val scale = requireNotNull((args["scale"] as? Number)?.toDouble())
         require(scale.isFinite() && scale > 0)
