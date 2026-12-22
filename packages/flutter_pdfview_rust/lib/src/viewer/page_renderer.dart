@@ -142,13 +142,17 @@ class PageRenderer extends ChangeNotifier {
     final int pageHeight = _pixels(_pageSizes[page].height * scale);
     // Avoid interpreting a whole page again for a narrow strip at the right.
     final int tileWidth = pageWidth <= tileSize + tileSize ~/ 8 ? pageWidth : tileSize;
+    final int tileHeight = math.min(tileSize, tileSize * tileSize ~/ tileWidth);
     int columnAt(double position) => (position * _devicePixelRatio / tileWidth).floor();
-    int rowAt(double position) => (position * _devicePixelRatio / tileSize).floor();
+    int rowAt(double position) => (position * _devicePixelRatio / tileHeight).floor();
     final int lastColumn = math.min(
       columnAt(shown.right - pageRect.left),
       (pageWidth - 1) ~/ tileWidth,
     );
-    final int lastRow = math.min(rowAt(shown.bottom - pageRect.top), (pageHeight - 1) ~/ tileSize);
+    final int lastRow = math.min(
+      rowAt(shown.bottom - pageRect.top),
+      (pageHeight - 1) ~/ tileHeight,
+    );
     for (int row = rowAt(shown.top - pageRect.top); row <= lastRow; row++) {
       for (int column = columnAt(shown.left - pageRect.left); column <= lastColumn; column++) {
         final TileKey key = TileKey(
@@ -163,9 +167,9 @@ class PageRenderer extends ChangeNotifier {
           () => _Job(
             key,
             x: column * tileWidth,
-            y: row * tileSize,
+            y: row * tileHeight,
             width: math.min(tileWidth, pageWidth - column * tileWidth),
-            height: math.min(tileSize, pageHeight - row * tileSize),
+            height: math.min(tileHeight, pageHeight - row * tileHeight),
           ),
         );
       }
