@@ -74,6 +74,11 @@ final class WebPdfEngine implements PdfEngine {
     if (_disposed) {
       throw const PdfEngineException(PdfEngineError.unavailable, 'Engine has been disposed.');
     }
+    // Above the engine's MAX_BYTES, fpv_alloc returns null just as for an
+    // out-of-memory failure, which would restart the worker for every document.
+    if (bytes.length > 256 * 1024 * 1024) {
+      throw const PdfEngineException(PdfEngineError.invalidArgument, 'PDF exceeds 256 MiB.');
+    }
     await _ensureWorkerReady();
     final generation = _generation;
 

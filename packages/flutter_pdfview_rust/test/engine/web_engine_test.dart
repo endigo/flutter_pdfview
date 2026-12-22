@@ -278,6 +278,17 @@ void main() {
       await expectLater(doc.pageLinks(99), throwsA(_isEngineError(PdfEngineError.invalidArgument)));
     });
 
+    test('oversized input leaves other documents usable', () async {
+      final doc = await engine.open(_demoTextPdf);
+      addTearDown(doc.close);
+      final oversized = JSUint8Array.withLength(256 * 1024 * 1024 + 1);
+      await expectLater(
+        engine.open(oversized.toDart),
+        throwsA(_isEngineError(PdfEngineError.invalidArgument)),
+      );
+      expect((await doc.pageText(0)).text, contains('Alpha'));
+    });
+
     test('drops cancelled queued renders and handles close during render', () async {
       final doc = await engine.open(_demoLandscapePdf);
 
