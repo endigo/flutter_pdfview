@@ -33,40 +33,22 @@ Nothing else changes in your code, and other platforms are unaffected.
 
 | | Default (`androidx.pdf`) | `flutter_pdfview_android_rust` | `flutter_pdfview_android_pdfium` |
 |---|---|---|---|
-| Minimum Android | 9 (API 28) | 7.0 (API 24) | 5.0 (API 21) |
-| Bundled native PDF libraries | None | 4–7 MB per CPU architecture | PDFium, several MB per CPU architecture |
-| Text layer (search, selection, copy control) | ✅ on Android 15+, or Android 11+ with the PDF system update; ❌ on Android 9–10 | ✅ | ❌ (`UnsupportedError`) |
-| Password-protected PDFs | ✅ on Android 15+, or Android 11+ with the PDF system update; on Android 9–10 `onError` explains why it cannot open them | ✅ | ✅ |
-| Horizontal paging (`swipeHorizontal`, `pageFling`, `pageSnap`) | ❌ vertical only | ✅ | ✅ |
-| Two pages side by side (`pageMode`) | ✅ | ✅ | ❌ |
-| Right to left (`rtl`) | ❌ | ✅ | ❌ |
-| Contents (`getOutline`) | ❌ (`UnsupportedError`) | ✅ | ✅ without `target` and `uri` |
-| [Pages as images](/guides/pages-as-images/) (`PdfDocument`, `PdfPageThumbnail`) | ✅ | ✅ | ❌ (`PdfDocumentError.unsupported`) |
-| `thumbnailRatio`, `useBestQuality`, `enableAntialiasing`, `enableRenderDuringScale` | Ignored (managed by Android) | Ignored | ✅ |
-| `setPage(withAnimation:)` | Ignored | ✅ | ✅ |
-| Drawn as | Platform view | Flutter widget | Platform view |
+| Open a 36-page guide | 316 ms | **67 ms** | 114 ms |
+| Open 1000 pages of text | 1049 ms | **81 ms** | 147 ms |
+| Open a scan (300 dpi) | 586 ms | **165 ms** | 233 ms |
+| Open detailed vector drawings | 1550 ms | **267 ms** | 966 ms |
+| Jump to a page, 1000 pages of text | 64 ms | **55 ms** | 79 ms |
+| Jump to a page, scan | 416 ms | **155 ms** | 190 ms |
+| Zoom in, 1000 pages of text | 150 ms | **48 ms** | 62 ms |
+| Zoom in, scan | 584 ms | **47 ms** | 98 ms |
+| Memory, 1000 pages of text | 233 MB | **200 MB** | 244 MB |
+| Memory, scan | **252 MB** | 263 MB | 506 MB |
+| Example app for arm64 | **17.4 MB** | 22.4 MB | 29.0 MB |
 
-## Speed, memory and size
-
-Lower is better, and the best of each row is bold:
-
-| | Default (`androidx.pdf`) | `flutter_pdfview_android_rust` | `flutter_pdfview_android_pdfium` |
-|---|---|---|---|
-| Open a 36-page guide | 350 ms | 132 ms | **115 ms** |
-| Open 1000 pages of text | 1033 ms | **132 ms** | 133 ms |
-| Open a scan (300 dpi) | 583 ms | 368 ms | **215 ms** |
-| Open detailed vector drawings | 2000 ms | **716 ms** | 967 ms |
-| Jump to a page, 1000 pages of text | 96 ms | 138 ms | **78 ms** |
-| Jump to a page, scan | 541 ms | 330 ms | **179 ms** |
-| Zoom in, scan | 730 ms | 594 ms | **98 ms** |
-| Memory, 1000 pages of text | 222 MB | **196 MB** | 243 MB |
-| Memory, scan | 289 MB | **255 MB** | 507 MB |
-| Example app for arm64 | **17.1 MB** | 21.4 MB | 28.8 MB |
-
-Measured with 2.2.0 in release mode on one phone, a Redmi Note 10 with Android 12: the median of
+Measured with 2.6.0 in release mode on one phone, a Redmi Note 10 with Android 12: the median of
 three runs, from the request until the page is sharp on screen. Memory is that of the whole app.
 The default engine uses the PDF renderer of the phone's Android version, so it can be faster or
-slower on other phones. All three scrolled smoothly, with 1–5% of the frames late.
+slower on other phones. All three scrolled smoothly, with 2–6% of the frames late.
 
 ## Render quality
 
