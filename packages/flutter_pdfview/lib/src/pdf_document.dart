@@ -4,10 +4,13 @@ part of '../flutter_pdfview.dart';
 ///
 /// ```dart
 /// final PdfDocument document = await PdfDocument.open(PdfSource.asset('assets/manual.pdf'));
-/// final ui.Image? cover = await document.render(0, width: 600).image;
-/// // ... show the cover, and later:
-/// cover?.dispose();
-/// await document.close();
+/// try {
+///   final ui.Image? cover = await document.render(0, width: 600).image;
+///   // ... show the cover, and later:
+///   cover?.dispose();
+/// } finally {
+///   await document.close();
+/// }
 /// ```
 ///
 /// For page previews in a widget, see [PdfPageThumbnail].
@@ -31,7 +34,8 @@ final class PdfDocument {
   ///
   /// Throws a [PdfDocumentException] when it cannot be opened. Its error is
   /// [PdfDocumentError.passwordMissing] or [PdfDocumentError.passwordIncorrect]
-  /// when the document needs another [password].
+  /// when the document needs another [password]. An empty password counts as none.
+  /// If you stop needing the document before opening finishes, close it once it opens.
   static Future<PdfDocument> open(PdfSource source, {String? password}) async {
     final FlutterPdfViewPlatform platform = FlutterPdfViewPlatform.instance;
     final _DownloadedPdf? download = source is NetworkPdfSource
@@ -87,7 +91,7 @@ final class PdfDocument {
   int get pageCount => _document.pageSizes.length;
 
   /// The size of the page at the zero-based [index] in points (1/72 inch), as
-  /// a viewer shows it: cropped and rotated.
+  /// a viewer shows it: cropped and rotated. Throws [RangeError] for an invalid index.
   Size pageSize(int index) => _document.pageSizes[index];
 
   /// The longest side of an image that [render] can draw, in pixels.
@@ -118,7 +122,8 @@ final class PdfDocument {
   ///
   /// The image fails with [PdfDocumentError.invalidArgument] when the document
   /// is closed, the page does not exist, [crop] is empty or outside the page, or
-  /// the image would exceed [maxImageSide] or [maxImagePixels].
+  /// the image would exceed [maxImageSide] or [maxImagePixels]. Even with a
+  /// crop, the scaled page must fit within 16,777,216 pixels per side.
   PdfPageRender render(
     int pageIndex, {
     double? width,

@@ -15,7 +15,7 @@ description: What flutter_pdfview does not do.
 - **The PDFium engine** has no text layer, no two-page mode and no
   [pages as images](/guides/pages-as-images/). With `animatePageChanges: false`, a zoomed page is
   dragged into the next one.
-- **[Pages as images](/guides/pages-as-images/)** have at most 8192 pixels on a side and 16 million
+- **[Pages as images](/guides/pages-as-images/)** have at most 8,192 pixels on a side and 16,777,216
   in all. Draw larger pages in parts.
 - **iOS, right-to-left pairs of pages with different sizes:** PDFKit draws them in the wrong
   places when they scroll vertically, or with `animatePageChanges: false`.

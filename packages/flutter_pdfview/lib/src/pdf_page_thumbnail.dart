@@ -37,8 +37,9 @@ class PdfPageThumbnail extends StatefulWidget {
   /// Shown until the page is drawn. Defaults to an empty page.
   final Widget? placeholder;
 
-  /// Replaces [placeholder] when the page could not be drawn. Retry draws it
-  /// again.
+  /// Shown when the page could not be drawn, including after a resize.
+  /// Retry starts a new render for a valid page. An invalid index or closed
+  /// document requires a new [pageIndex] or [document].
   final Widget Function(BuildContext context, Object error, VoidCallback retry)? errorBuilder;
 
   @override

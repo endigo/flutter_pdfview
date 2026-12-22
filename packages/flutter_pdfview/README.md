@@ -761,6 +761,7 @@ app's [`annotate_screen.dart`](example/lib/src/annotate_screen.dart) shows all o
 
 ```dart
 import 'dart:ui' as ui;
+import 'package:flutter_pdfview/flutter_pdfview.dart';
 
 Future<ui.Image?> drawCover(PdfSource source) async {
   final PdfDocument document = await PdfDocument.open(source);
@@ -776,22 +777,25 @@ Future<ui.Image?> drawCover(PdfSource source) async {
 Show the image with `RawImage`, or save it with `image.toByteData(format: ui.ImageByteFormat.png)`.
 It is yours: call `dispose()` when you no longer need it. It stays valid after the document closes.
 
-Every [`PdfSource`](#loading-documents) works. A `PdfSource.network` document is downloaded first, and reuses a
+Use any [`PdfSource`](#loading-documents) supported on the target platform.
+`PdfSource.network` downloads the file first. To reuse a download, pass a shared
 [`PdfDownloadCache`](#download-progress-and-caching).
 
 - **`width` and `height`** are the size of the image in pixels. With one of them, the other follows
   from the shape of the page. With both, the image is the largest that fits inside them: it is never
   stretched or padded, so one side can be smaller than you asked. With neither, one point is one pixel.
+  A single dimension is rounded before scaling. With both, each side is rounded after fitting.
 - **`crop`** draws only a part of the page, in points from the top left corner of the page as shown.
   `width` and `height` are then the size of that part. It may reach beyond the page, where the image
   has the color of the paper.
 - **`colorMode`** is `light` unless you say otherwise. `PdfColorMode.system` follows the brightness
   of the device, not your app's theme.
-- **`cancel()`** on what `render` returns stops a render you no longer need. Its `image` is then null,
-  as it is when the document closes first.
+- **`cancel()`** on what `render` returns stops a render you no longer need. Its `image` is null
+  if cancellation or closing finishes first. Dispose any image you receive even after cancellation.
 
-An image can have at most 8192 pixels on a side and 16 million in all (`PdfDocument.maxImageSide` and
-`maxImagePixels`). To draw a page larger than that, draw parts of it with `crop`.
+The limits are 8,192 pixels per side (`PdfDocument.maxImageSide`) and 16,777,216 pixels per image
+(`PdfDocument.maxImagePixels`). Use `crop` for larger pages. Even with a crop, the full page at
+the requested scale must fit within 16,777,216 pixels per side. The Rust engine accepts PDFs up to 256 MiB.
 
 `PdfPageThumbnail` draws a page as large as it is laid out, for page previews and grids:
 
@@ -803,12 +807,13 @@ GridView.builder(
 )
 ```
 
-All of them share one open document. A page that is scrolled away is cancelled, so long documents
-scroll fast. Close the document when the grid is gone, for example in `dispose`. `colorMode` follows
+The thumbnails share one open document. Disposing a thumbnail cancels any pending render.
+Close the document when the grid is gone, even if `open` finishes later. `colorMode` follows
 your app's theme, `placeholder` shows until the page is drawn, and `errorBuilder` gets a `retry`
 callback.
 
-`open`, and the `image` of a render, fail with a `PdfDocumentException`. Its `error` says why:
+An empty password counts as no password. If `open` or a render’s `image` fails, the
+`error` field of the `PdfDocumentException` says why.
 
 | `PdfDocumentError` | Meaning |
 |:--|:--|

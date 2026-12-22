@@ -95,7 +95,7 @@ final class PdfPageRenderParams {
 /// A document opened without a viewer.
 ///
 /// Implementations should extend this class, so that new members do not break
-/// them. Every method completes with a [PdfDocumentException] after [close].
+/// them. After [close], new renders fail with a [PdfDocumentException].
 abstract class PdfPlatformDocument {
   /// The size of every page in points, as shown: cropped and rotated.
   List<Size> get pageSizes;
