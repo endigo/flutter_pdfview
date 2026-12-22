@@ -109,7 +109,16 @@ class PageRenderer extends ChangeNotifier {
       }
     }
 
+    // Requests are in display priority order. Pinned images cannot be evicted.
+    int remaining = cache.maxBytes;
+    wanted.removeWhere((TileKey key, _Job job) {
+      final int bytes = job.width * job.height * 4;
+      if (bytes > remaining) return true;
+      remaining -= bytes;
+      return false;
+    });
     cache.pinned = wanted.keys.toSet();
+    _failed.retainAll(cache.pinned);
     for (final MapEntry<TileKey, _Job> entry in _active.entries.toList()) {
       if (!wanted.containsKey(entry.key)) _cancel(entry.value);
     }

@@ -129,7 +129,10 @@ class TileCache {
   }
 
   /// Drops everything.
-  void clear() => removeWhere((_) => true);
+  void clear() {
+    pinned = const <TileKey>{};
+    removeWhere((_) => true);
+  }
 
   void _remove(TileKey key) {
     final Tile? tile = _tiles.remove(key);

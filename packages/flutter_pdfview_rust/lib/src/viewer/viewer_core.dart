@@ -343,7 +343,7 @@ class ViewerCore {
 
   void _loadContent({required bool linksToo}) {
     final ({int first, int last}) pages = viewport.visiblePages();
-    content.reserve(pages.last - pages.first + 1);
+    content.reserve(pages.first, pages.last);
     for (int page = pages.first; page <= pages.last; page++) {
       // Links are needed the moment the user taps or points at one.
       if (linksToo && content.linksOf(page) == null) unawaited(content.loadLinks(page));

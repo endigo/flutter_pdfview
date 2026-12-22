@@ -7,9 +7,18 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfOutlineEntry, kPdfSepiaPaper;
+    show
+        PdfOutlineEntry,
+        kPdfSepiaPaper,
+        PdfDocumentError,
+        PdfDocumentException,
+        PdfDocumentParams,
+        PdfPlatformDocument,
+        PdfPageRenderParams;
+import 'package:flutter_pdfview_rust/flutter_pdfview_rust.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
+import 'package:flutter_pdfview_rust/src/engine/ffi/jobs.dart' show maxDocumentMiB;
 import 'package:flutter_test/flutter_test.dart';
 
 Uint8List fixture(String name) => File('../flutter_pdfview/example/assets/$name').readAsBytesSync();
@@ -46,6 +55,38 @@ void main() {
     addTearDown(doc.close);
     await file.writeAsBytes(<int>[]);
     expect(await doc.render(firstPage).pixels, hasLength(400 * 600 * 4));
+  });
+
+  test('an oversized path reports the native limit and leaves a peer usable', () async {
+    final Directory dir = await Directory.systemTemp.createTemp('pdfview');
+    addTearDown(() => dir.delete(recursive: true));
+    final File file = File('${dir.path}/large.pdf');
+    final RandomAccessFile sparse = await file.open(mode: FileMode.write);
+    try {
+      await sparse.truncate((maxDocumentMiB << 20) + 1);
+    } finally {
+      await sparse.close();
+    }
+    final FlutterPdfViewRust platform = FlutterPdfViewRust();
+    final PdfPlatformDocument peer = await platform.openDocument(
+      PdfDocumentParams(pdfData: fixture('demo-text.pdf')),
+    );
+    addTearDown(peer.close);
+    await expectLater(
+      platform.openDocument(PdfDocumentParams(filePath: file.path)),
+      throwsA(
+        isA<PdfDocumentException>()
+            .having((e) => e.error, 'error', PdfDocumentError.invalidArgument)
+            .having((e) => e.message, 'message', contains('$maxDocumentMiB MiB')),
+      ),
+    );
+    const PdfPageRenderParams request = PdfPageRenderParams(
+      pageIndex: 1,
+      scale: 1,
+      width: 4,
+      height: 4,
+    );
+    expect(await peer.render(request).pixels, hasLength(64));
   });
 
   test('opens every readable fixture', () async {
