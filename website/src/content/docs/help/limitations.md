@@ -20,9 +20,4 @@ description: What flutter_pdfview does not do.
   ([details](/platforms/ios/#flutter-effects-over-the-viewer)).
 - **Web and desktop:** see [the renderer's limitations](/platforms/web-desktop/#limitations).
 
-## Future plans
-
-- Horizontal paging on the default Android engine, once `androidx.pdf` supports it
-- A text layer for `flutter_pdfview_android_pdfium`
-- Smoother zooming and page changes
-- More integration tests and device coverage
+See the [Roadmap](/project/roadmap/) for what may come next.
