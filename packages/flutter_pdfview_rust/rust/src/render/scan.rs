@@ -1,6 +1,10 @@
 //! Cache the images of one page by paint order. The same XObject can be
 //! painted with different colors, transfer functions and transforms.
 mod crop;
+#[cfg(not(target_arch = "wasm32"))]
+mod store;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use store::Store;
 
 use std::sync::Arc;
 
@@ -158,14 +162,12 @@ fn discard_samples(bytes: &mut [u8]) {
 }
 
 #[cfg(target_os = "android")]
-impl Drop for Scan<'_> {
+impl Drop for Layer {
     fn drop(&mut self) {
-        for layer in &mut self.layers {
-            match &mut layer.samples {
-                Some(ImageData::Rgb(rgb)) => discard_samples(&mut rgb.data),
-                Some(ImageData::Luma(gray)) => discard_samples(&mut gray.data),
-                None => {}
-            }
+        match &mut self.samples {
+            Some(ImageData::Rgb(rgb)) => discard_samples(&mut rgb.data),
+            Some(ImageData::Luma(gray)) => discard_samples(&mut gray.data),
+            None => {}
         }
     }
 }

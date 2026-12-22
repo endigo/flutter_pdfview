@@ -1,3 +1,5 @@
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod budget_tests;
 mod scan;
 
 use std::sync::Arc;
@@ -104,7 +106,7 @@ mod worker {
         thread: std::thread::JoinHandle<()>,
     }
 
-    fn start(pdf: Arc<Pdf>) -> Option<Worker> {
+    fn start(pdf: Arc<Pdf>, scans: Arc<scan::Store>, slot: usize) -> Option<Worker> {
         let (sender, rx) = mpsc::sync_channel::<Request>(1);
         let thread = std::thread::Builder::new()
             .name("fpv-render".into())
@@ -113,11 +115,19 @@ mod worker {
                 let mut local = Local::default();
                 while let Ok(request) = rx.recv() {
                     let Request::Draw(tile, reply) = request else {
+                        scans.clear(slot);
                         local = Local::default();
                         continue;
                     };
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        local.draw(&pdf, tile)
+                        if let Some(scan) = &mut local.scan {
+                            scans.restore(slot, scan);
+                        }
+                        let result = local.draw(&pdf, tile);
+                        if let Some(scan) = &mut local.scan {
+                            scans.retain(slot, scan);
+                        }
+                        result
                     }))
                     .unwrap_or_else(|_| {
                         local = Local::default();
@@ -131,9 +141,17 @@ mod worker {
     }
 
     #[derive(Default)]
-    pub(crate) struct Cache([OnceLock<Option<Worker>>; 2]);
+    pub(crate) struct Cache {
+        workers: [OnceLock<Option<Worker>>; 2],
+        scans: Arc<scan::Store>,
+    }
 
     impl Cache {
+        #[cfg(test)]
+        pub(super) fn retained(&self) -> [usize; 2] {
+            self.scans.sizes()
+        }
+
         pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
             // Match PageRenderer's alternating 1024 px bands on Android.
             // Keep pages with image resources on the worker that decoded them.
@@ -148,16 +166,16 @@ mod worker {
             } else {
                 0
             };
-            let slot = (tile.index + band) % self.0.len();
+            let slot = (tile.index + band) % self.workers.len();
             // Above the viewer's whole-page limit a crop may need a full
             // resolution scan. Release the other worker's cached page.
             if u32::from(tile.width) * u32::from(tile.height) > 2 << 20
-                && let Some(Some(other)) = self.0[1 - slot].get()
+                && let Some(Some(other)) = self.workers[1 - slot].get()
             {
                 let _ = other.sender.try_send(Request::Trim);
             }
-            let worker = self.0[slot]
-                .get_or_init(|| start(pdf.clone()))
+            let worker = self.workers[slot]
+                .get_or_init(|| start(pdf.clone(), self.scans.clone(), slot))
                 .as_ref()
                 .ok_or(ERR_INTERNAL)?;
             let (tx, rx) = mpsc::sync_channel(1);
@@ -171,7 +189,11 @@ mod worker {
 
     impl Drop for Cache {
         fn drop(&mut self) {
-            for worker in self.0.iter_mut().filter_map(|slot| slot.take().flatten()) {
+            for worker in self
+                .workers
+                .iter_mut()
+                .filter_map(|slot| slot.take().flatten())
+            {
                 drop(worker.sender);
                 let _ = worker.thread.join();
             }
