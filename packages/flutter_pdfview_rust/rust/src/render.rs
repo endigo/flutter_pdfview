@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use hayro::hayro_interpret::{InterpreterSettings, TransformExt};
+use hayro::hayro_interpret::TransformExt;
 use hayro::hayro_syntax::Pdf;
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
@@ -43,7 +43,7 @@ impl<'a> Local<'a> {
         render_into(
             page,
             &self.cache,
-            &InterpreterSettings::default(),
+            crate::fonts::settings(),
             &RenderSettings::default(),
             &mut context,
             transform,

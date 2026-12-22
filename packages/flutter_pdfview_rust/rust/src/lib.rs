@@ -1,6 +1,7 @@
 //! C ABI over hayro. See `include/flutter_pdfview_engine.h` for the contract.
 
 mod appearance;
+mod fonts;
 mod limits;
 mod links;
 mod outline;
