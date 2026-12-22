@@ -1,5 +1,7 @@
 ## 2.4.1
 
+- **Android fix**: with the default engine, a page could stay blank, or have the wrong size on
+  Android 9. Pages can also be drawn while a long document is being searched
 - With the Rust renderer (web, desktop and `flutter_pdfview_android_rust`), taps no longer wait
   300 ms where a double tap does nothing: for mouse clicks away from text, and for touches with
   `enableDoubleTap: false`. Quick taps there are now each reported
