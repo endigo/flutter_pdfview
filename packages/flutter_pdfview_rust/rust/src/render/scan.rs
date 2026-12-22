@@ -81,16 +81,25 @@ impl<'a> Scan<'a> {
         );
         // Match the crop tolerance in hayro::render_into.
         let crop = page.intersected_crop_box().to_kurbo();
-        let clip = !transform
-            .transform_rect_bbox(crop)
+        let page_bounds = transform.transform_rect_bbox(crop);
+        let clip = !page_bounds
             .inflate(1. / 256., 1. / 256.)
             .contains_rect(target);
         if clip {
             ctx.set_transform(transform);
             ctx.push_clip_rect(&crop);
         }
+        let interior = if clip {
+            Rect {
+                y1: target.y1 - 1.,
+                ..target
+            }
+        } else {
+            target
+        };
         let mut device = ImageDevice {
-            can_crop: !clip && self.layers.len() == 1,
+            can_crop: self.layers.len() == 1 && (!clip || page_bounds.contains_rect(interior)),
+            interior,
             crop: None,
             layers: &mut self.layers,
             ctx: &mut ctx,
@@ -103,11 +112,17 @@ impl<'a> Scan<'a> {
         if !device.supported || device.next == 0 {
             return None;
         }
-        if let Some(pixels) = device.crop {
-            return Some(pixels);
-        }
         if clip {
-            ctx.pop_clip();
+            device.ctx.pop_clip();
+        }
+        if let Some(mut pixels) = device.crop {
+            if clip {
+                let first = crop::last_band(height);
+                let last = super::rasterize_rows(ctx, first, height - first);
+                let start = usize::from(width) * 4 * usize::from(first);
+                pixels.data_as_u8_slice_mut()[start..].copy_from_slice(last.data_as_u8_slice());
+            }
+            return Some(pixels);
         }
         Some(super::rasterize(ctx))
     }
@@ -164,18 +179,25 @@ impl Layer {
     ) -> Option<()> {
         let (placement, image) = self.prepare(image, transform)?;
         let bounds = Rect::new(0., 0., image.width().into(), image.height().into());
-        self.paint(ctx, image, placement, bounds);
+        self.paint(ctx, image, placement, bounds, Extend::Pad);
         Some(())
     }
 
-    fn paint(&self, ctx: &mut RenderContext, image: Arc<Pixmap>, placement: Affine, bounds: Rect) {
+    fn paint(
+        &self,
+        ctx: &mut RenderContext,
+        image: Arc<Pixmap>,
+        placement: Affine,
+        bounds: Rect,
+        y_extend: Extend,
+    ) {
         ctx.set_aliasing_threshold(Some(1));
         ctx.set_transform(placement);
         ctx.set_paint(hayro::vello_cpu::Image {
             image: ImageSource::Pixmap(image),
             sampler: ImageSampler {
                 x_extend: Extend::Pad,
-                y_extend: Extend::Pad,
+                y_extend,
                 quality: if self.interpolate {
                     ImageQuality::Medium
                 } else {
@@ -370,6 +392,7 @@ struct ImageDevice<'a> {
     remaining: usize,
     supported: bool,
     can_crop: bool,
+    interior: Rect,
     crop: Option<Pixmap>,
 }
 
@@ -403,8 +426,13 @@ impl ImageDevice<'_> {
             if self.crop.is_some() {
                 return None;
             }
-            if self.can_crop && self.next == 1 && placed.contains_rect(self.target) {
-                self.crop = layer.crop(self.ctx.width(), self.ctx.height(), transform, bounds);
+            let clipped = self.interior != self.target;
+            if self.can_crop
+                && self.next == 1
+                && placed.contains_rect(self.interior)
+                && (!clipped || placed.y1 <= self.target.y1)
+            {
+                self.crop = layer.crop(self.ctx, transform, bounds, clipped);
                 if self.crop.is_some() {
                     return Some(());
                 }

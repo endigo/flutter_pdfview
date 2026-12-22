@@ -1,15 +1,21 @@
 use super::*;
 use crate::render::rasterize;
 
+// Vello samples four rows at once. A fractional clip can change the spans
+// (and thus rounding) of the entire band containing the last row.
+pub(super) fn last_band(height: u16) -> u16 {
+    (height - 1) & !3
+}
+
 impl Layer {
     // A zoom into an opaque scan needs only the visible RGB samples. Keep the
     // decoded image in its original format for panning and zooming back out.
     pub(super) fn crop(
         &self,
-        width: u16,
-        height: u16,
+        ctx: &mut RenderContext,
         transform: Affine,
         bounds: Rect,
+        bottom: bool,
     ) -> Option<Pixmap> {
         let [sx, b, c, sy, _, _] = transform.as_coeffs();
         if !transform.is_finite()
@@ -27,8 +33,16 @@ impl Layer {
         };
         let w = u16::try_from(rgb.width).ok()?;
         let h = u16::try_from(rgb.height).ok()?;
+        let (width, height) = (ctx.width(), ctx.height());
+        if bottom && !width.is_multiple_of(4) {
+            return None;
+        }
+        let full_rows = if bottom { last_band(height) } else { height };
+        if full_rows == 0 {
+            return None;
+        }
         let columns = self.indices((w, 1), (width, 1), transform, bounds);
-        let rows = self.indices((1, h), (1, height), transform, bounds);
+        let rows = self.indices((1, h), (1, full_rows), transform, bounds);
         if columns.iter().any(|&x| x >= usize::from(w)) || rows.iter().any(|&y| y >= usize::from(h))
         {
             return None;
@@ -45,6 +59,10 @@ impl Layer {
                 let [r, g, b] = source[x];
                 *pixel = [r, g, b, 255];
             }
+        }
+        if bottom {
+            let last = bottom_rows(&rgb.data, w, h);
+            self.paint(ctx, Arc::new(last), transform, bounds, Extend::Repeat);
         }
         Some(output)
     }
@@ -75,7 +93,7 @@ impl Layer {
         let (width, height) = target;
         let mut ctx = RenderContext::new(width, height);
         ctx.push_layer(None, Some(Default::default()), Some(1.), None, None);
-        self.paint(&mut ctx, Arc::new(ramp), transform, bounds);
+        self.paint(&mut ctx, Arc::new(ramp), transform, bounds, Extend::Pad);
         ctx.pop_layer();
         rasterize(ctx)
             .data_as_u8_slice()
@@ -85,4 +103,28 @@ impl Layer {
             .map(|&[lo, hi, _, _]| u16::from_le_bytes([lo, hi]) as usize)
             .collect()
     }
+}
+
+// Keep the original transform for the clipped band. Repeating a power-of-two
+// texture preserves the sample indices without translating the image. Four
+// source rows suffice at 1:1 or larger, plus padding for the fractional edge.
+fn bottom_rows(rgb: &[u8], width: u16, height: u16) -> Pixmap {
+    const ROWS: u16 = 8;
+    let mut strip = Pixmap::new(width, ROWS);
+    let stride = usize::from(width);
+    let data = strip.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+    let end = usize::from(height);
+    let first = end.saturating_sub(4);
+    for y in first..first + usize::from(ROWS) {
+        let src = y.min(end - 1) * stride * 3;
+        let dst = y % usize::from(ROWS) * stride;
+        for (pixel, &[r, g, b]) in data[dst..][..stride]
+            .iter_mut()
+            .zip(rgb[src..].as_chunks::<3>().0)
+        {
+            *pixel = [r, g, b, 255];
+        }
+    }
+    strip.set_may_have_transparency(false);
+    strip
 }

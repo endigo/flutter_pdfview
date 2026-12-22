@@ -64,14 +64,20 @@ impl<'a> Local<'a> {
     }
 }
 
-fn rasterize(mut context: RenderContext) -> Pixmap {
+fn rasterize(context: RenderContext) -> Pixmap {
+    let height = context.height();
+    rasterize_rows(context, 0, height)
+}
+
+fn rasterize_rows(mut context: RenderContext, start: u16, height: u16) -> Pixmap {
     context.flush();
-    let mut pixmap = Pixmap::new(context.width(), context.height());
+    let mut pixmap = Pixmap::new(context.width(), height);
     context.render_with(
         &mut pixmap,
         &mut Resources::default(),
         RasterizerSettings {
             target_init: TargetInit::Clear(WHITE),
+            offset: (0, -i32::from(start)),
             ..Default::default()
         },
     );
