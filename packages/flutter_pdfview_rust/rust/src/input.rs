@@ -18,6 +18,9 @@ pub(crate) enum Backing {
     Memory(Arc<Vec<u8>>),
     #[cfg(not(target_arch = "wasm32"))]
     Private(File),
+    /// The caller's file, mapped while nothing can change it.
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    Original(crate::snapshot::Original),
 }
 
 impl From<Arc<Vec<u8>>> for Input {
@@ -55,7 +58,7 @@ impl Backing {
         Pdf::new_with_password(Arc::new(Prefix(data, original)), password).map_err(|_| ERR_INTERNAL)
     }
 
-    fn append(self, len: usize, tail: &[u8]) -> Result<PdfData, i32> {
+    pub(crate) fn append(self, len: usize, tail: &[u8]) -> Result<PdfData, i32> {
         match self {
             Self::Memory(bytes) => {
                 let mut owned = match Arc::try_unwrap(bytes) {
@@ -79,8 +82,7 @@ impl Backing {
             Self::Private(mut file) => {
                 let updated = file
                     .seek(SeekFrom::Start(len as u64))
-                    .and_then(|_| file.write_all(tail))
-                    .and_then(|_| file.sync_data());
+                    .and_then(|_| file.write_all(tail));
                 // A partial append or failed remap must still leave the original readable.
                 let map = |size| unsafe { memmap2::MmapOptions::new().len(size).map(&file) };
                 let data = updated
@@ -89,6 +91,8 @@ impl Backing {
                     .map_err(|_| ERR_INTERNAL)?;
                 Ok(Arc::new(data).into())
             }
+            #[cfg(any(target_os = "linux", target_os = "android", windows))]
+            Self::Original(original) => original.append(len, tail),
         }
     }
 }

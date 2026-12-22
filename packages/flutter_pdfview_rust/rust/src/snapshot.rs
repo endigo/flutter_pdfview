@@ -10,10 +10,25 @@ use memmap2::Mmap;
 
 use crate::{ERR_FILE, ERR_INTERNAL, ERR_TOO_LARGE, MAX_BYTES};
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod lease;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) use lease::Original;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::Original;
+
 const MAP_THRESHOLD: u64 = 32 << 20;
 const COPY_THRESHOLD: u64 = 128 << 20;
 
 pub(super) fn load(path: &Path, cache: Option<&Path>, temporary: bool) -> Result<Input, i32> {
+    #[cfg(windows)]
+    let (mut file, denies_writers) = match windows::open_denying_writers(path) {
+        Ok(file) => (file, true),
+        Err(_) => (File::open(path).map_err(|_| ERR_FILE)?, false),
+    };
+    #[cfg(not(windows))]
     let mut file = File::options()
         .read(true)
         .write(temporary)
@@ -39,6 +54,20 @@ pub(super) fn load(path: &Path, cache: Option<&Path>, temporary: bool) -> Result
         }
         if !temporary && (cfg!(target_vendor = "apple") || len >= COPY_THRESHOLD) {
             let directory = cache.map(Path::to_owned).unwrap_or_else(cache_dir);
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            if let Ok(clone) = reflink(&file, &directory)
+                && let Ok(data) = map_private(&clone, len)
+            {
+                return Ok(data);
+            }
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            if let Ok(data) = lease::map(&file, len, &directory) {
+                return Ok(data);
+            }
+            #[cfg(windows)]
+            if denies_writers && let Ok(data) = windows::map(&file, len, &directory) {
+                return Ok(data);
+            }
             if let Ok(private) = duplicate(&mut file, len, &directory)
                 && let Ok(data) = map_private(&private, len)
             {
@@ -132,14 +161,24 @@ fn duplicate(file: &mut File, len: u64, cache: &Path) -> io::Result<File> {
     copy(file, len, cache)
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn reflink(file: &File, cache: &Path) -> io::Result<File> {
+    use std::os::fd::AsRawFd;
+    let clone = tempfile::tempfile_in(cache)?;
+    if unsafe { libc::ioctl(clone.as_raw_fd(), libc::FICLONE as _, file.as_raw_fd()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(clone)
+}
+
+/// Linux copies inside the kernel. The copy is unlinked, so it needs no sync.
 #[cfg(any(not(target_vendor = "apple"), test))]
 fn copy(file: &mut File, len: u64, cache: &Path) -> io::Result<File> {
     let mut snapshot = tempfile::tempfile_in(cache)?;
-    let mut source = io::BufReader::with_capacity(256 << 10, file.take(len));
+    let mut source = io::BufReader::with_capacity(4 << 20, file.take(len));
     if io::copy(&mut source, &mut snapshot)? != len {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    snapshot.sync_data()?;
     Ok(snapshot)
 }
 
