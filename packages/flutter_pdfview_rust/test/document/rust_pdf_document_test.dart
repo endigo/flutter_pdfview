@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 import 'package:flutter_pdfview_rust/flutter_pdfview_rust.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
+import 'package:flutter_pdfview_rust/src/viewer/document_session.dart';
 import 'package:flutter_pdfview_rust/src/viewer/viewer_services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -127,6 +128,27 @@ void main() {
       await expectLater(render.pixels, _failsWith(PdfDocumentError.invalidArgument));
     }
     await document.close();
+  });
+
+  test('the viewer still distinguishes attempts by the password supplied', () async {
+    engine.openError = const PdfEngineException(PdfEngineError.passwordMissing);
+    final List<PDFPasswordFailure?> failures = <PDFPasswordFailure?>[];
+    final DocumentSession session = DocumentSession(
+      params: PdfViewCreationParams(pdfData: Uint8List(1), settings: PdfViewSettings()),
+      createEngine: () => engine,
+      onOpened: (_) => fail('Unexpected open'),
+      onFailed: (String message, PDFPasswordFailure? failure) {
+        expect(message, 'Password required or incorrect password.');
+        failures.add(failure);
+      },
+    );
+    addTearDown(session.dispose);
+    await session.open('');
+    await session.open('wrong');
+    expect(failures, <PDFPasswordFailure>[
+      PDFPasswordFailure.missing,
+      PDFPasswordFailure.incorrect,
+    ]);
   });
 
   test('a page that cannot be drawn fails', () async {

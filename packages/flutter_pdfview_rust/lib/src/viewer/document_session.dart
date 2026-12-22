@@ -68,8 +68,10 @@ class DocumentSession {
     } on PdfDocumentException catch (error) {
       if (attempt != _attempt) return false;
       onFailed(error.message!, switch (error.error) {
-        PdfDocumentError.passwordMissing => PDFPasswordFailure.missing,
-        PdfDocumentError.passwordIncorrect => PDFPasswordFailure.incorrect,
+        PdfDocumentError.passwordMissing || PdfDocumentError.passwordIncorrect =>
+          password == null || password.isEmpty
+              ? PDFPasswordFailure.missing
+              : PDFPasswordFailure.incorrect,
         _ => null,
       });
       return false;
