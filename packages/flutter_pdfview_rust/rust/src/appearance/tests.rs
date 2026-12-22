@@ -115,6 +115,16 @@ fn draws_a_highlight_from_its_quad_points() {
 }
 
 #[test]
+fn draws_nothing_for_unusable_quad_points() {
+    let pdf = prepared(page_with(
+        "",
+        &["<< /Type /Annot /Subtype /Highlight /Rect [0 0 100 100] \
+           /QuadPoints [10 60 90 60 10] /C [1 0 0] >>"],
+    ));
+    assert_eq!(pixel(&pdf, 50, 50), [255, 255, 255, 255]);
+}
+
+#[test]
 fn hidden_annotations_get_nothing() {
     let data = page_with(
         "",
@@ -194,6 +204,24 @@ fn checks_a_box_whose_value_names_its_on_state() {
     assert_eq!(annot.get::<Name<'_>>(b"AS").as_deref(), Some(&b"Agree"[..]));
     let content = normal_appearance(&pdf, 4);
     assert!(contains(&content, b"<34> Tj"));
+}
+
+#[test]
+fn selects_a_radio_button_whose_states_have_no_streams() {
+    let pdf = prepared(page_with(
+        "",
+        &[
+            "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [0 0 20 20] \
+             /AP << /N << /B null /Off null >> >> >>",
+            "<< /FT /Btn /Ff 49152 /V /B /Kids [4 0 R] >>",
+        ],
+    ));
+    let annot = pdf
+        .xref()
+        .get::<Dict<'_>>(ObjectIdentifier::new(4, 0))
+        .unwrap();
+    assert_eq!(annot.get::<Name<'_>>(b"AS").as_deref(), Some(&b"B"[..]));
+    assert!(contains(&normal_appearance(&pdf, 4), b"<6C> Tj"));
 }
 
 #[test]

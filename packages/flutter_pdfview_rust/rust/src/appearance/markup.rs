@@ -10,6 +10,7 @@ use super::text::{Font, decode_text, wrap};
 use super::{Appearance, AppearanceStream, GraphicsState, Normal};
 
 const MAX_POINTS: usize = 100_000;
+const MAX_COORDINATE: f64 = 1e6;
 const MAX_LINES: usize = 500;
 const YELLOW: Color = Color::Rgb([1., 1., 0.]);
 const FREE_TEXT_SIZE: f32 = 12.;
@@ -75,6 +76,7 @@ fn points(values: &[f64]) -> Vec<Point> {
         .as_chunks::<2>()
         .0
         .iter()
+        .filter(|[x, y]| x.abs() <= MAX_COORDINATE && y.abs() <= MAX_COORDINATE)
         .map(|&[x, y]| Point::new(x, y))
         .collect()
 }
@@ -124,12 +126,10 @@ struct Quad {
 }
 
 fn quads(annot: &Dict<'_>, rect: [f64; 4]) -> Vec<Quad> {
-    let values = annot
-        .get::<Array<'_>>(b"QuadPoints")
-        .map(|a| numbers(&a))
-        .unwrap_or_default();
+    let quad_points = annot.get::<Array<'_>>(b"QuadPoints");
+    let values = quad_points.as_ref().map(numbers).unwrap_or_default();
     let mut corners: Vec<[Point; 4]> = points(&values).as_chunks::<4>().0.to_vec();
-    if corners.is_empty() {
+    if quad_points.is_none() {
         let [x0, y0, x1, y1] = rect;
         corners.push([
             Point::new(x0, y1),
@@ -253,7 +253,10 @@ fn ink(content: &mut Content, annot: &Dict<'_>) -> Option<()> {
     stroke.apply(content, &color);
     content.op("1 J 1 j");
     let mut budget = MAX_POINTS;
-    for path in annot.get::<Array<'_>>(b"InkList")?.iter::<Array<'_>>() {
+    for path in annot
+        .get::<Array<'_>>(b"InkList")?
+        .filter_iter::<Array<'_>>()
+    {
         let path = points(&numbers(&path));
         let Some((&first, rest)) = path.split_first() else {
             continue;
@@ -301,6 +304,9 @@ fn endings(annot: &Dict<'_>) -> [Ending; 2] {
         Some(b"Slash") => Ending::Slash,
         _ => Ending::None,
     };
+    if let Some(name) = annot.get::<Name<'_>>(b"LE") {
+        return [ending(Some(name)), Ending::None];
+    }
     let names = annot.get::<Array<'_>>(b"LE");
     let mut iter = names.iter().flat_map(|a| a.iter::<Name<'_>>());
     [ending(iter.next()), ending(iter.next())]

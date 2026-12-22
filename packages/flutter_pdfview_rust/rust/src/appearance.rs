@@ -178,7 +178,7 @@ fn job(id: ObjectIdentifier, annot: &Dict<'_>, form: &fields::AcroForm<'_>) -> O
     let subtype = annot.get::<Name<'_>>(b"Subtype")?;
     let generated = if &*subtype == b"Widget" {
         fields::appearance(annot, form)
-    } else if annot.get::<Dict<'_>>(b"AP").is_none() {
+    } else if !has_normal_appearance(annot) {
         markup::appearance(&subtype, annot, form)
     } else {
         None
@@ -202,6 +202,20 @@ fn job(id: ObjectIdentifier, annot: &Dict<'_>, form: &fields::AcroForm<'_>) -> O
         optional_content,
         change,
     })
+}
+
+/// Whether `annot` has a normal appearance stream for at least one state.
+fn has_normal_appearance(annot: &Dict<'_>) -> bool {
+    match annot
+        .get::<Dict<'_>>(b"AP")
+        .and_then(|ap| ap.get::<Object<'_>>(b"N"))
+    {
+        Some(Object::Stream(_)) => true,
+        Some(Object::Dict(states)) => states
+            .keys()
+            .any(|state| states.get::<Stream<'_>>(state.as_ref()).is_some()),
+        _ => false,
+    }
 }
 
 /// The normal appearance that hayro draws for `annot`.

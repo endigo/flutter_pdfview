@@ -1635,6 +1635,291 @@ def make_optional_content() -> bytes:
 
 
 # ---------------------------------------------------------------------------
+# Generated appearances: annotations and fields the engine draws itself
+# ---------------------------------------------------------------------------
+
+
+def make_annot_markup_more_noap() -> bytes:
+    pdf = PdfBuilder()
+    f1 = pdf.add_std_font("Helvetica")
+    res = f"<< /Font << /F1 {f1} 0 R >> >>"
+
+    def page(title: str, body: str, annots: list[str]) -> None:
+        num = pdf.reserve()
+        ids = [pdf.add_obj(a.replace("PAGE", f"{num} 0 R")) for a in annots]
+        cid = pdf.add_stream(_header(title) + body)
+        refs = " ".join(f"{a} 0 R" for a in ids)
+        pdf.set_obj(
+            num,
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] /Resources {res} "
+            f"/Contents {cid} 0 R /Annots [{refs}] >>",
+        )
+        pdf.pages.append(num)
+
+    page(
+        "StrikeOut, Squiggly, Polygon, PolyLine (no AP)",
+        _sample_text_block(),
+        [
+            "<< /Type /Annot /Subtype /StrikeOut /P PAGE /Rect [48 136 223 154] "
+            "/QuadPoints [48 154 223 154 48 136 223 136] /C [0.85 0.1 0.1] /F 4 >>",
+            "<< /Type /Annot /Subtype /Squiggly /P PAGE /Rect [48 108 200 126] "
+            "/QuadPoints [48 126 200 126 48 108 200 108] /C [0.1 0.4 0.9] /F 4 >>",
+            "<< /Type /Annot /Subtype /Polygon /P PAGE /Rect [40 20 140 90] "
+            "/Vertices [50 30 130 30 120 80 60 70] /C [0 0.5 0] /IC [0.8 1 0.8] "
+            "/BS << /W 2 >> /F 4 >>",
+            "<< /Type /Annot /Subtype /PolyLine /P PAGE /Rect [170 20 290 90] "
+            "/Vertices [180 30 210 80 240 30 280 80] /C [0.5 0 0.5] /BS << /W 3 /S /D /D [6 3] >> /F 4 >>",
+        ],
+    )
+    endings = ["Square", "Circle", "Diamond", "OpenArrow", "ClosedArrow", "Butt", "ROpenArrow", "Slash"]
+    lines = []
+    for i, (start, end) in enumerate(zip(endings, endings[1:] + endings[:1])):
+        y = 180 - i * 20
+        lines.append(
+            f"<< /Type /Annot /Subtype /Line /P PAGE /Rect [40 {y - 10} 280 {y + 10}] "
+            f"/L [60 {y} 260 {y}] /LE [/{start} /{end}] /C [0.1 0.2 0.6] /IC [1 0.8 0.3] "
+            f"/BS << /W 1.5 >> /F 4 >>"
+        )
+    page("Line endings (no AP)", "", lines)
+    page(
+        "FreeText callout and note icons (no AP)",
+        "",
+        [
+            "<< /Type /Annot /Subtype /FreeText /P PAGE /Rect [20 110 300 190] "
+            "/DA (/Helv 11 Tf 0 0 0.6 rg) /Q 1 /C [1 1 0.85] /RD [80 0 0 30] "
+            "/CL [40 120 100 130 100 140] /LE /OpenArrow /IT /FreeTextCallout "
+            "/Contents (A callout whose text wraps over several lines inside its box.) /F 4 >>",
+            "<< /Type /Annot /Subtype /Text /P PAGE /Rect [30 40 50 60] /Name /Comment /C [1 0.8 0] /F 4 >>",
+            "<< /Type /Annot /Subtype /Text /P PAGE /Rect [80 40 100 60] /Name /Help /C [0.3 0.7 1] /F 4 >>",
+            "<< /Type /Annot /Subtype /Text /P PAGE /Rect [130 40 150 60] /Name /Insert /C [0.9 0.3 0.3] /F 4 >>",
+            "<< /Type /Annot /Subtype /Text /P PAGE /Rect [180 40 200 60] /Name /Key /C [0.4 0.8 0.4] /F 4 >>",
+            "<< /Type /Annot /Subtype /Text /P PAGE /Rect [230 40 250 60] /Name /Paragraph /F 4 >>",
+        ],
+    )
+    pdf.catalog_extras["AcroForm"] = f"<< /Fields [] /DR << /Font << /Helv {f1} 0 R >> >> >>"
+    return pdf.build()
+
+
+def make_form_text_layout_noap() -> bytes:
+    def setup(pdf: PdfBuilder, helv: int, zadb: int, page: int) -> tuple[list[int], list[int]]:
+        def widget(entries: str) -> int:
+            return pdf.add_obj(f"<< /Type /Annot /Subtype /Widget /P {page} 0 R /F 4 {entries} >>")
+
+        box = "/MK << /BC [0.3 0.3 0.5] /BG [0.97 0.97 1] >>"
+        fields = [
+            widget(f"/FT /Tx /T (left) /Rect [20 170 110 188] /V (Left) /Q 0 {box}"),
+            widget(f"/FT /Tx /T (center) /Rect [115 170 205 188] /V (Center) /Q 1 {box}"),
+            widget(f"/FT /Tx /T (right) /Rect [210 170 300 188] /V (Right) /Q 2 {box}"),
+            widget(
+                f"/FT /Tx /T (auto) /Rect [20 140 150 164] /V (Automatic size) /DA (/Helv 0 Tf 0 0 0.7 rg) "
+                f"/MK << /BC [0 0 0] >> /BS << /W 1 /S /U >>"
+            ),
+            widget(
+                f"/FT /Tx /T (secret) /Ff 8192 /Rect [160 140 300 164] /V (never shown) "
+                f"/MK << /BC [0.6 0 0] /BG [1 0.95 0.95] >> /BS << /W 1 /S /D /D [3 2] >>"
+            ),
+            widget(
+                f"/FT /Tx /T (notes) /Ff 4096 /Rect [20 60 150 134] /DA (/Helv 0 Tf 0 g) "
+                f"/V (A multiline field wraps its words and picks a size that fits them all.) "
+                f"/MK << /BC [0.2 0.2 0.2] /BG [1 1 0.9] >> /BS << /W 2 /S /B >>"
+            ),
+            widget(
+                f"/FT /Tx /T (rotated) /Rect [270 20 300 134] /V (Rotated 90) /DA (/Helv 9 Tf 0 g) "
+                f"/MK << /R 90 /BC [0 0.4 0] /BG [0.9 1 0.9] >> /BS << /W 1 /S /I >>"
+            ),
+        ]
+        parent = pdf.reserve()
+        kid = widget(
+            f"/Parent {parent} 0 R /Rect [160 60 260 84] {box}"
+        )
+        pdf.set_obj(parent, f"<< /FT /Tx /T (inherited) /V (From parent) /DA (/Helv 10 Tf 0.5 0 0 rg) /Q 1 /Kids [{kid} 0 R] >>")
+        return fields + [parent], fields + [kid]
+
+    return _build_form_pdf("Form: text layout (no AP)", "", setup, need_appearances=False)
+
+
+def make_form_buttons_noap() -> bytes:
+    def setup(pdf: PdfBuilder, helv: int, zadb: int, page: int) -> tuple[list[int], list[int]]:
+        def widget(entries: str) -> int:
+            return pdf.add_obj(f"<< /Type /Annot /Subtype /Widget /P {page} 0 R /F 4 {entries} >>")
+
+        push = widget(
+            "/FT /Btn /Ff 65536 /T (send) /Rect [20 160 120 188] /DA (/Helv 11 Tf 1 1 1 rg) "
+            "/MK << /BC [0 0.2 0.5] /BG [0.1 0.4 0.8] /CA (Send) >> /BS << /W 2 /S /B >>"
+        )
+        cross = widget(
+            "/FT /Btn /T (cross) /Rect [140 164 160 184] /V /Yes /AS /Yes /DA (/ZaDb 0 Tf 0.7 0 0 rg) "
+            "/MK << /BC [0 0 0] /CA (8) >>"
+        )
+        star = widget(
+            "/FT /Btn /T (star) /Rect [170 164 190 184] /V /On /DA (/ZaDb 0 Tf 0 0 0.6 rg) "
+            "/MK << /BC [0 0 0] /BG [1 1 0.8] /CA (H) >>"
+        )
+        group = pdf.reserve()
+        radios = [
+            widget(
+                f"/Parent {group} 0 R /Rect [{220 + 28 * i} 164 {240 + 28 * i} 184] "
+                f"/AP << /N << /{state} null /Off null >> >> /MK << /BC [0 0 0] /BG [1 1 1] >>"
+            )
+            for i, state in enumerate(["A", "B", "C"])
+        ]
+        kids = " ".join(f"{r} 0 R" for r in radios)
+        pdf.set_obj(
+            group,
+            f"<< /FT /Btn /Ff 49152 /T (choice) /V /B /DA (/ZaDb 0 Tf 0 0.5 0 rg) /Kids [{kids}] >>",
+        )
+        combo = widget(
+            "/FT /Ch /Ff 131072 /T (size) /Rect [20 110 160 134] /V (m) "
+            "/Opt [[(s) (Small)] [(m) (Medium)] [(l) (Large)]] /MK << /BC [0 0 0] /BG [1 1 1] >>"
+        )
+        listbox = widget(
+            "/FT /Ch /T (fruit) /Rect [180 40 300 134] /V [(Pear) (Fig)] /Ff 2097152 "
+            "/Opt [(Apple) (Pear) (Plum) (Fig) (Kiwi) (Lime) (Date)] /DA (/Helv 11 Tf 0 g) "
+            "/MK << /BC [0.3 0.3 0.3] >>"
+        )
+        fields = [push, cross, star, group, combo, listbox]
+        return fields, [push, cross, star, *radios, combo, listbox]
+
+    return _build_form_pdf("Form: buttons and choices (no AP)", "", setup, need_appearances=False)
+
+
+def make_annot_page_transform_noap() -> bytes:
+    pdf = PdfBuilder()
+    f1 = pdf.add_std_font("Helvetica")
+    fields = []
+    for rotate, crop in ((90, ""), (180, ""), (0, "/CropBox [40 30 260 180]")):
+        num = pdf.reserve()
+        field = pdf.add_obj(
+            f"<< /Type /Annot /Subtype /Widget /FT /Tx /T (field{rotate}{len(crop)}) /P {num} 0 R "
+            f"/Rect [160 50 250 74] /V (Field) /DA (/Helv 11 Tf 0 g) /F 4 /MK << /BC [0 0 0.6] >> >>"
+        )
+        fields.append(field)
+        ids = [
+            pdf.add_obj(
+                f"<< /Type /Annot /Subtype /Highlight /P {num} 0 R /Rect [70 120 220 140] "
+                f"/QuadPoints [70 140 220 140 70 120 220 120] /C [1 0.9 0.1] /F 4 >>"
+            ),
+            pdf.add_obj(
+                f"<< /Type /Annot /Subtype /Square /P {num} 0 R /Rect [70 50 150 100] "
+                f"/C [0.8 0.1 0.1] /IC [1 0.85 0.85] /BS << /W 3 >> /F 4 >>"
+            ),
+            field,
+        ]
+        label = f"Rotate {rotate}" + (" with CropBox" if crop else "")
+        cid = pdf.add_stream(
+            f"0 g BT /F1 14 Tf 70 160 Td ({label}) Tj ET\n0 g BT /F1 11 Tf 75 126 Td (Highlighted words) Tj ET\n"
+        )
+        refs = " ".join(f"{a} 0 R" for a in ids)
+        pdf.set_obj(
+            num,
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] {crop} /Rotate {rotate} "
+            f"/Resources << /Font << /F1 {f1} 0 R >> >> /Contents {cid} 0 R /Annots [{refs}] >>",
+        )
+        pdf.pages.append(num)
+    refs = " ".join(f"{f} 0 R" for f in fields)
+    pdf.catalog_extras["AcroForm"] = f"<< /Fields [{refs}] /DR << /Font << /Helv {f1} 0 R >> >> >>"
+    return pdf.build()
+
+
+def make_annot_optional_content_noap() -> bytes:
+    pdf = PdfBuilder()
+    f1 = pdf.add_std_font("Helvetica")
+    on = pdf.add_obj("<< /Type /OCG /Name (Shown) >>")
+    off = pdf.add_obj("<< /Type /OCG /Name (Hidden) >>")
+    pdf.catalog_extras["OCProperties"] = (
+        f"<< /OCGs [{on} 0 R {off} 0 R] /D << /ON [{on} 0 R] /OFF [{off} 0 R] >> >>"
+    )
+    num = pdf.reserve()
+    ids = []
+    for oc, y, label in ((on, 150, "Shown"), (off, 90, "Hidden")):
+        ids.append(
+            pdf.add_obj(
+                f"<< /Type /Annot /Subtype /Square /P {num} 0 R /Rect [150 {y} 290 {y + 40}] "
+                f"/C [0 0.3 0.8] /IC [0.8 0.9 1] /BS << /W 2 >> /OC {oc} 0 R /F 4 >>"
+            )
+        )
+        ids.append(
+            pdf.add_obj(
+                f"<< /Type /Annot /Subtype /Widget /FT /Tx /T ({label}) /P {num} 0 R "
+                f"/Rect [20 {y + 8} 130 {y + 32}] /V ({label} field) /DA (/Helv 11 Tf 0 g) "
+                f"/MK << /BC [0 0 0] >> /OC {oc} 0 R /F 4 >>"
+            )
+        )
+    body = "0 g BT /F1 10 Tf 20 60 Td (Only the top row is on a visible layer.) Tj ET\n"
+    cid = pdf.add_stream(_header("Generated appearances on layers") + body)
+    refs = " ".join(f"{a} 0 R" for a in ids)
+    pdf.set_obj(
+        num,
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] /Resources << /Font << /F1 {f1} 0 R >> >> "
+        f"/Contents {cid} 0 R /Annots [{refs}] >>",
+    )
+    pdf.pages.append(num)
+    pdf.catalog_extras["AcroForm"] = (
+        f"<< /Fields [{ids[1]} 0 R {ids[3]} 0 R] /DR << /Font << /Helv {f1} 0 R >> >> >>"
+    )
+    return pdf.build()
+
+
+def make_text_cjk_system() -> bytes:
+    pdf = PdfBuilder()
+    f_lbl = pdf.add_std_font("Helvetica")
+    samples = (
+        ("Japanese", "HeiseiMin-W3", "Japan1", "UniJIS-UCS2-H", "65E5672C8A9E30C630B930C8"),
+        ("Korean", "HYSMyeongJo-Medium", "Korea1", "UniKS-UCS2-H", "D55CAD6DC5B4"),
+        ("Traditional Chinese", "MSung-Light", "CNS1", "UniCNS-UCS2-H", "7E4191D44E2D6587"),
+        ("Simplified Chinese, sans", "STHeiti-Regular", "GB1", "UniGB-UCS2-H", "4E2D65876D4B8BD5"),
+    )
+    for label, name, ordering, cmap, text in samples:
+        descriptor = pdf.add_obj(
+            f"<< /Type /FontDescriptor /FontName /{name} /Flags 4 /FontBBox [-250 -143 1000 857] "
+            f"/ItalicAngle 0 /Ascent 857 /Descent -143 /CapHeight 700 /StemV 80 >>"
+        )
+        cid_font = pdf.add_obj(
+            f"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /{name} "
+            f"/CIDSystemInfo << /Registry (Adobe) /Ordering ({ordering}) /Supplement 2 >> "
+            f"/FontDescriptor {descriptor} 0 R /DW 1000 >>"
+        )
+        font = pdf.add_obj(
+            f"<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /{cmap} "
+            f"/DescendantFonts [{cid_font} 0 R] >>"
+        )
+        body = _header(f"Non-embedded {label} ({name})") + f"0 g BT /FC 30 Tf 28 125 Td <{text}> Tj ET\n"
+        pdf.add_page(body, resources=f"<< /Font << /F1 {f_lbl} 0 R /FC {font} 0 R >> >>")
+    return pdf.build()
+
+
+def make_annot_hostile_noap() -> bytes:
+    def annots(pdf: PdfBuilder, f1: int, page: int) -> list[int]:
+        loop_a = pdf.reserve()
+        loop_b = pdf.reserve()
+        pdf.set_obj(loop_a, f"<< /Parent {loop_b} 0 R /FT /Tx /V (loop) >>")
+        pdf.set_obj(loop_b, f"<< /Parent {loop_a} 0 R >>")
+        return [
+            pdf.add_obj(
+                f"<< /Type /Annot /Subtype /Highlight /P {page} 0 R /Rect [40 150 280 170] "
+                f"/QuadPoints [40 170 280 170 40] /C [1 1 0] /F 4 >>"
+            ),
+            pdf.add_obj(
+                f"<< /Type /Annot /Subtype /Ink /P {page} 0 R /Rect [40 100 280 140] "
+                f"/InkList [[40 100 1e300 140 -1e300] (bad) [60 110 80 130 100 110]] /C [0 0 1] /F 4 >>"
+            ),
+            pdf.add_obj(
+                f"<< /Type /Annot /Subtype /Widget /Parent {loop_a} 0 R /P {page} 0 R "
+                f"/Rect [40 60 280 90] /DA (/Missing -5 Tf 9 9 rg) /MK << /BC [2 -1] >> /F 4 >>"
+            ),
+            pdf.add_obj(
+                f"<< /Type /Annot /Subtype /Square /P {page} 0 R /Rect [300 230 10 10] "
+                f"/RD [500 500 500 500] /BS << /W -4 /D [0 0] /S /D >> /C [0.5] /F 4 >>"
+            ),
+            pdf.add_obj(
+                f"<< /Type /Annot /Subtype /FreeText /P {page} 0 R /Rect [40 20 280 50] "
+                f"/DA () /Contents <FEFF> /CL [1 2 3] /F 4 >>"
+            ),
+        ]
+
+    return _add_annot_page("Damaged annotations (no AP)", "", annots)
+
+# ---------------------------------------------------------------------------
 # Registry and CLI
 # ---------------------------------------------------------------------------
 
@@ -1705,6 +1990,13 @@ GENERATORS: dict[str, Callable[[], bytes]] = {
     "image_mask": make_image_mask,
     # Optional content
     "optional_content": make_optional_content,
+    "annot_markup_more_noap": make_annot_markup_more_noap,
+    "form_text_layout_noap": make_form_text_layout_noap,
+    "form_buttons_noap": make_form_buttons_noap,
+    "annot_page_transform_noap": make_annot_page_transform_noap,
+    "annot_optional_content_noap": make_annot_optional_content_noap,
+    "text_cjk_system": make_text_cjk_system,
+    "annot_hostile_noap": make_annot_hostile_noap,
 }
 
 

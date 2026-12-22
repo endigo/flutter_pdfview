@@ -104,10 +104,7 @@ impl<'a> Field<'a> {
 pub(super) fn appearance(widget: &Dict<'_>, form: &AcroForm<'_>) -> Option<Appearance> {
     let field = Field::new(widget);
     let kind = field.get::<Name<'_>>(b"FT")?;
-    let has_normal = widget
-        .get::<Dict<'_>>(b"AP")
-        .and_then(|ap| ap.get::<Object<'_>>(b"N"))
-        .is_some();
+    let has_normal = super::has_normal_appearance(widget);
     let stale = !has_normal || form.need_appearances;
     let look = Look::new(widget)?;
     match &*kind {
