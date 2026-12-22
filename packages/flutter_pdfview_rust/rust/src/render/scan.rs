@@ -132,7 +132,6 @@ impl<'a> Scan<'a> {
     }
 }
 
-#[derive(Default)]
 struct Layer {
     key: u128,
     samples: Option<ImageData>,
@@ -414,7 +413,10 @@ impl ImageDevice<'_> {
             }
             self.layers.push(Layer {
                 key,
-                ..Default::default()
+                samples: None,
+                image: None,
+                interpolate: false,
+                ink: None,
             });
         }
         let layer = &mut self.layers[self.next];
