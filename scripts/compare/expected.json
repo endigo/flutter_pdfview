@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "description": "Expected Rust (hayro) vs PDFium comparison results for the corpus in scripts/compare/make_pdfs.py at scale=2.0. Classifications: pass, rust_wrong, pdfium_wrong, acceptable. CI fails on any unclassified difference, pass->diff regression, or diff_pct exceeding max_diff_pct.",
+  "scale": 2.0,
+  "pages": {
+    "annot_circle_ap:p0": {
+      "classification": "pass",
+      "notes": "Circle annotation with /AP matches."
+    },
+    "annot_circle_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.5.5, §12.5.6.8",
+      "max_diff_pct": 18.0,
+      "notes": "hayro-interpret skips annotations without /AP; Circle without AP is invisible in Rust while PDFium synthesizes it."
+    },
+    "annot_freetext_ap:p0": {
+      "classification": "pass",
+      "notes": "FreeText annotation with /AP matches."
+    },
+    "annot_freetext_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.5.5, §12.5.6.6",
+      "max_diff_pct": 14.0,
+      "notes": "hayro-interpret skips annotations without /AP; FreeText without AP is invisible in Rust while PDFium synthesizes it."
+    },
+    "annot_highlight_ap:p0": {
+      "classification": "pass",
+      "notes": "Highlight annotation with /AP (Multiply ExtGState) matches."
+    },
+    "annot_highlight_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.5.5, §12.5.6.10",
+      "max_diff_pct": 4.5,
+      "notes": "hayro-interpret skips annotations without /AP; Highlight without AP is invisible in Rust while PDFium synthesizes it from QuadPoints."
+    },
+    "annot_ink_ap:p0": {
+      "classification": "pass",
+      "notes": "Ink annotation with /AP matches."
+    },
+    "annot_ink_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.5.5, §12.5.6.13",
+      "max_diff_pct": 2.5,
+      "notes": "hayro-interpret skips annotations without /AP; Ink without AP is invisible in Rust while PDFium synthesizes it from InkList."
+    },
+    "annot_line_ap:p0": {
+      "classification": "pass",
+      "notes": "Line annotation with /AP matches."
+    },
+    "annot_line_noap:p0": {
+      "classification": "pass",
+      "notes": "Both Rust (hayro) and PDFium omit /Line without /AP (PDF 1.7 §12.5.5 expects fallback rendering; PDF 2.0 requires /AP)."
+    },
+    "annot_note_ap:p0": {
+      "classification": "pass",
+      "notes": "Text/Note annotation with /AP matches."
+    },
+    "annot_note_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.5.5, §12.5.6.4",
+      "max_diff_pct": 1.0,
+      "notes": "hayro-interpret skips annotations without /AP; Text/Note icon without AP is invisible in Rust while PDFium synthesizes it."
+    },
+    "annot_redact_ap:p0": {
+      "classification": "pass",
+      "notes": "Redact annotation with /AP matches."
+    },
+    "annot_square_ap:p0": {
+      "classification": "pass",
+      "notes": "Square annotation with /AP matches."
+    },
+    "annot_square_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.5.5, §12.5.6.8",
+      "max_diff_pct": 18.0,
+      "notes": "hayro-interpret skips annotations without /AP; Square without AP is invisible in Rust while PDFium synthesizes it."
+    },
+    "annot_stamp_ap:p0": {
+      "classification": "pass",
+      "notes": "Stamp annotation with /AP matches."
+    },
+    "annot_stamp_noap:p0": {
+      "classification": "pass",
+      "notes": "Both Rust (hayro) and PDFium omit /Stamp without /AP (PDF 1.7 §12.5.5 expects standard stamp; PDF 2.0 requires /AP)."
+    },
+    "annot_underline_ap:p0": {
+      "classification": "pass",
+      "notes": "Underline annotation with /AP matches."
+    },
+    "annot_underline_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.5.5, §12.5.6.10",
+      "max_diff_pct": 0.6,
+      "notes": "hayro-interpret skips annotations without /AP; Underline without AP is invisible in Rust while PDFium synthesizes it from QuadPoints."
+    },
+    "blend_modes:p0": {
+      "classification": "acceptable",
+      "spec": "PDF 1.7 §11.3.5, §9.6.2.2",
+      "max_diff_pct": 0.6,
+      "notes": "All 12 blend modes match within 1-2/255 RGB; small diff is solely from 8pt non-embedded Helvetica label font substitution."
+    },
+    "flag_hidden:p0": {
+      "classification": "pass",
+      "notes": "Both hide /F 2 (Hidden) annotation per PDF 1.7 §12.5.3 Table 165."
+    },
+    "flag_noview:p0": {
+      "classification": "pass",
+      "notes": "Both hide /F 32 (NoView) annotation on screen per PDF 1.7 §12.5.3 Table 165."
+    },
+    "flag_print_only:p0": {
+      "classification": "pass",
+      "notes": "Both hide /F 36 (Print|NoView) and display /F 0 (screen-only) annotation per PDF 1.7 §12.5.3 Table 165."
+    },
+    "font_cff:p0": {
+      "classification": "pass",
+      "notes": "Embedded CFF (FontFile3 /Type1C) matches."
+    },
+    "font_standard14:p0": {
+      "classification": "acceptable",
+      "spec": "PDF 1.7 §9.6.2.2",
+      "max_diff_pct": 0.8,
+      "notes": "Non-embedded Standard 14 fonts (Helvetica, Times, Courier, Symbol, ZapfDingbats): both render all glyphs accurately using allowed metric-compatible substitutes."
+    },
+    "font_truetype:p0": {
+      "classification": "pass",
+      "notes": "Embedded TrueType (FontFile2) matches."
+    },
+    "font_type3:p0": {
+      "classification": "pass",
+      "notes": "PDF Type 3 font (d1 monochrome and d0 colored CharProcs) matches."
+    },
+    "form_checkbox_ap:p0": {
+      "classification": "pass",
+      "notes": "Checkbox widgets with /AP (/Yes and /Off states) match."
+    },
+    "form_checkbox_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.7.2 Table 218, §12.7.4.2",
+      "max_diff_pct": 0.8,
+      "notes": "hayro-interpret ignores /NeedAppearances true and does not synthesize missing widget appearances; checkboxes are invisible in Rust."
+    },
+    "form_comb_ap:p0": {
+      "classification": "pass",
+      "notes": "Comb text field with /AP matches."
+    },
+    "form_comb_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.7.2 Table 218, §12.7.4.3",
+      "max_diff_pct": 1.8,
+      "notes": "hayro-interpret ignores /NeedAppearances true and does not synthesize comb field cells/value without /AP; field is invisible in Rust."
+    },
+    "form_list_ap:p0": {
+      "classification": "pass",
+      "notes": "Listbox and combobox widgets with /AP match."
+    },
+    "form_list_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.7.2 Table 218, §12.7.4.4",
+      "max_diff_pct": 5.0,
+      "notes": "hayro-interpret ignores /NeedAppearances true and does not synthesize choice fields without /AP; listbox and combobox are invisible in Rust."
+    },
+    "form_radio_ap:p0": {
+      "classification": "pass",
+      "notes": "Radio button group with /AP matches."
+    },
+    "form_radio_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.7.2 Table 218, §12.7.4.2",
+      "max_diff_pct": 0.8,
+      "notes": "hayro-interpret draws nothing for radio widgets without /AP + /NeedAppearances true. (PDFium also misrenders the selected button as an empty square when no /AP defines the on-state name.)"
+    },
+    "form_text_ap:p0": {
+      "classification": "pass",
+      "notes": "Filled text field with /AP matches."
+    },
+    "form_text_need_ap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.7.2 Table 218",
+      "max_diff_pct": 3.0,
+      "notes": "hayro-interpret ignores /NeedAppearances true: missing-AP field is blank, and stale-AP field displays 'Old Value' instead of /V 'Updated Value'."
+    },
+    "form_text_noap:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §12.5.5, §12.7.3.3",
+      "max_diff_pct": 1.6,
+      "notes": "hayro-interpret draws nothing for text widget without /AP (even with NeedAppearances false) while PDFium synthesizes border and /V value."
+    },
+    "image_ccitt:p0": {
+      "classification": "pass",
+      "notes": "1-bit CCITT Group 3 1D (/K 0, BlackIs1 false) and Group 4 2D (/K -1, BlackIs1 true + Decode [1 0]) match."
+    },
+    "image_cmyk:p0": {
+      "classification": "pass",
+      "notes": "DeviceCMYK image (normal and inverted /Decode [1 0 ...]) matches."
+    },
+    "image_indexed:p0": {
+      "classification": "pass",
+      "notes": "8-bit and 4-bit /Indexed /DeviceRGB images match."
+    },
+    "image_jpeg:p0": {
+      "classification": "pass",
+      "notes": "Baseline RGB JPEG (/DCTDecode) matches."
+    },
+    "image_mask:p0": {
+      "classification": "pass",
+      "notes": "1-bit stencil /ImageMask and RGB image with 8-bit /SMask match."
+    },
+    "optional_content:p0": {
+      "classification": "pass",
+      "notes": "Both hide OFF OCG in content streams (/OC BDC..EMC), but BOTH erroneously render the annotation with /OC pointing to the OFF layer (violates PDF 1.7 §12.5.2 Table 164; hayro interpret_annotation ignores /OC)."
+    },
+    "page_cropped:p0": {
+      "classification": "pass",
+      "notes": "Non-zero CropBox [40 60 260 260] with annotation matches."
+    },
+    "page_cropped:p1": {
+      "classification": "pass",
+      "notes": "Combined CropBox + Rotate 90 matches."
+    },
+    "page_rotated:p0": {
+      "classification": "pass",
+      "notes": "Rotate 90 page and annotation match."
+    },
+    "page_rotated:p1": {
+      "classification": "pass",
+      "notes": "Rotate 180 page and annotation match."
+    },
+    "page_rotated:p2": {
+      "classification": "pass",
+      "notes": "Rotate 270 page and annotation match."
+    },
+    "pattern_shading:p0": {
+      "classification": "pass",
+      "notes": "PatternType 2 shading fill and stroke match."
+    },
+    "pattern_tiling:p0": {
+      "classification": "pass",
+      "notes": "PatternType 1 colored (PaintType 1) and uncolored (PaintType 2) tiling patterns match."
+    },
+    "shading_axial_radial:p0": {
+      "classification": "pass",
+      "notes": "Type 2 axial and Type 3 radial (stitching function) shadings match."
+    },
+    "sig_visible:p0": {
+      "classification": "acceptable",
+      "spec": "PDF 1.7 §12.8, §9.6.2.2",
+      "max_diff_pct": 0.4,
+      "notes": "Visible signature /AP renders accurately in both; 0.09% diff is solely from 9pt non-embedded Helvetica substitute font metrics."
+    },
+    "soft_mask:p0": {
+      "classification": "pass",
+      "notes": "Luminosity and Alpha /SMask ExtGStates match."
+    },
+    "text_arabic:p0": {
+      "classification": "pass",
+      "notes": "Embedded Arabic Type0 CIDFontType2 (Identity-H + ToUnicode) matches."
+    },
+    "text_chinese:p0": {
+      "classification": "pass",
+      "notes": "Embedded horizontal Chinese Type0 CIDFontType2 (Identity-H + ToUnicode) matches."
+    },
+    "text_chinese:p1": {
+      "classification": "pass",
+      "notes": "Embedded vertical Chinese Type0 CIDFontType2 (Identity-V + DW2) matches."
+    },
+    "text_chinese:p2": {
+      "classification": "rust_wrong",
+      "source": "our_code",
+      "spec": "PDF 1.7 §9.7.3, §9.7.5",
+      "max_diff_pct": 3.0,
+      "notes": "Non-embedded Adobe-GB1 CIDFont (STSong-Light, UniGB-UTF16-H) renders blank in Rust because packages/flutter_pdfview_rust/rust/src/render.rs uses InterpreterSettings::default(), whose fallback font_resolver only returns Latin Standard 14 fonts."
+    },
+    "transparency_group:p0": {
+      "classification": "rust_wrong",
+      "source": "hayro",
+      "spec": "PDF 1.7 §11.4.4, §11.4.6",
+      "max_diff_pct": 9.5,
+      "notes": "hayro/src/lib.rs drops isolated and knockout flags in push_transparency_group, treating non-isolated groups (/I false) as isolated. (Both hayro and PDFium ignore /K true knockout.)"
+    }
+  }
+}
