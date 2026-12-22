@@ -50,7 +50,6 @@ class PageRenderer extends ChangeNotifier {
   final Map<(int, double), _Grid> _grids = {};
   double? _lastOffset;
   bool _prefetch = false;
-  bool _jump = false;
   double _zoom = 1;
   double _devicePixelRatio = 1;
   bool _dark = false;
@@ -90,8 +89,9 @@ class PageRenderer extends ChangeNotifier {
     if (!settled || viewport.zoom != _zoom) {
       _prefetch = false;
     } else if (_lastOffset != null && offset != _lastOffset) {
-      _jump = (offset - _lastOffset!).abs() >= extent;
-      _prefetch = !kIsWeb || !_jump;
+      // After a jump either worker's next scan can evict the current page.
+      // Resume prefetch when the viewport starts scrolling again.
+      _prefetch = (offset - _lastOffset!).abs() < extent;
     }
     _lastOffset = offset;
     if (settled) {
@@ -115,8 +115,6 @@ class PageRenderer extends ChangeNotifier {
       if (extra > 0 && !_prefetch) break;
       final (:int first, :int last) = viewport.visiblePages(extra);
       void addPage(int page) {
-        // After a jump keep the current scan decoded for a zoom.
-        if (extra > 0 && _jump && page % _workers == current % _workers) return;
         final ui.Rect rect = viewport.pageRect(page);
         final ui.Rect shown = rect.intersect(area);
         if (shown.isEmpty) return;
@@ -185,10 +183,9 @@ class PageRenderer extends ChangeNotifier {
         if (!cache.contains(job.key) && !_active.containsKey(job.key) && !_failed.contains(job.key))
           job,
     ];
-    // When both pages need one draw each, finish on the current page so
-    // a zoom can reuse its decoded scan.
-    if (kIsWeb &&
-        settled &&
+    // Request the current page last so its scan can stay decoded for zoom.
+    // Native workers still draw adjacent pages concurrently.
+    if (settled &&
         !_prefetch &&
         !opening &&
         _queue.length == 2 &&
@@ -355,7 +352,6 @@ class PageRenderer extends ChangeNotifier {
   void reset() {
     _queue = <_Job>[];
     _rendering.fillRange(0, _workers, null);
-    _jump = false;
     _active.values.toList().forEach(_cancel);
     _grids.clear();
     _lastOffset = null;

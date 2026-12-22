@@ -73,7 +73,7 @@ void main() {
     rig.renderer.dispose();
   });
 
-  test('a jump prefetches only after the fitted page uploads', () async {
+  test('a jump waits for scrolling before prefetching', () async {
     final Rig rig = Rig(ratio: 2.7)..update();
     await rig.finish();
     final gate = rig.decoder.gate = Completer<void>();
@@ -86,6 +86,10 @@ void main() {
       (3, 1080, 1620),
     ]);
     gate.complete();
+    await rig.finish();
+    expect(requests.map((r) => r.pageIndex), [0, 3]);
+    rig.viewport.scrollTo(rig.viewport.offset + const ui.Offset(0, 2));
+    rig.update();
     await rig.finish();
     expect(requests.map((r) => r.pageIndex), containsAll([2, 4]));
     rig.renderer.dispose();
@@ -249,17 +253,17 @@ void main() {
     rig.viewport.scrollTo(const ui.Offset(0, 2 * 608 + 450));
     rig.update();
     final tasks = rig.document.tasks;
-    expect(tasks.map((task) => task.request.pageIndex), [0, 3, 2]);
+    expect(tasks.map((task) => task.request.pageIndex), [0, 2, 3]);
     rig.viewport.scrollTo(const ui.Offset(0, 30));
     rig.update();
     expect(tasks.skip(1).every((task) => task.cancelled), isTrue);
     gate.complete();
     await rig.finish();
-    expect(tasks.map((task) => task.request.pageIndex), [0, 3, 2, 1]);
+    expect(tasks.map((task) => task.request.pageIndex), [0, 2, 3, 1]);
     rig.renderer.dispose();
   });
 
-  test('idle prefetch after a jump preserves the current page worker', () async {
+  test('a jump dispatches both visible pages and requests the current page last', () async {
     final rig = Rig(
       pageSizes: List.filled(12, const ui.Size(400, 600)),
       size: const ui.Size(400, 830),
@@ -269,7 +273,7 @@ void main() {
     rig.update();
     await rig.finish();
     final pages = rig.document.tasks.map((task) => task.request.pageIndex);
-    expect(pages, [0, 1, 6, 7, 5]);
+    expect(pages, [1, 0, 7, 6]);
     rig.viewport.scrollTo(rig.viewport.offset + const ui.Offset(0, 2));
     rig.update();
     await rig.finish();
