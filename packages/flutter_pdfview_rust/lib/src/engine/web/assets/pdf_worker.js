@@ -6,6 +6,8 @@
 // views, so memory views are always re-created after every wasm call.
 'use strict';
 
+// Bump with _workerProtocolVersion in Dart when messages change incompatibly.
+const WORKER_PROTOCOL_VERSION = 1;
 const EXPECTED_ABI_VERSION = 3;
 const ERR_ARGUMENT = -5;
 const MAX_RENDER_DIM = 8192;
@@ -176,7 +178,7 @@ async function handleInit(msg) {
   exports = instExports;
   memory = instExports.memory;
   dead = false;
-  return { id: msg.id, ok: true };
+  return { id: msg.id, ok: true, protocolVersion: WORKER_PROTOCOL_VERSION };
 }
 
 function handleOpen(msg) {
@@ -278,6 +280,15 @@ function tintPixels(pixels, tint) {
   }
 }
 
+function renderAllocationError(id, bytes) {
+  return {
+    reply: {
+      id, ok: false, abiError: -100,
+      message: 'Cannot allocate render output (' + bytes + ' bytes). Try a smaller region.',
+    },
+  };
+}
+
 function handleRender(msg) {
   const width = msg.width | 0;
   const height = msg.height | 0;
@@ -294,7 +305,8 @@ function handleRender(msg) {
   }
 
   const outLen = width * height * 4;
-  const outPtr = alloc(outLen);
+  const outPtr = exports.fpv_alloc(outLen) >>> 0;
+  if (!outPtr) return renderAllocationError(msg.id, outLen);
   try {
     const rc =
       exports.fpv_render(
@@ -314,7 +326,13 @@ function handleRender(msg) {
     }
     // Copy out of linear memory into a standalone buffer so it can be
     // transferred back to the main thread with zero extra copies.
-    const pixels = u8().slice(outPtr, outPtr + outLen);
+    let pixels;
+    try {
+      pixels = u8().slice(outPtr, outPtr + outLen);
+    } catch (err) {
+      if (err instanceof RangeError) return renderAllocationError(msg.id, outLen);
+      throw err;
+    }
     if (msg.tint) {
       tintPixels(pixels, msg.tint);
     }
@@ -433,9 +451,7 @@ self.onmessage = async (event) => {
       self.postMessage(outcome.reply);
     }
   } catch (err) {
-    // A WebAssembly trap (RuntimeError) or OOM (RangeError) leaves linear
-    // memory and Rust global state poisoned; mark dead so the Dart side
-    // terminates this worker and spawns a clean replacement.
+    // A trap can leave Rust state inconsistent. Dart replaces this worker.
     dead = true;
     exports = null;
     memory = null;

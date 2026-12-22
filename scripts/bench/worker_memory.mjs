@@ -16,16 +16,39 @@ const context = vm.createContext({
 vm.runInContext(readFileSync(assets + 'pdf_worker.js', 'utf8'), context);
 const heap = () => vm.runInContext('memory.buffer.byteLength', context) / MiB;
 
-async function send(type, fields = {}) {
+async function request(type, fields = {}) {
   reply = null;
   await self.onmessage({ data: { id: 1, type, ...fields } });
-  assert.ok(reply.ok, JSON.stringify(reply));
+  return reply;
+}
+
+async function send(type, fields) {
+  const reply = await request(type, fields);
+  assert.ok(reply.ok, reply.message);
   return reply;
 }
 
 await send('init');
 const initial = heap();
 const small = await send('open', { data: fixture });
+// Run with node --wasm-max-mem-pages=512 to force a real allocator refusal.
+if (process.execArgv.includes('--wasm-max-mem-pages=512')) {
+  const peer = await send('open', { data: fixture });
+  const render = { doc: small.doc, page: 0, scale: 1, width: 4096, height: 4096 };
+  const failed = await request('render', render);
+  assert.equal(failed.ok, false);
+  assert.ok(!failed.trapped, failed.message);
+  assert.match(failed.message, /render.*67108864/);
+  for (const { doc } of [small, peer]) {
+    assert.match((await send('pageText', { doc, page: 0 })).json, /Alpha/);
+    const tile = await send('render', { ...render, doc, width: 16, height: 16 });
+    assert.equal(tile.pixels.byteLength, 1024);
+    await send('close', { doc });
+  }
+  console.log('64 MiB output refused in a 32 MiB heap, both documents still render');
+  process.exit(0);
+}
+
 const padded = new Uint8Array(257 * MiB);
 padded.set(fixture);
 const large = await send('open', { data: padded.buffer });

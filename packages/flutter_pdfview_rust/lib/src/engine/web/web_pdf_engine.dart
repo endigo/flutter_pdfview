@@ -14,6 +14,8 @@ import '../engine.dart';
 import '../outline_codec.dart';
 import 'abi_codec.dart';
 
+// Independent of the wasm ABI. Must match WORKER_PROTOCOL_VERSION in pdf_worker.js.
+const int _workerProtocolVersion = 1;
 const int _fpvRenderDark = 1;
 
 const String _packageAssetKeyPrefix = 'packages/flutter_pdfview_rust/src/engine/web/assets/';
@@ -209,12 +211,21 @@ final class WebPdfEngine implements PdfEngine {
       }
       final reply = data as _WorkerReply;
       if (!initCompleter.isCompleted && reply.id == initId) {
-        if (reply.ok) {
-          initCompleter.complete();
-        } else {
-          final error = _replyToException(reply);
+        if (!reply.ok) {
           _clearFailedStart(worker);
-          initCompleter.completeError(error);
+          initCompleter.completeError(_replyToException(reply));
+        } else if (reply.protocolVersion != _workerProtocolVersion) {
+          _clearFailedStart(worker);
+          initCompleter.completeError(
+            PdfEngineException(
+              PdfEngineError.unavailable,
+              'PDF worker protocol version mismatch. Expected $_workerProtocolVersion, '
+              'received ${reply.protocolVersion ?? "no version"}. '
+              'Refresh the cached pdf_worker.js and deploy it with the matching app.',
+            ),
+          );
+        } else {
+          initCompleter.complete();
         }
         return;
       }
@@ -830,6 +841,13 @@ extension type _WorkerReply._(JSObject _) implements JSObject {
   @JS('ok')
   external JSBoolean? get _ok;
   bool get ok => _ok?.toDart ?? false;
+
+  @JS('protocolVersion')
+  external JSAny? get _protocolVersion;
+  double? get protocolVersion {
+    final value = _protocolVersion;
+    return value != null && value.isA<JSNumber>() ? (value as JSNumber).toDartDouble : null;
+  }
 
   @JS('trapped')
   external JSBoolean? get _trapped;
