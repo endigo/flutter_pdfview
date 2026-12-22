@@ -17,8 +17,6 @@ const REQUIRED_EXPORTS = [
   'fpv_alloc',
   'fpv_free',
   'fpv_open_buffer',
-  'fpv_snapshot_path',
-  'fpv_open_snapshot',
   'fpv_close',
   'fpv_page_count',
   'fpv_page_sizes',
