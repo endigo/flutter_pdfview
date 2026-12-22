@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from pdf_writer import (
+    GlyphDef,
     PdfBuilder,
     arabic_glyphs,
     build_ccitt_g3_1d,
@@ -30,6 +31,8 @@ from pdf_writer import (
     latin_glyphs,
     pdf_hex,
     pdf_str,
+    rect_ccw,
+    rect_cw,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -424,6 +427,7 @@ def _build_form_pdf(
     page_body: str,
     setup: Callable[[PdfBuilder, int, int, int], tuple[list[int], list[int]]],
     need_appearances: bool | None = None,
+    extra_dr: dict[str, int] | None = None,
 ) -> bytes:
     pdf = PdfBuilder()
     helv = pdf.add_std_font("Helvetica")
@@ -436,9 +440,10 @@ def _build_form_pdf(
     elif need_appearances is False:
         na = " /NeedAppearances false"
     f_refs = " ".join(f"{f} 0 R" for f in fields)
+    extra = "".join(f" /{name} {ref} 0 R" for name, ref in (extra_dr or {}).items())
     pdf.catalog_extras["AcroForm"] = (
         f"<< /Fields [{f_refs}]{na} /DA (/Helv 12 Tf 0 g) "
-        f"/DR << /Font << /Helv {helv} 0 R /ZaDb {zadb} 0 R >> >> >>"
+        f"/DR << /Font << /Helv {helv} 0 R /ZaDb {zadb} 0 R{extra} >> >> >>"
     )
     cid = pdf.add_stream(_header(title) + page_body)
     a_refs = " ".join(f"{a} 0 R" for a in annots)
@@ -1923,6 +1928,249 @@ def make_annot_hostile_noap() -> bytes:
 # Registry and CLI
 # ---------------------------------------------------------------------------
 
+
+# ---------------------------------------------------------------------------
+# Generated text in every script, and non-embedded fonts outside WinAnsi
+# ---------------------------------------------------------------------------
+
+
+def _text_widget(pdf: PdfBuilder, page: int, entries: str) -> int:
+    return pdf.add_obj(f"<< /Type /Annot /Subtype /Widget /P {page} 0 R /F 4 {entries} >>")
+
+
+_FIELD_BOX = "/MK << /BC [0.3 0.3 0.5] /BG [0.97 0.97 1] >>"
+
+
+def make_form_scripts_noap() -> bytes:
+    def setup(pdf: PdfBuilder, helv: int, zadb: int, page: int) -> tuple[list[int], list[int]]:
+        def text(name: str, rect: str, value: str, extra: str = "") -> int:
+            return _text_widget(
+                pdf, page, f"/FT /Tx /T ({name}) /Rect [{rect}] /V {pdf_str(value)} {_FIELD_BOX} {extra}"
+            )
+
+        fields = [
+            text("polish", "16 182 156 200", "Zażółć gęślą jaźń", "/DA (/Helv 11 Tf 0 g)"),
+            text("greek", "164 182 304 200", "Καλημέρα κόσμε", "/DA (/Helv 11 Tf 0 g) /Q 1"),
+            text("russian", "16 158 156 176", "Съешь же ещё", "/DA (/Helv 11 Tf 0 g) /Q 2"),
+            text("cjk", "164 158 304 176", "中文 日本語 한국어", "/DA (/Helv 11 Tf 0 g)"),
+            text("mixed", "16 134 304 152", "Anna / Анна / Άννα / Anna Łęcka / 安娜", "/DA (/Helv 11 Tf 0 0 0.6 rg)"),
+            text("auto", "16 108 156 128", "Автоматический размер шрифта", "/DA (/Helv 0 Tf 0 g)"),
+            text("comb", "164 108 304 128", "ΑΒΓ12ЖЯ", "/DA (/Helv 0 Tf 0 g) /Ff 16777216 /MaxLen 8"),
+            text(
+                "notes",
+                "16 40 156 102",
+                "Многострочный текст переносится по словам. Ελληνικά επίσης. Zażółć gęślą.",
+                "/DA (/Helv 0 Tf 0 g) /Ff 4096",
+            ),
+            _text_widget(
+                pdf,
+                page,
+                f"/FT /Ch /Ff 131072 /T (city) /Rect [164 76 304 96] /V {pdf_str('Москва')} "
+                f"/Opt [{pdf_str('Москва')} {pdf_str('Αθήνα')}] /DA (/Helv 11 Tf 0 g) {_FIELD_BOX}",
+            ),
+            _text_widget(
+                pdf,
+                page,
+                f"/FT /Btn /Ff 65536 /T (send) /Rect [164 40 304 66] /DA (/Helv 12 Tf 1 1 1 rg) "
+                f"/MK << /BG [0.2 0.4 0.75] /BC [0.1 0.2 0.5] /CA {pdf_str('Отправить → Αποστολή')} >>",
+            ),
+        ]
+        return fields, fields
+
+    return _build_form_pdf("Form: values in many scripts (no AP)", "", setup, need_appearances=False)
+
+
+def make_form_rtl_noap() -> bytes:
+    def setup(pdf: PdfBuilder, helv: int, zadb: int, page: int) -> tuple[list[int], list[int]]:
+        def text(name: str, rect: str, value: str, extra: str = "") -> int:
+            return _text_widget(
+                pdf, page, f"/FT /Tx /T ({name}) /Rect [{rect}] /V {pdf_str(value)} {_FIELD_BOX} {extra}"
+            )
+
+        fields = [
+            text("arabic", "16 180 304 200", "مرحبا بالعالم", "/DA (/Helv 12 Tf 0 g) /Q 2"),
+            text("hebrew", "16 154 304 174", "שלום עולם", "/DA (/Helv 12 Tf 0 g) /Q 2"),
+            text("mixed", "16 128 304 148", "Invoice 42 / فاتورة رقم ٤٢", "/DA (/Helv 12 Tf 0 g)"),
+            text("numbers", "16 102 304 122", "מספר 123 (ישן)", "/DA (/Helv 12 Tf 0 g) /Q 2"),
+            text("thai", "16 76 156 96", "สวัสดีครับ", "/DA (/Helv 12 Tf 0 g)"),
+            text("hindi", "164 76 304 96", "नमस्ते दुनिया", "/DA (/Helv 12 Tf 0 g)"),
+            text(
+                "notes",
+                "16 20 304 70",
+                "هذا نص عربي طويل يلتف على عدة أسطر داخل الحقل",
+                "/DA (/Helv 0 Tf 0 g) /Ff 4096 /Q 2",
+            ),
+        ]
+        return fields, fields
+
+    return _build_form_pdf("Form: right-to-left and shaped scripts (no AP)", "", setup, need_appearances=False)
+
+
+def make_form_embedded_font_noap() -> bytes:
+    dr: dict[str, int] = {}
+
+    def setup(pdf: PdfBuilder, helv: int, zadb: int, page: int) -> tuple[list[int], list[int]]:
+        ttf = build_truetype_font(latin_glyphs(), family="CorpusTTF", ps_name="CorpusTTF")
+        ff2 = pdf.add_stream(ttf, f"/Length1 {len(ttf)}", compress=True)
+        fd = pdf.add_obj(
+            f"<< /Type /FontDescriptor /FontName /ABCDEF+CorpusTTF /Flags 32 "
+            f"/FontBBox [0 -150 650 850] /ItalicAngle 0 /Ascent 850 /Descent -150 "
+            f"/CapHeight 700 /StemV 80 /FontFile2 {ff2} 0 R >>"
+        )
+        widths = " ".join("650" for _ in range(32, 91))
+        dr["Corp"] = pdf.add_obj(
+            f"<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+CorpusTTF "
+            f"/FirstChar 32 /LastChar 90 /Widths [{widths}] "
+            f"/FontDescriptor {fd} 0 R /Encoding /WinAnsiEncoding >>"
+        )
+
+        def text(name: str, rect: str, value: str, extra: str = "") -> int:
+            return _text_widget(
+                pdf, page, f"/FT /Tx /T ({name}) /Rect [{rect}] /V {pdf_str(value)} {_FIELD_BOX} {extra}"
+            )
+
+        fields = [
+            text("own", "16 170 304 196", "FACE 123", "/DA (/Corp 16 Tf 0 0 0.6 rg)"),
+            text("mixed", "16 136 304 162", "HEAD Голова Κεφάλι", "/DA (/Corp 16 Tf 0 0 0.6 rg)"),
+            text("lower", "16 102 304 128", "CAFE cafe Łódź", "/DA (/Corp 16 Tf 0 0 0.6 rg) /Q 1"),
+            text("helv", "16 68 304 94", "Helvetica, then FACE", "/DA (/Helv 14 Tf 0 g)"),
+        ]
+        return fields, fields
+
+    return _build_form_pdf(
+        "Form: embedded DR font, then fallbacks (no AP)", "", setup, need_appearances=False, extra_dr=dr
+    )
+
+
+def make_annot_freetext_scripts_noap() -> bytes:
+    def annots(pdf: PdfBuilder, f1: int, page: int) -> list[int]:
+        def free_text(rect: str, text: str, extra: str) -> int:
+            return pdf.add_obj(
+                f"<< /Type /Annot /Subtype /FreeText /P {page} 0 R /Rect [{rect}] "
+                f"/Contents {pdf_str(text)} /DA (/F1 11 Tf 0.1 0.2 0.6 rg) "
+                f"/C [0.93 0.96 1] /BS << /W 1 >> /F 4 {extra} >>"
+            )
+
+        missing = f"{chr(0xE000)} {chr(0x10FFFD)} ሰላም"
+        return [
+            free_text("16 130 156 200", "Привет! Это заметка на русском языке.", ""),
+            free_text("164 130 304 200", "Γεια σου! Σημείωση στα ελληνικά.", "/Q 2"),
+            free_text("16 60 156 122", "Zażółć gęślą jaźń. Dzień dobry, Łódź!", "/Q 1"),
+            free_text("164 60 304 122", "中文注释 / 日本語のメモ", ""),
+            free_text("16 16 304 52", f"Missing glyphs show as boxes: {missing}", ""),
+        ]
+
+    return _add_annot_page("FreeText in many scripts (no AP)", "", annots)
+
+
+
+def make_form_page_font_noap() -> bytes:
+    pdf = PdfBuilder()
+    helv = pdf.add_std_font("Helvetica")
+    logo = GlyphDef(0xE000, "uniE000", 900, [rect_cw(60, -100, 840, 750), rect_ccw(200, 40, 700, 610), rect_cw(330, 170, 570, 480)])
+    page_font, cp_to_gid = _add_type0_cid_font(pdf, latin_glyphs() + [logo], "CorpusLogo")
+    page = pdf.reserve()
+    field = pdf.add_obj(
+        f"<< /Type /Annot /Subtype /Widget /FT /Tx /T (logo) /P {page} 0 R /F 4 /Rect [24 90 296 120] "
+        f"/V {pdf_str('Brand ' + chr(0xE000) + ' Marke')} /DA (/Helv 18 Tf 0 0 0.6 rg) {_FIELD_BOX} >>"
+    )
+    pdf.catalog_extras["AcroForm"] = (
+        f"<< /Fields [{field} 0 R] /NeedAppearances false /DR << /Font << /Helv {helv} 0 R >> >> >>"
+    )
+    content = (
+        _header("Form: a glyph only the page's own font has (no AP)")
+        + f"0 g BT /FL 24 Tf 24 150 Td {_cid_hex('FACE ' + chr(0xE000), cp_to_gid)} Tj ET\n"
+    )
+    content_id = pdf.add_stream(content)
+    pdf.set_obj(
+        page,
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] "
+        f"/Resources << /Font << /F1 {helv} 0 R /FL {page_font} 0 R >> >> /Contents {content_id} 0 R /Annots [{field} 0 R] >>",
+    )
+    pdf.pages.append(page)
+    return pdf.build()
+
+
+_ARIAL_CYRILLIC_WIDTHS = [667,656,667,542,677,667,923,604,719,719,583,656,833,722,778,719,667,722,611,635,760,667,740,667,917,938,792,885,656,719,1010,722,556,573,531,365,583,556,669,458,559,559,438,583,688,552,556,542,556,500,458,500,823,500,573,521,802,823,625,719,521,510,750,542]
+_ARIAL_ASCII_WIDTHS = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584]
+_TIMES_GREEK_WIDTHS = [722,667,578,643,611,611,722,722,333,722,725,889,722,643,722,722,556,582,611,722,731,722,738,743,524,509,442,471,420,414,523,479,269,504,485,536,452,446,500,505,499,396,539,402,495,577,444,626,658]
+_TIMES_ASCII_WIDTHS = [250,333,408,500,500,833,778,180,333,333,500,564,250,333,250,278,500,500,500,500,500,500,500,500,500,500,278,278,564,564,564,444,921,722,667,667,722,611,556,722,722,333,389,722,611,889,722,722,556,722,667,556,611,722,722,944,722,722,611,333,278,333,469,500,333,444,500,444,500,444,333,500,500,278,278,500,278,778,500,500,500,500,333,389,278,500,500,722,500,500,444,480,200,480,541]
+_CYRILLIC_NAMES = ["afii10017","afii10018","afii10019","afii10020","afii10021","afii10022","afii10024","afii10025","afii10026","afii10027","afii10028","afii10029","afii10030","afii10031","afii10032","afii10033","afii10034","afii10035","afii10036","afii10037","afii10038","afii10039","afii10040","afii10041","afii10042","afii10043","afii10044","afii10045","afii10046","afii10047","afii10048","afii10049","afii10065","afii10066","afii10067","afii10068","afii10069","afii10070","afii10072","afii10073","afii10074","afii10075","afii10076","afii10077","afii10078","afii10079","afii10080","afii10081","afii10082","afii10083","afii10084","afii10085","afii10086","afii10087","afii10088","afii10089","afii10090","afii10091","afii10092","afii10093","afii10094","afii10095","afii10096","afii10097"]
+_GREEK_NAMES = ["Alpha","Beta","Gamma","Delta","Epsilon","Zeta","Eta","Theta","Iota","Kappa","Lambda","Mu","Nu","Xi","Omicron","Pi","Rho","Sigma","Tau","Upsilon","Phi","Chi","Psi","Omega","alpha","beta","gamma","delta","epsilon","zeta","eta","theta","iota","kappa","lambda","mu","nu","xi","omicron","pi","rho","sigma1","sigma","tau","upsilon","phi","chi","psi","omega"]
+_GREEK = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρςστυφχψω"
+
+
+def _encode_by_table(text: str, table: dict[str, int]) -> str:
+    return pdf_hex(bytes(table[c] if c in table else ord(c) for c in text))
+
+
+def make_text_nonembedded_alphabets() -> bytes:
+    pdf = PdfBuilder()
+    f_lbl = pdf.add_std_font("Helvetica")
+
+    cyrillic = {chr(0x410 + i): 0xC0 + i for i in range(64)}
+    arial_widths = _ARIAL_ASCII_WIDTHS + [0] * (0xC0 - 127) + _ARIAL_CYRILLIC_WIDTHS
+    arial_fd = pdf.add_obj(
+        "<< /Type /FontDescriptor /FontName /ArialMT /Flags 32 /FontBBox [-665 -325 2000 1006] "
+        "/ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV 80 >>"
+    )
+    arial = pdf.add_obj(
+        f"<< /Type /Font /Subtype /TrueType /BaseFont /ArialMT /FirstChar 32 /LastChar 255 "
+        f"/Widths [{' '.join(map(str, arial_widths))}] /FontDescriptor {arial_fd} 0 R "
+        f"/Encoding << /BaseEncoding /WinAnsiEncoding /Differences [192 {' '.join('/' + n for n in _CYRILLIC_NAMES)}] >> >>"
+    )
+
+    greek = {c: 0xC0 + i for i, c in enumerate(_GREEK)}
+    times_widths = _TIMES_ASCII_WIDTHS + [0] * (0xC0 - 127) + _TIMES_GREEK_WIDTHS
+    times_fd = pdf.add_obj(
+        "<< /Type /FontDescriptor /FontName /TimesNewRomanPSMT /Flags 34 /FontBBox [-568 -307 2000 1007] "
+        "/ItalicAngle 0 /Ascent 891 /Descent -216 /CapHeight 662 /StemV 80 >>"
+    )
+    times = pdf.add_obj(
+        f"<< /Type /Font /Subtype /Type1 /BaseFont /TimesNewRomanPSMT /FirstChar 32 /LastChar {0xC0 + len(_GREEK) - 1} "
+        f"/Widths [{' '.join(map(str, times_widths))}] /FontDescriptor {times_fd} 0 R "
+        f"/Encoding << /BaseEncoding /WinAnsiEncoding /Differences [192 {' '.join('/' + n for n in _GREEK_NAMES)}] >> >>"
+    )
+
+    composite_text = "Arial: Привет, мир 2024"
+    chars = sorted(set(composite_text))
+    cid_of = {c: i + 1 for i, c in enumerate(chars)}
+    to_unicode = _build_tounicode_cmap({cid: ord(c) for c, cid in cid_of.items()})
+    to_unicode_id = pdf.add_stream(to_unicode)
+    widths = " ".join(
+        f"{cid_of[c]} [{_ARIAL_CYRILLIC_WIDTHS[ord(c) - 0x410] if 0x410 <= ord(c) < 0x450 else _ARIAL_ASCII_WIDTHS[ord(c) - 32]}]"
+        for c in chars
+    )
+    cid_fd = pdf.add_obj(
+        "<< /Type /FontDescriptor /FontName /ArialMT /Flags 32 /FontBBox [-665 -325 2000 1006] "
+        "/ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV 80 >>"
+    )
+    cid_font = pdf.add_obj(
+        f"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ArialMT "
+        f"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "
+        f"/FontDescriptor {cid_fd} 0 R /W [{widths}] >>"
+    )
+    composite = pdf.add_obj(
+        f"<< /Type /Font /Subtype /Type0 /BaseFont /ArialMT /Encoding /Identity-H "
+        f"/DescendantFonts [{cid_font} 0 R] /ToUnicode {to_unicode_id} 0 R >>"
+    )
+    composite_hex = "<" + "".join(f"{cid_of[c]:04X}" for c in composite_text) + ">"
+
+    content = (
+        _header("Non-embedded Arial and Times New Roman")
+        + "0 g BT /FA 18 Tf 24 170 Td " + _encode_by_table("Съешь же еще этих мягких", cyrillic) + " Tj ET\n"
+        + "0 g BT /FA 18 Tf 24 144 Td " + _encode_by_table("французских булок (ArialMT)", cyrillic) + " Tj ET\n"
+        + "0 g BT /FT 18 Tf 24 108 Td " + _encode_by_table("Ξεσκεπαζω την ψυχοφθορα", greek) + " Tj ET\n"
+        + "0 g BT /FT 18 Tf 24 82 Td " + _encode_by_table("Times: ΑΒΓΔ αβγδ ω", greek) + " Tj ET\n"
+        + "0 g BT /FC 18 Tf 24 46 Td " + composite_hex + " Tj ET\n"
+    )
+    pdf.add_page(
+        content,
+        resources=f"<< /Font << /F1 {f_lbl} 0 R /FA {arial} 0 R /FT {times} 0 R /FC {composite} 0 R >> >>",
+    )
+    return pdf.build()
+
+
 GENERATORS: dict[str, Callable[[], bytes]] = {
     # Annotations with appearance stream
     "annot_highlight_ap": make_annot_highlight_ap,
@@ -1997,6 +2245,12 @@ GENERATORS: dict[str, Callable[[], bytes]] = {
     "annot_optional_content_noap": make_annot_optional_content_noap,
     "text_cjk_system": make_text_cjk_system,
     "annot_hostile_noap": make_annot_hostile_noap,
+    "form_scripts_noap": make_form_scripts_noap,
+    "form_rtl_noap": make_form_rtl_noap,
+    "form_embedded_font_noap": make_form_embedded_font_noap,
+    "annot_freetext_scripts_noap": make_annot_freetext_scripts_noap,
+    "form_page_font_noap": make_form_page_font_noap,
+    "text_nonembedded_alphabets": make_text_nonembedded_alphabets,
 }
 
 
