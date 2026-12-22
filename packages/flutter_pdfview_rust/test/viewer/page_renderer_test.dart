@@ -133,13 +133,13 @@ void main() {
     rig.renderer.dispose();
   });
 
-  test('finishes visible tiles of the current page before switching pages', () async {
+  test('previews every visible page, then finishes the current one', () async {
     final Rig rig = Rig();
     rig.viewport.scrollTo(const ui.Offset(0, 450));
     rig.update();
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request);
-    expect(requests.take(3).map((r) => (r.pageIndex, r.height)), [(1, 768), (1, 1024), (0, 768)]);
+    expect(requests.take(3).map((r) => (r.pageIndex, r.height)), [(0, 768), (1, 768), (1, 1024)]);
     expect(requests.skip(3).any((r) => r.pageIndex == 1 && r.y == 1024), isTrue);
     rig.renderer.dispose();
   });

@@ -90,6 +90,11 @@ class PageRenderer extends ChangeNotifier {
     // Finish visible tiles while the worker still holds that page's decoded scan.
     final Map<TileKey, _Job> wanted = <TileKey, _Job>{};
     final int current = viewport.currentPage;
+    // No visible page stays blank while another one gets its sharp tiles.
+    final ({int first, int last}) visible = viewport.visiblePages();
+    for (int page = visible.first; page <= visible.last; page++) {
+      if (page != current) _addPreview(wanted, viewport, page);
+    }
     for (final (ui.Rect area, double extra) in <(ui.Rect, double)>[(view, 0), (near, margin)]) {
       if (!settled && extra > 0) break;
       final ({int first, int last}) pages = viewport.visiblePages(extra);
