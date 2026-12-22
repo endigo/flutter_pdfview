@@ -172,6 +172,11 @@ void main() {
           ('a box that is too wide', (width: 900, height: 300, crop: null), (0.5, 0, 0, 200, 300)),
           ('a box that is too high', (width: 200, height: 900, crop: null), (0.5, 0, 0, 200, 300)),
           ('whole pixels', (width: 199.6, height: null, crop: null), (0.5, 0, 0, 200, 300)),
+          (
+            'a box with fractional sides',
+            (width: 150.375, height: 225.5625, crop: null),
+            (150.375 / 400, 0, 0, 150, 226),
+          ),
           ('at least a pixel', (width: 0.1, height: null, crop: null), (1 / 400, 0, 0, 1, 2)),
           (
             'a crop',
@@ -227,6 +232,7 @@ void main() {
       document.render(0, width: 1e300),
       document.render(0, width: PdfDocument.maxImageSide + 1),
       document.render(0, width: 6000, height: 9000),
+      document.render(0, width: 10, crop: const Rect.fromLTRB(-1e308, 0, 1e308, 1)),
       document.render(0, crop: Rect.zero),
       document.render(0, crop: const Rect.fromLTWH(400, 0, 10, 10)),
       document.render(0, crop: const Rect.fromLTWH(0, 0, double.infinity, 10)),

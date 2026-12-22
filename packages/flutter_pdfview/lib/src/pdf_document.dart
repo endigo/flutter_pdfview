@@ -101,6 +101,9 @@ final class PdfDocument {
   ///   can be smaller than asked.
   /// - With neither, one point is one pixel.
   ///
+  /// A single requested dimension is rounded before scaling. A box is fitted
+  /// before rounding both dimensions. Each dimension is at least one pixel.
+  ///
   /// [PdfColorMode.system] follows the brightness of the device, not your app's
   /// theme.
   ///
@@ -224,7 +227,7 @@ PdfPageRenderParams _renderParams(
 }) {
   final Rect wholePage = Offset.zero & page;
   final Rect region = crop ?? wholePage;
-  if (!region.isFinite || region.isEmpty || !region.overlaps(wholePage)) {
+  if (!region.isFinite || !region.size.isFinite || region.isEmpty || !region.overlaps(wholePage)) {
     throw _invalid('The crop $region is empty or outside the page, which is $wholePage.');
   }
   for (final double? side in <double?>[width, height]) {
@@ -232,12 +235,10 @@ PdfPageRenderParams _renderParams(
       throw _invalid('An image cannot be $side pixels wide or high.');
     }
   }
-  final double? columns = width == null ? null : math.max(1, width.roundToDouble());
-  final double? rows = height == null ? null : math.max(1, height.roundToDouble());
-  final double scale = switch ((columns, rows)) {
+  final double scale = switch ((width, height)) {
     (null, null) => 1,
-    (final double columns, null) => columns / region.width,
-    (null, final double rows) => rows / region.height,
+    (final double columns, null) => math.max(1, columns.roundToDouble()) / region.width,
+    (null, final double rows) => math.max(1, rows.roundToDouble()) / region.height,
     (final double columns, final double rows) => math.min(
       columns / region.width,
       rows / region.height,
