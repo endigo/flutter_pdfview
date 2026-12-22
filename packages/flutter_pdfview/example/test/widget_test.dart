@@ -12,7 +12,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview_example/src/annotate_screen.dart';
+import 'package:flutter_pdfview_example/src/demo_documents.dart';
 import 'package:flutter_pdfview_example/src/home_screen.dart';
+import 'package:flutter_pdfview_example/src/pages_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_pdfview_example/src/display_settings.dart';
 import 'package:flutter_pdfview_example/src/playground_screen.dart';
@@ -122,6 +124,63 @@ void main() {
       reason: 'back below the marker added after it',
     );
   }, variant: iOS);
+
+  group('page grid', () {
+    late List<MethodCall> documentCalls;
+
+    void mockDocuments(Object? Function(MethodCall call)? reply) {
+      documentCalls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.endigo.io/pdf_documents'),
+        reply == null
+            ? null
+            : (MethodCall call) async {
+                documentCalls.add(call);
+                return reply(call);
+              },
+      );
+    }
+
+    tearDown(() => mockDocuments(null));
+
+    Future<void> pumpGrid(WidgetTester tester) async {
+      await tester.pumpWidget(const MaterialApp(home: PagesScreen(document: DemoDocuments.guide)));
+      await tester.pump();
+    }
+
+    testWidgets('a tap on a page opens the reader there', (WidgetTester tester) async {
+      mockDocuments(
+        (MethodCall call) => switch (call.method) {
+          'open' => <String, Object?>{
+            'id': 1,
+            'pageSizes': Float64List.fromList(<double>[
+              for (int page = 0; page < 8; page++) ...<double>[595, 842],
+            ]),
+          },
+          _ => null,
+        },
+      );
+      await pumpGrid(tester);
+      expect(find.byType(PdfPageThumbnail), findsNWidgets(8));
+      expect(documentCalls.where((MethodCall call) => call.method == 'render'), hasLength(8));
+
+      await tester.tap(find.text('3'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 2);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(documentCalls.last.method, 'close');
+    }, variant: iOS);
+
+    testWidgets('says when the engine cannot draw pages', (WidgetTester tester) async {
+      mockDocuments((_) => throw MissingPluginException());
+      await pumpGrid(tester);
+      await tester.pump();
+      expect(find.textContaining('cannot draw pages without a viewer'), findsOneWidget);
+    }, variant: iOS);
+  });
 
   group('reader', () {
     Future<void> pumpReader(WidgetTester tester) async {
