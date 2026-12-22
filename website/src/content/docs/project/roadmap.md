@@ -36,9 +36,21 @@ Notes, drawing and image stamps, if enough people need them. Saving them into th
 forms and signing need code that writes PDFs. That would probably be a separate package, so that
 apps that only show PDFs stay small.
 
+## One engine everywhere
+
+The [Rust engine](/project/architecture/) already draws the pages on the web and desktop, and is
+opt-in on Android. We want it to work the same on every platform, so that a feature works
+everywhere at once:
+
+- Faster scans and zooming
+- A larger set of test PDFs, compared with the renderers of Android and iOS
+- An opt-in package for iOS
+
+In the long term it could become the default on phones too, if it does as well there. It makes an
+app larger, so the system's renderers would stay available.
+
 ## Smaller improvements
 
 - Horizontal paging on the default Android engine, once `androidx.pdf` supports it
-- A text layer for `flutter_pdfview_android_pdfium`
 - Smoother zooming and page changes
 - More integration tests and device coverage

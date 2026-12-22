@@ -909,7 +909,9 @@ within the constraints of the
    screenshot and wrap the resulting image:
 
 ```dart
-final path = await controller.getScreenshot('preview.png');
+// A full path: a bare file name fails. getTemporaryDirectory is from path_provider.
+final Directory dir = await getTemporaryDirectory();
+final String path = await controller.getScreenshot('${dir.path}/preview.png');
 // Then:
 ColorFiltered(
   colorFilter: const ColorFilter.mode(Colors.grey, BlendMode.saturation),
@@ -1079,10 +1081,7 @@ PDF; see [AcroForm / fillable form fields](#acroform--fillable-form-fields).
 
 ## Future plans
 
-- Horizontal paging on the default Android engine, once `androidx.pdf` supports it
-- Text layer for `flutter_pdfview_android_pdfium` (JNI shim over Pdfium `FPDFText_*`)
-- Smoother zooming and page changes
-- More integration tests and device coverage
+See the [roadmap](https://endigo.github.io/flutter_pdfview/project/roadmap/).
 
 ## Support
 
