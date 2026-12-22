@@ -1,5 +1,6 @@
 //! C ABI over hayro. See `include/flutter_pdfview_engine.h` for the contract.
 
+mod document;
 mod limits;
 mod links;
 mod outline;
@@ -8,9 +9,11 @@ mod text;
 
 use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData, page::Page};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
+
+use document::Document;
 
 const ERR_INVALID: i32 = -1;
 const ERR_PASSWORD_MISSING: i32 = -2;
@@ -25,20 +28,6 @@ const MAX_BYTES: usize = if cfg!(target_pointer_width = "32") {
 } else {
     1024 << 20
 };
-
-struct Document {
-    pdf: Arc<Pdf>,
-    checks: Vec<OnceLock<Result<(), i32>>>,
-    cache: render::Cache,
-}
-
-impl Document {
-    fn checked_page(&self, index: usize) -> Result<&Page<'_>, i32> {
-        let page = self.pdf.pages().get(index).ok_or(ERR_ARGUMENT)?;
-        (*self.checks[index].get_or_init(|| limits::content(page)))?;
-        Ok(page)
-    }
-}
 
 #[derive(Default)]
 struct Registry {
@@ -267,11 +256,7 @@ fn open(owned: PdfData, password: Option<&str>) -> Result<i32, i32> {
         }
     })?;
     limits::document(&pdf)?;
-    let doc = Arc::new(Document {
-        checks: (0..pdf.pages().len()).map(|_| OnceLock::new()).collect(),
-        pdf: Arc::new(pdf),
-        cache: render::Cache::default(),
-    });
+    let doc = Arc::new(Document::new(pdf, password));
     let mut registry = registry();
     let handle = registry.next.checked_add(1).ok_or(ERR_INTERNAL)?;
     registry.next = handle;
@@ -290,7 +275,7 @@ pub extern "C" fn fpv_close(doc: i32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fpv_page_count(doc: i32) -> i32 {
-    guard(|| Ok(document(doc)?.pdf.pages().len() as i32))
+    guard(|| Ok(document(doc)?.pdf().pages().len() as i32))
 }
 
 /// # Safety
@@ -298,8 +283,8 @@ pub extern "C" fn fpv_page_count(doc: i32) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fpv_page_sizes(doc: i32, out: *mut f32, capacity: usize) -> i32 {
     guard(|| {
-        let doc = document(doc)?;
-        let pages = doc.pdf.pages();
+        let pdf = document(doc)?.pdf();
+        let pages = pdf.pages();
         if !valid(out, capacity) || capacity < pages.len() * 2 {
             return Err(ERR_ARGUMENT);
         }
@@ -340,8 +325,8 @@ pub unsafe extern "C" fn fpv_render(
         {
             return Err(ERR_ARGUMENT);
         }
-        let doc = document(doc)?;
         let index = page as usize;
+        let doc = document(doc)?.for_page(index)?;
         let page = doc.checked_page(index)?;
         let (w, h) = page.render_dimensions();
         if w.max(h) * scale > 16_777_216.0 {
@@ -405,7 +390,8 @@ pub unsafe extern "C" fn fpv_page_text(
 ) -> i32 {
     guard(|| unsafe {
         output(out, out_len, || {
-            text::extract(document(doc)?.checked_page(page as usize)?)
+            let index = page as usize;
+            text::extract(document(doc)?.for_page(index)?.checked_page(index)?)
         })
     })
 }
@@ -421,7 +407,7 @@ pub unsafe extern "C" fn fpv_page_links(
 ) -> i32 {
     guard(|| unsafe {
         output(out, out_len, || {
-            links::extract(&document(doc)?.pdf, page as usize)
+            links::extract(&document(doc)?.pdf(), page as usize)
         })
     })
 }
@@ -430,5 +416,5 @@ pub unsafe extern "C" fn fpv_page_links(
 /// `out` and `out_len` must be writable and disjoint.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fpv_outline(doc: i32, out: *mut *mut u8, out_len: *mut usize) -> i32 {
-    guard(|| unsafe { output(out, out_len, || outline::extract(&document(doc)?.pdf)) })
+    guard(|| unsafe { output(out, out_len, || outline::extract(&document(doc)?.pdf())) })
 }

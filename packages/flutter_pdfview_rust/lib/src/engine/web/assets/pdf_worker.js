@@ -27,6 +27,8 @@ const REQUIRED_EXPORTS = [
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: false });
 
+const documents = new Set();
+let compiled = null;
 let exports = null;
 let memory = null;
 let dead = false;
@@ -170,6 +172,7 @@ async function handleInit(msg) {
     };
   }
 
+  compiled = result.module;
   exports = instExports;
   memory = instExports.memory;
   dead = false;
@@ -386,9 +389,11 @@ self.onmessage = async (event) => {
     switch (msg.type) {
       case 'open':
         outcome = handleOpen(msg);
+        if (outcome.reply.ok) documents.add(outcome.reply.doc);
         break;
       case 'close':
         outcome = handleClose(msg);
+        documents.delete(msg.doc);
         break;
       case 'render':
         outcome = handleRender(msg);
@@ -413,6 +418,13 @@ self.onmessage = async (event) => {
             message: 'Unknown worker command: ' + msg.type,
           },
         };
+    }
+
+    // Linear memory cannot shrink. Reuse the compiled code but release a
+    // large heap as soon as no other document needs the instance.
+    if (documents.size === 0 && memory.buffer.byteLength >= 128 * 1024 * 1024) {
+      exports = new WebAssembly.Instance(compiled).exports;
+      memory = exports.memory;
     }
 
     if (outcome.transfer) {
