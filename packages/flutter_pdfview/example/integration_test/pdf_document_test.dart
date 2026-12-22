@@ -193,17 +193,21 @@ void main() {
         for (int page = 0; page < document.pageCount; page++) document.render(page, width: 1000),
       ];
       await Future<void>.delayed(delay);
-      renders[1].cancel();
       await document.close();
       final List<ui.Image?> images = await Future.wait(
         renders.map((PdfPageRender render) => render.image),
       ).timeout(const Duration(seconds: 10));
-      expect(images, contains(isNull));
       for (final ui.Image? image in images) {
         image?.dispose();
       }
       await expectLater(document.render(0).image, failsWith(PdfDocumentError.invalidArgument));
     }
+  });
+
+  testDocument('a cancelled render has no image', (WidgetTester tester) async {
+    final PdfDocument document = await open('demo.pdf');
+    final PdfPageRender render = document.render(0, width: 1000)..cancel();
+    expect(await render.image, isNull);
   });
 
   testDocument('a thumbnail shows the page', (WidgetTester tester) async {

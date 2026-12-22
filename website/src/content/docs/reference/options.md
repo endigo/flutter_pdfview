@@ -115,4 +115,4 @@ and with `flutter_pdfview_android_rust`, but not with the PDFium engine.
 | `document`, `pageIndex` | required |
 | `colorMode` | `PdfColorMode.system`, which follows your app's theme |
 | `placeholder` | an empty page |
-| `errorBuilder` | keeps the placeholder |
+| `errorBuilder` | keeps the old image, or the placeholder if there is none |

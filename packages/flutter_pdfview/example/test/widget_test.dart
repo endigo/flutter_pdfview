@@ -175,6 +175,32 @@ void main() {
       expect(documentCalls.last.method, 'close');
     }, variant: iOS);
 
+    testWidgets('pages open with the keyboard, and retry is a button of its own', (
+      WidgetTester tester,
+    ) async {
+      mockDocuments(
+        (MethodCall call) => switch (call.method) {
+          'open' => <String, Object?>{
+            'id': 1,
+            'pageSizes': Float64List.fromList(<double>[595, 842, 595, 842]),
+          },
+          'render' => throw PlatformException(code: 'internal'),
+          _ => null,
+        },
+      );
+      await pumpGrid(tester);
+      await tester.pump();
+      expect(find.bySemanticsLabel('Page 2'), findsOneWidget);
+      expect(find.semantics.byPredicate((node) => node.tooltip == 'Draw page 2 again'), findsOne);
+
+      Focus.of(tester.element(find.text('2'))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 1);
+    }, variant: iOS);
+
     testWidgets('closes a late open when the grid changes document', (WidgetTester tester) async {
       final Completer<Object?> first = Completer<Object?>();
       Map<String, Object> opened(int id) => <String, Object>{
