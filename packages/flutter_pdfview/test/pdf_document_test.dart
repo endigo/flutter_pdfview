@@ -133,6 +133,43 @@ void main() {
       await expectDeleted(file);
     });
 
+    test('uses the request headers from the start of open', () async {
+      FakePlatform.install();
+      final Map<String, String> headers = <String, String>{'Authorization': 'first'};
+      final Future<PdfDocument> opening = PdfDocument.open(
+        PdfSource.network(network().url, headers: headers),
+      );
+      headers['Authorization'] = 'next';
+      await (await opening).close();
+      expect(authorizations, <String>['first']);
+    });
+
+    test('clearing during the support check prevents a late cache insertion', () async {
+      final FakePlatform platform = FakePlatform.install();
+      final PdfDownloadCache cache = PdfDownloadCache();
+      addTearDown(cache.clear);
+      final Future<PdfDocument> opening = PdfDocument.open(network(cache: cache));
+      cache.clear();
+      final PdfDocument document = await opening;
+      final File file = File(platform.opened.single.filePath!);
+      expect(file.existsSync(), isTrue);
+      await document.close();
+      await expectDeleted(file);
+    });
+
+    test('clearing a shared download keeps it until the last document closes', () async {
+      final FakePlatform platform = FakePlatform.install();
+      final PdfDownloadCache cache = PdfDownloadCache();
+      final PdfDocument first = await PdfDocument.open(network(cache: cache));
+      final PdfDocument second = await PdfDocument.open(network(cache: cache));
+      final File file = File(platform.opened.first.filePath!);
+      cache.clear();
+      await first.close();
+      expect(file.readAsStringSync(), '%PDF');
+      await second.close();
+      await expectDeleted(file);
+    });
+
     test('that fails says why', () async {
       FakePlatform.install();
       status = HttpStatus.notFound;

@@ -34,10 +34,9 @@ final class PdfDocument {
   /// when the document needs another [password].
   static Future<PdfDocument> open(PdfSource source, {String? password}) async {
     final FlutterPdfViewPlatform platform = FlutterPdfViewPlatform.instance;
-    if (source is NetworkPdfSource && !await platform.isDocumentSupported()) {
-      throw const PdfDocumentException(PdfDocumentError.unsupported);
-    }
-    final _DownloadedPdf? download = source is NetworkPdfSource ? await _fetch(source) : null;
+    final _DownloadedPdf? download = source is NetworkPdfSource
+        ? await _fetch(source, platform)
+        : null;
     try {
       final PdfPlatformDocument document = await platform.openDocument(
         PdfDocumentParams(
@@ -59,12 +58,22 @@ final class PdfDocument {
     }
   }
 
-  static Future<_DownloadedPdf> _fetch(NetworkPdfSource source) async {
+  static Future<_DownloadedPdf> _fetch(
+    NetworkPdfSource source,
+    FlutterPdfViewPlatform platform,
+  ) async {
+    final PdfDownloadCache? cache = source.cache;
+    final int? generation = cache?._generation;
+    final Map<String, String>? headers = source.headers;
+    final Map<String, String>? snapshot = headers == null ? null : Map<String, String>.of(headers);
+    if (!await platform.isDocumentSupported()) {
+      throw const PdfDocumentException(PdfDocumentError.unsupported);
+    }
     try {
       return await _loadPdf(
         url: source.url,
-        headers: source.headers,
-        cache: source.cache,
+        headers: snapshot,
+        cache: generation == cache?._generation ? cache : null,
         onStart: (_) {},
         isCurrent: () => true,
         onProgress: null,
