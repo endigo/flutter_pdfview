@@ -53,7 +53,7 @@ final ui.Image? image = await render.image;
 - **`cancel()`** on what `render` returns stops a render you no longer need. Its `image` is then null,
   as it is when the document closes first.
 
-An image can have at most 8192 pixels on a side and 40 million in all (`PdfDocument.maxImageSide` and
+An image can have at most 8192 pixels on a side and 16 million in all (`PdfDocument.maxImageSide` and
 `maxImagePixels`). To draw a page larger than that, draw parts of it with `crop`.
 
 ## Thumbnails

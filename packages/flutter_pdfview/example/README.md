@@ -31,6 +31,7 @@ With an optional Android engine, tell the app which one it is, so that it offers
 | **Page flip reader** | [flip_reader.dart](lib/src/flip_reader.dart) | Drag, tap or use the arrows to turn the pages like a printed book, two at a time where there is room. The turning page is drawn from pictures, and the PDF pages come back when it lands. |
 | **RTL reader** | [story_reader.dart](lib/src/story_reader.dart) | Swipe right to advance through the Arabic edition. The buttons, progress bar and thumbnail grid follow the reading direction. |
 | **Reader** | `lib/src/reader_screen.dart` | A full reader: page slider, go to page, zoom buttons, contents, find in document with match navigation, screenshots, tap to hide the controls, an error state and a password prompt with retry. **Display settings** switches between one and two pages, scroll direction, reading direction, fit, and light, dark and sepia pages, and turns off what the engine cannot do |
+| **Page grid** | [pages_screen.dart](lib/src/pages_screen.dart) | Every page as a `PdfPageThumbnail`, drawn without a viewer. Tap one to open the reader there |
 | **Open from anywhere** | `lib/src/sources_screen.dart` | `PdfSource.asset`, `.network` (any URL you paste), `.file`, `.uri` and `.bytes`, each with the code to copy |
 | **Searchable text** | Reader + `assets/demo-text.pdf` | Search, selection, and the copy controls. Search is offered only where `isTextLayerSupported()` is `true` |
 | **Password-protected** | Reader + `assets/demo-protected.pdf` | `onPasswordRequired`, `unlock()`, retrying a wrong password. The demo password is `hunter2` |
@@ -93,6 +94,7 @@ flutter test integration_test/text_layer_test.dart
 flutter test integration_test/layout_test.dart   # two pages, right to left, fit
 flutter test integration_test/page_tap_test.dart
 flutter test integration_test/outline_test.dart
+flutter test integration_test/pdf_document_test.dart   # pages drawn without a viewer
 
 # Run the 2.4 reader checks separately from the annotation suite.
 # For optional Android engines add --dart-define=PDFVIEW_ENGINE=rust or pdfium.

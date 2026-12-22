@@ -563,7 +563,7 @@ Notes:
 - Give exactly one of `source`, `filePath` and `pdfData` — see [Loading documents](#loading-documents). `placeholder` shows while a `PdfSource.network` document downloads.
 - `enableTextSelection` and `enableCopy` work everywhere except with the PDFium engine. With `flutter_pdfview_android_pdfium` there is no text layer, so they have no effect — see [Text layer](#text-layer), and always check `isTextLayerSupported()` before offering that UI.
 - `pageMode`, `rtl` and `animatePageChanges` are explained in [Page layout](#page-layout). On iOS, two pages side by side and right-to-left pages always turn page by page when `swipeHorizontal` is set, also with `pageFling: false`. Before iOS 27, where PDFKit cannot slide pairs, the next pair appears at the end of the swipe, as with `animatePageChanges: false`. An engine that cannot do `pageMode` or `rtl` ignores it and says so once in the log.
-- `enableDoubleTap: false` turns off zooming with a double tap. On Android's default engine it also turns off zooming by dragging after a double tap. A double click with a mouse still selects a word.
+- `enableDoubleTap: false` turns off zooming with a double tap. On Android's default engine it also turns off zooming by dragging after a double tap. A double click with a mouse still selects a word. With the Rust viewer, it also makes `onTap` and `onPageTap` report touches at once, instead of after 300 ms.
 - `swipeHorizontal`, `pageFling` and `pageSnap` need `flutter_pdfview_android_rust` or `flutter_pdfview_android_pdfium` on Android: the default engine scrolls vertically only. `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio` are PDFium-engine settings and are ignored by every other engine. See [Android engines](#android-engines).
 - `colorMode` themes page content and the gutter on every platform. Values: `PdfColorMode.light`, `PdfColorMode.dark`, `PdfColorMode.sepia` (black on warm paper), `PdfColorMode.system` (default). `system` follows the app `Theme` brightness (or platform brightness when no `Theme` is present) and is resolved in Dart before being sent to the native view. That is the `Theme` from `package:material_ui`; an app still on the deprecated `package:flutter/material.dart` has a different `Theme` type, so `system` follows the platform brightness there — pass `light` or `dark` explicitly to follow such an app's theme. Dark mode uses a luminance-preserving inversion (hue kept; photos do not become pure negatives). Live updates apply without remounting the platform view.
 - `backgroundColor` can be updated at runtime together with `colorMode`. Setting it back to `null` after a non-null value leaves the previous color on screen.
@@ -790,7 +790,7 @@ Every [`PdfSource`](#loading-documents) works. A `PdfSource.network` document is
 - **`cancel()`** on what `render` returns stops a render you no longer need. Its `image` is then null,
   as it is when the document closes first.
 
-An image can have at most 8192 pixels on a side and 40 million in all (`PdfDocument.maxImageSide` and
+An image can have at most 8192 pixels on a side and 16 million in all (`PdfDocument.maxImageSide` and
 `maxImagePixels`). To draw a page larger than that, draw parts of it with `crop`.
 
 `PdfPageThumbnail` draws a page as large as it is laid out, for page previews and grids:

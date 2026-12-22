@@ -144,6 +144,8 @@ flutter pub publish
      `PdfViewPlatformController`
    - `lib/src/pdf_view_settings.dart` — builds `PdfViewSettings` / `PdfViewCallbacks` from the
      widget, and resolves `PdfColorMode.system` before it reaches the interface
+   - `lib/src/pdf_document.dart`, `pdf_page_thumbnail.dart` — pages drawn without a viewer, through
+     `FlutterPdfViewPlatform.openDocument` (channel `plugins.endigo.io/pdf_documents` on Android and iOS)
    - `lib/src/pdf_source.dart` — `PdfSource` (`file`, `asset`, `bytes`, `uri`, `network`).
      Assets are sent as `assetPath` and resolved natively; network sources are downloaded in Dart
      (`lib/src/download/`) and sent as `filePath`; URIs are sent as `filePath` strings
@@ -261,7 +263,7 @@ tool/build_wasm.sh && flutter test --platform chrome test/engine/web_engine_test
 ```
 
 `example/integration_test/` drives the real native viewers end to end (`password_test.dart`,
-`text_layer_test.dart`, `layout_test.dart`, `page_tap_test.dart`, `outline_test.dart`, `annotation_test.dart`); `all_suites.dart`
+`text_layer_test.dart`, `layout_test.dart`, `page_tap_test.dart`, `outline_test.dart`, `annotation_test.dart`, `pdf_document_test.dart`); `all_suites.dart`
 runs them all, so add new files there. Fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`,
 `scripts/make_outline_pdf.py` → `assets/demo-outline.pdf` (outline, rotated, cropped and wide pages).
 
@@ -272,6 +274,7 @@ The example app is a showcase, one screen per file under `example/lib/src/`:
   landscape, corrupted). `engine_limits.dart` says what the engine cannot do
 - `sources_screen.dart`: every `PdfSource`, each with copyable code
 - `annotate_screen.dart`: highlights from selected text, markers, and removing them with a tap
+- `pages_screen.dart`: every page as a `PdfPageThumbnail`
 - `playground_screen.dart`: every option live (runtime vs creation-time), an event log
   of every callback, and generated `PDFView(...)` code
 - `test/widget_test.dart` drives these screens with the native view mocked; keep it

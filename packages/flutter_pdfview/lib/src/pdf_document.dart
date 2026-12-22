@@ -82,10 +82,10 @@ final class PdfDocument {
   Size pageSize(int index) => _document.pageSizes[index];
 
   /// The longest side of an image that [render] can draw, in pixels.
-  static const int maxImageSide = 8192;
+  static const int maxImageSide = PdfPageRenderParams.maxSide;
 
   /// The most pixels an image that [render] draws can have. Each takes 4 bytes.
-  static const int maxImagePixels = 40000000;
+  static const int maxImagePixels = PdfPageRenderParams.maxPixels;
 
   /// Starts drawing the page at the zero-based [pageIndex], or the part of it
   /// inside [crop].

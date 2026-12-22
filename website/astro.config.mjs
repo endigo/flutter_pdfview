@@ -71,6 +71,7 @@ export default defineConfig({
 						{ label: 'Passwords', slug: 'guides/passwords' },
 						{ label: 'Text layer', slug: 'guides/text-layer' },
 						{ label: 'Highlights and markers', slug: 'guides/annotations' },
+						{ label: 'Pages as images', slug: 'guides/pages-as-images' },
 						{ label: 'Taps and gestures', slug: 'guides/gestures' },
 					],
 				},

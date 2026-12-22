@@ -88,7 +88,7 @@ jobs:
         run: |
           (cd packages/flutter_pdfview_rust && flutter test --platform chrome test/engine/web_engine_test.dart)
           (cd packages/flutter_pdfview_rust && flutter test --platform chrome --wasm test/engine/web_engine_test.dart)
-          (cd packages/flutter_pdfview && flutter test --platform chrome test/download_web_test.dart)
+          (cd packages/flutter_pdfview && flutter test --platform chrome test/download_web_test.dart test/pdf_page_thumbnail_test.dart)
       - name: Build example
         working-directory: packages/flutter_pdfview/example
         run: |
