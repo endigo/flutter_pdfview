@@ -15,15 +15,14 @@ class PageRenderer extends ChangeNotifier {
   /// that fails to [onPageError] once.
   PageRenderer({required this.decodePixels, required this.onPageError});
 
-  /// The edge of a tile, in device pixels. Every tile makes the engine go
+  /// The usual edge of a tile, in device pixels. Every tile makes the engine go
   /// through the whole page, so small tiles would multiply that work.
   static const int tileSize = 1024;
 
   /// The longest edge of a whole-page preview, in device pixels.
   static const int previewSize = 768;
 
-  /// How many renders the engine is given at a time. The rest wait here, where
-  /// they can still be reordered as the user scrolls.
+  /// Maximum number of tiles being rendered or uploaded at once.
   static const int maxConcurrent = 4;
 
   /// Turns pixels into an image.
@@ -38,6 +37,7 @@ class PageRenderer extends ChangeNotifier {
   PdfEngineDocument? _document;
   List<ui.Size> _pageSizes = const <ui.Size>[];
   final Map<TileKey, _Job> _active = <TileKey, _Job>{};
+  _Job? _rendering;
   List<_Job> _queue = <_Job>[];
   final Set<TileKey> _failed = <TileKey>{};
   final Set<int> _reportedPages = <int>{};
@@ -87,16 +87,25 @@ class PageRenderer extends ChangeNotifier {
     final ui.Rect near = viewport.horizontal
         ? ui.Rect.fromLTRB(view.left - margin, view.top, view.right + margin, view.bottom)
         : ui.Rect.fromLTRB(view.left, view.top - margin, view.right, view.bottom + margin);
-    // Insertion order is the rendering order.
+    // Finish visible tiles while the worker still holds that page's decoded scan.
     final Map<TileKey, _Job> wanted = <TileKey, _Job>{};
+    final int current = viewport.currentPage;
+    // No visible page stays blank while another one gets its sharp tiles.
+    final ({int first, int last}) visible = viewport.visiblePages();
+    for (int page = visible.first; page <= visible.last; page++) {
+      if (page != current) _addPreview(wanted, viewport, page);
+    }
     for (final (ui.Rect area, double extra) in <(ui.Rect, double)>[(view, 0), (near, margin)]) {
+      if (!settled && extra > 0) break;
       final ({int first, int last}) pages = viewport.visiblePages(extra);
-      for (int page = pages.first; page <= pages.last; page++) {
+      void addPage(int page) {
         _addPreview(wanted, viewport, page);
+        if (settled) _addTiles(wanted, viewport, page, area);
       }
-      if (!settled) continue;
+
+      if (current >= pages.first && current <= pages.last) addPage(current);
       for (int page = pages.first; page <= pages.last; page++) {
-        _addTiles(wanted, viewport, page, area);
+        if (page != current) addPage(page);
       }
     }
 
@@ -136,14 +145,21 @@ class PageRenderer extends ChangeNotifier {
     if (shown.width <= 0 || shown.height <= 0) return;
     final int pageWidth = _pixels(_pageSizes[page].width * scale);
     final int pageHeight = _pixels(_pageSizes[page].height * scale);
-    int tileAt(double position) => (position * _devicePixelRatio / tileSize).floor();
+    // Avoid interpreting a whole page again for a narrow strip at the right.
+    final int tileWidth = pageWidth <= tileSize + tileSize ~/ 8 ? pageWidth : tileSize;
+    final int tileHeight = math.min(tileSize, tileSize * tileSize ~/ tileWidth);
+    int columnAt(double position) => (position * _devicePixelRatio / tileWidth).floor();
+    int rowAt(double position) => (position * _devicePixelRatio / tileHeight).floor();
     final int lastColumn = math.min(
-      tileAt(shown.right - pageRect.left),
-      (pageWidth - 1) ~/ tileSize,
+      columnAt(shown.right - pageRect.left),
+      (pageWidth - 1) ~/ tileWidth,
     );
-    final int lastRow = math.min(tileAt(shown.bottom - pageRect.top), (pageHeight - 1) ~/ tileSize);
-    for (int row = tileAt(shown.top - pageRect.top); row <= lastRow; row++) {
-      for (int column = tileAt(shown.left - pageRect.left); column <= lastColumn; column++) {
+    final int lastRow = math.min(
+      rowAt(shown.bottom - pageRect.top),
+      (pageHeight - 1) ~/ tileHeight,
+    );
+    for (int row = rowAt(shown.top - pageRect.top); row <= lastRow; row++) {
+      for (int column = columnAt(shown.left - pageRect.left); column <= lastColumn; column++) {
         final TileKey key = TileKey(
           page: page,
           scale: scale,
@@ -155,10 +171,10 @@ class PageRenderer extends ChangeNotifier {
           key,
           () => _Job(
             key,
-            x: column * tileSize,
-            y: row * tileSize,
-            width: math.min(tileSize, pageWidth - column * tileSize),
-            height: math.min(tileSize, pageHeight - row * tileSize),
+            x: column * tileWidth,
+            y: row * tileHeight,
+            width: math.min(tileWidth, pageWidth - column * tileWidth),
+            height: math.min(tileHeight, pageHeight - row * tileHeight),
           ),
         );
       }
@@ -178,13 +194,15 @@ class PageRenderer extends ChangeNotifier {
   }
 
   void _pump() {
-    while (_active.length < maxConcurrent && _queue.isNotEmpty) {
-      unawaited(_run(_queue.removeAt(0)));
-    }
+    // Each document has one render worker. Keep the next request here until
+    // that worker is free so a jump can still replace it during a slow render.
+    if (_rendering != null || _active.length >= maxConcurrent || _queue.isEmpty) return;
+    final _Job job = _queue.removeAt(0);
+    _active[job.key] = _rendering = job;
+    unawaited(_run(job));
   }
 
-  Future<void> _run(_Job job) async {
-    _active[job.key] = job;
+  Future<Uint8List?> _render(_Job job) async {
     try {
       final PdfRenderTask task = job.task = _document!.render(
         PdfRenderRequest(
@@ -197,7 +215,18 @@ class PageRenderer extends ChangeNotifier {
           dark: job.key.dark,
         ),
       );
-      final Uint8List? pixels = await task.pixels;
+      return await task.pixels;
+    } finally {
+      if (_rendering == job) {
+        _rendering = null;
+        _pump();
+      }
+    }
+  }
+
+  Future<void> _run(_Job job) async {
+    try {
+      final Uint8List? pixels = await _render(job);
       if (pixels != null && !job.cancelled) {
         final ui.Image image = await decodePixels(pixels, job.width, job.height);
         if (job.cancelled) {
@@ -235,6 +264,7 @@ class PageRenderer extends ChangeNotifier {
   /// Drops every image and pending render, and forgets failures.
   void reset() {
     _queue = <_Job>[];
+    _rendering = null;
     _active.values.toList().forEach(_cancel);
     _failed.clear();
     _reportedPages.clear();

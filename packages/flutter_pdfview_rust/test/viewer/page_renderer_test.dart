@@ -73,32 +73,83 @@ void main() {
     expect(tasks.map((FakeRenderTask task) => task.request.pageIndex).toSet(), <int>{0, 1});
   });
 
+  test('fits a narrow right edge into the first column within the tile byte budget', () async {
+    final Rig rig = Rig(ratio: 2.7)..update();
+    await rig.finish();
+    final requests = rig.document.tasks
+        .map((task) => task.request)
+        .where((request) => request.pageIndex == 0 && request.scale == 2.7);
+    expect(requests.map((r) => (r.x, r.y, r.width, r.height)), [
+      (0, 0, 1080, 970),
+      (0, 970, 1080, 650),
+    ]);
+    rig.renderer.dispose();
+  });
+
   test('a page that is small on screen needs no tiles', () async {
     final Rig rig = Rig(ratio: 1)..update();
     await rig.finish();
     expect(rig.cached.every((TileKey key) => key.isPreview && key.scale == 1), isTrue);
   });
 
-  test('does only a few renders at a time', () {
-    final Rig rig = Rig(pageSizes: List<ui.Size>.filled(50, const ui.Size(400, 50)))
-      ..engine.renderGate = Completer<void>()
-      ..update();
+  test('overlaps rendering with a bounded number of uploads', () async {
+    final Rig rig = Rig(pageSizes: List<ui.Size>.filled(50, const ui.Size(400, 50)));
+    final Completer<void> gate = rig.decoder.gate = Completer<void>();
+    rig.update();
+    await pumpEventQueue();
     expect(rig.document.tasks, hasLength(PageRenderer.maxConcurrent));
+    gate.complete();
+    await rig.finish();
     rig.renderer.dispose();
   });
 
-  test('cancels what is no longer needed and discards its result', () async {
+  test('two jumps during a render send only the final destination next', () async {
     final Rig rig = Rig(pageSizes: List<ui.Size>.filled(100, const ui.Size(400, 600)));
     final Completer<void> gate = rig.engine.renderGate = Completer<void>();
     rig.update();
-    final List<FakeRenderTask> stale = rig.document.tasks.toList();
-    rig.viewport.scrollTo(rig.viewport.pageOffset(50));
-    rig.update();
-    expect(stale.every((FakeRenderTask task) => task.cancelled), isTrue);
-    expect(rig.document.tasks.last.request.pageIndex, greaterThan(48));
+    for (final int page in [20, 50]) {
+      rig.viewport.scrollTo(rig.viewport.pageOffset(page));
+      rig.update();
+    }
+    expect(rig.document.tasks.single.cancelled, isTrue);
     gate.complete();
     await rig.finish();
+    expect(rig.document.tasks[1].request.pageIndex, 50);
     expect(rig.cached.any((TileKey key) => key.page < 48), isFalse);
+    rig.renderer.dispose();
+  });
+
+  test('a settled zoom goes straight from the visible preview to its new tiles', () async {
+    final Rig rig = Rig();
+    final Completer<void> gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    rig.viewport.zoomTo(3, ui.Offset.zero);
+    rig.update(settled: false);
+    rig.update();
+    expect(rig.document.tasks.single.cancelled, isFalse);
+    gate.complete();
+    await rig.finish();
+    expect(rig.document.tasks[1].request.scale, 6);
+    rig.renderer.dispose();
+  });
+
+  test('previews every visible page, then finishes the current one', () async {
+    final Rig rig = Rig();
+    rig.viewport.scrollTo(const ui.Offset(0, 450));
+    rig.update();
+    await rig.finish();
+    final requests = rig.document.tasks.map((task) => task.request);
+    expect(requests.take(3).map((r) => (r.pageIndex, r.height)), [(0, 768), (1, 768), (1, 1024)]);
+    expect(requests.skip(3).any((r) => r.pageIndex == 1 && r.y == 1024), isTrue);
+    rig.renderer.dispose();
+  });
+
+  test('only visible previews start during a zoom', () async {
+    final Rig rig = Rig()..update(settled: false);
+    await rig.finish();
+    expect(rig.document.tasks.single.request.pageIndex, 0);
+    expect(rig.cached.single.isPreview, isTrue);
+    rig.renderer.dispose();
   });
 
   test('renders anew only once a zoom has settled', () async {

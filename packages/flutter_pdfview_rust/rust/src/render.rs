@@ -1,3 +1,5 @@
+mod scan;
+
 use std::sync::Arc;
 
 use hayro::hayro_interpret::{InterpreterSettings, TransformExt};
@@ -25,29 +27,43 @@ struct Local<'a> {
     cache: RenderCache<'a>,
     page: usize,
     uses: u8,
+    scan: Option<scan::Scan<'a>>,
 }
 
 impl<'a> Local<'a> {
     fn draw(&mut self, pdf: &'a Pdf, tile: Tile) -> Result<Pixmap, i32> {
+        let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
+        if self.page != tile.index || self.uses == 0 {
+            self.scan = scan::Scan::new(page);
+        }
         if self.page != tile.index || self.uses >= 64 {
             self.cache = RenderCache::new();
             self.page = tile.index;
             self.uses = 0;
         }
         self.uses += 1;
-        let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
         let transform = Affine::translate((-f64::from(tile.x), -f64::from(tile.y)))
             * Affine::scale(f64::from(tile.scale))
             * page.initial_transform(true).to_kurbo();
         let mut context = RenderContext::new(tile.width, tile.height);
-        render_into(
-            page,
-            &self.cache,
-            &InterpreterSettings::default(),
-            &RenderSettings::default(),
-            &mut context,
-            transform,
-        );
+        if self
+            .scan
+            .as_mut()
+            .is_some_and(|scan| !scan.draw(page, &mut context, transform))
+        {
+            self.scan = None;
+            context = RenderContext::new(tile.width, tile.height);
+        }
+        if self.scan.is_none() {
+            render_into(
+                page,
+                &self.cache,
+                &InterpreterSettings::default(),
+                &RenderSettings::default(),
+                &mut context,
+                transform,
+            );
+        }
         context.flush();
         let mut pixmap = Pixmap::new(tile.width, tile.height);
         context.render_with(

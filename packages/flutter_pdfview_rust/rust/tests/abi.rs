@@ -376,6 +376,45 @@ const ROOT: &str = "<< /Type /Catalog /Pages 2 0 R >>";
 const TREE: &str = "<< /Type /Pages /Count 1 /Kids [3 0 R] >>";
 
 #[test]
+fn concurrent_scan_caches_belong_to_their_document() {
+    fn scan(value: &str) -> Doc {
+        Doc::new(
+            &pdf(&[
+                ROOT,
+                TREE,
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 16 16] /Contents 4 0 R
+                    /Resources << /XObject << /Scan 5 0 R >> >> >>",
+                &stream("", "q 16 0 0 16 0 0 cm /Scan Do Q"),
+                &stream(
+                    "/Type /XObject /Subtype /Image /Width 16 /Height 16
+                    /ColorSpace /DeviceGray /BitsPerComponent 8",
+                    &value.repeat(256),
+                ),
+            ]),
+            None,
+        )
+    }
+
+    let first = scan("a");
+    let second = scan("z");
+    std::thread::scope(|scope| {
+        for (doc, gray) in [(&first, b'a'), (&second, b'z')] {
+            scope.spawn(move || {
+                for scale in [0.5, 1., 2.5, 1.] {
+                    let pixels = doc.render(0, scale, [0, 0, 8, 8], 0);
+                    assert_eq!(pixels, [gray, gray, gray, 255].repeat(64));
+                }
+            });
+        }
+    });
+    drop(first);
+    assert_eq!(
+        second.render(0, 1., [3, 4, 1, 1], 0),
+        [b'z', b'z', b'z', 255]
+    );
+}
+
+#[test]
 fn dark_and_out_of_page_pixels() {
     let doc = Doc::new(
         &pdf(&[

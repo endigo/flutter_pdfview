@@ -170,6 +170,7 @@ version = "0.2.1"
 dependencies = [
  "hayro",
  "miniz_oxide 0.8.9",
+ "pic-scale",
  "self_cell",
  "serde",
  "serde_json",
