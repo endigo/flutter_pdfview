@@ -30,6 +30,24 @@ void main() {
     height: 600,
   );
 
+  test('opens a file URI with a password and draws after truncation', () async {
+    final Directory dir = await Directory.systemTemp.createTemp('pdfview');
+    addTearDown(() => dir.delete(recursive: true));
+    final File file = File('${dir.path}/文 #1.pdf');
+    await file.writeAsBytes(fixture('demo-protected.pdf'));
+    final PdfFileEngine files = engine as PdfFileEngine;
+    final String uri = file.uri.toString();
+    await expectLater(files.openFile(uri), failsWith(PdfEngineError.passwordMissing));
+    await expectLater(
+      files.openFile(uri, password: 'wrong'),
+      failsWith(PdfEngineError.passwordIncorrect),
+    );
+    final PdfEngineDocument doc = await files.openFile(uri, password: 'hunter2');
+    addTearDown(doc.close);
+    await file.writeAsBytes(<int>[]);
+    expect(await doc.render(firstPage).pixels, hasLength(400 * 600 * 4));
+  });
+
   test('opens every readable fixture', () async {
     const Map<String, int> pages = <String, int>{
       'coast.pdf': 5,

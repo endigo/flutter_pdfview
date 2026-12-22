@@ -7,7 +7,7 @@ const module = new WebAssembly.Module(
 );
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const api = new WebAssembly.Instance(module).exports;
-assert.equal(api.fpv_abi_version(), 2);
+assert.equal(api.fpv_abi_version(), 3);
 assert.equal(api.fpv_open(api.memory.buffer.byteLength, 10, 0, 0), -5);
 
 function copy(bytes) {
@@ -16,6 +16,9 @@ function copy(bytes) {
   new Uint8Array(api.memory.buffer, ptr, bytes.length).set(bytes);
   return ptr;
 }
+
+assert.equal(api.fpv_alloc((512 << 20) + 1), 0);
+assert.equal(api.fpv_open_buffer(0, (512 << 20) + 1, 0, 0), -6);
 
 const password = copy(Buffer.from('hunter2'));
 const outputs = api.fpv_alloc(8);
@@ -59,7 +62,9 @@ let pages = 0;
 for (const file of readdirSync(assets).filter(name => name.endsWith('.pdf'))) {
   const data = readFileSync(assets + '/' + file);
   const ptr = copy(data);
-  let doc = api.fpv_open(ptr, data.length, 0, 0);
+  let doc = file === 'demo-protected.pdf'
+    ? api.fpv_open(ptr, data.length, 0, 0)
+    : api.fpv_open_buffer(ptr, data.length, 0, 0);
   if (file === 'demo-protected.pdf') {
     assert.equal(doc, -2);
     assert.equal(api.fpv_open(ptr, data.length, password, 6), -3);

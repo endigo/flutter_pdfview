@@ -15,6 +15,12 @@ abstract interface class PdfEngine {
   Future<PdfEngineDocument> open(Uint8List bytes, {String? password});
 }
 
+/// Native engines can read a path without staging the document in Dart.
+abstract interface class PdfFileEngine implements PdfEngine {
+  /// Opens a file or a supported local URI.
+  Future<PdfEngineDocument> openFile(String path, {String? password});
+}
+
 /// An open document.
 ///
 /// Every method completes with a [PdfEngineException] after [close].

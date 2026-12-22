@@ -30,13 +30,28 @@ final void Function(Pointer<Uint8>, int) fpvFree =
         ) ??
     native.fpvFree;
 
-/// `fpv_open`.
-final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int) fpvOpen =
+/// `fpv_alloc`.
+final Pointer<Uint8> Function(int) fpvAlloc =
+    _android?.lookupFunction<Pointer<Uint8> Function(Size), Pointer<Uint8> Function(int)>(
+      'fpv_alloc',
+    ) ??
+    native.fpvAlloc;
+
+/// `fpv_open_buffer`.
+final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int) fpvOpenBuffer =
     _android?.lookupFunction<
       Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
       int Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
-    >('fpv_open') ??
-    native.fpvOpen;
+    >('fpv_open_buffer') ??
+    native.fpvOpenBuffer;
+
+/// `fpv_open_path`.
+final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int) fpvOpenPath =
+    _android?.lookupFunction<
+      Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+      int Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
+    >('fpv_open_path') ??
+    native.fpvOpenPath;
 
 /// `fpv_close`.
 final void Function(int) fpvClose =

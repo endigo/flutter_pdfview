@@ -6,7 +6,7 @@
 // views, so memory views are always re-created after every wasm call.
 'use strict';
 
-const EXPECTED_ABI_VERSION = 2;
+const EXPECTED_ABI_VERSION = 3;
 const ERR_ARGUMENT = -5;
 const MAX_RENDER_DIM = 8192;
 
@@ -14,7 +14,7 @@ const REQUIRED_EXPORTS = [
   'fpv_abi_version',
   'fpv_alloc',
   'fpv_free',
-  'fpv_open',
+  'fpv_open_buffer',
   'fpv_close',
   'fpv_page_count',
   'fpv_page_sizes',
@@ -178,10 +178,15 @@ async function handleInit(msg) {
 
 function handleOpen(msg) {
   const bytes = new Uint8Array(msg.data);
-  // Allocate at least 1 byte so empty input passes a non-null pointer and
-  // lets the engine classify it as ERR_INVALID rather than ERR_ARGUMENT.
-  const dataAllocLen = Math.max(1, bytes.byteLength);
-  const dataPtr = alloc(dataAllocLen);
+  const dataAllocLen = bytes.byteLength;
+  if (!dataAllocLen) return { reply: { id: msg.id, ok: false, abiError: -1 } };
+  if (dataAllocLen > 512 * 1024 * 1024) {
+    return { reply: { id: msg.id, ok: false, abiError: -6, message: 'PDF exceeds 512 MiB.' } };
+  }
+  const dataPtr = exports.fpv_alloc(dataAllocLen) >>> 0;
+  if (!dataPtr) {
+    return { reply: { id: msg.id, ok: false, abiError: -100, message: 'Cannot allocate PDF buffer.' } };
+  }
 
   let pwPtr = 0;
   let pwLen = 0;
@@ -189,9 +194,7 @@ function handleOpen(msg) {
   let handle = 0;
 
   try {
-    if (bytes.byteLength > 0) {
-      u8().set(bytes, dataPtr);
-    }
+    u8().set(bytes, dataPtr);
 
     if (msg.password !== null && msg.password !== undefined) {
       const pwBytes = textEncoder.encode(msg.password);
@@ -204,7 +207,7 @@ function handleOpen(msg) {
       }
     }
 
-    handle = exports.fpv_open(dataPtr, bytes.byteLength, pwPtr, pwLen) | 0;
+    handle = exports.fpv_open_buffer(dataPtr, bytes.byteLength, pwPtr, pwLen) | 0;
   } finally {
     free(pwPtr, pwAllocLen);
     free(dataPtr, dataAllocLen);

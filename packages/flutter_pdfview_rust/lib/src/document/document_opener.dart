@@ -28,9 +28,12 @@ class DocumentOpener {
 
   PdfEngine? _engine;
 
-  /// Reads the whole source.
-  Future<Uint8List> read() => _describingFailures(() async {
-    if (filePath case final String path) return readDocumentFile(path);
+  /// Reads bytes only when the engine cannot open the source directly.
+  Future<Uint8List?> read() => _describingFailures(() async {
+    if (filePath case final String path) {
+      if ((_engine ??= _loadEngine()) is PdfFileEngine) return null;
+      return readDocumentFile(path);
+    }
     if (assetPath case final String asset) return _readAsset(asset);
     final Uint8List? data = pdfData;
     if (data == null) {
@@ -48,13 +51,14 @@ class DocumentOpener {
     return data;
   });
 
-  /// Opens the document in [bytes]. An empty [password] counts as none.
-  Future<PdfEngineDocument> open(Uint8List bytes, {String? password}) =>
+  /// Opens [bytes] or the native file. An empty [password] counts as none.
+  Future<PdfEngineDocument> open(Uint8List? bytes, {String? password}) =>
       _describingFailures(() async {
-        final PdfEngineDocument document = await (_engine ??= _loadEngine()).open(
-          bytes,
-          password: password == null || password.isEmpty ? null : password,
-        );
+        final PdfEngine engine = _engine ??= _loadEngine();
+        final String? secret = password == null || password.isEmpty ? null : password;
+        final PdfEngineDocument document = bytes == null
+            ? await (engine as PdfFileEngine).openFile(filePath!, password: secret)
+            : await engine.open(bytes, password: secret);
         if (document.pageSizes.isNotEmpty) return document;
         closeUnused(document);
         throw const PdfDocumentException(PdfDocumentError.invalid, 'PDF has no pages.');

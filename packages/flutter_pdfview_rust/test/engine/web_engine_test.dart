@@ -142,14 +142,15 @@ final Uint8List _demoLandscapePdf = base64Decode(
   'ZWYKMzYwNAolJUVPRgo=',
 );
 
-// Minimal valid 296-byte WebAssembly module implementing the fpv_* ABI whose
+// Minimal valid 303-byte WebAssembly module implementing the fpv_* ABI whose
 // fpv_render executes `unreachable`, triggering a real WebAssembly.RuntimeError.
 final Uint8List _trappingWasm = base64Decode(
   'AGFzbQEAAAABMAdgAAF/YAF/AX9gAn9/AGAEf39/fwF/YAF/AGADf39/AX9gCn9/fX9/f39/f38BfwML'
-  'CgABAgMEAQUGAwMFAwEAAQeoAQwGbWVtb3J5AgAPZnB2X2FiaV92ZXJzaW9uAAAJZnB2X2FsbG9jAAEI'
-  'ZnB2X2ZyZWUAAghmcHZfb3BlbgADCWZwdl9jbG9zZQAEDmZwdl9wYWdlX2NvdW50AAUOZnB2X3BhZ2Vf'
-  'c2l6ZXMABgpmcHZfcmVuZGVyAAcNZnB2X3BhZ2VfdGV4dAAIDmZwdl9wYWdlX2xpbmtzAAkLZnB2X291'
-  'dGxpbmUABgovCgQAQQILBQBBwAALAgALBABBAQsCAAsEAEEBCwQAQQILAwAACwQAQXsLBABBews=',
+  'CgABAgMEAQUGAwMFAwEAAQevAQwGbWVtb3J5AgAPZnB2X2FiaV92ZXJzaW9uAAAJZnB2X2FsbG9jAAEI'
+  'ZnB2X2ZyZWUAAg9mcHZfb3Blbl9idWZmZXIAAwlmcHZfY2xvc2UABA5mcHZfcGFnZV9jb3VudAAFDmZw'
+  'dl9wYWdlX3NpemVzAAYKZnB2X3JlbmRlcgAHDWZwdl9wYWdlX3RleHQACA5mcHZfcGFnZV9saW5rcwAJ'
+  'C2Zwdl9vdXRsaW5lAAYKLwoEAEEDCwUAQcAACwIACwQAQQELAgALBABBAQsEAEECCwMAAAsEAEF7CwQA'
+  'QXsL',
 );
 
 Matcher _isEngineError(PdfEngineError error) =>
@@ -281,7 +282,7 @@ void main() {
     test('oversized input leaves other documents usable', () async {
       final doc = await engine.open(_demoTextPdf);
       addTearDown(doc.close);
-      final oversized = JSUint8Array.withLength(256 * 1024 * 1024 + 1);
+      final oversized = JSUint8Array.withLength(512 * 1024 * 1024 + 1);
       await expectLater(
         engine.open(oversized.toDart),
         throwsA(_isEngineError(PdfEngineError.invalidArgument)),

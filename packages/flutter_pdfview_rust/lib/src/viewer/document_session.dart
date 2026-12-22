@@ -53,7 +53,7 @@ class DocumentSession {
     final int attempt = ++_attempt;
     this.password = password;
     try {
-      final Uint8List bytes = _bytes ?? await _opener.read();
+      final Uint8List? bytes = _bytes ?? await _opener.read();
       if (attempt != _attempt) return false;
       _bytes = bytes;
       final PdfEngineDocument document = await _opener.open(bytes, password: password);

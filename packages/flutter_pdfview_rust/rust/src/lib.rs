@@ -10,15 +10,21 @@ use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, page::Page};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData, page::Page};
 
 const ERR_INVALID: i32 = -1;
 const ERR_PASSWORD_MISSING: i32 = -2;
 const ERR_PASSWORD_INCORRECT: i32 = -3;
 const ERR_UNSUPPORTED_ENCRYPTION: i32 = -4;
 const ERR_ARGUMENT: i32 = -5;
+const ERR_TOO_LARGE: i32 = -6;
+const ERR_FILE: i32 = -7;
 const ERR_INTERNAL: i32 = -100;
-const MAX_BYTES: usize = 256 * 1024 * 1024;
+const MAX_BYTES: usize = if cfg!(target_pointer_width = "32") {
+    512 << 20
+} else {
+    1024 << 20
+};
 
 struct Document {
     pdf: Arc<Pdf>,
@@ -84,18 +90,19 @@ fn valid<T>(ptr: *const T, count: usize) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fpv_abi_version() -> u32 {
-    2
+    3
 }
 
 // Keep ownership until a matching free. Never reconstruct a Vec from caller data.
-static BUFFERS: LazyLock<Mutex<BTreeMap<usize, Vec<u8>>>> = LazyLock::new(Mutex::default);
+type Buffers = BTreeMap<usize, Arc<Vec<u8>>>;
+static BUFFERS: LazyLock<Mutex<Buffers>> = LazyLock::new(Mutex::default);
 
 fn share(mut bytes: Vec<u8>) -> *mut u8 {
     let ptr = bytes.as_mut_ptr();
     BUFFERS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(ptr.addr(), bytes);
+        .insert(ptr.addr(), Arc::new(bytes));
     ptr
 }
 
@@ -135,50 +142,141 @@ pub unsafe extern "C" fn fpv_open(
     password_len: usize,
 ) -> i32 {
     guard(|| {
-        if !valid(data, len)
-            || len > MAX_BYTES
-            || password_len > 65536
-            || (password_len != 0 && !valid(password, password_len))
-        {
+        if len > MAX_BYTES {
+            return Err(ERR_TOO_LARGE);
+        }
+        if !valid(data, len) {
             return Err(ERR_ARGUMENT);
         }
         let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-        if bytes.is_empty() {
-            return Err(ERR_INVALID);
-        }
-        let given = !password.is_null();
-        let password = if given {
-            std::str::from_utf8(unsafe { std::slice::from_raw_parts(password, password_len) })
-                .map_err(|_| ERR_ARGUMENT)?
-        } else {
-            ""
-        };
+        let password = unsafe { password_str(password, password_len) }?;
         let mut owned = Vec::new();
         owned.try_reserve_exact(len).map_err(|_| ERR_INTERNAL)?;
         owned.extend_from_slice(bytes);
-        let pdf = Pdf::new_with_password(owned, password).map_err(|error| match error {
-            LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
-                ERR_UNSUPPORTED_ENCRYPTION
-            }
-            LoadPdfError::Decryption(DecryptionError::PasswordProtected) if given => {
-                ERR_PASSWORD_INCORRECT
-            }
-            LoadPdfError::Decryption(DecryptionError::PasswordProtected) => ERR_PASSWORD_MISSING,
-            LoadPdfError::Decryption(DecryptionError::InvalidEncryption)
-            | LoadPdfError::Invalid => ERR_INVALID,
-        })?;
-        limits::document(&pdf)?;
-        let doc = Arc::new(Document {
-            checks: (0..pdf.pages().len()).map(|_| OnceLock::new()).collect(),
-            pdf: Arc::new(pdf),
-            cache: render::Cache::default(),
-        });
-        let mut registry = registry();
-        let handle = registry.next.checked_add(1).ok_or(ERR_INTERNAL)?;
-        registry.next = handle;
-        registry.docs.insert(handle, doc);
-        Ok(handle)
+        open(owned.into(), password)
     })
+}
+
+/// # Safety
+/// Stop writing to the allocation before this call. Only fpv_free may
+/// subsequently use the pointer. The password must be readable or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fpv_open_buffer(
+    data: *const u8,
+    len: usize,
+    password: *const u8,
+    password_len: usize,
+) -> i32 {
+    guard(|| {
+        if len > MAX_BYTES {
+            return Err(ERR_TOO_LARGE);
+        }
+        let bytes = BUFFERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&data.addr())
+            .filter(|b| b.len() == len)
+            .cloned()
+            .ok_or(ERR_ARGUMENT)?;
+        open(bytes.into(), unsafe {
+            password_str(password, password_len)
+        }?)
+    })
+}
+
+/// # Safety
+/// The path and optional password must be readable UTF-8 for their lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fpv_open_path(
+    path: *const u8,
+    len: usize,
+    password: *const u8,
+    password_len: usize,
+) -> i32 {
+    guard(|| {
+        if !valid(path, len) || len == 0 {
+            return Err(ERR_ARGUMENT);
+        }
+        let path = std::str::from_utf8(unsafe { std::slice::from_raw_parts(path, len) })
+            .map_err(|_| ERR_ARGUMENT)?;
+        let password = unsafe { password_str(password, password_len) }?;
+        open(snapshot(path)?.into(), password)
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn snapshot(_: &str) -> Result<Vec<u8>, i32> {
+    Err(ERR_FILE)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn snapshot(path: &str) -> Result<Vec<u8>, i32> {
+    use std::fs::File;
+    use std::io::Read;
+
+    // Even a private mapping can fault if another process truncates the file.
+    let file = File::open(path).map_err(|_| ERR_FILE)?;
+    let metadata = file.metadata().map_err(|_| ERR_FILE)?;
+    if !metadata.is_file() {
+        return Err(ERR_FILE);
+    }
+    if metadata.len() > MAX_BYTES as u64 {
+        return Err(ERR_TOO_LARGE);
+    }
+    let len = metadata.len() as usize;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len).map_err(|_| ERR_INTERNAL)?;
+    let read = file
+        .take(metadata.len())
+        .read_to_end(&mut bytes)
+        .map_err(|_| ERR_FILE)?;
+    if read != len {
+        return Err(ERR_FILE);
+    }
+    Ok(bytes)
+}
+
+unsafe fn password_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, i32> {
+    if ptr.is_null() && len == 0 {
+        return Ok(None);
+    }
+    if len > 65536 || !valid(ptr, len) {
+        return Err(ERR_ARGUMENT);
+    }
+    std::str::from_utf8(unsafe { std::slice::from_raw_parts(ptr, len) })
+        .map(Some)
+        .map_err(|_| ERR_ARGUMENT)
+}
+
+fn open(owned: PdfData, password: Option<&str>) -> Result<i32, i32> {
+    if owned.as_ref().is_empty() {
+        return Err(ERR_INVALID);
+    }
+    let given = password.is_some();
+    let password = password.unwrap_or_default();
+    let pdf = Pdf::new_with_password(owned, password).map_err(|error| match error {
+        LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
+            ERR_UNSUPPORTED_ENCRYPTION
+        }
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) if given => {
+            ERR_PASSWORD_INCORRECT
+        }
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) => ERR_PASSWORD_MISSING,
+        LoadPdfError::Decryption(DecryptionError::InvalidEncryption) | LoadPdfError::Invalid => {
+            ERR_INVALID
+        }
+    })?;
+    limits::document(&pdf)?;
+    let doc = Arc::new(Document {
+        checks: (0..pdf.pages().len()).map(|_| OnceLock::new()).collect(),
+        pdf: Arc::new(pdf),
+        cache: render::Cache::default(),
+    });
+    let mut registry = registry();
+    let handle = registry.next.checked_add(1).ok_or(ERR_INTERNAL)?;
+    registry.next = handle;
+    registry.docs.insert(handle, doc);
+    Ok(handle)
 }
 
 #[unsafe(no_mangle)]
