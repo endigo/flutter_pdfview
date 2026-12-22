@@ -199,7 +199,7 @@ void main() {
   test('a settled zoom goes straight from the visible preview to its new tiles', () async {
     final Rig rig = Rig();
     final Completer<void> gate = rig.engine.renderGate = Completer<void>();
-    rig.update(settled: false);
+    rig.update(opening: true);
     rig.viewport.zoomTo(3, ui.Offset.zero);
     rig.update(settled: false);
     rig.update();
@@ -224,6 +224,24 @@ void main() {
     gate.complete();
     await rig.finish();
     expect(tasks.map((task) => task.request.pageIndex), [0, 3, 2, 1]);
+    rig.renderer.dispose();
+  });
+
+  test('idle prefetch after a jump preserves the current page worker', () async {
+    final rig = Rig(
+      pageSizes: List.filled(12, const ui.Size(400, 600)),
+      size: const ui.Size(400, 830),
+    )..update();
+    await rig.finish();
+    rig.viewport.scrollTo(rig.viewport.pageOffset(6));
+    rig.update();
+    await rig.finish();
+    final pages = rig.document.tasks.map((task) => task.request.pageIndex);
+    expect(pages, [0, 1, 6, 7, 5]);
+    rig.viewport.scrollTo(rig.viewport.offset + const ui.Offset(0, 2));
+    rig.update();
+    await rig.finish();
+    expect(pages.last, 8);
     rig.renderer.dispose();
   });
 
