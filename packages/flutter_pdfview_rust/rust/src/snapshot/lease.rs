@@ -35,7 +35,10 @@ struct OwnerEx {
     pid: libc::pid_t,
 }
 
-pub(crate) struct Original(Arc<Leased>);
+pub(crate) struct Original {
+    leased: Arc<Leased>,
+    index_view: Weak<View>,
+}
 
 pub(super) fn map(file: &File, len: u64, cache: &Path) -> io::Result<Input> {
     if !on_local_disk(file) {
@@ -56,24 +59,39 @@ pub(super) fn map(file: &File, len: u64, cache: &Path) -> io::Result<Input> {
             regions: Vec::new(),
         }),
     });
-    let view = leased.lock().map_original(&leased)?;
+    let view = Arc::new(leased.lock().map_original(&leased)?);
+    // Page dictionaries can be separated by megabytes of image data.
+    // Reading ahead for each fault during indexing pulls in those images.
+    view.mapping.advise(libc::MADV_RANDOM);
     watcher.watch(&leased);
     Ok(Input {
-        data: Arc::new(view).into(),
-        backing: Backing::Original(Original(leased)),
+        backing: Backing::Original(Original {
+            leased,
+            index_view: Arc::downgrade(&view),
+        }),
+        data: view.into(),
     })
+}
+
+impl Drop for Original {
+    fn drop(&mut self) {
+        // Rendering reads whole streams. Appended views already use the default.
+        if let Some(view) = self.index_view.upgrade() {
+            view.mapping.advise(libc::MADV_NORMAL);
+        }
+    }
 }
 
 impl Original {
     /// Before a break, only the last partial page and the tail go to the private
     /// file; the rest still maps the leased original.
     pub fn append(self, len: usize, tail: &[u8]) -> Result<PdfData, i32> {
-        let leased = self.0;
+        let leased = &self.leased;
         let mut state = leased.lock();
         debug_assert_eq!(len, state.len);
         let view = state
-            .map_appended(&leased, tail)
-            .or_else(|_| state.map_original(&leased))
+            .map_appended(leased, tail)
+            .or_else(|_| state.map_original(leased))
             .map_err(|_| ERR_INTERNAL)?;
         drop(state);
         Ok(Arc::new(view).into())
@@ -81,7 +99,7 @@ impl Original {
 
     #[cfg(test)]
     pub fn is_leased(&self) -> bool {
-        self.0.lock().lease.is_some()
+        self.leased.lock().lease.is_some()
     }
 }
 
@@ -311,6 +329,10 @@ impl Mapping {
         }
         let address = NonNull::new(address.cast()).ok_or(io::ErrorKind::InvalidData)?;
         Ok(Self { address, len })
+    }
+
+    fn advise(&self, advice: libc::c_int) {
+        unsafe { libc::madvise(self.address.as_ptr().cast(), self.len, advice) };
     }
 
     fn replace(&self, len: usize, file: &File) -> io::Result<()> {
