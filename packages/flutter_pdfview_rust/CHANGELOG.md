@@ -1,3 +1,8 @@
+## 0.1.5
+
+- **Web fix**: PDFs did not open on the web, because 0.1.3 and 0.1.4 were published without the
+  WebAssembly engine
+
 ## 0.1.4
 
 - `onTap`, `onPageTap` and `onAnnotationTap` no longer wait 300 ms for a second tap where a
