@@ -40,7 +40,9 @@ class PageRenderer extends ChangeNotifier {
   PdfEngineDocument? _document;
   List<ui.Size> _pageSizes = const <ui.Size>[];
   final Map<TileKey, _Job> _active = <TileKey, _Job>{};
-  _Job? _rendering;
+  static const int _workers = kIsWeb ? 1 : 2;
+  final List<_Job?> _rendering = List<_Job?>.filled(_workers, null);
+  Set<TileKey> _visible = <TileKey>{};
   int _pendingPixels = 0;
   List<_Job> _queue = <_Job>[];
   final Set<TileKey> _failed = <TileKey>{};
@@ -84,11 +86,10 @@ class PageRenderer extends ChangeNotifier {
     }
     final double offset = viewport.mainOffset;
     final double extent = viewport.horizontal ? viewport.size.width : viewport.size.height;
-    // Only prefetch on a scroll. A speculative page change evicts the worker's decoded scan.
     if (!settled || viewport.zoom != _zoom) {
       _prefetch = false;
     } else if (_lastOffset != null && offset != _lastOffset) {
-      _prefetch = (offset - _lastOffset!).abs() < extent;
+      _prefetch = !kIsWeb || (offset - _lastOffset!).abs() < extent;
     }
     _lastOffset = offset;
     if (settled) {
@@ -107,7 +108,10 @@ class PageRenderer extends ChangeNotifier {
     final Map<TileKey, _Job> wanted = <TileKey, _Job>{};
     final int current = viewport.currentPage;
     for (final (ui.Rect area, double extra) in <(ui.Rect, double)>[(view, 0), (near, margin)]) {
-      if (extra > 0 && !_prefetch) break;
+      if (extra > 0) {
+        _visible = wanted.keys.toSet();
+        if (!_prefetch) break;
+      }
       final (:int first, :int last) = viewport.visiblePages(extra);
       void addPage(int page) {
         final ui.Rect rect = viewport.pageRect(page);
@@ -119,7 +123,7 @@ class PageRenderer extends ChangeNotifier {
         final int height = _pixels(size.height);
         final bool whole =
             width <= _maxEdge && height <= _maxEdge && width * height <= _wholePagePixels;
-        if (!settled || opening || !whole) {
+        if (!settled || (opening && kIsWeb) || !whole) {
           _addPreview(wanted, page, scale);
         }
         if (!settled) return;
@@ -163,7 +167,8 @@ class PageRenderer extends ChangeNotifier {
     ];
     // When both pages need one draw each, finish on the current page so
     // a zoom can reuse its decoded scan.
-    if (settled &&
+    if (kIsWeb &&
+        settled &&
         !_prefetch &&
         !opening &&
         _queue.length == 2 &&
@@ -236,14 +241,18 @@ class PageRenderer extends ChangeNotifier {
   }
 
   void _pump() {
-    // Each document has one render worker. Keep the next request here until
-    // that worker is free so a jump can still replace it during a slow render.
-    if (_rendering != null || _active.length >= maxConcurrent || _queue.isEmpty) return;
-    if (_pendingPixels + _queue.first.pixels > _maxPixels) return;
-    final _Job job = _queue.removeAt(0);
-    _pendingPixels += job.pixels;
-    _active[job.key] = _rendering = job;
-    unawaited(_run(job));
+    // Keep work here until its native worker is free so jumps can replace it.
+    while (_active.length < maxConcurrent && _queue.isNotEmpty) {
+      final int index = _queue.indexWhere((job) => _rendering[job.worker] == null);
+      if (index < 0) return;
+      final _Job job = _queue[index];
+      if (!_visible.contains(job.key) && (index != 0 || _active.isNotEmpty)) return;
+      if (_pendingPixels + job.pixels > _maxPixels) return;
+      _queue.removeAt(index);
+      _pendingPixels += job.pixels;
+      _active[job.key] = _rendering[job.worker] = job;
+      unawaited(_run(job));
+    }
   }
 
   Future<Uint8List?> _render(_Job job) async {
@@ -261,8 +270,8 @@ class PageRenderer extends ChangeNotifier {
       );
       return await task.pixels;
     } finally {
-      if (_rendering == job) {
-        _rendering = null;
+      if (_rendering[job.worker] == job) {
+        _rendering[job.worker] = null;
         _pump();
       }
     }
@@ -308,7 +317,8 @@ class PageRenderer extends ChangeNotifier {
   /// Drops every image and pending render, and forgets failures.
   void reset() {
     _queue = <_Job>[];
-    _rendering = null;
+    _rendering.fillRange(0, _workers, null);
+    _visible.clear();
     _active.values.toList().forEach(_cancel);
     _grids.clear();
     _lastOffset = null;
@@ -335,6 +345,7 @@ class _Job {
   final int y;
   final int width;
   final int height;
+  int get worker => key.page % PageRenderer._workers;
   int get pixels => width * height;
   PdfRenderTask? task;
   bool cancelled = false;

@@ -64,27 +64,27 @@ class Rig {
 }
 
 void main() {
-  test('opening still shows a preview before the fitted page', () async {
+  test('opening draws a fitted page only once', () async {
     final Rig rig = Rig()..update(opening: true);
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request);
-    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [(0, 512, 768), (0, 800, 1200)]);
+    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [(0, 800, 1200)]);
     rig.renderer.dispose();
   });
 
-  test('a jump renders the fitted page once and scrolling resumes prefetch', () async {
+  test('a jump prefetches only after the fitted page uploads', () async {
     final Rig rig = Rig(ratio: 2.7)..update();
     await rig.finish();
+    final gate = rig.decoder.gate = Completer<void>();
     rig.viewport.scrollTo(rig.viewport.pageOffset(3));
     rig.update();
-    await rig.finish();
+    await pumpEventQueue();
     final requests = rig.document.tasks.map((task) => task.request);
     expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [
       (0, 1080, 1620),
       (3, 1080, 1620),
     ]);
-    rig.viewport.scrollTo(rig.viewport.offset + const ui.Offset(0, 2));
-    rig.update();
+    gate.complete();
     await rig.finish();
     expect(requests.map((r) => r.pageIndex), containsAll([2, 4]));
     rig.renderer.dispose();
@@ -199,7 +199,7 @@ void main() {
   test('a settled zoom goes straight from the visible preview to its new tiles', () async {
     final Rig rig = Rig();
     final Completer<void> gate = rig.engine.renderGate = Completer<void>();
-    rig.update(opening: true);
+    rig.update(settled: false);
     rig.viewport.zoomTo(3, ui.Offset.zero);
     rig.update(settled: false);
     rig.update();
@@ -210,15 +210,20 @@ void main() {
     rig.renderer.dispose();
   });
 
-  test('a jump showing two pages leaves the current scan in the worker', () async {
+  test('adjacent pages start together and a jump replaces both queues', () async {
     final Rig rig = Rig()..update();
     await rig.finish();
+    final gate = rig.engine.renderGate = Completer<void>();
     rig.viewport.scrollTo(const ui.Offset(0, 2 * 608 + 450));
     rig.update();
+    final tasks = rig.document.tasks;
+    expect(tasks.map((task) => task.request.pageIndex), [0, 3, 2]);
+    rig.viewport.scrollTo(const ui.Offset(0, 30));
+    rig.update();
+    expect(tasks.skip(1).every((task) => task.cancelled), isTrue);
+    gate.complete();
     await rig.finish();
-    final requests = rig.document.tasks.map((task) => task.request);
-    expect(rig.viewport.currentPage, 3);
-    expect(requests.map((r) => r.pageIndex), [0, 2, 3]);
+    expect(tasks.map((task) => task.request.pageIndex), [0, 3, 2, 1]);
     rig.renderer.dispose();
   });
 
