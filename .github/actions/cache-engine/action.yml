@@ -1,0 +1,26 @@
+name: Cache the Rust engine
+description: Restores the engine built by an earlier run.
+inputs:
+  path:
+    description: Cargo's target directory, or a pattern for it.
+    default: .dart_tool/hooks_runner/shared/*/build/cargo
+  variant:
+    description: What sets this build apart from others on the same runner.
+    default: hook
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ inputs.path }}
+        key: engine-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
+        restore-keys: engine-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-
+    - name: Keep cargo from rebuilding unchanged sources
+      # Cargo compares file times, and a checkout makes every file new.
+      if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      run: git ls-files -z packages/flutter_pdfview_rust/rust | xargs -0 touch -t 202001010000
