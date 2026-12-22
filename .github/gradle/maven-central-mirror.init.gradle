@@ -25,4 +25,8 @@ beforeSettings { settings ->
 allprojects {
     useMirror(buildscript.repositories)
     useMirror(repositories)
+    // Robolectric downloads Android itself, while the tests run.
+    tasks.withType(Test).configureEach {
+        systemProperty 'robolectric.dependency.repo.url', mirror
+    }
 }

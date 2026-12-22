@@ -20,7 +20,7 @@ for attempt in 1 2 3; do
 
   retry=false
   if ! grep -qF '(setUpAll)' "$test_log" &&
-    grep -qE 'Failed to start Dart Development Service|No tests ran\.|Connecting to the VM Service timed out|The VM Service is not available on the test device|Failed to load .*Service connection disposed' "$test_log"; then
+    grep -qE 'Failed to start Dart Development Service|No tests ran\.|Connecting to the VM Service timed out|The VM Service is not available on the test device|Service connection disposed|VmServiceDisappearedException' "$test_log"; then
     retry=true
   elif [[ "$rc" -eq 124 ]] &&
     grep -qE '^([0-9]+:)+[0-9]+ \+0: password \(setUpAll\) - did not complete \[E\]$' "$test_log"; then

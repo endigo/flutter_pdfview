@@ -34,7 +34,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+          pub-cache: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
