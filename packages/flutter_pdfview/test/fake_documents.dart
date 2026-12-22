@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -68,6 +69,8 @@ class FakeDocument extends PdfPlatformDocument {
 class FakeRender extends PdfPlatformRender {
   FakeRender(this.params);
 
+  final bool startedDuringFrame =
+      SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks;
   final PdfPageRenderParams params;
   final Completer<Uint8List?> _pixels = Completer<Uint8List?>();
   bool cancelled = false;

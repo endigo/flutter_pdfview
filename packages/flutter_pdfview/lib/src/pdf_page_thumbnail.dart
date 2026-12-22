@@ -50,6 +50,7 @@ class _PdfPageThumbnailState extends State<PdfPageThumbnail> {
   static const double _maxEnlargement = 1.1;
   static const double _minReduction = 0.5;
 
+  int _layout = 0;
   PdfPageRender? _render;
   ui.Image? _image;
   Object? _error;
@@ -71,6 +72,7 @@ class _PdfPageThumbnailState extends State<PdfPageThumbnail> {
   }
 
   void _clear() {
+    _layout++;
     _render?.cancel();
     _render = null;
     _image?.dispose();
@@ -81,7 +83,7 @@ class _PdfPageThumbnailState extends State<PdfPageThumbnail> {
 
   /// Draws the page for [size] pixels, unless what there is will do.
   void _update(Size size, PdfColorMode mode) {
-    if (mode != _drawnMode) _clear();
+    if (size.isEmpty || mode != _drawnMode) _clear();
     if (size.isEmpty) return;
     if (_drawnSize case final Size drawn) {
       final double enlargement = size.longestSide / drawn.longestSide;
@@ -112,7 +114,10 @@ class _PdfPageThumbnailState extends State<PdfPageThumbnail> {
       return;
     }
     _render = null;
-    if (image == null && error == null) return;
+    if (image == null && error == null) {
+      if (widget.document._closing == null) return;
+      error = _invalid('The document is closed.');
+    }
     setState(() {
       _error = error;
       if (image == null) return;
@@ -121,13 +126,18 @@ class _PdfPageThumbnailState extends State<PdfPageThumbnail> {
     });
   }
 
-  void _retry() {
-    if (mounted) setState(_clear);
+  void _retry(Object error) {
+    if (mounted && identical(error, _error)) setState(_clear);
   }
 
   @override
   Widget build(BuildContext context) {
     final PdfColorMode mode = _resolveColorMode(context, widget.colorMode);
+    final Widget placeholder = widget.placeholder ?? ColoredBox(color: _paperColor(mode));
+    if (widget.pageIndex < 0 || widget.pageIndex >= widget.document.pageCount) {
+      final PdfDocumentException error = _invalid('There is no page ${widget.pageIndex}.');
+      return widget.errorBuilder?.call(context, error, () {}) ?? placeholder;
+    }
     final double devicePixelRatio =
         MediaQuery.maybeDevicePixelRatioOf(context) ?? View.of(context).devicePixelRatio;
     return Center(
@@ -137,15 +147,20 @@ class _PdfPageThumbnailState extends State<PdfPageThumbnail> {
         aspectRatio: widget.document.pageSize(widget.pageIndex).aspectRatio,
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
-            _update(constraints.biggest * devicePixelRatio, mode);
+            final Size size = constraints.biggest * devicePixelRatio;
+            final int layout = ++_layout;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && layout == _layout) _update(size, mode);
+            });
+            if (mode != _drawnMode || size.isEmpty) return placeholder;
+            final Object? error = _error;
+            if (error != null && widget.errorBuilder != null) {
+              return widget.errorBuilder!(context, error, () => _retry(error));
+            }
             if (_image case final ui.Image image) {
               return RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.medium);
             }
-            final Object? error = _error;
-            if (error != null && widget.errorBuilder != null) {
-              return widget.errorBuilder!(context, error, _retry);
-            }
-            return widget.placeholder ?? ColoredBox(color: _paperColor(mode));
+            return placeholder;
           },
         ),
       ),

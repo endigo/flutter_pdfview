@@ -71,6 +71,72 @@ void main() {
     expect(images.count, 0);
   });
 
+  testWidgets('only starts drawing after layout, and cancels at zero size', (
+    WidgetTester tester,
+  ) async {
+    await open();
+    await tester.pumpWidget(thumbnail(100));
+    expect(platform.renders.single.startedDuringFrame, isFalse);
+    await tester.pumpWidget(thumbnail(0));
+    expect(platform.renders.single.cancelled, isTrue);
+    await tester.pumpWidget(thumbnail(100));
+    expect(platform.renders, hasLength(2));
+  });
+
+  testWidgets('rounds each side once at the current pixel ratio', (WidgetTester tester) async {
+    await open();
+    final Widget child = SizedBox(
+      width: 100.25,
+      child: PdfPageThumbnail(document: document, pageIndex: 0),
+    );
+    await tester.pumpWidget(host(child, devicePixelRatio: 1));
+    final PdfPageRenderParams first = platform.renders.single.params;
+    expect((first.width, first.height), (100, 150));
+    await tester.pumpWidget(host(child, devicePixelRatio: 1.5));
+    final PdfPageRenderParams next = platform.renders.last.params;
+    expect((next.width, next.height), (150, 226));
+    expect(platform.renders.first.cancelled, isTrue);
+  });
+
+  testWidgets('passes an invalid page to the error builder', (WidgetTester tester) async {
+    await open();
+    await tester.pumpWidget(thumbnail(100, page: 3, errorBuilder: (_, error, _) => Text('$error')));
+    expect(find.textContaining('invalidArgument'), findsOneWidget);
+    expect(platform.renders, isEmpty);
+    await tester.pumpWidget(thumbnail(100));
+    expect(platform.renders, hasLength(1));
+  });
+
+  testWidgets('offers retry after a failed resize and ignores a stale retry', (
+    WidgetTester tester,
+  ) async {
+    await open();
+    late VoidCallback retry;
+    Widget preview(double width) => thumbnail(
+      width,
+      errorBuilder: (_, _, again) {
+        retry = again;
+        return const Text('retry');
+      },
+    );
+    await tester.pumpWidget(preview(100));
+    platform.renders.single.finish();
+    await decode(tester);
+    await tester.pumpWidget(preview(200));
+    platform.renders.last.fail(const PdfDocumentException(PdfDocumentError.internal));
+    await tester.pumpAndSettle();
+    expect(find.text('retry'), findsOneWidget);
+    retry();
+    await tester.pump();
+    expect(platform.renders, hasLength(3));
+    await tester.pumpWidget(thumbnail(200, page: 1));
+    retry();
+    await tester.pump();
+    expect(platform.renders, hasLength(4));
+    await tester.pumpWidget(const SizedBox());
+    expect(images.count, 0);
+  });
+
   testWidgets('keeps the shape of the page where the parent has another', (
     WidgetTester tester,
   ) async {
@@ -179,6 +245,14 @@ void main() {
     expect(find.byType(RawImage), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     retry();
+  });
+
+  testWidgets('reports a close that interrupted drawing', (WidgetTester tester) async {
+    await open();
+    await tester.pumpWidget(thumbnail(100, errorBuilder: (_, error, _) => Text('$error')));
+    await document.close();
+    await tester.pump();
+    expect(find.textContaining('invalidArgument'), findsOneWidget);
   });
 
   testWidgets('stays empty when the document closes under it', (WidgetTester tester) async {
