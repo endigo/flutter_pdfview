@@ -9,6 +9,8 @@ Draw pages without a viewer.
   document, also in a fast-scrolling grid
 - Not with `flutter_pdfview_android_pdfium`: `PdfDocument.isSupported()` tells, and `open` throws a
   `PdfDocumentException`
+- **Android fix**: with the default engine, a document that failed to open, for example with a wrong
+  password, kept its connection to Android's PDF service
 - **Example app**: a "Page grid" screen that opens the reader at the page you tap
 - Requires `flutter_pdfview_platform_interface ^1.5.0` and `flutter_pdfview_rust ^0.1.6`
 

@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.ext.SdkExtensions
-import androidx.pdf.SandboxedPdfLoader
+import androidx.pdf.PdfLoader
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
@@ -13,8 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // Concurrent requests can close a page while another request is drawing or measuring it.
-internal fun newPdfLoader(context: Context) =
-    SandboxedPdfLoader(context, Dispatchers.IO.limitedParallelism(1))
+internal fun newPdfLoader(context: Context): PdfLoader =
+    UnbindingPdfLoader(context, Dispatchers.IO.limitedParallelism(1))
 
 // LoadParams and the text layer have the same platform requirements.
 internal fun supportsTextAndPasswords(): Boolean {
