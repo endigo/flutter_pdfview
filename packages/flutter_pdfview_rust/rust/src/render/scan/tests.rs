@@ -259,8 +259,8 @@ fn unsupported_paint_discards_partial_draw_and_stays_on_hayro() {
 
 #[test]
 fn combined_source_budget_counts_even_off_tile_images() {
-    let mut local = Local::default();
     let doc = pdf("q 1 0 0 1 100 100 cm /Huge Do /Huge Do Q", "Gray");
+    let mut local = Local::default();
     assert!(Scan::new(&doc.pages()[0]).is_some());
     local.draw(&doc, tile(1., 0)).unwrap();
     assert!(local.scan.is_none());
