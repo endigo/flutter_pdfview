@@ -193,3 +193,13 @@ fn prefers_the_embedded_font_of_the_default_appearance() {
         [FontSource::Existing(font_id), FontSource::Existing(font_id)]
     );
 }
+
+#[test]
+fn long_neutral_runs_keep_line_order_and_wrap_within_the_budget() {
+    let spaces = " ".repeat(MAX_CHARS - 2);
+    let clusters = shaped(None, b"", &format!("a{spaces}b"));
+    let levels = shaping::levels(&vec![Direction::Neutral; MAX_CHARS], true);
+    assert_eq!(levels, vec![1; MAX_CHARS]);
+    let lines = wrap(&clusters, 1200., 2);
+    assert_eq!(lines, [0..1, MAX_CHARS - 1..MAX_CHARS]);
+}

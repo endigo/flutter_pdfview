@@ -140,6 +140,9 @@ pub(super) fn dict_entries(raw: &[u8]) -> Option<Vec<(&[u8], &[u8])>> {
         let key_end = token_end(raw, pos + 1);
         let value = skip_white_space(raw, key_end);
         let value_end = object_end(raw, value, 1)?;
+        if entries.len() >= 65_536 {
+            return None;
+        }
         entries.push((&raw[pos + 1..key_end], &raw[value..value_end]));
         pos = value_end;
     }
@@ -178,12 +181,14 @@ impl<'a> Trailer<'a> {
                 let start = skip_white_space(data, keyword + 7);
                 Some(&data[start..object_end(data, start, 0)?])
             })?;
+        if raw.len() > 1 << 20 {
+            return None;
+        }
         let entries = dict_entries(raw)?;
-        let size = entries
-            .iter()
-            .find(|(key, _)| *key == b"Size")
-            .and_then(|(_, value)| std::str::from_utf8(value).ok()?.parse().ok())
-            .unwrap_or(1);
+        let size = match entries.iter().find(|(key, _)| *key == b"Size") {
+            Some((_, value)) => std::str::from_utf8(value).ok()?.parse().ok()?,
+            None => 1,
+        };
         let last_section = last_section.unwrap_or(0);
         let carried = entries
             .into_iter()
@@ -219,10 +224,16 @@ fn trailer_at(data: &[u8], offset: usize) -> Option<&[u8]> {
     Some(&section[dict..object_end(section, dict, 0)?])
 }
 
+#[derive(Clone, Copy)]
+enum Location {
+    Offset(usize),
+    ObjectStream(u32),
+}
+
 pub(super) struct Update {
     base: usize,
     bytes: Vec<u8>,
-    offsets: Vec<(ObjectIdentifier, usize)>,
+    offsets: Vec<(ObjectIdentifier, Location)>,
     encrypted: bool,
 }
 
@@ -236,8 +247,8 @@ impl Update {
         }
     }
 
-    pub(super) fn len(&self) -> usize {
-        self.bytes.len()
+    pub(super) fn full(&self) -> bool {
+        self.bytes.len() + self.offsets.len() * 7 >= super::MAX_UPDATE_BYTES
     }
 
     pub(super) fn is_encrypted(&self) -> bool {
@@ -245,7 +256,8 @@ impl Update {
     }
 
     fn begin(&mut self, id: ObjectIdentifier) {
-        self.offsets.push((id, self.base + self.bytes.len()));
+        self.offsets
+            .push((id, Location::Offset(self.base + self.bytes.len())));
         let _ = writeln!(self.bytes, "{} {} obj", id.obj_number, id.gen_number);
     }
 
@@ -253,6 +265,22 @@ impl Update {
         self.begin(id);
         self.bytes.extend_from_slice(body);
         self.bytes.extend_from_slice(b"\nendobj\n");
+    }
+
+    // Keep already-decoded strings inside an object stream. In a standalone
+    // dictionary the reader would apply object-level decryption to them again.
+    pub(super) fn member(
+        &mut self,
+        id: ObjectIdentifier,
+        container: ObjectIdentifier,
+        body: &[u8],
+    ) {
+        let mut data = format!("{} 0 ", id.obj_number).into_bytes();
+        let entries = format!("/Type/ObjStm/N 1/First {}", data.len());
+        data.extend_from_slice(body);
+        self.stream(container, entries.as_bytes(), &data);
+        self.offsets
+            .push((id, Location::ObjectStream(container.obj_number)));
     }
 
     /// Adds a stream. In an encrypted file it uses the Identity crypt filter, because
@@ -277,21 +305,40 @@ impl Update {
         xref: ObjectIdentifier,
     ) -> Option<Vec<u8>> {
         let xref_offset = self.base + self.bytes.len();
-        self.offsets.push((xref, xref_offset));
+        self.offsets.push((xref, Location::Offset(xref_offset)));
         self.offsets.sort_unstable_by_key(|(id, _)| id.obj_number);
+        if self
+            .offsets
+            .windows(2)
+            .any(|pair| pair[0].0.obj_number == pair[1].0.obj_number)
+        {
+            return None;
+        }
         let mut index = Vec::new();
         let mut rows = Vec::with_capacity(self.offsets.len() * 7);
-        for &(id, offset) in &self.offsets {
+        for &(id, location) in &self.offsets {
+            if id.obj_number == 0 || id.obj_number > xref.obj_number {
+                return None;
+            }
             match index.last_mut() {
                 Some((start, count)) if *start + *count == id.obj_number => *count += 1,
                 _ => index.push((id.obj_number, 1)),
             }
-            rows.push(1);
-            rows.extend_from_slice(&u32::try_from(offset).ok()?.to_be_bytes());
-            rows.extend_from_slice(&u16::try_from(id.gen_number).ok()?.to_be_bytes());
+            let (kind, position, field) = match location {
+                Location::Offset(offset) => (
+                    1,
+                    u32::try_from(offset).ok()?,
+                    u16::try_from(id.gen_number).ok()?,
+                ),
+                Location::ObjectStream(container) if id.gen_number == 0 => (2, container, 0),
+                Location::ObjectStream(_) => return None,
+            };
+            rows.push(kind);
+            rows.extend_from_slice(&position.to_be_bytes());
+            rows.extend_from_slice(&field.to_be_bytes());
         }
-        let size = trailer.size.max(xref.obj_number + 1);
-        self.begin(xref);
+        let size = trailer.size.max(xref.obj_number.checked_add(1)?);
+        let _ = writeln!(self.bytes, "{} 0 obj", xref.obj_number);
         let _ = write!(
             self.bytes,
             "<</Type/XRef/Size {size}/W[1 4 2]/Prev {}/Index[",
@@ -313,7 +360,7 @@ impl Update {
             self.bytes,
             "\nendstream\nendobj\nstartxref\n{xref_offset}\n%%EOF\n"
         );
-        Some(self.bytes)
+        (self.bytes.len() <= super::MAX_UPDATE_BYTES).then_some(self.bytes)
     }
 }
 
@@ -338,6 +385,27 @@ mod tests {
         assert!(dict_entries(b"<< /A (open >>").is_none());
         let deep = format!("<< /A {}{} >>", "[".repeat(100), "]".repeat(100));
         assert!(dict_entries(deep.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn refuses_duplicate_entries_and_invalid_generations() {
+        let trailer = Trailer {
+            size: 4,
+            last_section: 32,
+            carried: Vec::new(),
+        };
+        let xref = ObjectIdentifier::new(5, 0);
+        let mut update = Update::new(128, false);
+        update.object(ObjectIdentifier::new(1, 0), b"null");
+        update.object(ObjectIdentifier::new(1, 1), b"null");
+        assert!(update.finish(&trailer, xref).is_none());
+        let mut update = Update::new(128, true);
+        update.member(
+            ObjectIdentifier::new(2, 1),
+            ObjectIdentifier::new(4, 0),
+            b"<<>>",
+        );
+        assert!(update.finish(&trailer, xref).is_none());
     }
 
     #[test]

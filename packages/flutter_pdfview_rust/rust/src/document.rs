@@ -102,4 +102,37 @@ mod tests {
         );
         second.checked_page(1).unwrap();
     }
+
+    #[test]
+    fn encrypted_widget_keeps_its_value_and_appearance_after_rebuild() {
+        use hayro::hayro_syntax::object::{self, Array, Dict, Stream};
+
+        let data = include_bytes!("../tests/fixtures/encrypted-widget.pdf");
+        let input = crate::input::Input::from(data.to_vec());
+        let pdf = Pdf::new_with_password(input.data, "reader").unwrap();
+        let updated = input.backing.prepare(pdf, "reader").unwrap();
+        assert!(updated.data().as_ref().len() > data.len());
+        let doc = Document::new(updated, "reader");
+        let first = doc.for_page(0).unwrap();
+        first.checked_page(0).unwrap();
+        first.decoded.store(STREAM_BUDGET, Ordering::Relaxed);
+        let second = doc.for_page(1).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        for parsed in [first, second] {
+            let page = parsed.checked_page(0).unwrap();
+            let annots = page.raw().get::<Array<'_>>(b"Annots").unwrap();
+            let widget = annots.iter::<Dict<'_>>().next().unwrap();
+            let value = widget.get::<object::String<'_>>(b"V").unwrap();
+            assert_eq!(value.as_bytes(), b"Preserve this text");
+            let ap = widget.get::<Dict<'_>>(b"AP").unwrap();
+            let normal = ap.get::<Stream<'_>>(b"N").unwrap();
+            assert!(
+                normal
+                    .decoded_data()
+                    .unwrap()
+                    .windows(2)
+                    .any(|w| w == b"Tj")
+            );
+        }
+    }
 }

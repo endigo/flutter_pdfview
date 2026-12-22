@@ -1,5 +1,7 @@
 //! Appearances of form field widgets (PDF 1.7 §12.7.3.3, §12.7.4).
 
+use std::collections::HashSet;
+
 use hayro::hayro_syntax::object::{self, Array, Dict, Name, Object};
 use hayro::kurbo::Point;
 
@@ -43,6 +45,7 @@ impl<'a> AcroForm<'a> {
             need_appearances: form.get::<bool>(b"NeedAppearances").unwrap_or(false),
             default_appearance: form
                 .get::<object::String<'_>>(b"DA")
+                .filter(|s| s.as_bytes().len() <= 65536)
                 .map(|s| s.as_bytes().to_vec()),
             quadding: form.get::<i64>(b"Q").unwrap_or(0),
             fonts: form
@@ -151,13 +154,13 @@ struct Look {
 }
 
 fn color(dict: Option<&Dict<'_>>, key: &[u8]) -> Option<Color> {
-    let components: Vec<f32> = dict?.get::<Array<'_>>(key)?.iter::<f32>().collect();
+    let components: Vec<f32> = dict?.get::<Array<'_>>(key)?.iter::<f32>().take(5).collect();
     Color::from_components(&components)
 }
 
 impl Look {
     fn new(widget: &Dict<'_>) -> Option<Self> {
-        let [x0, y0, x1, y1] = widget.get::<[f64; 4]>(b"Rect")?;
+        let [x0, y0, x1, y1] = super::coordinates(widget, b"Rect")?;
         let (width, height) = ((x1 - x0).abs(), (y1 - y0).abs());
         if !(width > 0. && height > 0. && width.is_finite() && height.is_finite()) {
             return None;
@@ -350,13 +353,17 @@ fn sane_width(width: f64) -> f64 {
     }
 }
 
-fn text_value(value: Option<Object<'_>>) -> Option<String> {
-    match value? {
-        Object::String(s) => Some(decode_text(s.as_bytes())),
-        Object::Name(n) => Some(n.as_str().to_owned()),
-        Object::Array(a) => text_value(a.iter::<Object<'_>>().next()),
-        _ => None,
+fn text_value(mut value: Option<Object<'_>>) -> Option<String> {
+    // A referenced array can lead back to itself, even through another array.
+    for _ in 0..MAX_ANCESTORS {
+        match value? {
+            Object::String(s) => return Some(decode_text(s.as_bytes())),
+            Object::Name(n) if n.len() <= 65536 => return Some(n.as_str().to_owned()),
+            Object::Array(a) => value = a.iter::<Object<'_>>().next(),
+            _ => return None,
+        }
     }
+    None
 }
 
 struct TextStyle<'l, 'a> {
@@ -585,6 +592,7 @@ fn options(field: &Field<'_>) -> Vec<Choice> {
     let Some(opt) = field.get::<Array<'_>>(b"Opt") else {
         return Vec::new();
     };
+    let mut remaining = 1 << 20;
     opt.iter::<Object<'_>>()
         .take(10_000)
         .filter_map(|item| match item {
@@ -599,15 +607,24 @@ fn options(field: &Field<'_>) -> Vec<Choice> {
                 display: text,
             }),
         })
+        .take_while(|item| {
+            remaining -= (item.display.len() + item.export.len()) as i64;
+            remaining >= 0
+        })
         .collect()
 }
 
 fn selected_values(field: &Field<'_>) -> Vec<String> {
+    let mut remaining = 1 << 20;
     match field.get::<Object<'_>>(b"V") {
         Some(Object::Array(values)) => values
             .iter::<Object<'_>>()
             .take(10_000)
             .filter_map(|v| text_value(Some(v)))
+            .take_while(|s| {
+                remaining -= s.len() as i64;
+                remaining >= 0
+            })
             .collect(),
         value => text_value(value).into_iter().collect(),
     }
@@ -658,13 +675,14 @@ fn show_list(
     if style.size == 0. {
         style.size = DEFAULT_SIZE;
     }
-    let indices: Vec<usize> = field
+    let indices: HashSet<usize> = field
         .get::<Array<'_>>(b"I")
         .map(|a| a.iter::<usize>().take(10_000).collect())
         .unwrap_or_default();
+    let selected: HashSet<_> = values.iter().collect();
     let is_selected = |i: usize, option: &Choice| {
         if indices.is_empty() {
-            values.contains(&option.export)
+            selected.contains(&option.export)
         } else {
             indices.contains(&i)
         }

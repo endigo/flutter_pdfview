@@ -36,38 +36,7 @@ pub(super) struct Substitute {
     pub(super) kind: Kind,
 }
 
-/// The fonts of pages, their forms and their annotations' appearances that need a
-/// system face.
-pub(super) fn collect(pdf: &Pdf) -> Vec<Substitute> {
-    if !fonts::has_system_faces() {
-        return Vec::new();
-    }
-    let mut scan = Scan {
-        pdf,
-        cache: FontCache::new(),
-        standard_chars: OnceCell::new(),
-        fonts_seen: HashSet::new(),
-        forms_seen: HashSet::new(),
-        pending: Vec::new(),
-        substitutes: Vec::new(),
-    };
-    for page in pdf.pages().iter() {
-        let resources = page.resources();
-        scan.resources(&resources.fonts, &resources.x_objects);
-        let annots = page.raw().get::<Array<'_>>(b"Annots").unwrap_or_default();
-        for annot in annots.iter::<Dict<'_>>().filter(may_show_text) {
-            scan.appearances(&annot);
-        }
-        while let Some(resources) = scan.pending.pop() {
-            let fonts = resources.get::<Dict<'_>>(b"Font").unwrap_or_default();
-            let xobjects = resources.get::<Dict<'_>>(b"XObject").unwrap_or_default();
-            scan.resources(&fonts, &xobjects);
-        }
-    }
-    scan.substitutes
-}
-
-struct Scan<'a> {
+pub(super) struct Scan<'a> {
     pdf: &'a Pdf,
     cache: FontCache<'a>,
     standard_chars: OnceCell<HashSet<char>>,
@@ -76,11 +45,40 @@ struct Scan<'a> {
     /// Resources of forms still to scan.
     pending: Vec<Dict<'a>>,
     substitutes: Vec<Substitute>,
+    entries_left: usize,
+    codes_left: usize,
 }
 
 impl<'a> Scan<'a> {
-    fn resources(&mut self, fonts: &Dict<'a>, xobjects: &Dict<'a>) {
-        for key in fonts.keys() {
+    pub(super) fn new(pdf: &'a Pdf) -> Self {
+        Self {
+            pdf,
+            cache: FontCache::new(),
+            standard_chars: OnceCell::new(),
+            fonts_seen: HashSet::new(),
+            forms_seen: HashSet::new(),
+            pending: Vec::new(),
+            substitutes: Vec::new(),
+            entries_left: 200_000,
+            codes_left: 2_000_000,
+        }
+    }
+
+    pub(super) fn finish(mut self) -> Vec<Substitute> {
+        while let Some(resources) = self.pending.pop() {
+            if let Some(fonts) = resources.get::<Dict<'_>>(b"Font") {
+                self.fonts(&fonts);
+            }
+            if let Some(objects) = resources.get::<Dict<'_>>(b"XObject") {
+                self.xobjects(&objects);
+            }
+        }
+        self.substitutes
+    }
+
+    pub(super) fn fonts(&mut self, fonts: &Dict<'a>) {
+        for key in fonts.keys().take(self.entries_left) {
+            self.entries_left -= 1;
             if let Some(MaybeRef::Ref(id)) = fonts.get_raw::<Dict<'_>>(key.as_ref()) {
                 let id = ObjectIdentifier::from(id);
                 if self.fonts_seen.len() < MAX_FONTS
@@ -92,7 +90,11 @@ impl<'a> Scan<'a> {
                 }
             }
         }
-        for key in xobjects.keys() {
+    }
+
+    pub(super) fn xobjects(&mut self, xobjects: &Dict<'a>) {
+        for key in xobjects.keys().take(self.entries_left) {
+            self.entries_left -= 1;
             if let Some(MaybeRef::Ref(id)) = xobjects.get_raw::<Stream<'_>>(key.as_ref()) {
                 self.form(id.into());
             }
@@ -109,7 +111,10 @@ impl<'a> Scan<'a> {
         }
     }
 
-    fn appearances(&mut self, annot: &Dict<'a>) {
+    pub(super) fn appearances(&mut self, annot: &Dict<'a>) {
+        if !fonts::has_system_faces() || !may_show_text(annot) {
+            return;
+        }
         let Some(normal) = annot
             .get::<Dict<'a>>(b"AP")
             .and_then(|ap| ap.get_raw::<Dict<'a>>(b"N"))
@@ -123,7 +128,8 @@ impl<'a> Scan<'a> {
             }
             MaybeRef::NotRef(states) => states,
         };
-        for key in states.keys() {
+        for key in states.keys().take(self.entries_left) {
+            self.entries_left -= 1;
             if let Some(MaybeRef::Ref(id)) = states.get_raw::<Stream<'_>>(key.as_ref()) {
                 self.form(id.into());
             }
@@ -132,7 +138,7 @@ impl<'a> Scan<'a> {
 
     /// How a non-embedded font that hayro would draw with a standard font lacking some of
     /// its characters is to be drawn instead.
-    fn substitute(&self, id: ObjectIdentifier, dict: &Dict<'a>) -> Option<Substitute> {
+    fn substitute(&mut self, id: ObjectIdentifier, dict: &Dict<'a>) -> Option<Substitute> {
         let subtype = dict.get::<Name<'_>>(b"Subtype")?;
         let composite = match subtype.as_ref() {
             b"Type1" | b"MMType1" | b"TrueType" => false,
@@ -155,7 +161,9 @@ impl<'a> Scan<'a> {
         }
         let last = if len == 1 { 0xFF } else { 0xFFFF };
         let mut chars = Vec::new();
+        self.codes_left = self.codes_left.checked_sub(last as usize + 1)?;
         let mut missing = Vec::new();
+        let mut seen = HashSet::new();
         for value in 0..=last {
             let code = CharCode { value, len };
             let glyph = font.map_code(code);
@@ -173,7 +181,7 @@ impl<'a> Scan<'a> {
             } else {
                 glyph == GlyphId::NOTDEF
             };
-            if lacking && !c.is_whitespace() && !missing.contains(&c) {
+            if lacking && !c.is_whitespace() && seen.insert(c) {
                 missing.push(c);
             }
         }
@@ -209,10 +217,14 @@ impl<'a> Scan<'a> {
 fn has_standard_characters(dict: &Dict<'_>) -> bool {
     let encoding = dict.get::<Name<'_>>(b"Encoding");
     !dict.contains_key(b"ToUnicode")
-        && matches!(
+        && (matches!(
             encoding.as_deref(),
             Some(b"WinAnsiEncoding" | b"StandardEncoding")
-        )
+        ) || (!dict.contains_key(b"Encoding")
+            && matches!(
+                dict.get::<Name<'_>>(b"BaseFont").as_deref(),
+                Some(b"Helvetica" | b"Times-Roman" | b"Courier")
+            )))
 }
 
 /// Whether an annotation's appearance may show text, unlike those drawn from geometry.

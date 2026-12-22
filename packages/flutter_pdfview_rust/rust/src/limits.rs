@@ -25,13 +25,23 @@ const MAX_FORM_DEPTH: usize = 64;
 const MAX_DEFLATE_RATIO: usize = 1032;
 
 pub(super) fn document(pdf: &Pdf) -> Result<(), i32> {
+    check_pages(pdf, |_, _| {})
+}
+
+pub(super) fn check_pages<'a>(
+    pdf: &'a Pdf,
+    mut visit: impl FnMut(usize, &'a Page<'a>),
+) -> Result<(), i32> {
     let pages = pdf.pages();
-    let drawable = pages.iter().all(|page| {
-        let (w, h) = page.render_dimensions();
-        [w, h].iter().all(|v| (0.001..=1_000_000.).contains(v))
-    });
-    if pages.is_empty() || pages.len() > MAX_PAGES || !drawable {
+    if pages.is_empty() || pages.len() > MAX_PAGES {
         return Err(ERR_INVALID);
+    }
+    for (index, page) in pages.iter().enumerate() {
+        let (w, h) = page.render_dimensions();
+        if ![w, h].iter().all(|v| (0.001..=1_000_000.).contains(v)) {
+            return Err(ERR_INVALID);
+        }
+        visit(index, page);
     }
     Ok(())
 }

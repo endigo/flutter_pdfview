@@ -115,78 +115,121 @@ enum Change {
     Wrapped(ObjectIdentifier, [f64; 4]),
 }
 
-struct Job {
+struct Job<'a> {
     id: ObjectIdentifier,
-    raw: Vec<u8>,
-    optional_content: Option<Vec<u8>>,
+    raw: &'a [u8],
+    optional_content: Option<&'a [u8]>,
     change: Change,
 }
 
-/// Only the incremental section. No original document bytes are copied here.
-pub(super) fn prepare(pdf: &Pdf) -> Option<Vec<u8>> {
-    let jobs = collect(pdf);
-    let substitutes = substitution::collect(pdf);
-    if jobs.is_empty() && substitutes.is_empty() {
-        return None;
-    }
-    let original = pdf.data().as_ref();
-    let trailer = Trailer::read(original)?;
-    let mut writer = Writer {
-        pdf,
-        update: Update::new(original.len(), trailer.is_encrypted()),
-        next_id: trailer.size.max(1),
-        standard_fonts: HashMap::new(),
-        system_fonts: BTreeMap::new(),
-    };
-    for job in &jobs {
-        if writer.update.len() > MAX_UPDATE_BYTES {
-            break;
+/// Piggyback on the required page validation. Many books repeat the same
+/// short font dictionary on every page. Resolve it only when it changes.
+pub(super) fn prepare(pdf: &Pdf) -> Result<Option<Vec<u8>>, i32> {
+    let mut candidates = Vec::new();
+    let mut last_fonts = &[][..];
+    crate::limits::check_pages(pdf, |index, page| {
+        let resources = page.resources();
+        let fonts = resources.fonts.data();
+        let check_fonts = crate::fonts::has_system_faces()
+            && !fonts.is_empty()
+            && !std::ptr::eq(fonts, last_fonts)
+            && (fonts.len() > 4096 || fonts != last_fonts);
+        if check_fonts {
+            last_fonts = fonts;
         }
-        writer.job(job)?;
+        let check_forms = crate::fonts::has_system_faces() && !resources.x_objects.is_empty();
+        if check_fonts || check_forms || page.raw().contains_key(b"Annots") {
+            candidates.push((index, check_fonts));
+        }
+    })?;
+    if candidates.is_empty() {
+        return Ok(None);
     }
-    for substitute in &substitutes {
-        writer.substitute(substitute)?;
-    }
-    writer.system_fonts();
-    let xref = writer.allocate();
-    writer.update.finish(&trailer, xref)
+    Ok(generate(pdf, candidates))
 }
 
-fn collect(pdf: &Pdf) -> Vec<Job> {
-    let catalog = pdf
-        .xref()
-        .get::<Dict<'_>>(pdf.xref().root_id())
-        .unwrap_or_default();
-    let form = fields::AcroForm::new(&catalog);
+fn generate(pdf: &Pdf, candidates: Vec<(usize, bool)>) -> Option<Vec<u8>> {
+    let mut writer = None;
+    let mut form = None;
     let mut seen = HashSet::new();
-    let mut jobs = Vec::new();
-    for page in pdf.pages().iter() {
+    let mut remaining = MAX_ANNOTATIONS;
+    let mut scan = substitution::Scan::new(pdf);
+    'pages: for (index, check_fonts) in candidates {
+        let page = &pdf.pages()[index];
+        let resources = page.resources();
+        if check_fonts {
+            scan.fonts(&resources.fonts);
+        }
+        if crate::fonts::has_system_faces() && !resources.x_objects.is_empty() {
+            scan.xobjects(&resources.x_objects);
+        }
+        if remaining == 0 {
+            continue;
+        }
         let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else {
             continue;
         };
-        form.library.set_page_fonts(page.resources().fonts.clone());
-        for item in annots.raw_iter() {
-            if seen.len() >= MAX_ANNOTATIONS {
-                return jobs;
-            }
-            let MaybeRef::Ref(reference) = item else {
-                continue;
+        let form = form.get_or_insert_with(|| {
+            let catalog = pdf
+                .xref()
+                .get::<Dict<'_>>(pdf.xref().root_id())
+                .unwrap_or_default();
+            fields::AcroForm::new(&catalog)
+        });
+        form.library.set_page_fonts(resources.fonts.clone());
+        for item in annots.raw_iter().take(remaining) {
+            remaining -= 1;
+            let reference = match item {
+                MaybeRef::Ref(reference) => reference,
+                MaybeRef::NotRef(Object::Dict(annot)) => {
+                    scan.appearances(&annot);
+                    continue;
+                }
+                _ => continue,
             };
             let id = ObjectIdentifier::from(reference);
             if !seen.insert(id) {
                 continue;
             }
-            if let Some(annot) = pdf.xref().get::<Dict<'_>>(id)
-                && let Some(job) = job(id, &annot, &form)
-            {
-                jobs.push(job);
+            let Some(annot) = pdf.xref().get::<Dict<'_>>(id) else {
+                continue;
+            };
+            scan.appearances(&annot);
+            if form.library.exhausted() {
+                break 'pages;
+            }
+            if let Some(job) = job(id, &annot, form) {
+                if writer.is_none() {
+                    writer = Some(Writer::new(pdf)?);
+                }
+                let writer = writer.as_mut()?;
+                writer.job(&job)?;
+                if writer.update.full() {
+                    break 'pages;
+                }
             }
         }
     }
-    jobs
+    for substitute in scan.finish() {
+        if writer.is_none() {
+            writer = Some(Writer::new(pdf)?);
+        }
+        let writer = writer.as_mut()?;
+        if writer.update.full() {
+            break;
+        }
+        writer.substitute(&substitute)?;
+    }
+    let mut writer = writer?;
+    writer.system_fonts()?;
+    let xref = writer.allocate()?;
+    writer.update.finish(&writer.trailer, xref)
 }
 
-fn job(id: ObjectIdentifier, annot: &Dict<'_>, form: &fields::AcroForm<'_>) -> Option<Job> {
+fn job<'a>(id: ObjectIdentifier, annot: &Dict<'a>, form: &fields::AcroForm<'_>) -> Option<Job<'a>> {
+    if annot.data().len() > 8 << 20 {
+        return None;
+    }
     let flags = annot.get::<u32>(b"F").unwrap_or(0);
     if flags & (HIDDEN | NO_VIEW) != 0 {
         return None;
@@ -204,11 +247,14 @@ fn job(id: ObjectIdentifier, annot: &Dict<'_>, form: &fields::AcroForm<'_>) -> O
         return None;
     }
     let raw = annot.data();
-    let entries = update::dict_entries(raw)?;
-    let optional_content = entries
-        .into_iter()
-        .find(|(key, _)| has_optional_content && *key == b"OC")
-        .map(|(_, value)| value.to_vec());
+    let optional_content = if has_optional_content {
+        update::dict_entries(raw)?
+            .into_iter()
+            .find(|(key, _)| *key == b"OC")
+            .map(|(_, value)| value)
+    } else {
+        None
+    };
     let change = match generated {
         Some(appearance) => Change::Generated(appearance),
         None => {
@@ -219,7 +265,7 @@ fn job(id: ObjectIdentifier, annot: &Dict<'_>, form: &fields::AcroForm<'_>) -> O
     };
     Some(Job {
         id,
-        raw: raw.to_vec(),
+        raw,
         optional_content,
         change,
     })
@@ -251,8 +297,13 @@ fn selected_appearance<'a>(annot: &Dict<'a>) -> Option<Stream<'a>> {
     }
 }
 
+fn coordinates(dict: &Dict<'_>, key: &[u8]) -> Option<[f64; 4]> {
+    dict.get::<[f64; 4]>(key)
+        .filter(|values| values.iter().all(|v| v.abs() <= 1e6))
+}
+
 fn transformed_bbox(stream: &Stream<'_>) -> Option<[f64; 4]> {
-    let [x0, y0, x1, y1] = stream.dict().get::<[f64; 4]>(b"BBox")?;
+    let [x0, y0, x1, y1] = coordinates(stream.dict(), b"BBox")?;
     let [a, b, c, d, e, f] = stream
         .dict()
         .get::<[f64; 6]>(b"Matrix")
@@ -264,12 +315,13 @@ fn transformed_bbox(stream: &Stream<'_>) -> Option<[f64; 4]> {
     let min = |v: [f64; 4]| v.into_iter().fold(f64::INFINITY, f64::min);
     let max = |v: [f64; 4]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
     let bbox = [min(xs), min(ys), max(xs), max(ys)];
-    bbox.iter().all(|v| v.is_finite()).then_some(bbox)
+    bbox.iter().all(|v| v.abs() <= 1e6).then_some(bbox)
 }
 
 struct Writer<'a> {
     pdf: &'a Pdf,
     update: Update,
+    trailer: Trailer<'a>,
     next_id: u32,
     standard_fonts: HashMap<&'static str, ObjectIdentifier>,
     system_fonts: BTreeMap<FaceId, (ObjectIdentifier, FaceGlyphs)>,
@@ -279,32 +331,46 @@ fn reference(id: ObjectIdentifier) -> Vec<u8> {
     format!("{} {} R", id.obj_number, id.gen_number).into_bytes()
 }
 
-impl Writer<'_> {
-    fn allocate(&mut self) -> ObjectIdentifier {
-        loop {
-            let id = ObjectIdentifier::new(self.next_id, 0);
-            self.next_id = self.next_id.saturating_add(1);
-            if self.pdf.xref().get::<Object<'_>>(id).is_none() {
-                return id;
-            }
-        }
+impl<'a> Writer<'a> {
+    fn new(pdf: &'a Pdf) -> Option<Self> {
+        let original = pdf.data().as_ref();
+        let trailer = Trailer::read(original)?;
+        Some(Self {
+            pdf,
+            update: Update::new(original.len(), trailer.is_encrypted()),
+            next_id: trailer.size.max(1),
+            trailer,
+            standard_fonts: HashMap::new(),
+            system_fonts: BTreeMap::new(),
+        })
     }
 
-    fn job(&mut self, job: &Job) -> Option<()> {
-        let oc = job.optional_content.as_deref();
+    fn allocate(&mut self) -> Option<ObjectIdentifier> {
+        while self.next_id < i32::MAX as u32 {
+            let id = ObjectIdentifier::new(self.next_id, 0);
+            self.next_id += 1;
+            if self.pdf.xref().get::<Object<'_>>(id).is_none() {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    fn job(&mut self, job: &Job<'_>) -> Option<()> {
+        let oc = job.optional_content;
         let mut replaced: Vec<&[u8]> = vec![b"AP"];
         let mut added = b"/AP<</N ".to_vec();
         match &job.change {
             Change::Generated(appearance) => {
                 match &appearance.normal {
                     Normal::Single(stream) => {
-                        let id = self.stream(stream, oc);
+                        let id = self.stream(stream, oc)?;
                         added.extend_from_slice(&reference(id));
                     }
                     Normal::States(states) => {
                         added.extend_from_slice(b"<<");
                         for (state, stream) in states {
-                            let id = self.stream(stream, oc);
+                            let id = self.stream(stream, oc)?;
                             let mut name = Content::default();
                             name.name(state);
                             added.extend_from_slice(&name.0);
@@ -326,13 +392,31 @@ impl Writer<'_> {
                 let mut wrapper = AppearanceStream::new(*bbox);
                 wrapper.xobjects.push((b"X0".to_vec(), *original));
                 wrapper.content.name(b"X0").op("Do");
-                let id = self.stream(&wrapper, oc);
+                let id = self.stream(&wrapper, oc)?;
                 added.extend_from_slice(&reference(id));
                 added.extend_from_slice(b">>");
             }
         }
-        let body = rewritten(&job.raw, &replaced, &added)?;
-        self.update.object(job.id, &body);
+        let body = rewritten(job.raw, &replaced, &added)?;
+        self.replace(job.id, job.raw, &body)
+    }
+
+    fn replace(&mut self, id: ObjectIdentifier, raw: &[u8], body: &[u8]) -> Option<()> {
+        // Hayro borrows plain dictionaries from the file but object-stream
+        // members from its separate decoded stream storage.
+        if self.update.is_encrypted()
+            && !self
+                .pdf
+                .data()
+                .as_ref()
+                .as_ptr_range()
+                .contains(&raw.as_ptr())
+        {
+            let container = self.allocate()?;
+            self.update.member(id, container, body);
+        } else {
+            self.update.object(id, body);
+        }
         Some(())
     }
 
@@ -351,15 +435,14 @@ impl Writer<'_> {
                 &[b"BaseFont"],
                 format!("/BaseFont/{name}").as_bytes(),
             )?;
-            self.update.object(substitute.id, &body);
-            return Some(());
+            return self.replace(substitute.id, raw.data(), &body);
         };
         let (encoding, descendant, descriptor, to_unicode, glyph_map) = (
-            self.allocate(),
-            self.allocate(),
-            self.allocate(),
-            self.allocate(),
-            self.allocate(),
+            self.allocate()?,
+            self.allocate()?,
+            self.allocate()?,
+            self.allocate()?,
+            self.allocate()?,
         );
         let type0 = format!(
             "<</Type/Font/Subtype/Type0/BaseFont/{name}/Encoding {}/DescendantFonts[{}]/ToUnicode {}>>",
@@ -397,21 +480,21 @@ impl Writer<'_> {
         Some(())
     }
 
-    fn standard_font(&mut self, base_font: &'static str) -> ObjectIdentifier {
+    fn standard_font(&mut self, base_font: &'static str) -> Option<ObjectIdentifier> {
         if let Some(&id) = self.standard_fonts.get(base_font) {
-            return id;
+            return Some(id);
         }
-        let id = self.allocate();
+        let id = self.allocate()?;
         self.update.object(id, standard_font_dict(base_font));
         self.standard_fonts.insert(base_font, id);
-        id
+        Some(id)
     }
 
     /// The shared font object of a system face, which collects the glyphs drawn from it.
-    fn system_font(&mut self, face: FaceId, used: &SystemGlyphs) -> ObjectIdentifier {
+    fn system_font(&mut self, face: FaceId, used: &SystemGlyphs) -> Option<ObjectIdentifier> {
         let id = match self.system_fonts.get(&face) {
             Some((id, _)) => *id,
-            None => self.allocate(),
+            None => self.allocate()?,
         };
         let (_, glyphs) = self
             .system_fonts
@@ -420,16 +503,16 @@ impl Writer<'_> {
         if let Some(drawn) = used.get(&face) {
             glyphs.extend(drawn.iter().map(|(glyph, entry)| (*glyph, *entry)));
         }
-        id
+        Some(id)
     }
 
     /// Writes the system faces as composite fonts that name, but do not embed, the face.
     /// Glyph ids are their codes; the font resolver finds the face by its name.
-    fn system_fonts(&mut self) {
+    fn system_fonts(&mut self) -> Option<()> {
         for (face, (id, glyphs)) in std::mem::take(&mut self.system_fonts) {
             let name = face.font_name();
             let (descendant, descriptor, to_unicode) =
-                (self.allocate(), self.allocate(), self.allocate());
+                (self.allocate()?, self.allocate()?, self.allocate()?);
             let (ascent, descent) = Face::load(face)
                 .map(|f| f.vertical_metrics())
                 .map_or((800., -200.), |m| (m.ascent, m.descent));
@@ -463,9 +546,10 @@ impl Writer<'_> {
             self.update
                 .stream(to_unicode, b"", &to_unicode_cmap(2, codes));
         }
+        Some(())
     }
 
-    fn stream(&mut self, stream: &AppearanceStream, oc: Option<&[u8]>) -> ObjectIdentifier {
+    fn stream(&mut self, stream: &AppearanceStream, oc: Option<&[u8]>) -> Option<ObjectIdentifier> {
         let mut dict = Content::default();
         dict.raw(b"/Type/XObject/Subtype/Form/BBox[");
         for value in stream.bbox {
@@ -488,11 +572,11 @@ impl Writer<'_> {
                     FontSource::Existing(id) => dict.raw(&reference(*id)),
                     FontSource::Direct(raw) => dict.raw(raw),
                     FontSource::Standard(base_font) => {
-                        let id = self.standard_font(base_font);
+                        let id = self.standard_font(base_font)?;
                         dict.raw(&reference(id))
                     }
                     FontSource::System(face) => {
-                        let id = self.system_font(*face, &stream.system_glyphs);
+                        let id = self.system_font(*face, &stream.system_glyphs)?;
                         dict.raw(&reference(id))
                     }
                 };
@@ -519,9 +603,9 @@ impl Writer<'_> {
         if let Some(oc) = oc {
             dict.raw(b"/OC").raw(oc);
         }
-        let id = self.allocate();
+        let id = self.allocate()?;
         self.update.stream(id, &dict.0, &stream.content.0);
-        id
+        Some(id)
     }
 }
 

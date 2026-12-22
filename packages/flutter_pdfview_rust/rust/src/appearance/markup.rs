@@ -51,7 +51,7 @@ pub(super) fn appearance(
 }
 
 fn rect(annot: &Dict<'_>) -> Option<[f64; 4]> {
-    let [x0, y0, x1, y1] = annot.get::<[f64; 4]>(b"Rect")?;
+    let [x0, y0, x1, y1] = super::coordinates(annot, b"Rect")?;
     let rect = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
     (rect.iter().all(|v| v.is_finite()) && rect[2] > rect[0] && rect[3] > rect[1]).then_some(rect)
 }
@@ -59,7 +59,7 @@ fn rect(annot: &Dict<'_>) -> Option<[f64; 4]> {
 /// A colour entry: absent gives `default`, an empty array means no colour.
 fn color_or(annot: &Dict<'_>, key: &[u8], default: Option<Color>) -> Option<Color> {
     match annot.get::<Array<'_>>(key) {
-        Some(array) => Color::from_components(&array.iter::<f32>().collect::<Vec<_>>()),
+        Some(array) => Color::from_components(&array.iter::<f32>().take(5).collect::<Vec<_>>()),
         None => default,
     }
 }
@@ -177,6 +177,7 @@ fn text_markup(
         return Some(());
     }
     content.stroke_color(&color);
+    let mut remaining = MAX_POINTS;
     for quad in &quads {
         let height = quad.up.hypot();
         let thickness = (height / 16.).max(0.5);
@@ -193,6 +194,7 @@ fn text_markup(
             _ => {
                 let wave = (height / 6.).max(1.);
                 let steps = (quad.along.hypot() / wave).ceil().min(MAX_POINTS as f64) as usize;
+                remaining = remaining.checked_sub(steps.max(1))?;
                 let amplitude = wave / 2. / height.max(1e-6);
                 content.move_to(at(0., thickness / height.max(1e-6)));
                 for step in 1..=steps.max(1) {
@@ -257,21 +259,26 @@ fn ink(content: &mut Content, annot: &Dict<'_>) -> Option<()> {
     for path in annot
         .get::<Array<'_>>(b"InkList")?
         .filter_iter::<Array<'_>>()
+        .take(MAX_POINTS)
     {
-        let path = points(&numbers(&path));
+        let coords: Vec<_> = path.iter::<f64>().take(budget * 2).collect();
+        budget -= coords.len().div_ceil(2);
+        let path = points(&coords);
         let Some((&first, rest)) = path.split_first() else {
+            if budget == 0 {
+                break;
+            }
             continue;
         };
-        if path.len() > budget {
-            break;
-        }
-        budget -= path.len();
         content.move_to(first);
         if rest.is_empty() {
             content.line_to(first);
         }
         for &p in rest {
             content.line_to(p);
+        }
+        if budget == 0 {
+            break;
         }
     }
     content.op("S");
@@ -385,14 +392,14 @@ fn draw_ending(
 fn line(content: &mut Content, annot: &Dict<'_>) -> Option<()> {
     let color = color_or(annot, b"C", Some(BLACK))?;
     let stroke = stroke(annot);
-    let [x1, y1, x2, y2] = annot.get::<[f64; 4]>(b"L")?;
+    let [x1, y1, x2, y2] = super::coordinates(annot, b"L")?;
     let (start, end) = (Point::new(x1, y1), Point::new(x2, y2));
     let along = end - start;
     if !along.is_finite() || along.hypot() < 1e-6 || stroke.width <= 0. {
         return None;
     }
     let normal = Vec2::new(-along.y, along.x).normalize();
-    let finite = |v: Option<f64>| v.filter(|v| v.is_finite()).unwrap_or(0.);
+    let finite = |v: Option<f64>| v.filter(|v| v.abs() <= MAX_COORDINATE).unwrap_or(0.);
     let leader = finite(annot.get::<f64>(b"LL"));
     let extension = finite(annot.get::<f64>(b"LLE")).abs();
     let offset = finite(annot.get::<f64>(b"LLO")).abs();
@@ -578,7 +585,9 @@ fn free_text(
 /// A stroke colour that the default appearance string sets, for the border.
 fn default_stroke_color(annot: &Dict<'_>) -> Option<Color> {
     let da = annot.get::<object::String<'_>>(b"DA")?;
-    let mut ops = hayro::hayro_syntax::content::UntypedIter::new(da.as_bytes());
+    let mut ops = hayro::hayro_syntax::content::UntypedIter::new(
+        da.as_bytes().get(..65536).unwrap_or(da.as_bytes()),
+    );
     let mut color = None;
     while let Some(op) = ops.next() {
         if matches!(&**op.operator, b"G" | b"RG" | b"K") {

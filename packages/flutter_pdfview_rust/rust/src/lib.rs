@@ -252,7 +252,6 @@ fn open(input: input::Input, password: Option<&str>) -> Result<i32, i32> {
             ERR_INVALID
         }
     })?;
-    limits::document(&pdf)?;
     let pdf = input.backing.prepare(pdf, password)?;
     let doc = Arc::new(Document::new(pdf, password));
     let mut registry = registry();

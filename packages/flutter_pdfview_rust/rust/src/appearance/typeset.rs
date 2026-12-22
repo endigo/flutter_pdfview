@@ -3,7 +3,7 @@
 //! fonts, and the standard fonts, whose accents complete Latin letters they lack. A
 //! character that no font has is drawn as a box, never left out.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -170,6 +170,8 @@ fn embedded_fonts<'a>(
 ) -> impl Iterator<Item = (FontSource, Dict<'a>)> {
     let keys: Vec<Vec<u8>> = fonts
         .keys()
+        .take(256)
+        .filter(|key| key.len() <= 1024)
         .map(|key| key.to_vec())
         .filter(|key| key.as_slice() != except)
         .collect();
@@ -184,7 +186,10 @@ fn embedded_fonts<'a>(
 fn source_of(fonts: &Dict<'_>, name: &[u8]) -> Option<FontSource> {
     Some(match fonts.get_raw::<Dict<'_>>(name)? {
         MaybeRef::Ref(id) => FontSource::Existing(id.into()),
-        MaybeRef::NotRef(dict) => FontSource::Direct(dict.data().to_vec()),
+        MaybeRef::NotRef(dict) if dict.data().len() <= 65536 => {
+            FontSource::Direct(dict.data().into())
+        }
+        _ => return None,
     })
 }
 
@@ -195,9 +200,14 @@ pub(super) struct FontLibrary<'a> {
     faces: RefCell<HashMap<FontSource, Option<PdfFace<'a>>>>,
     system: RefCell<HashMap<FaceId, Option<Face>>>,
     page_fonts: RefCell<Dict<'a>>,
+    shaped: Cell<usize>,
 }
 
 impl<'a> FontLibrary<'a> {
+    pub(super) fn exhausted(&self) -> bool {
+        self.shaped.get() > 2_000_000
+    }
+
     /// Sets the font resources of the page whose annotations come next, whose
     /// embedded fonts are a last resort before the standard fonts.
     pub(super) fn set_page_fonts(&self, fonts: Dict<'a>) {
@@ -206,6 +216,9 @@ impl<'a> FontLibrary<'a> {
 
     fn glyph(&self, source: &FontSource, dict: &Dict<'a>, c: char) -> Option<Glyph> {
         let mut faces = self.faces.borrow_mut();
+        if faces.len() >= 128 && !faces.contains_key(source) {
+            return None;
+        }
         let face = faces.entry(source.clone()).or_insert_with(|| {
             let font = self.cache.font(
                 dict,
@@ -292,8 +305,10 @@ impl<'l, 'a> Typesetter<'l, 'a> {
             .flat_map(|fonts| embedded_fonts(fonts, name))
             .chain(embedded_fonts(&page_fonts, b""))
         {
-            if others.len() < MAX_OTHER_FONTS
-                && Some(&font.0) != primary.as_ref().map(|(source, _)| source)
+            if others.len() >= MAX_OTHER_FONTS {
+                break;
+            }
+            if Some(&font.0) != primary.as_ref().map(|(source, _)| source)
                 && !others.iter().any(|(source, _)| *source == font.0)
             {
                 others.push(font);
@@ -373,6 +388,12 @@ impl<'l, 'a> Typesetter<'l, 'a> {
     /// Splits text into clusters. Single-line text shows line breaks as spaces.
     pub(super) fn shape(&mut self, text: &str, multiline: bool) -> Vec<Cluster> {
         let chars = normalized(text, multiline);
+        self.library
+            .shaped
+            .set(self.library.shaped.get().saturating_add(chars.len()));
+        if self.library.exhausted() {
+            return Vec::new();
+        }
         self.han_script = han_script(&chars);
         let mut clusters: Vec<Cluster> = Vec::with_capacity(chars.len());
         for unit in shaping::shape(&chars) {
@@ -631,12 +652,16 @@ pub(super) fn wrap(clusters: &[Cluster], limit: f32, max_lines: usize) -> Vec<Ra
         sums.push(sums.last().copied().unwrap_or(0.) + cluster.advance);
     }
     let span = |range: &Range<usize>| sums[range.end] - sums[range.start];
-    let trimmed = |start: usize, mut end: usize| {
-        while end > start && clusters[end - 1].kind == Kind::Space {
-            end -= 1;
-        }
-        start..end
-    };
+    let mut ends = Vec::with_capacity(clusters.len() + 1);
+    ends.push(0);
+    for (i, cluster) in clusters.iter().enumerate() {
+        ends.push(if cluster.kind == Kind::Space {
+            ends[i]
+        } else {
+            i + 1
+        });
+    }
+    let trimmed = |start: usize, end: usize| start..ends[end].max(start);
     let mut lines = Vec::new();
     let mut paragraph = 0;
     while paragraph <= clusters.len() && lines.len() < max_lines {

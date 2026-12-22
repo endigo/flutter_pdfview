@@ -435,3 +435,70 @@ fn leaves_fonts_that_the_standard_fonts_can_draw() {
     let length = data.len();
     assert_eq!(prepared(data).data().as_ref().len(), length);
 }
+
+#[test]
+fn value_array_and_font_cycles_stop_at_the_widget() {
+    let data = file(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] /Resources << /Font << /F 7 0 R >> >> >>",
+        "<< /Subtype /Widget /Parent 5 0 R /Rect [0 0 100 100] /V 6 0 R /MK << /BG [0 1 0] >> >>",
+        "<< /FT /Tx /Parent 4 0 R /Kids [5 0 R 4 0 R] >>",
+        "[6 0 R]",
+        "<< /Type /Font /Subtype /Type0 /DescendantFonts [7 0 R] /FontDescriptor 7 0 R /FontFile 7 0 R >>",
+    ]);
+    let pdf = prepared(data);
+    assert_eq!(pixel(&pdf, 50, 50), [0, 255, 0, 255]);
+}
+
+#[test]
+fn refuse_impossible_geometry_and_excessive_wave_segments() {
+    let quads = "0 1 999999 1 0 0 999999 0 ".repeat(40);
+    let wave = format!("<< /Subtype /Squiggly /Rect [0 0 100 10] /QuadPoints [{quads}] >>");
+    let input = page_with(
+        "",
+        &[
+            "<< /Subtype /Widget /FT /Tx /Rect [0 0 1e300 8] /V (value) >>",
+            "<< /Subtype /Circle /Rect [0 0 999999999 999999999] >>",
+            "<< /Subtype /Line /Rect [0 0 100 10] /L [1 2 3 1e300] >>",
+            "<< /Subtype /Square /Rect [0 0 NaN 4] >>",
+            &wave,
+        ],
+    );
+    let original_len = input.len();
+    assert_eq!(prepared(input).data().as_ref().len(), original_len);
+}
+
+#[test]
+fn oversized_trailer_size_does_not_reuse_or_wrap_object_numbers() {
+    let data = page_with("", &["<< /Subtype /Square /Rect [1 1 8 8] /IC [1 0 0] >>"]);
+    let start = data.windows(7).position(|v| v == b"/Size 5").unwrap();
+    let mut malformed = data.clone();
+    malformed.splice(start..start + 7, b"/Size 4294967295".iter().copied());
+    let original_len = malformed.len();
+    assert_eq!(prepared(malformed).data().as_ref().len(), original_len);
+    let mut undersized = data;
+    undersized[start + 6] = b'1';
+    let pdf = prepared(undersized);
+    assert!(!normal_appearance(&pdf, 4).is_empty());
+}
+
+#[test]
+fn many_long_inherited_values_have_a_document_budget() {
+    let value = " ".repeat(20_000);
+    let parent = format!("<< /FT /Tx /V ({value}) >>");
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    ];
+    let ids = (5..2005).map(|id| format!("{id} 0 R ")).collect::<String>();
+    let page = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [{ids}] >>");
+    objects.extend([page.as_str(), parent.as_str()]);
+    objects.extend(std::iter::repeat_n(
+        "<< /Subtype /Widget /Rect [1 1 99 99] /Parent 4 0 R >>",
+        2000,
+    ));
+    let pdf = prepared(file(&objects));
+    assert!(!normal_appearance(&pdf, 5).is_empty());
+    assert!(normal_appearance(&pdf, 2004).is_empty());
+}

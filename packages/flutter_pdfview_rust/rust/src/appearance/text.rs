@@ -18,6 +18,7 @@ const PDF_DOC_HIGH: [char; 33] = [
 
 /// Decodes a text string: UTF-16BE or UTF-8 after a byte order mark, else PDFDocEncoding.
 pub(super) fn decode_text(bytes: &[u8]) -> String {
+    let bytes = &bytes[..bytes.len().min(4 * super::typeset::MAX_CHARS + 3)];
     if let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let units = utf16
             .as_chunks::<2>()
@@ -56,9 +57,9 @@ impl DefaultAppearance {
             size: 0.,
             color: BLACK,
         };
-        let mut ops = UntypedIter::new(da);
+        let mut ops = UntypedIter::new(da.get(..65536).unwrap_or(da));
         while let Some(op) = ops.next() {
-            let operands: Vec<Object<'_>> = op.operands().cloned().collect();
+            let operands: Vec<Object<'_>> = op.operands().take(5).cloned().collect();
             let numbers: Vec<f32> = operands
                 .iter()
                 .filter_map(|o| match o {
@@ -94,7 +95,7 @@ impl DefaultAppearance {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FontSource {
     Existing(ObjectIdentifier),
-    Direct(Vec<u8>),
+    Direct(std::sync::Arc<[u8]>),
     Standard(&'static str),
     System(FaceId),
 }

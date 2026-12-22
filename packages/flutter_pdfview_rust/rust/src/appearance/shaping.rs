@@ -233,17 +233,18 @@ pub(super) fn levels(directions: &[Direction], right_to_left: bool) -> Vec<u8> {
         Direction::Neutral => None,
         _ => Some(true),
     };
+    let mut previous = None;
+    let mut next = resolved.iter().copied().filter_map(side).peekable();
     (0..resolved.len())
         .map(|i| {
-            let rtl = match side(resolved[i]) {
-                Some(rtl) => rtl,
-                None => {
-                    let before = resolved[..i].iter().rev().find_map(|&d| side(d));
-                    let after = resolved[i + 1..].iter().find_map(|&d| side(d));
-                    match (before, after) {
-                        (Some(a), Some(b)) if a == b => a,
-                        _ => right_to_left,
-                    }
+            let rtl = if let Some(direction) = side(resolved[i]) {
+                previous = Some(direction);
+                next.next();
+                direction
+            } else {
+                match (previous, next.peek()) {
+                    (Some(a), Some(b)) if a == *b => a,
+                    _ => right_to_left,
                 }
             };
             let number = matches!(

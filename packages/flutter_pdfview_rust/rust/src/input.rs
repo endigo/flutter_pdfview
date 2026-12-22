@@ -37,7 +37,7 @@ impl From<Vec<u8>> for Input {
 
 impl Backing {
     pub fn prepare(self, pdf: Pdf, password: &str) -> Result<Pdf, i32> {
-        let Some(tail) = appearance::prepare(&pdf) else {
+        let Some(tail) = appearance::prepare(&pdf)? else {
             return Ok(pdf);
         };
         let pages = pdf.pages().len();
@@ -70,7 +70,7 @@ impl Backing {
                         copy
                     }
                 };
-                if owned.try_reserve(tail.len()).is_ok() {
+                if owned.try_reserve_exact(tail.len()).is_ok() {
                     owned.extend_from_slice(tail);
                 }
                 Ok(owned.into())
