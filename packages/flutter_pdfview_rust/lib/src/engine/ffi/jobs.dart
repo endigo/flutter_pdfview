@@ -174,6 +174,10 @@ final class RenderJob extends WorkerJob<int> {
   /// What to draw.
   final PdfRenderRequest request;
 
+  // Let adjacent fitted pages enter the native scan cache in request order.
+  @override
+  bool get orderedStart => request.x == 0 && request.y == 0;
+
   @override
   int run() {
     final int length = request.width * request.height * 4;
