@@ -23,18 +23,27 @@ void main() {
     expect(content.textOf(40), isNull);
   });
 
-  test('a broad search fails explicitly without retaining partial matches', () async {
+  test('a broad search stops at the limit and keeps the first results in order', () async {
     final DocumentSearch search = DocumentSearch();
     addTearDown(search.dispose);
     final PdfPageText text = layOutText('x' * 1001);
-    await expectLater(
-      search.find('x', caseSensitive: true, pageCount: 100, loadText: (_) async => text),
-      throwsA(
-        isA<StateError>().having((StateError e) => e.message, 'message', contains('specific')),
-      ),
+    int loaded = 0;
+    final results = await search.find(
+      'x',
+      caseSensitive: true,
+      pageCount: 200,
+      loadText: (int page) async {
+        loaded++;
+        return text;
+      },
     );
-    expect(search.matches, isEmpty);
-    expect(search.matchesOn(0), isEmpty);
+    expect(loaded, 100);
+    expect(results, hasLength(100000));
+    expect(search.matches.first.page, 0);
+    expect(search.matches.last.page, 99);
+    expect(search.matchesOn(99), hasLength(901));
+    expect(search.matchesOn(99).last, 99999);
+    expect(search.matchesOn(100), isEmpty);
     expect(
       await search.find('x', caseSensitive: true, pageCount: 1, loadText: (_) async => text),
       hasLength(1001),

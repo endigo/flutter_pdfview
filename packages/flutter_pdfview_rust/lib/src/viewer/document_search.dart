@@ -59,6 +59,7 @@ class DocumentSearch extends ChangeNotifier {
     int remainingUnits = 8 << 20;
     int remainingRects = 250000;
     final Stopwatch slice = Stopwatch()..start();
+    pages:
     for (int page = 0; page < pageCount; page++) {
       final PdfPageText text = await loadText(page);
       if (run != _run) return null;
@@ -68,16 +69,15 @@ class DocumentSearch extends ChangeNotifier {
         caseSensitive: caseSensitive,
       )) {
         remainingUnits -= match.end - match.start;
+        if (remainingUnits < 0) break pages;
         final List<Rect> rects = text.lineRects(match.start, match.end);
         remainingRects -= rects.length;
-        if (found.length >= 100000 || remainingUnits < 0 || remainingRects < 0) {
-          clear();
-          throw StateError('Too many PDF search results. Try a more specific query.');
-        }
+        if (remainingRects < 0) break pages;
         (byPage[page] ??= <int>[]).add(found.length);
         found.add(
           SearchMatch(page: page, text: text.text.substring(match.start, match.end), rects: rects),
         );
+        if (found.length == 100000 || remainingUnits == 0 || remainingRects == 0) break pages;
       }
       // Text that is already loaded arrives without returning to the event
       // loop, so a long document would otherwise hold up frames.
