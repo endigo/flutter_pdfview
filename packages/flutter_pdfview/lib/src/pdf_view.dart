@@ -134,7 +134,7 @@ class PDFView extends StatefulWidget {
   /// Invoked instead of [onPageTap] when the tap is on one of the [annotations].
   /// [onTap] is called as well.
   ///
-  /// On phones and tablets, a tap within 8 points of a mark counts too.
+  /// On Android and iOS, a tap within 8 points of a mark counts too.
   ///
   /// Where several overlap, it is the uppermost one.
   final AnnotationTapCallback? onAnnotationTap;

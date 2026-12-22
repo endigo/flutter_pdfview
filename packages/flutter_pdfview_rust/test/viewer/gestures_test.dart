@@ -51,6 +51,21 @@ void main() {
       expect(viewer.events, isNot(contains('tap')));
     });
 
+    testWidgets('a touch that stops a fling is no tap when another follows elsewhere', (
+      WidgetTester tester,
+    ) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await tester.flingFrom(center, const Offset(0, -100), 2000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(center + const Offset(0, 150));
+      await viewer.waitForDoubleTap();
+      expect(viewer.events.where((String event) => event == 'tap'), hasLength(1));
+    });
+
     testWidgets('pinching zooms around the fingers', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);
       await viewer.pump();

@@ -6,7 +6,7 @@
   300 ms where a double tap does nothing: for mouse clicks away from text, and for touches with
   `enableDoubleTap: false`. Quick taps there are now each reported
 - On desktop systems, also in a browser, `onAnnotationTap` is only called for clicks on the mark
-  itself. A click up to 8 points beside it counted too, as it still does on phones and tablets
+  itself. A click up to 8 points beside it counted too, as it still does on Android and iOS
 
 ## 2.4.0
 

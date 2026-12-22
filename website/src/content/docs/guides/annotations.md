@@ -20,7 +20,7 @@ PDFView(
 Places are in PDF points from the top left corner of the page as it is shown, the same as in
 [`onPageTap`](/guides/gestures/#where-the-tap-was). To change the marks, rebuild with another
 list; the document stays open. The color mode of the pages does not change the colors of the
-marks. On phones and tablets, a tap within 8 points of a mark counts as a tap on it.
+marks. On Android and iOS, a tap within 8 points of a mark counts as a tap on it.
 
 ## Highlight the selection
 

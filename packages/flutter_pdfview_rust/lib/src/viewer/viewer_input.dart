@@ -49,6 +49,7 @@ class ViewerInput implements ViewerGestureHandler {
   Offset _pointer = Offset.zero;
   Offset? _hover;
   bool _stoppedMotion = false;
+  bool _lastTapStoppedMotion = false;
 
   /// Where the last tap hit a page, or null if it was beside them.
   PagePoint? _tappedPoint;
@@ -89,7 +90,8 @@ class ViewerInput implements ViewerGestureHandler {
   void onTapUp(Offset position, PointerDeviceKind kind) {
     focusNode.requestFocus();
     // Stopping a fling is not meant as a tap on what happens to be there.
-    if (_stoppedMotion) return;
+    _lastTapStoppedMotion = _stoppedMotion;
+    if (_lastTapStoppedMotion) return;
     core.text.clearSelection();
     final PagePoint? at = core.viewport.hitTest(position);
     _tappedPoint = at;
@@ -98,7 +100,7 @@ class ViewerInput implements ViewerGestureHandler {
 
   @override
   void onSingleTap() {
-    if (!_stoppedMotion) core.reportTap(_tappedPoint);
+    if (!_lastTapStoppedMotion) core.reportTap(_tappedPoint);
   }
 
   @override
