@@ -4,7 +4,8 @@ use hayro::hayro_syntax::object::{self, Array, Dict, Name, Object};
 use hayro::kurbo::Point;
 
 use super::content::{Color, Content, WHITE};
-use super::text::{DefaultAppearance, Font, decode_text, wrap};
+use super::text::{DefaultAppearance, FontSource, decode_text};
+use super::typeset::{self, Cluster, FontLibrary, Mark, Typesetter};
 use super::{Appearance, AppearanceStream, Normal};
 
 const MAX_ANCESTORS: usize = 32;
@@ -32,6 +33,7 @@ pub(super) struct AcroForm<'a> {
     default_appearance: Option<Vec<u8>>,
     quadding: i64,
     pub(super) fonts: Option<Dict<'a>>,
+    pub(super) library: FontLibrary<'a>,
 }
 
 impl<'a> AcroForm<'a> {
@@ -46,6 +48,7 @@ impl<'a> AcroForm<'a> {
             fonts: form
                 .get::<Dict<'_>>(b"DR")
                 .and_then(|resources| resources.get::<Dict<'_>>(b"Font")),
+            library: FontLibrary::default(),
         }
     }
 
@@ -356,56 +359,44 @@ fn text_value(value: Option<Object<'_>>) -> Option<String> {
     }
 }
 
-struct TextStyle {
-    font_name: Vec<u8>,
-    font: Font,
+struct TextStyle<'l, 'a> {
+    typesetter: Typesetter<'l, 'a>,
     size: f32,
     color: Color,
 }
 
-impl TextStyle {
-    fn new(da: &DefaultAppearance, form: &AcroForm<'_>, stream: &mut AppearanceStream) -> Self {
-        let font = Font::from_resources(form.fonts.as_ref(), da.font.as_deref().unwrap_or(b"Helv"));
+impl<'l, 'a> TextStyle<'l, 'a> {
+    fn new(da: &DefaultAppearance, form: &'l AcroForm<'a>) -> Self {
+        let font = da.font.as_deref().unwrap_or(b"Helv");
         Self {
-            font_name: stream.font(&font.source),
-            font,
+            typesetter: Typesetter::new(&form.library, form.fonts.as_ref(), font),
             size: da.size,
             color: da.color.clone(),
         }
     }
 
-    fn begin(&self, content: &mut Content) {
-        content
-            .op("BT")
-            .name(&self.font_name)
-            .number(f64::from(self.size));
-        content.op("Tf").fill_color(&self.color);
+    fn shape(&mut self, text: &str, multiline: bool) -> Vec<Cluster> {
+        self.typesetter.shape(text, multiline)
     }
 
-    fn show(&self, content: &mut Content, x: f64, y: f64, codes: &[u8]) {
-        content
-            .number(1.)
-            .number(0.)
-            .number(0.)
-            .number(1.)
-            .number(x)
-            .number(y);
-        content.op("Tm").string(codes).op("Tj");
-    }
-
-    fn advance(&self, codes: &[u8]) -> f64 {
-        f64::from(self.font.width(codes) * self.size / 1000.)
+    fn advance(&self, clusters: &[Cluster]) -> f64 {
+        f64::from(typeset::width(clusters) * self.size / 1000.)
     }
 
     /// The baseline that centres the font's ascent and descent in a band.
     fn centered_baseline(&self, bottom: f64, height: f64) -> f64 {
-        let ascent = f64::from(self.font.ascent * self.size / 1000.);
-        let descent = f64::from(self.font.descent * self.size / 1000.);
+        let ascent = f64::from(self.typesetter.ascent * self.size / 1000.);
+        let descent = f64::from(self.typesetter.descent * self.size / 1000.);
         bottom + (height - (ascent - descent)) / 2. - descent
     }
 
     fn leading(&self) -> f64 {
         f64::from(self.size * LINE_SPACING)
+    }
+
+    fn show(&self, stream: &mut AppearanceStream, clusters: &[Cluster], x: f64, y: f64) {
+        self.typesetter
+            .draw_line(stream, clusters, x, y, self.size, &self.color);
     }
 }
 
@@ -418,9 +409,9 @@ fn aligned_x(quadding: i64, left: f64, right: f64, advance: f64) -> f64 {
 }
 
 /// Size for one line that fills the height, then shrinks until the text fits.
-fn single_line_size(style: &TextStyle, codes: &[u8], width: f64, height: f64) -> f32 {
+fn single_line_size(clusters: &[Cluster], width: f64, height: f64) -> f32 {
     let by_height = height / 1.35;
-    let advance = f64::from(style.font.width(codes)) / 1000.;
+    let advance = f64::from(typeset::width(clusters)) / 1000.;
     let by_width = if advance > 0. {
         width / advance
     } else {
@@ -433,7 +424,7 @@ fn text_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Appearance
     let flags = field.flags();
     let mut stream = look.stream();
     let da = field.default_appearance(form);
-    let mut style = TextStyle::new(&da, form, &mut stream);
+    let mut style = TextStyle::new(&da, form);
     let max_len = field.get::<u32>(b"MaxLen").unwrap_or(0) as usize;
     let comb =
         flags & COMB != 0 && flags & (MULTILINE | PASSWORD | FILE_SELECT) == 0 && max_len > 0;
@@ -447,30 +438,26 @@ fn text_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Appearance
     } else {
         String::new()
     };
-    let codes = if flags & MULTILINE != 0 {
-        style.font.encode(&value)
-    } else {
-        style.font.encode_line(&value)
-    };
-    if !codes.is_empty() {
+    let clusters = style.shape(&value, flags & MULTILINE != 0);
+    if !clusters.is_empty() {
         stream.content.op("q");
         look.clip_inside(&mut stream.content);
         if comb {
-            show_comb(&mut stream.content, &mut style, look, &codes, max_len);
+            show_comb(&mut stream, &mut style, look, &clusters, max_len);
         } else if flags & MULTILINE != 0 {
             show_multiline(
-                &mut stream.content,
+                &mut stream,
                 &mut style,
                 look,
-                &codes,
+                &clusters,
                 field.quadding(form),
             );
         } else {
             show_single_line(
-                &mut stream.content,
+                &mut stream,
                 &mut style,
                 look,
-                &codes,
+                &clusters,
                 field.quadding(form),
             );
         }
@@ -496,80 +483,75 @@ fn draw_comb_dividers(content: &mut Content, look: &Look, cells: usize) {
 }
 
 fn show_single_line(
-    content: &mut Content,
-    style: &mut TextStyle,
+    stream: &mut AppearanceStream,
+    style: &mut TextStyle<'_, '_>,
     look: &Look,
-    codes: &[u8],
+    clusters: &[Cluster],
     quadding: i64,
 ) {
     let (padding, inset) = (look.padding(), look.inset());
     let inner_width = look.width - 2. * padding;
     let inner_height = look.height - 2. * inset;
     if style.size == 0. {
-        style.size = single_line_size(style, codes, inner_width, inner_height);
+        style.size = single_line_size(clusters, inner_width, inner_height);
     }
     let x = aligned_x(
         quadding,
         padding,
         look.width - padding,
-        style.advance(codes),
+        style.advance(clusters),
     );
     let y = style.centered_baseline(inset, inner_height);
-    style.begin(content);
-    style.show(content, x, y, codes);
-    content.op("ET");
+    style.show(stream, clusters, x, y);
 }
 
 fn show_multiline(
-    content: &mut Content,
-    style: &mut TextStyle,
+    stream: &mut AppearanceStream,
+    style: &mut TextStyle<'_, '_>,
     look: &Look,
-    codes: &[u8],
+    clusters: &[Cluster],
     quadding: i64,
 ) {
     let padding = look.padding();
     let inner_width = (look.width - 2. * padding).max(1.) as f32;
     let inner_height = look.height - 2. * look.inset();
+    let limit = |size: f32| inner_width * 1000. / size;
     if style.size == 0. {
         style.size = DEFAULT_SIZE;
         while style.size > 4. {
-            let lines = wrap(&style.font, codes, style.size, inner_width, MAX_LINES);
+            let lines = typeset::wrap(clusters, limit(style.size), MAX_LINES);
             if lines.len() as f64 * style.leading() <= inner_height {
                 break;
             }
             style.size -= 1.;
         }
     }
-    let lines = wrap(&style.font, codes, style.size, inner_width, MAX_LINES);
-    let first = look.height - padding - f64::from(style.font.ascent * style.size / 1000.);
-    style.begin(content);
-    for (i, line) in lines.iter().enumerate() {
+    let lines = typeset::wrap(clusters, limit(style.size), MAX_LINES);
+    let first = look.height - padding - f64::from(style.typesetter.ascent * style.size / 1000.);
+    for (i, line) in lines.into_iter().enumerate() {
         let y = first - i as f64 * style.leading();
         if y < -style.leading() {
             break;
         }
+        let line = &clusters[line];
         let x = aligned_x(quadding, padding, look.width - padding, style.advance(line));
-        style.show(content, x, y, line);
+        style.show(stream, line, x, y);
     }
-    content.op("ET");
 }
 
 fn show_comb(
-    content: &mut Content,
-    style: &mut TextStyle,
+    stream: &mut AppearanceStream,
+    style: &mut TextStyle<'_, '_>,
     look: &Look,
-    codes: &[u8],
+    clusters: &[Cluster],
     max_len: usize,
 ) {
     let cells = max_len.min(MAX_COMB_CELLS);
     let cell = look.width / cells as f64;
-    let codes = &codes[..codes.len().min(cells)];
+    let clusters = &clusters[..clusters.len().min(cells)];
     let inset = look.inset();
     if style.size == 0. {
-        let widest = codes
-            .iter()
-            .map(|&c| style.font.width(&[c]))
-            .fold(0., f32::max);
+        let widest = clusters.iter().map(|c| c.advance).fold(0., f32::max);
         let by_width = if widest > 0. {
             cell * 1000. / f64::from(widest)
         } else {
@@ -578,12 +560,20 @@ fn show_comb(
         style.size = ((look.height - 2. * inset) / 1.35).min(by_width).max(1.) as f32;
     }
     let y = style.centered_baseline(inset, look.height - 2. * inset);
-    style.begin(content);
-    for (i, &code) in codes.iter().enumerate() {
-        let x = cell * i as f64 + (cell - style.advance(&[code])) / 2.;
-        style.show(content, x, y, &[code]);
-    }
-    content.op("ET");
+    let placed: Vec<(&[Mark], f64)> = clusters
+        .iter()
+        .enumerate()
+        .map(|(i, cluster)| {
+            let advance = f64::from(cluster.advance * style.size / 1000.);
+            (
+                cluster.marks.as_slice(),
+                cell * i as f64 + (cell - advance) / 2.,
+            )
+        })
+        .collect();
+    style
+        .typesetter
+        .draw(stream, &placed, y, style.size, &style.color);
 }
 
 struct Choice {
@@ -626,7 +616,7 @@ fn selected_values(field: &Field<'_>) -> Vec<String> {
 fn choice_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> AppearanceStream {
     let mut stream = look.stream();
     let da = field.default_appearance(form);
-    let mut style = TextStyle::new(&da, form, &mut stream);
+    let mut style = TextStyle::new(&da, form);
     let options = options(field);
     let values = selected_values(field);
     look.draw_box(&mut stream.content);
@@ -640,33 +630,26 @@ fn choice_field(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Appearan
                 .find(|o| &o.export == value)
                 .map_or(value.as_str(), |o| o.display.as_str())
         });
-        let codes = style.font.encode_line(shown.unwrap_or_default());
-        if !codes.is_empty() {
+        let clusters = style.shape(shown.unwrap_or_default(), false);
+        if !clusters.is_empty() {
             show_single_line(
-                &mut stream.content,
+                &mut stream,
                 &mut style,
                 look,
-                &codes,
+                &clusters,
                 field.quadding(form),
             );
         }
     } else {
-        show_list(
-            &mut stream.content,
-            &mut style,
-            look,
-            field,
-            &options,
-            &values,
-        );
+        show_list(&mut stream, &mut style, look, field, &options, &values);
     }
     stream.content.op("Q").op("EMC");
     stream
 }
 
 fn show_list(
-    content: &mut Content,
-    style: &mut TextStyle,
+    stream: &mut AppearanceStream,
+    style: &mut TextStyle<'_, '_>,
     look: &Look,
     field: &Field<'_>,
     options: &[Choice],
@@ -696,6 +679,7 @@ fn show_list(
         .skip(top)
         .take(visible.min(MAX_LINES));
     let row_bottom = |row: usize| look.height - inset - (row + 1) as f64 * leading;
+    let content = &mut stream.content;
     for (row, (i, option)) in rows.clone().enumerate() {
         if is_selected(i, option) {
             content.fill_color(&SELECTION);
@@ -703,20 +687,18 @@ fn show_list(
             content.op("f");
         }
     }
-    style.begin(content);
     let quadding = field.get::<i64>(b"Q").unwrap_or(0);
     for (row, (_, option)) in rows.enumerate() {
-        let codes = style.font.encode_line(&option.display);
+        let clusters = style.shape(&option.display, false);
         let x = aligned_x(
             quadding,
             padding,
             look.width - padding,
-            style.advance(&codes),
+            style.advance(&clusters),
         );
         let y = style.centered_baseline(row_bottom(row), leading);
-        style.show(content, x, y, &codes);
+        style.show(stream, &clusters, x, y);
     }
-    content.op("ET");
 }
 
 fn button(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Option<Appearance> {
@@ -753,7 +735,15 @@ fn button(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Option<Appeara
     if let Some(on_name) = &on_name {
         states.insert(
             0,
-            (on_name.clone(), check_box(look, round, Some(caption), &da)),
+            (
+                on_name.clone(),
+                check_box(
+                    look,
+                    round,
+                    Some((caption, form.library.symbol_width(caption))),
+                    &da,
+                ),
+            ),
         );
     }
     let state = current.is_none().then(|| match (&on_name, is_on) {
@@ -779,7 +769,7 @@ fn on_state(widget: &Dict<'_>, current: Option<&[u8]>) -> Option<Vec<u8>> {
 fn check_box(
     look: &Look,
     round: bool,
-    symbol: Option<u8>,
+    symbol: Option<(u8, f32)>,
     da: &DefaultAppearance,
 ) -> AppearanceStream {
     let mut stream = look.stream();
@@ -788,12 +778,11 @@ fn check_box(
     } else {
         look.draw_box(&mut stream.content);
     }
-    let Some(symbol) = symbol else {
+    let Some((symbol, symbol_width)) = symbol else {
         return stream;
     };
-    let font = Font::standard("ZapfDingbats");
-    let name = stream.font(&font.source);
-    let advance = f64::from(font.width(&[symbol])) / 1000.;
+    let name = stream.font(&FontSource::Standard("ZapfDingbats"));
+    let advance = f64::from(symbol_width) / 1000.;
     let inset = look.inset();
     let inner = (look.width.min(look.height) - 2. * inset).max(0.);
     let size = if da.size > 0. {
@@ -822,14 +811,12 @@ fn push_button(field: &Field<'_>, form: &AcroForm<'_>, look: &Look) -> Appearanc
     let mut stream = look.stream();
     look.draw_box(&mut stream.content);
     let da = field.default_appearance(form);
-    let mut style = TextStyle::new(&da, form, &mut stream);
-    let codes = style
-        .font
-        .encode_line(look.caption.as_deref().unwrap_or_default());
-    if !codes.is_empty() {
+    let mut style = TextStyle::new(&da, form);
+    let clusters = style.shape(look.caption.as_deref().unwrap_or_default(), false);
+    if !clusters.is_empty() {
         stream.content.op("q");
         look.clip_inside(&mut stream.content);
-        show_single_line(&mut stream.content, &mut style, look, &codes, 1);
+        show_single_line(&mut stream, &mut style, look, &clusters, 1);
         stream.content.op("Q");
     }
     stream

@@ -240,6 +240,10 @@ impl Update {
         self.bytes.len()
     }
 
+    pub(super) fn is_encrypted(&self) -> bool {
+        self.encrypted
+    }
+
     fn begin(&mut self, id: ObjectIdentifier) {
         self.offsets.push((id, self.base + self.bytes.len()));
         let _ = writeln!(self.bytes, "{} {} obj", id.obj_number, id.gen_number);

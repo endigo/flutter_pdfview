@@ -1,4 +1,3 @@
-use hayro::hayro_interpret::InterpreterSettings;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
@@ -66,7 +65,7 @@ fn pixel(pdf: &Pdf, x: u16, y: u16) -> [u8; 4] {
     let pixmap = render(
         &pdf.pages()[0],
         &RenderCache::new(),
-        &InterpreterSettings::default(),
+        crate::fonts::settings(),
         &RenderSettings::default(),
         &PixmapSettings {
             bg_color: WHITE,
@@ -359,4 +358,76 @@ fn falls_back_when_the_cross_reference_is_broken() {
     data.extend_from_slice(b"startxref\n12\n%%EOF\n");
     let pdf = prepared(data);
     assert_eq!(pixel(&pdf, 50, 50), [0, 255, 0, 255]);
+}
+
+fn has_dark_pixel(pdf: &Pdf, xs: std::ops::Range<u16>, ys: std::ops::Range<u16>) -> bool {
+    ys.clone()
+        .any(|y| xs.clone().any(|x| pixel(pdf, x, y)[0] < 100))
+}
+
+fn system_font_for(c: char) -> bool {
+    use crate::fonts::{Face, Script, Style, candidates, script_of};
+    candidates(script_of(c).unwrap_or(Script::Latin), Style::Sans)
+        .into_iter()
+        .any(|id| Face::load(id).is_some_and(|face| face.glyph(c).is_some()))
+}
+
+#[test]
+fn draws_a_cyrillic_field_value_with_a_system_font_or_boxes() {
+    let pdf = prepared(page_with(
+        "/AcroForm << /DR << /Font << /Helv 5 0 R >> >> >>",
+        &[
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [10 40 90 60] /DA (/Helv 12 Tf 0 g) /V <FEFF041604430439> >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        ],
+    ));
+    let appearance = String::from_utf8_lossy(&normal_appearance(&pdf, 4)).into_owned();
+    if system_font_for('Ж') {
+        assert!(appearance.contains("Tj"), "{appearance}");
+    } else {
+        assert!(appearance.contains(" re"), "{appearance}");
+    }
+    assert!(has_dark_pixel(&pdf, 12..40, 44..56));
+}
+
+/// A page that shows code 0xC0 of a non-embedded Arial whose encoding gives it `glyph`.
+fn page_with_arial(glyph: &str) -> Vec<u8> {
+    let font = format!(
+        "<< /Type /Font /Subtype /TrueType /BaseFont /ArialMT /FirstChar 192 /LastChar 192 /Widths [700] \
+         /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [192 /{glyph}] >> >>"
+    );
+    file(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        &font,
+        "<< /Length 31 >>\nstream\nBT /F1 60 Tf 10 30 Td <C0> Tj ET\nendstream",
+    ])
+}
+
+#[test]
+fn draws_non_embedded_cyrillic_with_a_system_font() {
+    let data = page_with_arial("afii10024");
+    let length = data.len();
+    let pdf = prepared(data);
+    if !system_font_for('Ж') {
+        assert_eq!(pdf.data().as_ref().len(), length);
+        return;
+    }
+    let font = pdf
+        .xref()
+        .get::<Dict<'_>>(ObjectIdentifier::new(4, 0))
+        .unwrap();
+    assert_eq!(
+        font.get::<Name<'_>>(b"Subtype").as_deref(),
+        Some(&b"Type0"[..])
+    );
+    assert!(has_dark_pixel(&pdf, 12..50, 40..65));
+}
+
+#[test]
+fn leaves_fonts_that_the_standard_fonts_can_draw() {
+    let data = page_with_arial("Aacute");
+    let length = data.len();
+    assert_eq!(prepared(data).data().as_ref().len(), length);
 }

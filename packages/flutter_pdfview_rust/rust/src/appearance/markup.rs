@@ -6,7 +6,8 @@ use hayro::kurbo::{Point, Vec2};
 
 use super::content::{BLACK, Color, Content};
 use super::fields::{AcroForm, BorderStyle, border_style};
-use super::text::{Font, decode_text, wrap};
+use super::text::decode_text;
+use super::typeset::{self, Typesetter};
 use super::{Appearance, AppearanceStream, GraphicsState, Normal};
 
 const MAX_POINTS: usize = 100_000;
@@ -533,9 +534,10 @@ fn free_text(
         .get::<object::String<'_>>(b"Contents")
         .map(|s| decode_text(s.as_bytes()))
         .unwrap_or_default();
-    let font = Font::from_resources(form.fonts.as_ref(), da.font.as_deref().unwrap_or(b"Helv"));
-    let codes = font.encode(&text);
-    if codes.is_empty() {
+    let font = da.font.as_deref().unwrap_or(b"Helv");
+    let mut typesetter = Typesetter::new(&form.library, form.fonts.as_ref(), font);
+    let clusters = typesetter.shape(&text, true);
+    if clusters.is_empty() {
         return Some(());
     }
     let size = if da.size > 0. {
@@ -545,44 +547,31 @@ fn free_text(
     };
     let padding = stroke.width + 2.;
     let width = (x1 - x0 - 2. * padding).max(1.);
-    let lines = wrap(&font, &codes, size, width as f32, MAX_LINES);
+    let lines = typeset::wrap(&clusters, width as f32 * 1000. / size, MAX_LINES);
     let quadding = annot.get::<i64>(b"Q").unwrap_or(0);
-    let name = stream.font(&font.source);
-    let content = &mut stream.content;
-    content
+    stream
+        .content
         .op("q")
         .rect(x0, y0, x1 - x0, y1 - y0)
         .op("W")
         .op("n");
-    content
-        .op("BT")
-        .name(&name)
-        .number(f64::from(size))
-        .op("Tf");
-    content.fill_color(&da.color);
     let leading = f64::from(size * 1.15);
-    let first = y1 - padding - f64::from(font.ascent * size / 1000.);
-    for (i, line) in lines.iter().enumerate() {
+    let first = y1 - padding - f64::from(typesetter.ascent * size / 1000.);
+    for (i, line) in lines.into_iter().enumerate() {
         let y = first - i as f64 * leading;
         if y < y0 - leading {
             break;
         }
-        let advance = f64::from(font.width(line) * size / 1000.);
+        let line = &clusters[line];
+        let advance = f64::from(typeset::width(line) * size / 1000.);
         let x = match quadding {
             1 => (x0 + x1 - advance) / 2.,
             2 => x1 - padding - advance,
             _ => x0 + padding,
         };
-        content
-            .number(1.)
-            .number(0.)
-            .number(0.)
-            .number(1.)
-            .number(x)
-            .number(y);
-        content.op("Tm").string(line).op("Tj");
+        typesetter.draw_line(stream, line, x, y, size, &da.color);
     }
-    content.op("ET").op("Q");
+    stream.content.op("Q");
     Some(())
 }
 

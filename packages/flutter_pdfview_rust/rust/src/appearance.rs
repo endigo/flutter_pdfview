@@ -9,17 +9,23 @@
 mod content;
 mod fields;
 mod markup;
-mod metrics;
+mod shaping;
+mod substitution;
 mod text;
+mod typeset;
 mod update;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIdentifier, Stream};
 
 use content::Content;
-use text::FontSource;
+use text::{FontSource, standard_font_dict};
+
+use substitution::{Kind, Substitute};
+
+use crate::fonts::{Face, FaceId};
 use update::{Trailer, Update};
 
 /// The most annotations looked at in one document.
@@ -38,7 +44,12 @@ struct AppearanceStream {
     graphics_state: Option<GraphicsState>,
     xobjects: Vec<(Vec<u8>, ObjectIdentifier)>,
     content: Content,
+    system_glyphs: SystemGlyphs,
 }
+
+/// Glyphs drawn from a system face, with the character and advance of each.
+type FaceGlyphs = BTreeMap<u16, (char, f32)>;
+type SystemGlyphs = BTreeMap<FaceId, FaceGlyphs>;
 
 /// Opacity and blending, given to the content as the graphics state named GS0.
 #[derive(Clone, Copy, PartialEq)]
@@ -56,7 +67,15 @@ impl AppearanceStream {
             graphics_state: None,
             xobjects: Vec::new(),
             content: Content::default(),
+            system_glyphs: BTreeMap::new(),
         }
+    }
+
+    fn use_system_glyph(&mut self, face: FaceId, glyph: u16, text: char, advance: f32) {
+        self.system_glyphs
+            .entry(face)
+            .or_default()
+            .insert(glyph, (text, advance));
     }
 
     /// Registers a font and returns its resource name.
@@ -114,7 +133,8 @@ pub(super) fn prepare(pdf: Pdf, password: &str) -> Pdf {
 
 fn add_appearances(pdf: &Pdf, password: &str) -> Option<Pdf> {
     let jobs = collect(pdf);
-    if jobs.is_empty() {
+    let substitutes = substitution::collect(pdf);
+    if jobs.is_empty() && substitutes.is_empty() {
         return None;
     }
     let original = pdf.data().as_ref();
@@ -124,6 +144,7 @@ fn add_appearances(pdf: &Pdf, password: &str) -> Option<Pdf> {
         update: Update::new(original.len(), trailer.is_encrypted()),
         next_id: trailer.size.max(1),
         standard_fonts: HashMap::new(),
+        system_fonts: BTreeMap::new(),
     };
     for job in &jobs {
         if writer.update.len() > MAX_UPDATE_BYTES {
@@ -131,6 +152,10 @@ fn add_appearances(pdf: &Pdf, password: &str) -> Option<Pdf> {
         }
         writer.job(job)?;
     }
+    for substitute in &substitutes {
+        writer.substitute(substitute)?;
+    }
+    writer.system_fonts();
     let xref = writer.allocate();
     let file = writer.update.finish(original, &trailer, xref)?;
     let updated = Pdf::new_with_password(file, password).ok()?;
@@ -149,6 +174,7 @@ fn collect(pdf: &Pdf) -> Vec<Job> {
         let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else {
             continue;
         };
+        form.library.set_page_fonts(page.resources().fonts.clone());
         for item in annots.raw_iter() {
             if seen.len() >= MAX_ANNOTATIONS {
                 return jobs;
@@ -256,6 +282,7 @@ struct Writer<'a> {
     update: Update,
     next_id: u32,
     standard_fonts: HashMap<&'static str, ObjectIdentifier>,
+    system_fonts: BTreeMap<FaceId, (ObjectIdentifier, FaceGlyphs)>,
 }
 
 fn reference(id: ObjectIdentifier) -> Vec<u8> {
@@ -314,18 +341,69 @@ impl Writer<'_> {
                 added.extend_from_slice(b">>");
             }
         }
-        let mut body = b"<<".to_vec();
-        for (key, value) in update::dict_entries(&job.raw)? {
-            if !replaced.contains(&key) {
-                body.push(b'/');
-                body.extend_from_slice(key);
-                body.push(b' ');
-                body.extend_from_slice(value);
-            }
-        }
-        body.extend_from_slice(&added);
-        body.extend_from_slice(b">>");
+        let body = rewritten(&job.raw, &replaced, &added)?;
         self.update.object(job.id, &body);
+        Some(())
+    }
+
+    fn substitute(&mut self, substitute: &Substitute) -> Option<()> {
+        let name = substitute.face.font_name();
+        let Kind::Simple {
+            chars,
+            widths,
+            ascent,
+            descent,
+        } = &substitute.kind
+        else {
+            let raw = self.pdf.xref().get::<Dict<'_>>(substitute.id)?;
+            let body = rewritten(
+                raw.data(),
+                &[b"BaseFont"],
+                format!("/BaseFont/{name}").as_bytes(),
+            )?;
+            self.update.object(substitute.id, &body);
+            return Some(());
+        };
+        let (encoding, descendant, descriptor, to_unicode, glyph_map) = (
+            self.allocate(),
+            self.allocate(),
+            self.allocate(),
+            self.allocate(),
+            self.allocate(),
+        );
+        let type0 = format!(
+            "<</Type/Font/Subtype/Type0/BaseFont/{name}/Encoding {}/DescendantFonts[{}]/ToUnicode {}>>",
+            String::from_utf8_lossy(&reference(encoding)),
+            String::from_utf8_lossy(&reference(descendant)),
+            String::from_utf8_lossy(&reference(to_unicode)),
+        );
+        let mut cid_font = format!(
+            "<</Type/Font/Subtype/CIDFontType2/BaseFont/{name}/FontDescriptor {}/CIDToGIDMap {}/DW 0/W[0[",
+            String::from_utf8_lossy(&reference(descriptor)),
+            String::from_utf8_lossy(&reference(glyph_map)),
+        )
+        .into_bytes();
+        let mut width_list = Content::default();
+        for width in widths {
+            width_list.number(f64::from(*width));
+        }
+        cid_font.extend_from_slice(&width_list.0);
+        cid_font.extend_from_slice(b"]]>>");
+        self.update.object(substitute.id, type0.as_bytes());
+        self.update.stream(
+            encoding,
+            b"/Type/CMap/CMapName/PdfViewOneByte",
+            ONE_BYTE_CMAP,
+        );
+        self.update.object(descendant, &cid_font);
+        self.update.object(
+            descriptor,
+            descriptor_body(&name, *ascent, *descent).as_bytes(),
+        );
+        self.update.stream(glyph_map, b"", &[0; 512]);
+        let codes = chars.iter().map(|&(code, c)| (u32::from(code), c));
+        self.update
+            .stream(to_unicode, b"", &to_unicode_cmap(1, codes));
         Some(())
     }
 
@@ -334,15 +412,67 @@ impl Writer<'_> {
             return id;
         }
         let id = self.allocate();
-        let encoding = if base_font == "ZapfDingbats" {
-            ""
-        } else {
-            "/Encoding/WinAnsiEncoding"
-        };
-        let body = format!("<</Type/Font/Subtype/Type1/BaseFont/{base_font}{encoding}>>");
-        self.update.object(id, body.as_bytes());
+        self.update.object(id, standard_font_dict(base_font));
         self.standard_fonts.insert(base_font, id);
         id
+    }
+
+    /// The shared font object of a system face, which collects the glyphs drawn from it.
+    fn system_font(&mut self, face: FaceId, used: &SystemGlyphs) -> ObjectIdentifier {
+        let id = match self.system_fonts.get(&face) {
+            Some((id, _)) => *id,
+            None => self.allocate(),
+        };
+        let (_, glyphs) = self
+            .system_fonts
+            .entry(face)
+            .or_insert_with(|| (id, BTreeMap::new()));
+        if let Some(drawn) = used.get(&face) {
+            glyphs.extend(drawn.iter().map(|(glyph, entry)| (*glyph, *entry)));
+        }
+        id
+    }
+
+    /// Writes the system faces as composite fonts that name, but do not embed, the face.
+    /// Glyph ids are their codes; the font resolver finds the face by its name.
+    fn system_fonts(&mut self) {
+        for (face, (id, glyphs)) in std::mem::take(&mut self.system_fonts) {
+            let name = face.font_name();
+            let (descendant, descriptor, to_unicode) =
+                (self.allocate(), self.allocate(), self.allocate());
+            let (ascent, descent) = Face::load(face)
+                .map(|f| f.vertical_metrics())
+                .map_or((800., -200.), |m| (m.ascent, m.descent));
+            let mut widths = Content::default();
+            for (glyph, (_, advance)) in &glyphs {
+                widths.number(f64::from(*glyph)).raw(b"[");
+                widths.number(f64::from(*advance)).raw(b"]");
+            }
+            let system_info = if self.update.is_encrypted() {
+                ""
+            } else {
+                "/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>"
+            };
+            let type0 = format!(
+                "<</Type/Font/Subtype/Type0/BaseFont/{name}/Encoding/Identity-H/DescendantFonts[{}]/ToUnicode {}>>",
+                String::from_utf8_lossy(&reference(descendant)),
+                String::from_utf8_lossy(&reference(to_unicode)),
+            );
+            let mut cid_font = format!(
+                "<</Type/Font/Subtype/CIDFontType2/BaseFont/{name}{system_info}/FontDescriptor {}/DW 1000/CIDToGIDMap/Identity/W[",
+                String::from_utf8_lossy(&reference(descriptor)),
+            )
+            .into_bytes();
+            cid_font.extend_from_slice(&widths.0);
+            cid_font.extend_from_slice(b"]>>");
+            let font_descriptor = descriptor_body(&name, ascent, descent);
+            self.update.object(id, type0.as_bytes());
+            self.update.object(descendant, &cid_font);
+            self.update.object(descriptor, font_descriptor.as_bytes());
+            let codes = glyphs.iter().map(|(&glyph, &(c, _))| (u32::from(glyph), c));
+            self.update
+                .stream(to_unicode, b"", &to_unicode_cmap(2, codes));
+        }
     }
 
     fn stream(&mut self, stream: &AppearanceStream, oc: Option<&[u8]>) -> ObjectIdentifier {
@@ -369,6 +499,10 @@ impl Writer<'_> {
                     FontSource::Direct(raw) => dict.raw(raw),
                     FontSource::Standard(base_font) => {
                         let id = self.standard_font(base_font);
+                        dict.raw(&reference(id))
+                    }
+                    FontSource::System(face) => {
+                        let id = self.system_font(*face, &stream.system_glyphs);
                         dict.raw(&reference(id))
                     }
                 };
@@ -399,6 +533,60 @@ impl Writer<'_> {
         self.update.stream(id, &dict.0, &stream.content.0);
         id
     }
+}
+
+/// A dictionary without the entries in `replaced`, and with `added` at its end.
+fn rewritten(raw: &[u8], replaced: &[&[u8]], added: &[u8]) -> Option<Vec<u8>> {
+    let mut body = b"<<".to_vec();
+    for (key, value) in update::dict_entries(raw)? {
+        if !replaced.contains(&key) {
+            body.push(b'/');
+            body.extend_from_slice(key);
+            body.push(b' ');
+            body.extend_from_slice(value);
+        }
+    }
+    body.extend_from_slice(added);
+    body.extend_from_slice(b">>");
+    Some(body)
+}
+
+fn descriptor_body(name: &str, ascent: f32, descent: f32) -> String {
+    format!(
+        "<</Type/FontDescriptor/FontName/{name}/Flags 32/FontBBox[-1000 -1000 2000 2000]/ItalicAngle 0/Ascent {ascent:.0}/Descent {descent:.0}/CapHeight {ascent:.0}/StemV 80>>"
+    )
+}
+
+/// An encoding whose one-byte codes are their own CIDs.
+const ONE_BYTE_CMAP: &[u8] = b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap\n/CMapName/PdfViewOneByte def/CMapType 1 def\n1 begincodespacerange <00><FF> endcodespacerange\n1 begincidrange <00><FF> 0 endcidrange\nendcmap CMapName currentdict/CMap defineresource pop end end\n";
+
+/// A ToUnicode CMap from codes of `code_bytes` bytes to the characters they show.
+fn to_unicode_cmap(code_bytes: usize, codes: impl Iterator<Item = (u32, char)>) -> Vec<u8> {
+    let digits = code_bytes * 2;
+    let (first, last) = if code_bytes == 1 {
+        ("00", "FF")
+    } else {
+        ("0000", "FFFF")
+    };
+    let mut cmap = format!(
+        "/CIDInit/ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo<</Registry(Adobe)/Ordering(UCS)/Supplement 0>>def\n/CMapName/Adobe-Identity-UCS def/CMapType 2 def\n1 begincodespacerange <{first}><{last}> endcodespacerange\n",
+    );
+    let entries: Vec<(u32, char)> = codes.collect();
+    for chunk in entries.chunks(100) {
+        cmap.push_str(&format!("{} beginbfchar\n", chunk.len()));
+        for (code, text) in chunk {
+            let mut units = [0u16; 2];
+            let hex: String = text
+                .encode_utf16(&mut units)
+                .iter()
+                .map(|unit| format!("{unit:04X}"))
+                .collect();
+            cmap.push_str(&format!("<{code:0digits$X}><{hex}>\n"));
+        }
+        cmap.push_str("endbfchar\n");
+    }
+    cmap.push_str("endcmap CMapName currentdict/CMap defineresource pop end end\n");
+    cmap.into_bytes()
 }
 
 #[cfg(test)]

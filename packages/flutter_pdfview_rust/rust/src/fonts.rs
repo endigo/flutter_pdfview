@@ -1,31 +1,158 @@
-//! Fonts for Chinese, Japanese and Korean text that a document does not embed.
+//! System fonts for text that a document does not embed and that hayro's standard fonts
+//! cannot draw: Chinese, Japanese and Korean page text, and generated field values in
+//! any script.
 //!
-//! Hayro substitutes the Latin standard fonts itself but has no glyphs for these scripts.
-//! Native targets take them from the fonts that come with the system, read when a
-//! document first needs them and released with the last document that uses them. The
-//! web has no font files to read, so such text stays blank there.
+//! Native targets read them from the fonts that come with the system, when a document
+//! first needs them, and share each file until the last user lets it go. The web has no
+//! font files to read.
 
 use std::sync::{Arc, LazyLock};
 
 use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_interpret::font::{FallbackFontQuery, FontQuery};
+use hayro::hayro_interpret::font::{FallbackFontQuery, FontData, FontQuery};
 use hayro::hayro_interpret::hayro_cmap::CidFamily;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::{FontRef, MetadataProvider};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Script {
+pub(crate) enum Script {
+    Latin,
+    Greek,
+    Cyrillic,
+    Hebrew,
+    Arabic,
+    Thai,
+    Devanagari,
     Simplified,
     Traditional,
     Japanese,
     Korean,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Style {
+    Sans,
+    Serif,
+    Mono,
+}
+
+/// The script of a character, or `None` for spaces, digits and punctuation that every
+/// script shares. Han characters count as Simplified Chinese.
+pub(crate) fn script_of(c: char) -> Option<Script> {
+    let script = match u32::from(c) {
+        0x41..=0x5A | 0x61..=0x7A | 0xC0..=0x24F | 0x1E00..=0x1EFF => Script::Latin,
+        0x0..=0x2FF | 0x2000..=0x206F | 0x20A0..=0x20CF => return None,
+        0x370..=0x3FF | 0x1F00..=0x1FFF => Script::Greek,
+        0x400..=0x52F | 0x1C80..=0x1C8F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => Script::Cyrillic,
+        0x590..=0x5FF | 0xFB1D..=0xFB4F => Script::Hebrew,
+        0x600..=0x6FF | 0x750..=0x77F | 0x8A0..=0x8FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => {
+            Script::Arabic
+        }
+        0xE00..=0xE7F => Script::Thai,
+        0x900..=0x97F | 0xA8E0..=0xA8FF => Script::Devanagari,
+        0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => Script::Japanese,
+        0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => Script::Korean,
+        0x2E80..=0x2FDF | 0x3000..=0x303F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF => Script::Simplified,
+        0xF900..=0xFAFF | 0xFF00..=0xFF65 | 0x20000..=0x3134F => Script::Simplified,
+        _ => Script::Other,
+    };
+    Some(script)
+}
+
+/// A system font file, or one face of a collection, by its place in this platform's list.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub(crate) struct FaceId(u16);
+
+const FACE_PREFIX: &str = "PdfViewSystemFace";
+
+impl FaceId {
+    /// A font name that names this face and that hayro does not take for a standard font.
+    pub(crate) fn font_name(self) -> String {
+        format!("{FACE_PREFIX}{}", self.0)
+    }
+
+    fn from_font_name(name: &str) -> Option<Self> {
+        name.strip_prefix(FACE_PREFIX)?.parse().ok().map(Self)
+    }
+}
+
+pub(crate) fn has_system_faces() -> bool {
+    !system::FACES.is_empty()
+}
+
+/// System faces with glyphs for `script`, those in `style` first.
+pub(crate) fn candidates(script: Script, style: Style) -> Vec<FaceId> {
+    let with_script = || {
+        system::FACES
+            .iter()
+            .enumerate()
+            .filter(move |(_, face)| face.scripts.contains(&script))
+    };
+    let preferred = with_script().filter(|(_, face)| face.style == style);
+    let others = with_script().filter(|(_, face)| face.style != style);
+    preferred
+        .chain(others)
+        .map(|(i, _)| FaceId(i as u16))
+        .collect()
+}
+
+/// A loaded system face.
+#[derive(Clone)]
+pub(crate) struct Face {
+    data: Arc<Vec<u8>>,
+    index: u32,
+}
+
+/// Vertical metrics in thousandths of the font size.
+pub(crate) struct VerticalMetrics {
+    pub(crate) ascent: f32,
+    pub(crate) descent: f32,
+}
+
+impl Face {
+    pub(crate) fn load(id: FaceId) -> Option<Self> {
+        let (data, index) = system::load(id)?;
+        FontRef::from_index(&data, index).ok()?;
+        Some(Self { data, index })
+    }
+
+    fn font(&self) -> FontRef<'_> {
+        FontRef::from_index(&self.data, self.index).expect("checked when loaded")
+    }
+
+    /// The glyph for `c` and its advance in thousandths of the font size.
+    pub(crate) fn glyph(&self, c: char) -> Option<(u16, f32)> {
+        let font = self.font();
+        let glyph = font.charmap().map(c).filter(|g| g.to_u32() != 0)?;
+        let id = u16::try_from(glyph.to_u32()).ok()?;
+        let units = f32::from(
+            font.metrics(Size::unscaled(), LocationRef::default())
+                .units_per_em,
+        );
+        let advance = font
+            .glyph_metrics(Size::unscaled(), LocationRef::default())
+            .advance_width(glyph)?;
+        Some((id, advance * 1000. / units.max(1.)))
+    }
+
+    pub(crate) fn vertical_metrics(&self) -> VerticalMetrics {
+        let metrics = self
+            .font()
+            .metrics(Size::unscaled(), LocationRef::default());
+        let scale = 1000. / f32::from(metrics.units_per_em).max(1.);
+        VerticalMetrics {
+            ascent: metrics.ascent * scale,
+            descent: metrics.descent * scale,
+        }
+    }
 }
 
 static SETTINGS: LazyLock<InterpreterSettings> = LazyLock::new(|| {
     let mut settings = InterpreterSettings::default();
     let standard = settings.font_resolver.clone();
     settings.font_resolver = Arc::new(move |query| match query {
-        FontQuery::Fallback(fallback) => script(fallback)
-            .and_then(|script| system::font(script, is_serif(fallback)))
-            .or_else(|| standard(query)),
+        FontQuery::Fallback(fallback) => fallback_font(fallback).or_else(|| standard(query)),
         FontQuery::Standard(_) => standard(query),
     });
     settings
@@ -34,6 +161,26 @@ static SETTINGS: LazyLock<InterpreterSettings> = LazyLock::new(|| {
 /// Interpreter settings whose font resolver also finds system fonts.
 pub(crate) fn settings() -> &'static InterpreterSettings {
     &SETTINGS
+}
+
+fn fallback_font(query: &FallbackFontQuery) -> Option<(FontData, u32)> {
+    let face = match query
+        .post_script_name
+        .as_deref()
+        .and_then(FaceId::from_font_name)
+    {
+        Some(id) => Face::load(id)?,
+        None => {
+            let script = cjk_script(query)?;
+            let style = if is_serif(query) {
+                Style::Serif
+            } else {
+                Style::Sans
+            };
+            candidates(script, style).into_iter().find_map(Face::load)?
+        }
+    };
+    Some((face.data, face.index))
 }
 
 const SIMPLIFIED_NAMES: [&str; 12] = [
@@ -86,7 +233,7 @@ fn names(query: &FallbackFontQuery) -> String {
     .join(" ")
 }
 
-fn script(query: &FallbackFontQuery) -> Option<Script> {
+fn cjk_script(query: &FallbackFontQuery) -> Option<Script> {
     match query.character_collection.as_ref().map(|c| &c.family) {
         Some(CidFamily::AdobeGB1) => return Some(Script::Simplified),
         Some(CidFamily::AdobeCNS1) => return Some(Script::Traditional),
@@ -114,12 +261,24 @@ fn is_serif(query: &FallbackFontQuery) -> bool {
     query.is_serif || SERIF_NAMES.iter().any(|n| names.contains(n))
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+struct FaceEntry {
+    /// Places to look for the file, the first that exists wins.
+    paths: &'static [&'static str],
+    index: u32,
+    scripts: &'static [Script],
+    style: Style,
+}
+
 #[cfg(target_arch = "wasm32")]
 mod system {
-    use super::Script;
-    use hayro::hayro_interpret::font::FontData;
+    use std::sync::Arc;
 
-    pub(super) fn font(_: Script, _: bool) -> Option<(FontData, u32)> {
+    use super::{FaceEntry, FaceId};
+
+    pub(super) const FACES: [FaceEntry; 0] = [];
+
+    pub(super) fn load(_: FaceId) -> Option<(Arc<Vec<u8>>, u32)> {
         None
     }
 }
@@ -127,146 +286,342 @@ mod system {
 #[cfg(not(target_arch = "wasm32"))]
 mod system {
     use std::collections::HashMap;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
-    use super::Script;
-    use hayro::hayro_interpret::font::FontData;
+    use super::Script::*;
+    use super::Style::{Mono, Sans, Serif};
+    use super::{FaceEntry, FaceId, Script};
 
     /// Larger files are not fonts that this engine should hold in memory.
     const MAX_FONT_BYTES: u64 = 96 << 20;
 
-    type Loaded = HashMap<(Script, bool), (Weak<Vec<u8>>, u32)>;
-    static LOADED: LazyLock<Mutex<Loaded>> = LazyLock::new(Mutex::default);
+    static LOADED: LazyLock<Mutex<HashMap<FaceId, Weak<Vec<u8>>>>> = LazyLock::new(Mutex::default);
 
-    pub(super) fn font(script: Script, serif: bool) -> Option<(FontData, u32)> {
+    pub(super) fn load(id: FaceId) -> Option<(Arc<Vec<u8>>, u32)> {
+        let entry = FACES.get(usize::from(id.0))?;
         let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((data, index)) = loaded.get(&(script, serif))
-            && let Some(data) = data.upgrade()
-        {
-            return Some((data, *index));
+        if let Some(data) = loaded.get(&id).and_then(Weak::upgrade) {
+            return Some((data, entry.index));
         }
-        let (data, index) = candidates(script, serif)
-            .into_iter()
-            .find_map(|(path, index)| {
-                let metadata = std::fs::metadata(&path).ok()?;
-                if !metadata.is_file() || metadata.len() > MAX_FONT_BYTES {
-                    return None;
-                }
-                Some((Arc::new(std::fs::read(&path).ok()?), index))
-            })?;
-        loaded.insert((script, serif), (Arc::downgrade(&data), index));
-        Some((data, index))
+        let data = entry.paths.iter().find_map(|path| {
+            let path = resolve(path);
+            let metadata = std::fs::metadata(&path).ok()?;
+            if !metadata.is_file() || metadata.len() > MAX_FONT_BYTES {
+                return None;
+            }
+            std::fs::read(&path).ok().map(Arc::new)
+        })?;
+        loaded.insert(id, Arc::downgrade(&data));
+        Some((data, entry.index))
     }
 
-    fn preferred<T>(serif: bool, serif_faces: T, sans_faces: T) -> [T; 2] {
-        if serif {
-            [serif_faces, sans_faces]
+    fn resolve(path: &str) -> PathBuf {
+        if cfg!(windows) && Path::new(path).is_relative() {
+            let root = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+            PathBuf::from(root).join("Fonts").join(path)
         } else {
-            [sans_faces, serif_faces]
+            PathBuf::from(path)
         }
     }
 
-    fn paths(faces: &[&[(&str, u32)]]) -> Vec<(PathBuf, u32)> {
-        faces
-            .iter()
-            .flat_map(|list| list.iter())
-            .map(|&(path, index)| (PathBuf::from(path), index))
-            .collect()
+    const ALPHABETS: &[Script] = &[Latin, Greek, Cyrillic, Hebrew, Arabic];
+    const EUROPEAN: &[Script] = &[Latin, Greek, Cyrillic];
+
+    const fn face(
+        paths: &'static [&'static str],
+        index: u32,
+        scripts: &'static [Script],
+        style: super::Style,
+    ) -> FaceEntry {
+        FaceEntry {
+            paths,
+            index,
+            scripts,
+            style,
+        }
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn candidates(script: Script, serif: bool) -> Vec<(PathBuf, u32)> {
-        let (serif_faces, sans_faces): (&[_], &[_]) = match script {
-            Script::Simplified => (
-                &[("/System/Library/Fonts/Supplemental/Songti.ttc", 6)],
+    pub(super) const FACES: [FaceEntry; 19] = {
+        [
+            face(
+                &["/System/Library/Fonts/Supplemental/Arial.ttf"],
+                0,
+                ALPHABETS,
+                Sans,
+            ),
+            face(
+                &["/System/Library/Fonts/Supplemental/Times New Roman.ttf"],
+                0,
+                ALPHABETS,
+                Serif,
+            ),
+            face(
+                &["/System/Library/Fonts/Supplemental/Courier New.ttf"],
+                0,
+                ALPHABETS,
+                Mono,
+            ),
+            face(&["/System/Library/Fonts/GeezaPro.ttc"], 0, &[Arabic], Sans),
+            face(&["/System/Library/Fonts/ArialHB.ttc"], 0, &[Hebrew], Sans),
+            face(
+                &["/System/Library/Fonts/Supplemental/Tahoma.ttf"],
+                0,
+                &[Thai],
+                Sans,
+            ),
+            face(
+                &["/System/Library/Fonts/Kohinoor.ttc"],
+                0,
+                &[Devanagari],
+                Sans,
+            ),
+            face(
+                &["/System/Library/Fonts/Supplemental/Songti.ttc"],
+                6,
+                &[Simplified],
+                Serif,
+            ),
+            face(
+                &["/System/Library/Fonts/Hiragino Sans GB.ttc"],
+                0,
+                &[Simplified],
+                Sans,
+            ),
+            face(
+                &["/System/Library/Fonts/STHeiti Light.ttc"],
+                1,
+                &[Simplified],
+                Sans,
+            ),
+            face(
+                &["/System/Library/Fonts/Supplemental/Songti.ttc"],
+                7,
+                &[Traditional],
+                Serif,
+            ),
+            face(
+                &["/System/Library/Fonts/STHeiti Light.ttc"],
+                0,
+                &[Traditional],
+                Sans,
+            ),
+            face(
+                &["/System/Library/Fonts/ヒラギノ明朝 ProN.ttc"],
+                0,
+                &[Japanese],
+                Serif,
+            ),
+            face(
+                &["/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"],
+                0,
+                &[Japanese],
+                Sans,
+            ),
+            face(
+                &["/System/Library/Fonts/Supplemental/AppleMyungjo.ttf"],
+                0,
+                &[Korean],
+                Serif,
+            ),
+            face(
+                &["/System/Library/Fonts/AppleSDGothicNeo.ttc"],
+                0,
+                &[Korean],
+                Sans,
+            ),
+            face(&["/System/Library/Fonts/Helvetica.ttc"], 0, EUROPEAN, Sans),
+            face(&["/System/Library/Fonts/Times.ttc"], 0, EUROPEAN, Serif),
+            face(
                 &[
-                    ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
-                    ("/System/Library/Fonts/STHeiti Light.ttc", 1),
+                    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+                    "/Library/Fonts/Arial Unicode.ttf",
                 ],
+                0,
+                &[
+                    Latin, Greek, Cyrillic, Hebrew, Arabic, Thai, Devanagari, Other,
+                ],
+                Sans,
             ),
-            Script::Traditional => (
-                &[("/System/Library/Fonts/Supplemental/Songti.ttc", 7)],
-                &[("/System/Library/Fonts/STHeiti Light.ttc", 0)],
-            ),
-            Script::Japanese => (
-                &[("/System/Library/Fonts/ヒラギノ明朝 ProN.ttc", 0)],
-                &[("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0)],
-            ),
-            Script::Korean => (
-                &[("/System/Library/Fonts/Supplemental/AppleMyungjo.ttf", 0)],
-                &[("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0)],
-            ),
-        };
-        paths(&preferred(serif, serif_faces, sans_faces))
-    }
-
-    #[cfg(target_os = "ios")]
-    pub(super) fn candidates(script: Script, _: bool) -> Vec<(PathBuf, u32)> {
-        let faces: &[_] = match script {
-            Script::Simplified | Script::Traditional => {
-                &[("/System/Library/Fonts/Core/PingFang.ttc", 0)]
-            }
-            Script::Japanese => &[("/System/Library/Fonts/Core/HiraginoSans-W3.ttc", 0)],
-            Script::Korean => &[("/System/Library/Fonts/Core/AppleSDGothicNeo.ttc", 0)],
-        };
-        paths(&[faces])
-    }
+        ]
+    };
 
     #[cfg(windows)]
-    pub(super) fn candidates(script: Script, serif: bool) -> Vec<(PathBuf, u32)> {
-        let (serif_faces, sans_faces): (&[_], &[_]) = match script {
-            Script::Simplified => (&[("simsun.ttc", 0)], &[("msyh.ttc", 0)]),
-            Script::Traditional => (&[("mingliu.ttc", 0)], &[("msjh.ttc", 0)]),
-            Script::Japanese => (
-                &[("msmincho.ttc", 0), ("yumin.ttf", 0)],
-                &[("YuGothM.ttc", 0), ("msgothic.ttc", 0)],
-            ),
-            Script::Korean => (&[("batang.ttc", 0)], &[("malgun.ttf", 0)]),
-        };
-        let fonts =
-            PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into()))
-                .join("Fonts");
-        preferred(serif, serif_faces, sans_faces)
-            .iter()
-            .flat_map(|list| list.iter())
-            .map(|&(name, index)| (fonts.join(name), index))
-            .collect()
-    }
+    pub(super) const FACES: [FaceEntry; 17] = [
+        face(&["arial.ttf"], 0, ALPHABETS, Sans),
+        face(&["times.ttf"], 0, ALPHABETS, Serif),
+        face(&["cour.ttf"], 0, ALPHABETS, Mono),
+        face(
+            &["tahoma.ttf"],
+            0,
+            &[Thai, Latin, Greek, Cyrillic, Hebrew, Arabic],
+            Sans,
+        ),
+        face(
+            &["Nirmala.ttc", "Nirmala.ttf", "mangal.ttf"],
+            0,
+            &[Devanagari],
+            Sans,
+        ),
+        face(&["simsun.ttc"], 0, &[Simplified], Serif),
+        face(&["msyh.ttc"], 0, &[Simplified], Sans),
+        face(&["mingliu.ttc"], 0, &[Traditional], Serif),
+        face(&["msjh.ttc"], 0, &[Traditional], Sans),
+        face(&["msmincho.ttc"], 0, &[Japanese], Serif),
+        face(&["yumin.ttf"], 0, &[Japanese], Serif),
+        face(&["YuGothM.ttc"], 0, &[Japanese], Sans),
+        face(&["msgothic.ttc"], 0, &[Japanese], Sans),
+        face(&["batang.ttc"], 0, &[Korean], Serif),
+        face(&["malgun.ttf"], 0, &[Korean], Sans),
+        face(&["segoeui.ttf"], 0, ALPHABETS, Sans),
+        face(&["seguisym.ttf"], 0, &[Other], Sans),
+    ];
 
     /// Noto Sans and Serif CJK collections hold Japanese, Korean, Simplified Chinese,
     /// Traditional Chinese and Hong Kong faces, in that order.
     #[cfg(any(target_os = "android", target_os = "linux"))]
-    pub(super) fn candidates(script: Script, serif: bool) -> Vec<(PathBuf, u32)> {
-        const DIRECTORIES: [&str; 6] = [
-            "/system/fonts",
-            "/usr/share/fonts/opentype/noto",
-            "/usr/share/fonts/noto-cjk",
-            "/usr/share/fonts/google-noto-cjk",
-            "/usr/share/fonts/google-noto-sans-cjk-fonts",
-            "/usr/share/fonts/google-noto-serif-cjk-fonts",
-        ];
-        const FALLBACKS: [&str; 3] = [
-            "/system/fonts/DroidSansFallback.ttf",
-            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-            "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        ];
-        let index = match script {
-            Script::Japanese => 0,
-            Script::Korean => 1,
-            Script::Simplified => 2,
-            Script::Traditional => 3,
+    macro_rules! noto_cjk {
+        ($file:literal) => {
+            &[
+                concat!("/system/fonts/", $file),
+                concat!("/usr/share/fonts/opentype/noto/", $file),
+                concat!("/usr/share/fonts/noto-cjk/", $file),
+                concat!("/usr/share/fonts/google-noto-cjk/", $file),
+                concat!("/usr/share/fonts/google-noto-sans-cjk-fonts/", $file),
+                concat!("/usr/share/fonts/google-noto-serif-cjk-fonts/", $file),
+            ]
         };
-        let noto = preferred(serif, "NotoSerifCJK-Regular.ttc", "NotoSansCJK-Regular.ttc");
-        noto.iter()
-            .flat_map(|file| {
-                DIRECTORIES
-                    .iter()
-                    .map(move |dir| (PathBuf::from(dir).join(file), index))
-            })
-            .chain(FALLBACKS.iter().map(|path| (PathBuf::from(path), 0)))
-            .collect()
     }
+
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    pub(super) const FACES: [FaceEntry; 19] = [
+        face(
+            &[
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            ],
+            0,
+            ALPHABETS,
+            Sans,
+        ),
+        face(
+            &[
+                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+                "/usr/share/fonts/dejavu/DejaVuSerif.ttf",
+                "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+            ],
+            0,
+            EUROPEAN,
+            Serif,
+        ),
+        face(
+            &[
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+                "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+            ],
+            0,
+            EUROPEAN,
+            Mono,
+        ),
+        face(&["/system/fonts/Roboto-Regular.ttf"], 0, EUROPEAN, Sans),
+        face(&["/system/fonts/NotoSerif-Regular.ttf"], 0, EUROPEAN, Serif),
+        face(&["/system/fonts/DroidSansMono.ttf"], 0, EUROPEAN, Mono),
+        face(
+            &[
+                "/system/fonts/NotoNaskhArabic-Regular.ttf",
+                "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
+            ],
+            0,
+            &[Arabic],
+            Sans,
+        ),
+        face(
+            &[
+                "/system/fonts/NotoSansHebrew-Regular.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
+            ],
+            0,
+            &[Hebrew],
+            Sans,
+        ),
+        face(
+            &[
+                "/system/fonts/NotoSansThai-Regular.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+            ],
+            0,
+            &[Thai],
+            Sans,
+        ),
+        face(
+            &[
+                "/system/fonts/NotoSansDevanagari-Regular.otf",
+                "/system/fonts/NotoSansDevanagari-Regular.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+            ],
+            0,
+            &[Devanagari],
+            Sans,
+        ),
+        face(noto_cjk!("NotoSerifCJK-Regular.ttc"), 0, &[Japanese], Serif),
+        face(noto_cjk!("NotoSansCJK-Regular.ttc"), 0, &[Japanese], Sans),
+        face(noto_cjk!("NotoSerifCJK-Regular.ttc"), 1, &[Korean], Serif),
+        face(noto_cjk!("NotoSansCJK-Regular.ttc"), 1, &[Korean], Sans),
+        face(
+            noto_cjk!("NotoSerifCJK-Regular.ttc"),
+            2,
+            &[Simplified],
+            Serif,
+        ),
+        face(noto_cjk!("NotoSansCJK-Regular.ttc"), 2, &[Simplified], Sans),
+        face(
+            noto_cjk!("NotoSerifCJK-Regular.ttc"),
+            3,
+            &[Traditional],
+            Serif,
+        ),
+        face(
+            noto_cjk!("NotoSansCJK-Regular.ttc"),
+            3,
+            &[Traditional],
+            Sans,
+        ),
+        face(
+            &[
+                "/system/fonts/DroidSansFallback.ttf",
+                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+            ],
+            0,
+            &[Simplified, Traditional, Japanese, Korean],
+            Sans,
+        ),
+    ];
+
+    #[cfg(target_os = "ios")]
+    pub(super) const FACES: [FaceEntry; 3] = [
+        face(
+            &["/System/Library/Fonts/Core/PingFang.ttc"],
+            0,
+            &[Simplified, Traditional],
+            Sans,
+        ),
+        face(
+            &["/System/Library/Fonts/Core/HiraginoSans-W3.ttc"],
+            0,
+            &[Japanese],
+            Sans,
+        ),
+        face(
+            &["/System/Library/Fonts/Core/AppleSDGothicNeo.ttc"],
+            0,
+            &[Korean],
+            Sans,
+        ),
+    ];
 
     #[cfg(not(any(
         target_os = "macos",
@@ -275,9 +630,7 @@ mod system {
         target_os = "linux",
         windows
     )))]
-    pub(super) fn candidates(_: Script, _: bool) -> Vec<(PathBuf, u32)> {
-        Vec::new()
-    }
+    pub(super) const FACES: [FaceEntry; 0] = [];
 }
 
 #[cfg(test)]
@@ -296,34 +649,74 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn loads_a_system_font_when_one_is_installed_and_shares_it() {
-        for script in [Script::Simplified, Script::Japanese, Script::Korean] {
-            let installed = system::candidates(script, false)
-                .iter()
-                .any(|(path, _)| path.is_file());
-            let first = system::font(script, false);
-            assert_eq!(first.is_some(), installed, "{script:?}");
-            if let Some((data, _)) = first {
-                let (again, _) = system::font(script, false).unwrap();
-                assert!(Arc::ptr_eq(&data, &again));
-            }
-        }
+    fn recognises_cjk_by_collection_then_by_name() {
+        let gb = query("Anything", Some(CidFamily::AdobeGB1));
+        assert_eq!(cjk_script(&gb), Some(Script::Simplified));
+        assert_eq!(
+            cjk_script(&query("MS-Mincho", None)),
+            Some(Script::Japanese)
+        );
+        assert_eq!(
+            cjk_script(&query("HYSMyeongJo-Medium", None)),
+            Some(Script::Korean)
+        );
+        assert_eq!(
+            cjk_script(&query("MingLiU", None)),
+            Some(Script::Traditional)
+        );
+        assert_eq!(cjk_script(&query("CenturyGothic", None)), None);
+        assert!(is_serif(&query("STSong-Light", None)));
+        assert!(!is_serif(&query("STHeiti", None)));
     }
 
     #[test]
-    fn recognises_scripts_by_collection_then_by_name() {
-        let gb = query("Anything", Some(CidFamily::AdobeGB1));
-        assert_eq!(script(&gb), Some(Script::Simplified));
-        assert_eq!(script(&query("MS-Mincho", None)), Some(Script::Japanese));
-        assert_eq!(
-            script(&query("HYSMyeongJo-Medium", None)),
-            Some(Script::Korean)
-        );
-        assert_eq!(script(&query("MingLiU", None)), Some(Script::Traditional));
-        assert_eq!(script(&query("CenturyGothic", None)), None);
-        assert!(is_serif(&query("STSong-Light", None)));
-        assert!(!is_serif(&query("STHeiti", None)));
+    fn tells_scripts_apart() {
+        assert_eq!(script_of('ą'), Some(Script::Latin));
+        assert_eq!(script_of('Ж'), Some(Script::Cyrillic));
+        assert_eq!(script_of('λ'), Some(Script::Greek));
+        assert_eq!(script_of('ש'), Some(Script::Hebrew));
+        assert_eq!(script_of('س'), Some(Script::Arabic));
+        assert_eq!(script_of('か'), Some(Script::Japanese));
+        assert_eq!(script_of('한'), Some(Script::Korean));
+        assert_eq!(script_of('中'), Some(Script::Simplified));
+        assert_eq!(script_of('7'), None);
+        assert_eq!(script_of(' '), None);
+    }
+
+    #[test]
+    fn face_names_round_trip_and_avoid_standard_font_words() {
+        let name = FaceId(12).font_name();
+        assert_eq!(FaceId::from_font_name(&name), Some(FaceId(12)));
+        let lower = name.to_ascii_lowercase();
+        for word in [
+            "sans",
+            "serif",
+            "mono",
+            "arial",
+            "times",
+            "courier",
+            "helvetica",
+        ] {
+            assert!(!lower.contains(word));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shares_a_loaded_face() {
+        for script in [Script::Latin, Script::Simplified, Script::Korean] {
+            let loaded = candidates(script, Style::Sans)
+                .into_iter()
+                .find_map(|id| Some((id, Face::load(id)?)));
+            if let Some((id, face)) = loaded {
+                let again = Face::load(id).unwrap();
+                assert!(Arc::ptr_eq(&face.data, &again.data));
+                assert!(
+                    face.glyph(if script == Script::Latin { 'A' } else { '中' })
+                        .is_some()
+                );
+            }
+        }
     }
 }
