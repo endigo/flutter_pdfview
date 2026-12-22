@@ -75,8 +75,9 @@ documents, add this to `macos/Runner/DebugProfile.entitlements` and
 ## Limitations
 
 - PDFs can be up to 1 GiB, or 512 MiB on 32-bit Android and the web.
-- Large local files stay on disk, and the document stays intact when the file changes or is deleted.
-  Assets, bytes and everything on the web are held in memory.
+- Large local files stay on disk. The open document normally stays intact when the file changes or is
+  deleted. If the original bytes cannot be kept, for example because the disk is full, the document
+  reports an error instead. Assets, bytes and everything on the web are held in memory.
 - On Android and Linux, a file of 128 MB or more is read in place where the system allows it, instead
   of being copied first. A program that writes to the file while it is open waits until the engine has
   copied it, which can take seconds. Do that away from the main thread, or save to a new file and
