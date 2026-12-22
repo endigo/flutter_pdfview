@@ -5,6 +5,9 @@ import '../engine/engine.dart';
 
 final RegExp _wordCharacter = RegExp(r'[\p{L}\p{N}\p{M}_]', unicode: true);
 
+/// How far from a word, in points, it can still be selected.
+const double wordSlop = 3;
+
 /// Hit testing and geometry on the text of one page.
 extension PageTextGeometry on PdfPageText {
   /// The character whose box is within [slop] points of [point], if any.

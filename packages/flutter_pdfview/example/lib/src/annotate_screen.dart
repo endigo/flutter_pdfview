@@ -113,6 +113,8 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
         annotations: _marks,
         onAnnotationTap: _remove,
         onPageTap: _placeMarker,
+        // Waiting for a double tap would delay the marker.
+        enableDoubleTap: !_placing,
         onViewCreated: (PDFViewController controller) => _controller = controller,
         onTextSelectionChanged: (String? text) => setState(() => _hasSelection = text != null),
       ),

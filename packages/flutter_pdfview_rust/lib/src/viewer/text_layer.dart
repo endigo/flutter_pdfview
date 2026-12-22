@@ -91,7 +91,7 @@ class TextLayer {
     _byHandle = false;
     final PdfPageText text = await content.loadText(at.page);
     if (drag != _drag || _disposed || !options.enableTextSelection) return;
-    final int? character = text.characterAt(at.point, slop: 3);
+    final int? character = text.characterAt(at.point, slop: wordSlop);
     if (character == null) {
       selection.clear();
       return;

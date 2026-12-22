@@ -40,8 +40,11 @@ PdfViewSettings _settingsFromWidget(PDFView widget, {required PdfColorMode resol
   );
 }
 
-/// How far beside a mark a tap still counts, in PDF points. A finger is wide.
-const double _annotationTapSlop = 8;
+/// How far beside a mark a tap still counts, in PDF points.
+double get _annotationTapSlop => switch (defaultTargetPlatform) {
+  TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.fuchsia => 8,
+  TargetPlatform.linux || TargetPlatform.macOS || TargetPlatform.windows => 0,
+};
 
 /// The uppermost of [annotations] at [position], or else the uppermost near it.
 PdfAnnotation? _annotationAt(List<PdfAnnotation> annotations, int pageIndex, Offset position) {

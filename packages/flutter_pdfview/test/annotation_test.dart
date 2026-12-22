@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,5 +50,12 @@ void main() {
     expect(await tap(1, const Offset(65, 50)), <String>['below']);
     expect(await tap(1, const Offset(106, 10)), <String>['below']);
     expect(await tap(1, const Offset(110, 10)), <String>['page 1 110.0']);
+  });
+
+  test('a mouse has to be on the mark', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    expect(await tap(1, const Offset(100, 10)), <String>['below']);
+    expect(await tap(1, const Offset(101, 10)), <String>['page 1 101.0']);
   });
 }

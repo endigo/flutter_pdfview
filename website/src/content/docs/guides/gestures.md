@@ -21,8 +21,9 @@ PDFView(
 
 `onPageTap` is called together with `onTap` when the tap is on a page. A tap beside or between
 the pages only calls `onTap` ([#113](https://github.com/endigo/flutter_pdfview/issues/113)).
-With `onAnnotationTap` set, a tap on a [highlight or marker](/guides/annotations/), or within
-8 points of one, calls `onAnnotationTap` instead of `onPageTap`:
+With `onAnnotationTap` set, a tap on a [highlight or marker](/guides/annotations/) calls
+`onAnnotationTap` instead of `onPageTap`. On Android and iOS, a tap within 8 points of one
+counts too:
 
 ```dart
 PDFView(

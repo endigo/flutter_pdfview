@@ -70,7 +70,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.4.0
+  flutter_pdfview: ^2.4.1
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -428,7 +428,7 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.4.0
+  flutter_pdfview: ^2.4.1
   flutter_pdfview_android_rust: ^0.1.2
   # or: flutter_pdfview_android_pdfium: ^1.2.0
 ```

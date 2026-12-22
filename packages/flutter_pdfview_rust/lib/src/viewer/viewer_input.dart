@@ -49,6 +49,7 @@ class ViewerInput implements ViewerGestureHandler {
   Offset _pointer = Offset.zero;
   Offset? _hover;
   bool _stoppedMotion = false;
+  bool _lastTapStoppedMotion = false;
 
   /// Where the last tap hit a page, or null if it was beside them.
   PagePoint? _tappedPoint;
@@ -73,10 +74,24 @@ class ViewerInput implements ViewerGestureHandler {
   }
 
   @override
+  bool canDoubleTap(Offset position, PointerDeviceKind kind) =>
+      kind == PointerDeviceKind.mouse ? _canSelectWord(position) : core.options.enableDoubleTap;
+
+  bool _canSelectWord(Offset position) {
+    if (!core.options.enableTextSelection) return false;
+    final PagePoint? at = core.viewport.hitTest(position);
+    if (at == null) return false;
+    final text = core.content.textOf(at.page);
+    final bool notLoaded = text == null;
+    return notLoaded || text.characterAt(at.point, slop: wordSlop) != null;
+  }
+
+  @override
   void onTapUp(Offset position, PointerDeviceKind kind) {
     focusNode.requestFocus();
     // Stopping a fling is not meant as a tap on what happens to be there.
-    if (_stoppedMotion) return;
+    _lastTapStoppedMotion = _stoppedMotion;
+    if (_lastTapStoppedMotion) return;
     core.text.clearSelection();
     final PagePoint? at = core.viewport.hitTest(position);
     _tappedPoint = at;
@@ -85,7 +100,7 @@ class ViewerInput implements ViewerGestureHandler {
 
   @override
   void onSingleTap() {
-    if (!_stoppedMotion) core.reportTap(_tappedPoint);
+    if (!_lastTapStoppedMotion) core.reportTap(_tappedPoint);
   }
 
   @override
