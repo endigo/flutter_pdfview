@@ -42,14 +42,41 @@ final class _FfiEngine implements PdfFileEngine {
   }
 
   @override
-  Future<PdfEngineDocument> openFile(String path, {String? password}) => withDocumentPath(
-    path,
-    (String local, bool temporary) => _open(OpenJob.path(local, password, temporary: temporary)),
-  );
+  Future<PdfFileSnapshot> snapshotFile(String path) =>
+      withDocumentPath(path, (String local, bool temporary) async {
+        final int? handle = await _pool
+            .submit(SnapshotJob(local, temporary: temporary), urgent: true)
+            .result;
+        return _FfiSnapshot(handle!);
+      });
 
-  Future<PdfEngineDocument> _open(OpenJob job) async {
-    final OpenedDocument? opened = await _pool.submit(job, urgent: true).result;
-    return _FfiDocument(opened!);
+  @override
+  Future<PdfEngineDocument> openFile(String path, {String? password}) async {
+    final PdfFileSnapshot snapshot = await snapshotFile(path);
+    try {
+      return await snapshot.open(password: password);
+    } finally {
+      await snapshot.close();
+    }
+  }
+}
+
+Future<PdfEngineDocument> _open(OpenJob job) async {
+  final OpenedDocument? opened = await _pool.submit(job, urgent: true).result;
+  return _FfiDocument(opened!);
+}
+
+final class _FfiSnapshot implements PdfFileSnapshot {
+  const _FfiSnapshot(this._handle);
+
+  final int _handle;
+
+  @override
+  Future<PdfEngineDocument> open({String? password}) => _open(OpenJob.snapshot(_handle, password));
+
+  @override
+  Future<void> close() async {
+    await _pool.submit(CloseJob(_handle), urgent: true).result;
   }
 }
 

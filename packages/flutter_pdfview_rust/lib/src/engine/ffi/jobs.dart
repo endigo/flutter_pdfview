@@ -57,19 +57,56 @@ void checkLibrary() {
   }
 }
 
-/// Opens a file or a shared engine buffer on a worker.
-final class OpenJob extends WorkerJob<OpenedDocument> {
-  /// The caller holds the buffer until the job completes.
-  const OpenJob.buffer(this.address, this.length, this.password) : path = null, temporary = false;
-
+/// Reads a file into a private native snapshot.
+final class SnapshotJob extends WorkerJob<int> {
   /// Reads a snapshot from [path].
-  const OpenJob.path(this.path, this.password, {required this.temporary}) : address = 0, length = 0;
+  const SnapshotJob(this.path, {required this.temporary});
 
   /// Only the private Android content URI copy can be unlinked.
   final bool temporary;
 
-  /// Local path, if any.
-  final String? path;
+  /// Local path.
+  final String path;
+
+  @override
+  int run() {
+    checkLibrary();
+    return using((Arena arena) {
+      final Uint8List name = utf8.encode(path);
+      final Pointer<Uint8> data = arena<Uint8>(name.length)
+        ..asTypedList(name.length).setAll(0, name);
+      final Uint8List? cache = Platform.isAndroid ? utf8.encode(Directory.systemTemp.path) : null;
+      final Pointer<Uint8> directory = cache == null
+          ? nullptr
+          : (arena<Uint8>(cache.length)..asTypedList(cache.length).setAll(0, cache));
+      final int result = fpvSnapshotPath(
+        data,
+        name.length,
+        directory,
+        cache?.length ?? 0,
+        temporary ? kTemporary : 0,
+      );
+      if (result == -7) {
+        throw PdfDocumentException(
+          PdfDocumentError.notFound,
+          'cannot create document: File is not readable at $path.',
+        );
+      }
+      return _check(result);
+    });
+  }
+}
+
+/// Opens a snapshot or shared engine buffer on a worker.
+final class OpenJob extends WorkerJob<OpenedDocument> {
+  /// The caller holds the buffer until the job completes.
+  const OpenJob.buffer(this.address, this.length, this.password) : snapshot = null;
+
+  /// Tries a password against a private copy.
+  const OpenJob.snapshot(this.snapshot, this.password) : address = 0, length = 0;
+
+  /// Native snapshot handle, if any.
+  final int? snapshot;
 
   /// Address of the shared buffer.
   final int address;
@@ -92,36 +129,11 @@ final class OpenJob extends WorkerJob<OpenedDocument> {
         // Not null even when empty: null means no password was given.
         secret = arena<Uint8>(secretLength + 1)..asTypedList(secretLength + 1).setAll(0, bytes);
       }
-      final int handle;
-      if (path case final String path) {
-        final Uint8List name = utf8.encode(path);
-        final Pointer<Uint8> data = arena<Uint8>(name.length)
-          ..asTypedList(name.length).setAll(0, name);
-        final Uint8List? cache = Platform.isAndroid ? utf8.encode(Directory.systemTemp.path) : null;
-        final Pointer<Uint8> directory = cache == null
-            ? nullptr
-            : (arena<Uint8>(cache.length)..asTypedList(cache.length).setAll(0, cache));
-        final int result = fpvOpenPath(
-          data,
-          name.length,
-          secret,
-          secretLength,
-          directory,
-          cache?.length ?? 0,
-          temporary ? kTemporary : 0,
-        );
-        if (result == -7) {
-          throw PdfDocumentException(
-            PdfDocumentError.notFound,
-            'cannot create document: File is not readable at $path.',
-          );
-        }
-        handle = _check(result);
-      } else {
-        handle = _check(
-          fpvOpenBuffer(Pointer<Uint8>.fromAddress(address), length, secret, secretLength),
-        );
-      }
+      final int handle = _check(
+        snapshot == null
+            ? fpvOpenBuffer(Pointer<Uint8>.fromAddress(address), length, secret, secretLength)
+            : fpvOpenSnapshot(snapshot!, secret, secretLength),
+      );
       try {
         final int count = _check(fpvPageCount(handle));
         final Pointer<Float> sizes = arena<Float>(count * 2 + 1);

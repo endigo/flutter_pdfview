@@ -7,7 +7,7 @@ use super::*;
 fn shaped(fonts: Option<&Dict<'_>>, name: &[u8], text: &str) -> Vec<Cluster> {
     let library = FontLibrary::default();
     let mut typesetter = Typesetter::new(&library, fonts, name);
-    typesetter.shape(text, true)
+    typesetter.shape(text, true).unwrap()
 }
 
 fn sources(typesetter: &Typesetter<'_, '_>, clusters: &[Cluster]) -> Vec<FontSource> {
@@ -65,7 +65,7 @@ fn composes_latin_letters_from_standard_accents() {
 fn shows_a_box_where_no_font_has_the_glyph() {
     let library = FontLibrary::default();
     let mut typesetter = Typesetter::new(&library, None, b"Helv");
-    let clusters = typesetter.shape("a\u{10FFFD}b", false);
+    let clusters = typesetter.shape("a\u{10FFFD}b", false).unwrap();
     assert_eq!(clusters.len(), 3);
     assert!(matches!(clusters[1].marks[..], [Mark::Missing { .. }]));
     let mut stream = AppearanceStream::new([0., 0., 100., 20.]);
@@ -82,7 +82,7 @@ fn takes_cyrillic_from_a_system_font() {
     }
     let library = FontLibrary::default();
     let mut typesetter = Typesetter::new(&library, None, b"Helv");
-    let clusters = typesetter.shape("Жук", false);
+    let clusters = typesetter.shape("Жук", false).unwrap();
     assert!(!has_missing(&clusters));
     assert!(
         sources(&typesetter, &clusters)
@@ -105,7 +105,7 @@ fn takes_cyrillic_from_a_system_font() {
 fn keeps_latin_in_the_standard_font_beside_other_scripts() {
     let library = FontLibrary::default();
     let mut typesetter = Typesetter::new(&library, None, b"Helv");
-    let clusters = typesetter.shape("Anna", false);
+    let clusters = typesetter.shape("Anna", false).unwrap();
     assert!(
         sources(&typesetter, &clusters)
             .iter()
@@ -135,7 +135,9 @@ fn joins_and_reorders_arabic() {
     }
     let library = FontLibrary::default();
     let mut typesetter = Typesetter::new(&library, None, b"Helv");
-    let clusters = typesetter.shape("\u{633}\u{644}\u{627}\u{645}", false);
+    let clusters = typesetter
+        .shape("\u{633}\u{644}\u{627}\u{645}", false)
+        .unwrap();
     assert_eq!(clusters.len(), 3);
     assert!(!has_missing(&clusters));
 }
@@ -187,7 +189,7 @@ fn prefers_the_embedded_font_of_the_default_appearance() {
         .unwrap();
     let library = FontLibrary::default();
     let mut typesetter = Typesetter::new(&library, Some(&fonts), b"Emb");
-    let clusters = typesetter.shape("Ab", false);
+    let clusters = typesetter.shape("Ab", false).unwrap();
     assert_eq!(
         sources(&typesetter, &clusters),
         [FontSource::Existing(font_id), FontSource::Existing(font_id)]

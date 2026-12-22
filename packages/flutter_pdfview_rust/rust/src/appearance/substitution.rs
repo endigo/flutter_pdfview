@@ -12,7 +12,7 @@ use hayro_font::hayro_cmap::BfString;
 use hayro_font::{CharCode, Font, FontCache, FontGlyph, GlyphId};
 
 use super::text::{standard_font, vertical_metrics};
-use super::typeset::{is_embedded, standard_chars};
+use super::typeset::{char_codes, is_embedded, standard_chars};
 use crate::fonts::{self, Face, FaceId, Script};
 
 const MAX_FONTS: usize = 1_000;
@@ -155,23 +155,18 @@ impl<'a> Scan<'a> {
         let font = self
             .cache
             .font(dict, &settings.font_resolver, &settings.cmap_resolver)?;
-        let len = font.read_code(&[0, 0], 0).len;
-        if len != 1 && !composite {
-            return None;
-        }
-        let last = if len == 1 { 0xFF } else { 0xFFFF };
+        let codes = char_codes(composite);
         let mut chars = Vec::new();
-        self.codes_left = self.codes_left.checked_sub(last as usize + 1)?;
+        self.codes_left = self.codes_left.checked_sub(codes.len())?;
         let mut missing = Vec::new();
         let mut seen = HashSet::new();
-        for value in 0..=last {
-            let code = CharCode { value, len };
+        for code in codes {
             let glyph = font.map_code(code);
             let Some(c) = unicode(&font, glyph, code).filter(|c| !c.is_control()) else {
                 continue;
             };
             if !composite {
-                chars.push((value as u8, c));
+                chars.push((code.value as u8, c));
             }
             let lacking = if composite {
                 !self

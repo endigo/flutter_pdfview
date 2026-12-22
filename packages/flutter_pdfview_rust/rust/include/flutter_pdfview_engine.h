@@ -43,6 +43,12 @@ int32_t fpv_open_buffer(const uint8_t *data, size_t len, const uint8_t *password
 #define FPV_TEMPORARY 1u
 int32_t fpv_open_path(const uint8_t *path, size_t len, const uint8_t *password, size_t password_len,
                       const uint8_t *cache, size_t cache_len, uint32_t flags);
+/* Same paths and flags as fpv_open_path. Returns a private snapshot handle
+ * for password retries. Close it with fpv_close even if no attempt succeeds.
+ * fpv_open_snapshot returns a separate document handle on success. */
+int32_t fpv_snapshot_path(const uint8_t *path, size_t len, const uint8_t *cache, size_t cache_len,
+                          uint32_t flags);
+int32_t fpv_open_snapshot(int32_t snapshot, const uint8_t *password, size_t password_len);
 void fpv_close(int32_t doc);
 
 int32_t fpv_page_count(int32_t doc);

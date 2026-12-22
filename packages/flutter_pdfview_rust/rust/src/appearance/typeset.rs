@@ -80,15 +80,17 @@ struct Glyph {
 /// A font of the document, with the characters it can draw found through hayro.
 struct PdfFace<'a> {
     font: Font<'a>,
+    composite: bool,
     source: FontSource,
     codes: Option<HashMap<char, (CharCode, f32)>>,
     drawable: HashMap<char, bool>,
 }
 
 impl<'a> PdfFace<'a> {
-    fn new(font: Font<'a>, source: FontSource) -> Self {
+    fn new(font: Font<'a>, source: FontSource, dict: &Dict<'_>) -> Self {
         Self {
             font,
+            composite: dict.get::<Name<'_>>(b"Subtype").as_deref() == Some(b"Type0"),
             source,
             codes: None,
             drawable: HashMap::new(),
@@ -97,7 +99,9 @@ impl<'a> PdfFace<'a> {
 
     fn glyph(&mut self, c: char) -> Option<Glyph> {
         let font = &self.font;
-        let codes = self.codes.get_or_insert_with(|| codes_by_char(font));
+        let codes = self
+            .codes
+            .get_or_insert_with(|| codes_by_char(font, self.composite));
         let &(code, advance) = codes.get(&c)?;
         let drawable = *self.drawable.entry(c).or_insert_with(|| {
             c.is_whitespace()
@@ -123,17 +127,29 @@ pub(super) fn standard_chars<'a>(cache: &FontCache<'a>) -> HashSet<char> {
     let settings = fonts::settings();
     Dict::from_bytes(standard_font_dict("Helvetica"))
         .and_then(|dict| cache.font(&dict, &settings.font_resolver, &settings.cmap_resolver))
-        .map(|font| codes_by_char(&font).into_keys().collect())
+        .map(|font| codes_by_char(&font, false).into_keys().collect())
         .unwrap_or_default()
 }
 
+/// A composite CMap can mix code lengths and need not map code zero.
+pub(super) fn char_codes(composite: bool) -> impl ExactSizeIterator<Item = CharCode> {
+    let count = if composite { 256 + 65536 } else { 256 };
+    (0..count).map(|i| {
+        if i < 256 {
+            CharCode { value: i, len: 1 }
+        } else {
+            CharCode {
+                value: i - 256,
+                len: 2,
+            }
+        }
+    })
+}
+
 /// The first code of each character that the font maps to a glyph, with its advance.
-fn codes_by_char(font: &Font<'_>) -> HashMap<char, (CharCode, f32)> {
-    let two_bytes = font.read_code(&[0, 0], 0).len == 2;
-    let (last, len) = if two_bytes { (0xFFFF, 2) } else { (0xFF, 1) };
+fn codes_by_char(font: &Font<'_>, composite: bool) -> HashMap<char, (CharCode, f32)> {
     let mut codes = HashMap::new();
-    for value in 0..=last {
-        let code = CharCode { value, len };
+    for code in char_codes(composite) {
         let glyph = font.map_code(code);
         if glyph == GlyphId::NOTDEF {
             continue;
@@ -225,7 +241,7 @@ impl<'a> FontLibrary<'a> {
                 &fonts::settings().font_resolver,
                 &fonts::settings().cmap_resolver,
             )?;
-            Some(PdfFace::new(font, source.clone()))
+            Some(PdfFace::new(font, source.clone(), dict))
         });
         face.as_mut()?.glyph(c)
     }
@@ -254,7 +270,7 @@ impl<'a> FontLibrary<'a> {
                 &fonts::settings().font_resolver,
                 &fonts::settings().cmap_resolver,
             )?;
-            Some(PdfFace::new(font, source))
+            Some(PdfFace::new(font, source, &dict))
         });
         face.as_ref().map_or(MISSING_WIDTH, |face| {
             face.font
@@ -386,13 +402,13 @@ impl<'l, 'a> Typesetter<'l, 'a> {
     }
 
     /// Splits text into clusters. Single-line text shows line breaks as spaces.
-    pub(super) fn shape(&mut self, text: &str, multiline: bool) -> Vec<Cluster> {
+    pub(super) fn shape(&mut self, text: &str, multiline: bool) -> Option<Vec<Cluster>> {
         let chars = normalized(text, multiline);
         self.library
             .shaped
             .set(self.library.shaped.get().saturating_add(chars.len()));
         if self.library.exhausted() {
-            return Vec::new();
+            return None;
         }
         self.han_script = han_script(&chars);
         let mut clusters: Vec<Cluster> = Vec::with_capacity(chars.len());
@@ -434,7 +450,7 @@ impl<'l, 'a> Typesetter<'l, 'a> {
             let cluster = self.cluster(unit);
             clusters.push(cluster);
         }
-        clusters
+        Some(clusters)
     }
 
     fn cluster(&mut self, unit: shaping::Unit) -> Cluster {

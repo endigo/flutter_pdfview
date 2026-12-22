@@ -40,6 +40,20 @@ external int fpvOpenPath(
   int flags,
 );
 
+@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint32)>(
+  symbol: 'fpv_snapshot_path',
+)
+external int fpvSnapshotPath(
+  Pointer<Uint8> path,
+  int len,
+  Pointer<Uint8> cache,
+  int cacheLen,
+  int flags,
+);
+
+@Native<Int32 Function(Int32, Pointer<Uint8>, Size)>(symbol: 'fpv_open_snapshot')
+external int fpvOpenSnapshot(int snapshot, Pointer<Uint8> password, int passwordLen);
+
 @Native<Void Function(Int32)>(symbol: 'fpv_close')
 external void fpvClose(int doc);
 

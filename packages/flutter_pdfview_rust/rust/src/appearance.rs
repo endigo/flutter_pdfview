@@ -145,10 +145,10 @@ pub(super) fn prepare(pdf: &Pdf) -> Result<Option<Vec<u8>>, i32> {
     if candidates.is_empty() {
         return Ok(None);
     }
-    Ok(generate(pdf, candidates))
+    Ok(generate(pdf, candidates, MAX_UPDATE_BYTES))
 }
 
-fn generate(pdf: &Pdf, candidates: Vec<(usize, bool)>) -> Option<Vec<u8>> {
+fn generate(pdf: &Pdf, candidates: Vec<(usize, bool)>, limit: usize) -> Option<Vec<u8>> {
     let mut writer = None;
     let mut form = None;
     let mut seen = HashSet::new();
@@ -200,30 +200,24 @@ fn generate(pdf: &Pdf, candidates: Vec<(usize, bool)>) -> Option<Vec<u8>> {
             }
             if let Some(job) = job(id, &annot, form) {
                 if writer.is_none() {
-                    writer = Some(Writer::new(pdf)?);
+                    writer = Some(Writer::new(pdf, limit)?);
                 }
-                let writer = writer.as_mut()?;
-                writer.job(&job)?;
-                if writer.update.full() {
-                    break 'pages;
+                if !writer.as_mut()?.append(|writer| writer.job(&job))? {
+                    return writer?.finish();
                 }
             }
         }
     }
     for substitute in scan.finish() {
         if writer.is_none() {
-            writer = Some(Writer::new(pdf)?);
+            writer = Some(Writer::new(pdf, limit)?);
         }
         let writer = writer.as_mut()?;
-        if writer.update.full() {
+        if !writer.append(|writer| writer.substitute(&substitute))? {
             break;
         }
-        writer.substitute(&substitute)?;
     }
-    let mut writer = writer?;
-    writer.system_fonts()?;
-    let xref = writer.allocate()?;
-    writer.update.finish(&writer.trailer, xref)
+    writer?.finish()
 }
 
 fn job<'a>(id: ObjectIdentifier, annot: &Dict<'a>, form: &fields::AcroForm<'_>) -> Option<Job<'a>> {
@@ -250,7 +244,7 @@ fn job<'a>(id: ObjectIdentifier, annot: &Dict<'a>, form: &fields::AcroForm<'_>) 
     let optional_content = if has_optional_content {
         update::dict_entries(raw)?
             .into_iter()
-            .find(|(key, _)| *key == b"OC")
+            .find(|(key, _)| Name::new(key).as_deref() == Some(b"OC"))
             .map(|(_, value)| value)
     } else {
         None
@@ -325,6 +319,8 @@ struct Writer<'a> {
     next_id: u32,
     standard_fonts: HashMap<&'static str, ObjectIdentifier>,
     system_fonts: BTreeMap<FaceId, (ObjectIdentifier, FaceGlyphs)>,
+    pending_glyphs: SystemGlyphs,
+    budget: usize,
 }
 
 fn reference(id: ObjectIdentifier) -> Vec<u8> {
@@ -332,17 +328,56 @@ fn reference(id: ObjectIdentifier) -> Vec<u8> {
 }
 
 impl<'a> Writer<'a> {
-    fn new(pdf: &'a Pdf) -> Option<Self> {
+    fn new(pdf: &'a Pdf, limit: usize) -> Option<Self> {
         let original = pdf.data().as_ref();
         let trailer = Trailer::read(original)?;
         Some(Self {
             pdf,
+            budget: limit.checked_sub(trailer.carried_bytes())?,
             update: Update::new(original.len(), trailer.is_encrypted()),
             next_id: trailer.size.max(1),
             trailer,
             standard_fonts: HashMap::new(),
             system_fonts: BTreeMap::new(),
+            pending_glyphs: BTreeMap::new(),
         })
+    }
+
+    fn append(&mut self, write: impl FnOnce(&mut Self) -> Option<()>) -> Option<bool> {
+        let checkpoint = self.update.checkpoint();
+        let next = self.next_id;
+        write(self)?;
+        // Each face adds four objects, plus widths and UTF-16 mappings per glyph.
+        let faces = self.system_fonts.len();
+        let glyphs = self
+            .system_fonts
+            .values()
+            .map(|(_, g)| g.len())
+            .sum::<usize>()
+            + self
+                .pending_glyphs
+                .values()
+                .map(BTreeMap::len)
+                .sum::<usize>();
+        let fonts = faces * 2048 + glyphs * 80;
+        if self.update.size_bound(4 * faces) + fonts > self.budget {
+            self.update.rollback(checkpoint);
+            self.next_id = next;
+            self.standard_fonts.retain(|_, id| id.obj_number < next);
+            self.system_fonts.retain(|_, (id, _)| id.obj_number < next);
+            self.pending_glyphs.clear();
+            return Some(false);
+        }
+        for (face, drawn) in std::mem::take(&mut self.pending_glyphs) {
+            self.system_fonts.get_mut(&face)?.1.extend(drawn);
+        }
+        Some(true)
+    }
+
+    fn finish(mut self) -> Option<Vec<u8>> {
+        self.system_fonts()?;
+        let xref = self.allocate()?;
+        self.update.finish(&self.trailer, xref)
     }
 
     fn allocate(&mut self) -> Option<ObjectIdentifier> {
@@ -496,12 +531,14 @@ impl<'a> Writer<'a> {
             Some((id, _)) => *id,
             None => self.allocate()?,
         };
-        let (_, glyphs) = self
-            .system_fonts
+        self.system_fonts
             .entry(face)
             .or_insert_with(|| (id, BTreeMap::new()));
         if let Some(drawn) = used.get(&face) {
-            glyphs.extend(drawn.iter().map(|(glyph, entry)| (*glyph, *entry)));
+            self.pending_glyphs
+                .entry(face)
+                .or_default()
+                .extend(drawn.iter().map(|(&glyph, &value)| (glyph, value)));
         }
         Some(id)
     }
@@ -613,7 +650,7 @@ impl<'a> Writer<'a> {
 fn rewritten(raw: &[u8], replaced: &[&[u8]], added: &[u8]) -> Option<Vec<u8>> {
     let mut body = b"<<".to_vec();
     for (key, value) in update::dict_entries(raw)? {
-        if !replaced.contains(&key) {
+        if !replaced.contains(&Name::new(key)?.as_ref()) {
             body.push(b'/');
             body.extend_from_slice(key);
             body.push(b' ');

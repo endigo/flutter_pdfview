@@ -17,8 +17,20 @@ abstract interface class PdfEngine {
 
 /// Native engines can read a path without staging the document in Dart.
 abstract interface class PdfFileEngine implements PdfEngine {
+  /// Reads a private snapshot for one or more password attempts.
+  Future<PdfFileSnapshot> snapshotFile(String path);
+
   /// Opens a file or a supported local URI.
   Future<PdfEngineDocument> openFile(String path, {String? password});
+}
+
+/// A private native copy, independent of the original path.
+abstract interface class PdfFileSnapshot {
+  /// Tries a password without reading the source again.
+  Future<PdfEngineDocument> open({String? password});
+
+  /// Releases the snapshot. Open documents remain usable.
+  Future<void> close();
 }
 
 /// An open document.

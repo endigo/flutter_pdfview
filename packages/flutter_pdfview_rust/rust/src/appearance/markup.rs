@@ -543,7 +543,7 @@ fn free_text(
         .unwrap_or_default();
     let font = da.font.as_deref().unwrap_or(b"Helv");
     let mut typesetter = Typesetter::new(&form.library, form.fonts.as_ref(), font);
-    let clusters = typesetter.shape(&text, true);
+    let clusters = typesetter.shape(&text, true)?;
     if clusters.is_empty() {
         return Some(());
     }

@@ -6,7 +6,7 @@
 
 use std::io::Write;
 
-use hayro::hayro_syntax::object::ObjectIdentifier;
+use hayro::hayro_syntax::object::{Name, ObjectIdentifier};
 
 const MAX_NESTING: usize = 64;
 
@@ -185,14 +185,22 @@ impl<'a> Trailer<'a> {
             return None;
         }
         let entries = dict_entries(raw)?;
-        let size = match entries.iter().find(|(key, _)| *key == b"Size") {
+        let size = match entries
+            .iter()
+            .find(|(key, _)| Name::new(key).as_deref() == Some(b"Size"))
+        {
             Some((_, value)) => std::str::from_utf8(value).ok()?.parse().ok()?,
             None => 1,
         };
         let last_section = last_section.unwrap_or(0);
         let carried = entries
             .into_iter()
-            .filter(|(key, _)| matches!(*key, b"Root" | b"Encrypt" | b"ID" | b"Info"))
+            .filter(|(key, _)| {
+                matches!(
+                    Name::new(key).as_deref(),
+                    Some(b"Root" | b"Encrypt" | b"ID" | b"Info")
+                )
+            })
             .collect();
         Some(Self {
             last_section,
@@ -201,8 +209,17 @@ impl<'a> Trailer<'a> {
         })
     }
 
+    pub(super) fn carried_bytes(&self) -> usize {
+        self.carried
+            .iter()
+            .map(|(key, value)| key.len() + value.len() + 2)
+            .sum()
+    }
+
     pub(super) fn is_encrypted(&self) -> bool {
-        self.carried.iter().any(|(key, _)| *key == b"Encrypt")
+        self.carried
+            .iter()
+            .any(|(key, _)| Name::new(key).as_deref() == Some(b"Encrypt"))
     }
 }
 
@@ -247,8 +264,19 @@ impl Update {
         }
     }
 
-    pub(super) fn full(&self) -> bool {
-        self.bytes.len() + self.offsets.len() * 7 >= super::MAX_UPDATE_BYTES
+    pub(super) fn checkpoint(&self) -> (usize, usize) {
+        (self.bytes.len(), self.offsets.len())
+    }
+
+    pub(super) fn rollback(&mut self, (bytes, offsets): (usize, usize)) {
+        self.bytes.truncate(bytes);
+        self.offsets.truncate(offsets);
+    }
+
+    pub(super) fn size_bound(&self, extra_objects: usize) -> usize {
+        // XRef header and footer, then a seven-byte row and up to two
+        // ten-digit /Index numbers with spaces for each object, including XRef.
+        self.bytes.len() + 256 + (self.offsets.len() + extra_objects + 1) * 29
     }
 
     pub(super) fn is_encrypted(&self) -> bool {
@@ -416,9 +444,10 @@ mod tests {
         assert_eq!(trailer.carried.len(), 2);
         assert!(!trailer.is_encrypted());
 
-        let stream = b"%PDF-1.5\n7 0 obj\n<< /Type /XRef /Size 8 /Root 1 0 R /Encrypt 5 0 R >>\nstream\nendstream\nendobj\nstartxref\n9\n%%EOF";
+        let stream = b"%PDF-1.5\n7 0 obj\n<< /Type /XRef /Si#7Ae 8 /Ro#6Ft 1 0 R /En#63rypt 5 0 R >>\nstream\nendstream\nendobj\nstartxref\n9\n%%EOF";
         let trailer = Trailer::read(stream).unwrap();
         assert_eq!(trailer.size, 8);
+        assert_eq!(trailer.carried.len(), 2);
         assert!(trailer.is_encrypted());
     }
 }

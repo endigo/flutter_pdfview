@@ -188,6 +188,7 @@ pub(super) enum Direction {
     Right,
     EuropeanNumber,
     ArabicNumber,
+    Separator,
     Neutral,
 }
 
@@ -195,6 +196,7 @@ pub(super) fn direction(c: char) -> Direction {
     match u32::from(c) {
         0x30..=0x39 | 0x6F0..=0x6F9 => Direction::EuropeanNumber,
         0x660..=0x669 => Direction::ArabicNumber,
+        0x2C | 0x2E | 0x66B | 0x66C => Direction::Separator,
         0x590..=0x8FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF => Direction::Right,
         _ if c.is_alphabetic() => Direction::Left,
         _ => Direction::Neutral,
@@ -214,6 +216,17 @@ pub(super) fn is_right_to_left(directions: impl IntoIterator<Item = Direction>) 
 /// else the paragraph's.
 pub(super) fn levels(directions: &[Direction], right_to_left: bool) -> Vec<u8> {
     let mut resolved = directions.to_vec();
+    for (i, window) in directions.windows(3).enumerate() {
+        if let [
+            number @ (Direction::EuropeanNumber | Direction::ArabicNumber),
+            Direction::Separator,
+            next,
+        ] = window
+            && number == next
+        {
+            resolved[i + 1] = *number;
+        }
+    }
     let mut last_strong = if right_to_left {
         Direction::Right
     } else {
@@ -230,7 +243,7 @@ pub(super) fn levels(directions: &[Direction], right_to_left: bool) -> Vec<u8> {
     }
     let side = |d: Direction| match d {
         Direction::Left => Some(false),
-        Direction::Neutral => None,
+        Direction::Neutral | Direction::Separator => None,
         _ => Some(true),
     };
     let mut previous = None;
@@ -349,6 +362,9 @@ mod tests {
     #[test]
     fn reorders_mixed_directions() {
         assert_eq!(reorder("abc"), "abc");
+        assert_eq!(reorder("אב 12.34"), "12.34 בא");
+        assert_eq!(reorder("אב 1,234.56"), "1,234.56 בא");
+        assert_eq!(reorder("אב ١٢٫٣٤"), "١٢٫٣٤ בא");
         assert_eq!(reorder("\u{5D0}\u{5D1}\u{5D2}"), "\u{5D2}\u{5D1}\u{5D0}");
         assert_eq!(reorder("ab \u{5D0}\u{5D1} cd"), "ab \u{5D1}\u{5D0} cd");
         assert_eq!(

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
 
 use document::Document;
 
@@ -38,6 +38,14 @@ const MAX_BYTES: usize = if cfg!(target_pointer_width = "32") {
 struct Registry {
     next: i32,
     docs: HashMap<i32, Arc<Document>>,
+    snapshots: HashMap<i32, Arc<Mutex<Snapshot>>>,
+}
+
+impl Registry {
+    fn allocate(&mut self) -> Result<i32, i32> {
+        self.next = self.next.checked_add(1).ok_or(ERR_INTERNAL)?;
+        Ok(self.next)
+    }
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
@@ -193,25 +201,70 @@ pub unsafe extern "C" fn fpv_open_path(
     flags: u32,
 ) -> i32 {
     guard(|| {
-        if flags > 1 || len == 0 {
-            return Err(ERR_ARGUMENT);
-        }
-        let path = unsafe { input_str(path, len) }?.ok_or(ERR_ARGUMENT)?;
-        let cache = unsafe { input_str(cache, cache_len) }?;
         let password = unsafe { password_str(password, password_len) }?;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            use std::path::Path;
-            open(
-                snapshot::load(Path::new(path), cache.map(Path::new), flags == 1)?,
-                password,
-            )
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (path, cache, password);
-            Err(ERR_FILE)
-        }
+        let input = unsafe { load_path(path, len, cache, cache_len, flags) }?;
+        open(input, password)
+    })
+}
+
+unsafe fn load_path(
+    path: *const u8,
+    len: usize,
+    cache: *const u8,
+    cache_len: usize,
+    flags: u32,
+) -> Result<input::Input, i32> {
+    if flags > 1 || len == 0 {
+        return Err(ERR_ARGUMENT);
+    }
+    let path = unsafe { input_str(path, len) }?.ok_or(ERR_ARGUMENT)?;
+    let cache = unsafe { input_str(cache, cache_len) }?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::path::Path;
+        snapshot::load(Path::new(path), cache.map(Path::new), flags == 1)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (path, cache);
+        Err(ERR_FILE)
+    }
+}
+
+/// # Safety
+/// Paths and flags have the same requirements as in `fpv_open_path`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fpv_snapshot_path(
+    path: *const u8,
+    len: usize,
+    cache: *const u8,
+    cache_len: usize,
+    flags: u32,
+) -> i32 {
+    guard(|| {
+        let input = unsafe { load_path(path, len, cache, cache_len, flags) }?;
+        let mut registry = registry();
+        let handle = registry.allocate()?;
+        registry
+            .snapshots
+            .insert(handle, Arc::new(Mutex::new(Snapshot::Original(input))));
+        Ok(handle)
+    })
+}
+
+/// # Safety
+/// The optional password must be readable UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fpv_open_snapshot(handle: i32, password: *const u8, len: usize) -> i32 {
+    guard(|| {
+        let password = unsafe { password_str(password, len) }?;
+        let snapshot = registry()
+            .snapshots
+            .get(&handle)
+            .cloned()
+            .ok_or(ERR_ARGUMENT)?;
+        let mut snapshot = snapshot.lock().map_err(|_| ERR_INTERNAL)?;
+        snapshot.open(password)
     })
 }
 
@@ -235,37 +288,64 @@ unsafe fn input_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, i
 }
 
 fn open(input: input::Input, password: Option<&str>) -> Result<i32, i32> {
-    if input.data.as_ref().is_empty() {
-        return Err(ERR_INVALID);
+    Snapshot::Original(input).open(password)
+}
+
+enum Snapshot {
+    Original(input::Input),
+    Prepared(PdfData),
+    Failed,
+}
+
+impl Snapshot {
+    fn open(&mut self, password: Option<&str>) -> Result<i32, i32> {
+        let data = match self {
+            Self::Original(input) => &input.data,
+            Self::Prepared(data) => data,
+            Self::Failed => return Err(ERR_INTERNAL),
+        };
+        if data.as_ref().is_empty() {
+            return Err(ERR_INVALID);
+        }
+        let given = password.is_some();
+        let password = password.unwrap_or_default();
+        let mut pdf =
+            Pdf::new_with_password(data.clone(), password).map_err(|error| match error {
+                LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
+                    ERR_UNSUPPORTED_ENCRYPTION
+                }
+                LoadPdfError::Decryption(DecryptionError::PasswordProtected) if given => {
+                    ERR_PASSWORD_INCORRECT
+                }
+                LoadPdfError::Decryption(DecryptionError::PasswordProtected) => {
+                    ERR_PASSWORD_MISSING
+                }
+                LoadPdfError::Decryption(DecryptionError::InvalidEncryption)
+                | LoadPdfError::Invalid => ERR_INVALID,
+            })?;
+        // Overlapping attempts must authenticate separately, but only one may
+        // append appearances to the private backing file.
+        if let Self::Original(input) = std::mem::replace(self, Self::Failed) {
+            drop(input.data);
+            pdf = input.backing.prepare(pdf, password)?;
+        }
+        *self = Self::Prepared(pdf.data().clone());
+        let doc = Arc::new(Document::new(pdf, password));
+        let mut registry = registry();
+        let handle = registry.allocate()?;
+        registry.docs.insert(handle, doc);
+        Ok(handle)
     }
-    let given = password.is_some();
-    let password = password.unwrap_or_default();
-    let pdf = Pdf::new_with_password(input.data, password).map_err(|error| match error {
-        LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
-            ERR_UNSUPPORTED_ENCRYPTION
-        }
-        LoadPdfError::Decryption(DecryptionError::PasswordProtected) if given => {
-            ERR_PASSWORD_INCORRECT
-        }
-        LoadPdfError::Decryption(DecryptionError::PasswordProtected) => ERR_PASSWORD_MISSING,
-        LoadPdfError::Decryption(DecryptionError::InvalidEncryption) | LoadPdfError::Invalid => {
-            ERR_INVALID
-        }
-    })?;
-    let pdf = input.backing.prepare(pdf, password)?;
-    let doc = Arc::new(Document::new(pdf, password));
-    let mut registry = registry();
-    let handle = registry.next.checked_add(1).ok_or(ERR_INTERNAL)?;
-    registry.next = handle;
-    registry.docs.insert(handle, doc);
-    Ok(handle)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fpv_close(doc: i32) {
     guard(|| {
-        let removed = registry().docs.remove(&doc);
-        drop(removed);
+        let mut registry = registry();
+        let document = registry.docs.remove(&doc);
+        let snapshot = registry.snapshots.remove(&doc);
+        drop(registry);
+        drop((document, snapshot));
         Ok(0)
     });
 }
