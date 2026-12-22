@@ -18,11 +18,39 @@ class PagesScreen extends StatefulWidget {
 }
 
 class _PagesScreenState extends State<PagesScreen> {
-  late final Future<PdfDocument> _opening = PdfDocument.open(widget.document.source);
+  late Future<PdfDocument> _opening;
+
+  @override
+  void initState() {
+    super.initState();
+    _opening = PdfDocument.open(widget.document.source);
+  }
+
+  @override
+  void didUpdateWidget(PagesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.document.source == widget.document.source) return;
+    unawaited(_close(_opening));
+    _opening = PdfDocument.open(widget.document.source);
+  }
+
+  static Future<void> _close(Future<PdfDocument> opening) async {
+    final PdfDocument document;
+    try {
+      document = await opening;
+    } on PdfDocumentException {
+      return;
+    }
+    try {
+      await document.close();
+    } on PdfDocumentException catch (error) {
+      debugPrint('Closing the page grid failed: $error');
+    }
+  }
 
   @override
   void dispose() {
-    unawaited(_opening.then((PdfDocument document) => document.close(), onError: (_) {}));
+    unawaited(_close(_opening));
     super.dispose();
   }
 
@@ -45,6 +73,7 @@ class _PagesScreenState extends State<PagesScreen> {
       appBar: AppBar(title: Text(widget.document.title)),
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
       body: FutureBuilder<PdfDocument>(
+        key: ObjectKey(_opening),
         future: _opening,
         builder: (BuildContext context, AsyncSnapshot<PdfDocument> snapshot) {
           if (snapshot.error case final Object error) return _Failure(error);

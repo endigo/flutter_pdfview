@@ -3,6 +3,7 @@
 // layer, so the Flutter side of each screen can be driven here. The real
 // viewers are covered by integration_test/.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
@@ -169,6 +170,50 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(tester.widget<PDFView>(find.byType(PDFView)).defaultPage, 2);
 
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(documentCalls.last.method, 'close');
+    }, variant: iOS);
+
+    testWidgets('closes a late open when the grid changes document', (WidgetTester tester) async {
+      final Completer<Object?> first = Completer<Object?>();
+      Map<String, Object> opened(int id) => <String, Object>{
+        'id': id,
+        'pageSizes': Float64List.fromList(<double>[400, 600]),
+      };
+      mockDocuments((call) {
+        if (call.method != 'open') return null;
+        return (call.arguments as Map<Object?, Object?>)['assetPath'] == DemoDocuments.guide.asset
+            ? first.future
+            : opened(2);
+      });
+      await pumpGrid(tester);
+      await tester.pumpWidget(const MaterialApp(home: PagesScreen(document: DemoDocuments.links)));
+      await tester.pump();
+      first.complete(opened(1));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      List<int?> ids(String method) => <int?>[
+        for (final call in documentCalls)
+          if (call.method == method) (call.arguments as Map<Object?, Object?>)['id']! as int,
+      ];
+      expect(ids('render'), <int>[2]);
+      expect(ids('close'), <int>[1, 2]);
+    }, variant: iOS);
+
+    testWidgets('handles close errors after disposal', (WidgetTester tester) async {
+      mockDocuments(
+        (call) => switch (call.method) {
+          'open' => <String, Object?>{
+            'id': 1,
+            'pageSizes': Float64List.fromList(<double>[400, 600]),
+          },
+          'close' => throw PlatformException(code: 'internal'),
+          _ => null,
+        },
+      );
+      await pumpGrid(tester);
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
       expect(documentCalls.last.method, 'close');
