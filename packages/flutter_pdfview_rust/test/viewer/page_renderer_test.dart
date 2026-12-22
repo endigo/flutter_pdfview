@@ -375,6 +375,19 @@ void main() {
     expect(rig.cached.map((TileKey key) => key.page).toSet(), <int>{1});
   });
 
+  test('an unexpected decoder error does not block later draws', () async {
+    final Rig rig = Rig()..decoder.error = 'no image';
+    final List<Object> uncaught = <Object>[];
+    runZonedGuarded(rig.update, (Object error, _) => uncaught.add(error));
+    await pumpEventQueue();
+    expect(uncaught.toSet(), <Object>{'no image'});
+    rig.decoder.error = null;
+    rig.update();
+    await rig.finish();
+    expect(rig.cached.map((TileKey key) => key.page), contains(0));
+    rig.renderer.dispose();
+  });
+
   test('disposing while images decode leaks none', () async {
     final Rig rig = Rig();
     final Completer<void> gate = rig.decoder.gate = Completer<void>();

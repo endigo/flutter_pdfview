@@ -38,8 +38,8 @@ class ViewerServices {
           ui.decodeImageFromPixelsSync(pixels, width, height, ui.PixelFormat.rgba8888),
         );
       } on String catch (error) {
-        // Flutter throws a string when the device falls back to Skia.
-        if (!error.contains('not implemented on Skia')) rethrow;
+        // Flutter throws strings here, also when the device falls back to Skia.
+        if (!error.contains('not implemented on Skia')) throw Exception(error);
         _deferUpload = false;
       }
     }

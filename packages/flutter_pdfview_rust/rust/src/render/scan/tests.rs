@@ -14,7 +14,11 @@ fn page(content: &str, color: &str) -> Pdf {
 }
 
 fn image_page(content: &str, color: &str, interpolate: bool) -> Pdf {
-    let data = "abcd1234".repeat(if color == "RGB" { 288 } else { 96 });
+    // Every row and column differs, so that sampling the wrong one shows.
+    let length = 32 * 24 * if color == "RGB" { 3 } else { 1 };
+    let data: String = (0..length)
+        .map(|i| char::from(b'!' + (i * 7 % 89) as u8))
+        .collect();
     let bytes = format!(
         "%PDF-1.7
 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj

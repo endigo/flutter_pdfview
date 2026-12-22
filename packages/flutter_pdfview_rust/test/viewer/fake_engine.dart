@@ -160,11 +160,15 @@ class FakeDecoder {
   /// When set, decoding waits for it.
   Completer<void>? gate;
 
+  /// Thrown instead of returning an image.
+  Object? error;
+
   /// Whether images get their real size, which takes time and memory.
   bool realSize = false;
 
   Future<ui.Image> call(Uint8List pixels, int width, int height) async {
     await gate?.future;
+    if (error case final Object error) throw error;
     final ui.Image image = realSize ? solidImage(width, height) : solidImage(2, 2);
     images.add(image);
     return image;

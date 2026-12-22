@@ -80,6 +80,7 @@ impl Doc {
                     w,
                     h,
                     flags,
+                    0,
                     out.as_mut_ptr(),
                     out.len(),
                 )
@@ -324,17 +325,17 @@ fn invalid_arguments_and_close() {
         assert_eq!(fpv_page_links(id, 3, &mut buf, &mut len), -5);
         for scale in [0., -1., f32::NAN, f32::INFINITY, f32::MAX] {
             assert_eq!(
-                fpv_render(id, 0, scale, 0, 0, 1, 1, 0, pixel.as_mut_ptr(), 4),
+                fpv_render(id, 0, scale, 0, 0, 1, 1, 0, 0, pixel.as_mut_ptr(), 4),
                 -5
             );
         }
-        assert_eq!(fpv_render(id, 0, 1., 0, 0, 1, 1, 0, null_mut(), 4), -5);
+        assert_eq!(fpv_render(id, 0, 1., 0, 0, 1, 1, 0, 0, null_mut(), 4), -5);
         assert_eq!(
-            fpv_render(id, 0, 1., 0, 0, 8193, 1, 0, pixel.as_mut_ptr(), 4),
+            fpv_render(id, 0, 1., 0, 0, 8193, 1, 0, 0, pixel.as_mut_ptr(), 4),
             -5
         );
         assert_eq!(
-            fpv_render(id, 0, 1., 0, 0, 1, 1, 0, pixel.as_mut_ptr(), 3),
+            fpv_render(id, 0, 1., 0, 0, 1, 1, 0, 0, pixel.as_mut_ptr(), 3),
             -5
         );
         drop(doc);
@@ -345,7 +346,7 @@ fn invalid_arguments_and_close() {
         assert_eq!(fpv_page_links(id, 0, &mut buf, &mut len), -5);
         assert_eq!(fpv_outline(id, &mut buf, &mut len), -5);
         assert_eq!(
-            fpv_render(id, 0, 1., 0, 0, 1, 1, 0, pixel.as_mut_ptr(), 4),
+            fpv_render(id, 0, 1., 0, 0, 1, 1, 0, 0, pixel.as_mut_ptr(), 4),
             -5
         );
     }
@@ -531,7 +532,7 @@ fn use_page(objects: &[&str]) -> (i32, i32) {
     let doc = Doc::new(&pdf(objects), None);
     let mut pixels = [0; 4];
     let (mut text, mut len) = (null_mut(), 0);
-    let drawn = unsafe { fpv_render(doc.0, 0, 1., 0, 0, 1, 1, 0, pixels.as_mut_ptr(), 4) };
+    let drawn = unsafe { fpv_render(doc.0, 0, 1., 0, 0, 1, 1, 0, 0, pixels.as_mut_ptr(), 4) };
     let read = unsafe { fpv_page_text(doc.0, 0, &mut text, &mut len) };
     if read >= 0 {
         unsafe { fpv_free(text, len) };

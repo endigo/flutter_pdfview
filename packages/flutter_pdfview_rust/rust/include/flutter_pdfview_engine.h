@@ -57,9 +57,12 @@ int32_t fpv_page_sizes(int32_t doc, float *out, size_t capacity);
 
 /* Draws a width x height pixel region at (x, y) of the page scaled by scale
  * pixels per point, as premultiplied RGBA over opaque white.
- * out_len must be width * height * 4. width and height are 1..=8192. */
+ * out_len must be width * height * 4. width and height are 1..=8192.
+ * order counts the caller's requests: when decoded scans do not all fit in
+ * memory, the one of the highest order is kept. */
 int32_t fpv_render(int32_t doc, int32_t page, float scale, int32_t x, int32_t y,
-                   int32_t width, int32_t height, uint32_t flags, uint8_t *out, size_t out_len);
+                   int32_t width, int32_t height, uint32_t flags, uint32_t order,
+                   uint8_t *out, size_t out_len);
 
 /* These write a UTF-8 JSON buffer to free with fpv_free(*out, *out_len).
  *

@@ -318,6 +318,7 @@ function handleRender(msg) {
         width,
         height,
         msg.flags >>> 0,
+        0,
         outPtr,
         outLen,
       ) | 0;

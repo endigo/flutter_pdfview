@@ -56,7 +56,7 @@ for (const damaged of [
 ]) {
   assert.ok(damaged > 0);
   json(api.fpv_page_text, damaged, 0);
-  assert.equal(api.fpv_render(damaged, 0, 1, 0, 0, 128, 128, 0, tile, tileSize), 0);
+  assert.equal(api.fpv_render(damaged, 0, 1, 0, 0, 128, 128, 0, 0, tile, tileSize), 0);
   api.fpv_close(damaged);
 }
 
@@ -94,7 +94,7 @@ for (const file of readdirSync(assets).filter(name => name.endsWith('.pdf'))) {
     if (file === 'demo-text.pdf' && page === 0) assert.equal(text, 'Alpha searchable Beta');
     if (file === 'demo-link.pdf' && page === 2) assert.equal(links[0].page, 4);
     for (const dark of [0, 1]) {
-      assert.equal(api.fpv_render(doc, page, 0.125, 0, 0, 128, 128, dark, tile, tileSize), 0);
+      assert.equal(api.fpv_render(doc, page, 0.125, 0, 0, 128, 128, dark, 0, tile, tileSize), 0);
       assert.equal(new Uint8Array(api.memory.buffer)[tile + 3], 255);
     }
     pages++;
@@ -125,7 +125,7 @@ const formPtr = copy(formBytes);
 const formDoc = api.fpv_open(formPtr, formBytes.length, 0, 0);
 api.fpv_free(formPtr, formBytes.length);
 assert.ok(formDoc > 0);
-assert.equal(api.fpv_render(formDoc, 0, 1, 0, 0, 128, 128, 0, tile, tileSize), 0);
+assert.equal(api.fpv_render(formDoc, 0, 1, 0, 0, 128, 128, 0, 0, tile, tileSize), 0);
 const pixels = new Uint8Array(api.memory.buffer, tile, tileSize);
 let dark = 0;
 for (let y = 40; y < 60; y++) {

@@ -88,10 +88,22 @@ final int Function(int, Pointer<Float>, int) fpvPageSizes =
     native.fpvPageSizes;
 
 /// `fpv_render`.
-final int Function(int, int, double, int, int, int, int, int, Pointer<Uint8>, int) fpvRender =
+final int Function(int, int, double, int, int, int, int, int, int, Pointer<Uint8>, int) fpvRender =
     _android?.lookupFunction<
-      Int32 Function(Int32, Int32, Float, Int32, Int32, Int32, Int32, Uint32, Pointer<Uint8>, Size),
-      int Function(int, int, double, int, int, int, int, int, Pointer<Uint8>, int)
+      Int32 Function(
+        Int32,
+        Int32,
+        Float,
+        Int32,
+        Int32,
+        Int32,
+        Int32,
+        Uint32,
+        Uint32,
+        Pointer<Uint8>,
+        Size,
+      ),
+      int Function(int, int, double, int, int, int, int, int, int, Pointer<Uint8>, int)
     >('fpv_render') ??
     native.fpvRender;
 

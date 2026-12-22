@@ -561,6 +561,7 @@ mod tests {
                     2,
                     2,
                     0,
+                    0,
                     pixels.as_mut_ptr(),
                     pixels.len(),
                 )

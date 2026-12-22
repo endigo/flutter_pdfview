@@ -93,6 +93,7 @@ final class _FfiDocument implements PdfEngineDocument {
 
   /// Queued and running work, so that [close] can drop what has not started.
   final Set<WorkerTask<Object?>> _tasks = <WorkerTask<Object?>>{};
+  int _renders = 0;
 
   @override
   final List<Size> pageSizes;
@@ -144,7 +145,10 @@ final class _FfiDocument implements PdfEngineDocument {
 
 final class _FfiRenderTask implements PdfRenderTask {
   _FfiRenderTask(_FfiDocument document, PdfRenderRequest request)
-    : _task = document._submit(RenderJob(document._handle, request), urgent: true) {
+    : _task = document._submit(
+        RenderJob(document._handle, request, document._renders++),
+        urgent: true,
+      ) {
     pixels = _task.result.then((int? address) {
       if (address == null) {
         return null;

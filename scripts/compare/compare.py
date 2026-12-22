@@ -89,6 +89,7 @@ class RustEngine:
             ctypes.c_int32,
             ctypes.c_int32,
             ctypes.c_uint32,
+            ctypes.c_uint32,
             ctypes.POINTER(ctypes.c_uint8),
             ctypes.c_size_t,
         ]
@@ -119,7 +120,7 @@ class RustEngine:
                 h = max(1, round(ph * scale))
                 out_len = w * h * 4
                 buf = (ctypes.c_uint8 * out_len)()
-                rc = self.lib.fpv_render(doc, idx, ctypes.c_float(scale), 0, 0, w, h, 0, buf, out_len)
+                rc = self.lib.fpv_render(doc, idx, ctypes.c_float(scale), 0, 0, w, h, 0, 0, buf, out_len)
                 if rc != 0:
                     raise RuntimeError(f"fpv_render(page={idx}) failed with error {rc}")
                 arr = np.ctypeslib.as_array(buf).reshape((h, w, 4))

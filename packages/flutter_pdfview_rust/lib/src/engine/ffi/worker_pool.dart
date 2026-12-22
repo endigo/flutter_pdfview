@@ -9,10 +9,6 @@ abstract class WorkerJob<T> {
   /// Const constructor for subclasses.
   const WorkerJob();
 
-  /// Whether the pool should wait for this worker to start before dispatching
-  /// the next job. The jobs still run concurrently.
-  bool get orderedStart => false;
-
   /// Runs on the worker isolate. A thrown error reaches the caller.
   T run();
 }
@@ -55,7 +51,6 @@ final class WorkerPool {
   final Queue<WorkerTask<Object?>> _normal = Queue<WorkerTask<Object?>>();
   final List<_Worker> _idle = <_Worker>[];
   int _workers = 0;
-  ReceivePort? _starting;
 
   /// Queues [job].
   WorkerTask<T> submit<T>(WorkerJob<T> job, {bool urgent = false}) {
@@ -78,7 +73,7 @@ final class WorkerPool {
   }
 
   void _pump() {
-    while (_idle.isNotEmpty && _starting == null) {
+    while (_idle.isNotEmpty) {
       final WorkerTask<Object?>? task = _next();
       if (task == null) {
         return;
@@ -86,7 +81,7 @@ final class WorkerPool {
       _run(_idle.removeLast(), task);
     }
     final int waiting = _urgent.length + _normal.length;
-    if (waiting > 0 && _idle.isEmpty && _workers < size) {
+    if (waiting > 0 && _workers < size) {
       _workers++;
       unawaited(_start());
     }
@@ -110,23 +105,10 @@ final class WorkerPool {
 
   Future<void> _run(_Worker worker, WorkerTask<Object?> task) async {
     task._started = true;
-    final ReceivePort? started = task._job.orderedStart ? ReceivePort() : null;
-    if (started != null) {
-      _starting = started;
-      started.listen((_) {
-        started.close();
-        _starting = null;
-        _pump();
-      });
-    }
     try {
-      task._completer.complete(await worker.run(task._job, started?.sendPort));
+      task._completer.complete(await worker.run(task._job));
     } catch (error, stack) {
       task._completer.completeError(error, stack);
-    }
-    if (started != null && _starting == started) {
-      started.close();
-      _starting = null;
     }
     _idle.add(worker);
     _pump();
@@ -144,9 +126,9 @@ final class _Worker {
     return _Worker._(await ready.first as SendPort);
   }
 
-  Future<Object?> run(WorkerJob<Object?> job, SendPort? started) async {
+  Future<Object?> run(WorkerJob<Object?> job) async {
     final ReceivePort reply = ReceivePort();
-    _commands.send((job, reply.sendPort, started));
+    _commands.send((job, reply.sendPort));
     final (Object? value, Object? error, String? stack) =
         await reply.first as (Object?, Object?, String?);
     if (error != null) {
@@ -159,9 +141,7 @@ final class _Worker {
     final ReceivePort commands = ReceivePort();
     ready.send(commands.sendPort);
     commands.listen((Object? message) {
-      final (WorkerJob<Object?> job, SendPort reply, SendPort? started) =
-          message! as (WorkerJob<Object?>, SendPort, SendPort?);
-      started?.send(null);
+      final (WorkerJob<Object?> job, SendPort reply) = message! as (WorkerJob<Object?>, SendPort);
       try {
         reply.send((job.run(), null, null));
       } catch (error, stack) {

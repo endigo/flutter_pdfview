@@ -17,7 +17,7 @@ from scan_bench import engine
 
 def render(lib, doc, page):
     out = ffi.create_string_buffer(595 * 842 * 4)
-    assert lib.fpv_render(doc, page, 1, 0, 0, 595, 842, 0, out, len(out)) == 0
+    assert lib.fpv_render(doc, page, 1, 0, 0, 595, 842, 0, 0, out, len(out)) == 0
     return hashlib.sha256(out).digest()
 
 
@@ -37,7 +37,7 @@ def check_appearance():
     assert doc > 0
     try:
         pixel = ffi.create_string_buffer(4)
-        assert lib.fpv_render(doc, 0, 1, 100, 742, 1, 1, 0, pixel, 4) == 0
+        assert lib.fpv_render(doc, 0, 1, 100, 742, 1, 1, 0, 0, pixel, 4) == 0
         assert pixel.raw == bytes([0, 255, 0, 255])
     finally:
         lib.fpv_close(doc)

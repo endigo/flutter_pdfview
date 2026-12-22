@@ -32,7 +32,7 @@ endobj
 fn adjacent_scans_share_one_budget_and_keep_the_last_page() {
     let pdf = scans();
     let cache = Cache::default();
-    let draw = |index| {
+    let draw = |index, order| {
         cache
             .render(
                 &pdf,
@@ -44,20 +44,23 @@ fn adjacent_scans_share_one_budget_and_keep_the_last_page() {
                     width: 750,
                     height: 750,
                 },
+                order,
             )
             .unwrap();
     };
-    for index in [0, 1, 0] {
-        draw(index);
+    for (order, index) in [0, 1, 0].into_iter().enumerate() {
+        draw(index, order as u32);
         let sizes = cache.retained();
         assert!(sizes[index] >= 27_000_000);
         assert!(sizes.iter().sum::<usize>() <= 36 << 20, "{sizes:?}");
     }
-    std::thread::scope(|scope| {
-        scope.spawn(|| draw(0));
-        draw(1);
-    });
-    let sizes = cache.retained();
-    assert!(sizes.iter().sum::<usize>() <= 36 << 20);
-    assert!(sizes.iter().any(|&bytes| bytes >= 27_000_000));
+    for (order, last) in [(10, 0), (20, 1), (30, 0)] {
+        std::thread::scope(|scope| {
+            scope.spawn(|| draw(last, order + 1));
+            draw(1 - last, order);
+        });
+        let sizes = cache.retained();
+        assert!(sizes[last] >= 27_000_000, "{sizes:?}");
+        assert!(sizes.iter().sum::<usize>() <= 36 << 20, "{sizes:?}");
+    }
 }

@@ -166,7 +166,7 @@ final class CloseJob extends WorkerJob<void> {
 /// frees with [malloc]. Sending an address avoids copying the pixels.
 final class RenderJob extends WorkerJob<int> {
   /// Draws [request] from the document [handle].
-  const RenderJob(this.handle, this.request);
+  const RenderJob(this.handle, this.request, this.order);
 
   /// The document.
   final int handle;
@@ -174,9 +174,9 @@ final class RenderJob extends WorkerJob<int> {
   /// What to draw.
   final PdfRenderRequest request;
 
-  // Let adjacent fitted pages enter the native scan cache in request order.
-  @override
-  bool get orderedStart => request.x == 0 && request.y == 0;
+  /// Counts the requests of the document. Two jobs can start in either order,
+  /// and the engine keeps the decoded scan of the latest request.
+  final int order;
 
   @override
   int run() {
@@ -196,6 +196,7 @@ final class RenderJob extends WorkerJob<int> {
           request.width,
           request.height,
           request.dark ? kRenderDark : 0,
+          order,
           pixels,
           length,
         ),

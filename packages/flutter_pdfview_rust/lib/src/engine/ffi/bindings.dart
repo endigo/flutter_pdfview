@@ -64,7 +64,19 @@ external int fpvPageCount(int doc);
 external int fpvPageSizes(int doc, Pointer<Float> out, int capacity);
 
 @Native<
-  Int32 Function(Int32, Int32, Float, Int32, Int32, Int32, Int32, Uint32, Pointer<Uint8>, Size)
+  Int32 Function(
+    Int32,
+    Int32,
+    Float,
+    Int32,
+    Int32,
+    Int32,
+    Int32,
+    Uint32,
+    Uint32,
+    Pointer<Uint8>,
+    Size,
+  )
 >(symbol: 'fpv_render')
 external int fpvRender(
   int doc,
@@ -75,6 +87,7 @@ external int fpvRender(
   int width,
   int height,
   int flags,
+  int order,
   Pointer<Uint8> out,
   int outLen,
 );

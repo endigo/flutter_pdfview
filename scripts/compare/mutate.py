@@ -38,7 +38,7 @@ def check(path):
             continue
         try:
             for page in range(min(lib.fpv_page_count(doc), 8)):
-                result = lib.fpv_render(doc, page, 0.25, 0, 0, 96, 96, 0, pixels, len(pixels))
+                result = lib.fpv_render(doc, page, 0.25, 0, 0, 96, 96, 0, 0, pixels, len(pixels))
                 if result == -100 or (case == "original" and result):
                     raise RuntimeError(f"render: {result}")
         finally:

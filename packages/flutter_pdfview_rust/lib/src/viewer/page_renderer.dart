@@ -364,12 +364,13 @@ class PageRenderer extends ChangeNotifier {
         }
         if (_reportedPages.add(job.key.page)) onPageError(job.key.page, error);
       }
+    } finally {
+      // Cancelling an upload cannot release its pixels until the decoder returns.
+      _pendingPixels -= job.pixels;
+      if (!job.cancelled) _active.remove(job.key);
+      _pump();
+      if (!job.cancelled) notifyListeners();
     }
-    // Cancelling an upload cannot release its pixels until the decoder returns.
-    _pendingPixels -= job.pixels;
-    if (!job.cancelled) _active.remove(job.key);
-    _pump();
-    if (!job.cancelled) notifyListeners();
   }
 
   void _cancel(_Job job) {

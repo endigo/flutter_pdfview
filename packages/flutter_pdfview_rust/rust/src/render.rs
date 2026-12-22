@@ -93,12 +93,11 @@ mod worker {
     use super::*;
     use std::sync::{
         OnceLock,
-        atomic::{AtomicU64, Ordering},
         mpsc::{self, SyncSender},
     };
 
     enum Request {
-        Draw(Tile, u64, SyncSender<Result<Pixmap, i32>>),
+        Draw(Tile, u32, SyncSender<Result<Pixmap, i32>>),
         Trim,
     }
 
@@ -145,7 +144,6 @@ mod worker {
     pub(crate) struct Cache {
         workers: [OnceLock<Option<Worker>>; 2],
         scans: Arc<scan::Store>,
-        order: AtomicU64,
     }
 
     impl Cache {
@@ -154,8 +152,7 @@ mod worker {
             self.scans.sizes()
         }
 
-        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
-            let order = self.order.fetch_add(1, Ordering::Relaxed);
+        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile, order: u32) -> Result<Pixmap, i32> {
             // Match PageRenderer's alternating 1024 px bands on Android.
             // Keep pages with image resources on the worker that decoded them.
             let band = if cfg!(target_os = "android")
@@ -229,7 +226,7 @@ mod worker {
     pub(crate) struct Cache(OnceLock<Weak<Pdf>>);
 
     impl Cache {
-        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
+        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile, _: u32) -> Result<Pixmap, i32> {
             self.0.get_or_init(|| Arc::downgrade(pdf));
             LAST.with_borrow_mut(|slot| {
                 if slot
@@ -295,6 +292,7 @@ mod tests {
                         width: 10,
                         height: 10,
                     },
+                    0,
                 )
                 .unwrap();
         }

@@ -388,6 +388,7 @@ pub unsafe extern "C" fn fpv_render(
     width: i32,
     height: i32,
     flags: u32,
+    order: u32,
     out: *mut u8,
     out_len: usize,
 ) -> i32 {
@@ -425,7 +426,7 @@ pub unsafe extern "C" fn fpv_render(
             width: width as u16,
             height: height as u16,
         };
-        let mut pixmap = doc.cache.render(&doc.pdf, tile)?;
+        let mut pixmap = doc.cache.render(&doc.pdf, tile, order)?;
         let pixels = pixmap.data_as_u8_slice_mut();
         if flags == 1 {
             render::dark(pixels);

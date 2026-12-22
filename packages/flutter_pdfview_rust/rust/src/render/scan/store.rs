@@ -9,7 +9,7 @@ pub(crate) struct Store(Mutex<[Entry; 2]>);
 
 #[derive(Default)]
 struct Entry {
-    order: u64,
+    order: u32,
     layers: Vec<Layer>,
 }
 
@@ -23,7 +23,7 @@ impl Store {
         drop(layers);
     }
 
-    pub(crate) fn retain(&self, slot: usize, order: u64, scan: &mut Scan<'_>) {
+    pub(crate) fn retain(&self, slot: usize, order: u32, scan: &mut Scan<'_>) {
         let layers = std::mem::take(&mut scan.layers);
         let size = bytes(&layers);
         if size > MAX_BYTES {

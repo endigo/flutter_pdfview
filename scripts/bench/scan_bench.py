@@ -18,10 +18,11 @@ def measure(lib, data, original_grid=False, digest=None):
     if doc <= 0:
         raise RuntimeError(f"open failed ({doc})")
     out = ffi.create_string_buffer(1024 * 1024 * 4)
+    order = (0,) if lib.fpv_abi_version() >= 4 else ()
 
     def render(page, scale, x, y, width, height):
         length = width * height * 4
-        result = lib.fpv_render(doc, page, ffi.c_float(scale), x, y, width, height, 0, out, length)
+        result = lib.fpv_render(doc, page, ffi.c_float(scale), x, y, width, height, 0, *order, out, length)
         if result:
             raise RuntimeError(f"render failed ({result})")
         if digest is not None:
@@ -57,7 +58,8 @@ def measure(lib, data, original_grid=False, digest=None):
 def engine(path):
     lib = ffi.CDLL(str(path.resolve()))
     lib.fpv_open.argtypes = [ffi.c_char_p, ffi.c_size_t, ffi.c_char_p, ffi.c_size_t]
-    lib.fpv_render.argtypes = [ffi.c_int, ffi.c_int, ffi.c_float, *([ffi.c_int] * 5),
+    integers = 6 if lib.fpv_abi_version() >= 4 else 5
+    lib.fpv_render.argtypes = [ffi.c_int, ffi.c_int, ffi.c_float, *([ffi.c_int] * integers),
                                ffi.c_void_p, ffi.c_size_t]
     lib.fpv_close.argtypes = [ffi.c_int]
     lib.fpv_close.restype = None
