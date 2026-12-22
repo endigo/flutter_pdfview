@@ -296,14 +296,16 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
     final _Tap? previous = _lastTap;
     _doubleTapTimer?.cancel();
     _lastTap = null;
-    if (previous != null &&
+    final bool canDoubleTap = handler.canDoubleTap(tap.position, tap.kind);
+    if (canDoubleTap &&
+        previous != null &&
         previous.kind == tap.kind &&
         (previous.position - tap.position).distance < kDoubleTapSlop) {
       handler.onDoubleTap(tap.position, tap.kind);
       return;
     }
     if (previous != null) handler.onSingleTap();
-    if (!handler.canDoubleTap(tap.position, tap.kind)) {
+    if (!canDoubleTap) {
       handler.onTapUp(tap.position, tap.kind);
       handler.onSingleTap();
       return;

@@ -131,8 +131,10 @@ class PDFView extends StatefulWidget {
   /// `Offset(595, 842)`. A tap beside or between the pages only reports [onTap].
   final PageTapCallback? onPageTap;
 
-  /// Invoked instead of [onPageTap] when the tap is on one of the [annotations],
-  /// or just beside it. [onTap] is called as well.
+  /// Invoked instead of [onPageTap] when the tap is on one of the [annotations].
+  /// [onTap] is called as well.
+  ///
+  /// On phones and tablets, a tap within 8 points of a mark counts too.
   ///
   /// Where several overlap, it is the uppermost one.
   final AnnotationTapCallback? onAnnotationTap;

@@ -12,7 +12,7 @@ PDFView(
     PdfHighlight(id: 'intro', pageIndex: 0, rects: [Rect.fromLTRB(40, 80, 240, 96)]),
     PdfMarker(id: 'question', pageIndex: 0, position: Offset(300, 88), color: Colors.red),
   ],
-  // Called instead of onPageTap when the tap is on a mark or within 8 points of one.
+  // Called instead of onPageTap when the tap is on a mark.
   onAnnotationTap: (PdfAnnotation annotation) => debugPrint(annotation.id),
 )
 ```
@@ -20,7 +20,7 @@ PDFView(
 Places are in PDF points from the top left corner of the page as it is shown, the same as in
 [`onPageTap`](/guides/gestures/#where-the-tap-was). To change the marks, rebuild with another
 list; the document stays open. The color mode of the pages does not change the colors of the
-marks.
+marks. On phones and tablets, a tap within 8 points of a mark counts as a tap on it.
 
 ## Highlight the selection
 

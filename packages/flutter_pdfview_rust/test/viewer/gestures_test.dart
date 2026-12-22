@@ -130,6 +130,20 @@ void main() {
       expect(viewer.pageTaps, hasLength(2));
     });
 
+    testWidgets('no tap is lost when double taps are turned off between two', (
+      WidgetTester tester,
+    ) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await tester.tapAt(center);
+      await viewer.controller!.updateSettings(
+        PdfViewSettings().updatesMap(PdfViewSettings(enableDoubleTap: false)),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(center);
+      expect(viewer.pageTaps, hasLength(2));
+    });
+
     testWidgets('a tap is reported once', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);
       await viewer.pump();
