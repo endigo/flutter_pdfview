@@ -118,12 +118,13 @@ mod worker {
     }
 
     #[derive(Default)]
-    pub(crate) struct Cache(OnceLock<Option<Worker>>);
+    pub(crate) struct Cache([OnceLock<Option<Worker>>; 2]);
 
     impl Cache {
         pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
-            let worker = self
-                .0
+            // Match PageRenderer: adjacent pages run in parallel, and a zoom
+            // returns to the worker that already decoded that page.
+            let worker = self.0[tile.index % self.0.len()]
                 .get_or_init(|| start(pdf.clone()))
                 .as_ref()
                 .ok_or(ERR_INTERNAL)?;
@@ -138,7 +139,7 @@ mod worker {
 
     impl Drop for Cache {
         fn drop(&mut self) {
-            if let Some(Some(worker)) = self.0.take() {
+            for worker in self.0.iter_mut().filter_map(|slot| slot.take().flatten()) {
                 drop(worker.sender);
                 let _ = worker.thread.join();
             }
@@ -225,19 +226,21 @@ mod tests {
         let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
         let pdf = Arc::new(Pdf::new(bytes.to_vec()).unwrap());
         let cache = Cache::default();
-        cache
-            .render(
-                &pdf,
-                Tile {
-                    index: 0,
-                    scale: 1.,
-                    x: 0,
-                    y: 0,
-                    width: 10,
-                    height: 10,
-                },
-            )
-            .unwrap();
+        for index in [0, 1] {
+            cache
+                .render(
+                    &pdf,
+                    Tile {
+                        index,
+                        scale: 1.,
+                        x: 0,
+                        y: 0,
+                        width: 10,
+                        height: 10,
+                    },
+                )
+                .unwrap();
+        }
         let weak = Arc::downgrade(&pdf);
         drop(pdf);
         assert!(weak.upgrade().is_some());
