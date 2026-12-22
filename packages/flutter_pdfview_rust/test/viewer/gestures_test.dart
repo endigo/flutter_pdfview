@@ -438,16 +438,13 @@ void main() {
     testWidgets('a click waits for a second one only on text', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester, engine: engine);
       await viewer.pump();
-      // Selecting a word loads the text of the page, as hovering over it does.
-      await tester.tapAt(charCenter(8), kind: ui.PointerDeviceKind.mouse);
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tapAt(charCenter(8), kind: ui.PointerDeviceKind.mouse);
+      final TestGesture mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+      await mouse.addPointer(location: charCenter(8));
       await tester.pumpAndSettle();
-      expect(viewer.pageTaps, isEmpty);
+      await mouse.removePointer();
 
       await tester.tapAt(const Offset(200, 500), kind: ui.PointerDeviceKind.mouse);
       expect(viewer.pageTaps, hasLength(1));
-
       await tester.tapAt(charCenter(8), kind: ui.PointerDeviceKind.mouse);
       expect(viewer.pageTaps, hasLength(1));
       await viewer.waitForDoubleTap();

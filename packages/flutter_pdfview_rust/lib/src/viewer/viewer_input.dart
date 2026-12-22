@@ -73,15 +73,16 @@ class ViewerInput implements ViewerGestureHandler {
   }
 
   @override
-  bool canDoubleTap(Offset position, PointerDeviceKind kind) {
-    if (kind != PointerDeviceKind.mouse) return core.options.enableDoubleTap;
-    // A double click selects a word, so only text has to wait for one.
+  bool canDoubleTap(Offset position, PointerDeviceKind kind) =>
+      kind == PointerDeviceKind.mouse ? _canSelectWord(position) : core.options.enableDoubleTap;
+
+  bool _canSelectWord(Offset position) {
     if (!core.options.enableTextSelection) return false;
     final PagePoint? at = core.viewport.hitTest(position);
     if (at == null) return false;
     final text = core.content.textOf(at.page);
-    // As far from the text as selectWord reaches. Text that is not loaded may be there.
-    return text == null || text.characterAt(at.point, slop: 3) != null;
+    final bool notLoaded = text == null;
+    return notLoaded || text.characterAt(at.point, slop: wordSlop) != null;
   }
 
   @override

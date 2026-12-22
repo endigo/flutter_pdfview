@@ -40,8 +40,7 @@ PdfViewSettings _settingsFromWidget(PDFView widget, {required PdfColorMode resol
   );
 }
 
-/// How far beside a mark a tap still counts, in PDF points. A finger is wide,
-/// but a mouse points exactly. In a browser this is the system it runs on.
+/// How far beside a mark a tap still counts, in PDF points.
 double get _annotationTapSlop => switch (defaultTargetPlatform) {
   TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.fuchsia => 8,
   TargetPlatform.linux || TargetPlatform.macOS || TargetPlatform.windows => 0,

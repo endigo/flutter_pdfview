@@ -17,14 +17,13 @@ abstract interface class ViewerGestureHandler {
   /// A pointer went down; nothing is decided yet.
   void onPointerDown();
 
-  /// Whether a double tap at [position] does anything. If not, a tap there is
-  /// a single tap right away.
+  /// Whether a double tap at [position] does anything.
   bool canDoubleTap(Offset position, PointerDeviceKind kind);
 
   /// A tap ended. Comes right away, before a double tap can be ruled out.
   void onTapUp(Offset position, PointerDeviceKind kind);
 
-  /// A tap was not followed by a second one, or did not have to wait for it.
+  /// A tap was not followed by a second one.
   void onSingleTap();
 
   /// A second tap followed the first.
