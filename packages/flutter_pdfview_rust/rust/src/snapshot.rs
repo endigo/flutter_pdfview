@@ -14,21 +14,11 @@ use crate::{ERR_FILE, ERR_INTERNAL, ERR_TOO_LARGE, MAX_BYTES};
 mod lease;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) use lease::Original;
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-pub(crate) use windows::Original;
 
 const MAP_THRESHOLD: u64 = 32 << 20;
 const COPY_THRESHOLD: u64 = 128 << 20;
 
 pub(super) fn load(path: &Path, cache: Option<&Path>, temporary: bool) -> Result<Input, i32> {
-    #[cfg(windows)]
-    let (mut file, denies_writers) = match windows::open_denying_writers(path) {
-        Ok(file) => (file, true),
-        Err(_) => (File::open(path).map_err(|_| ERR_FILE)?, false),
-    };
-    #[cfg(not(windows))]
     let mut file = File::options()
         .read(true)
         .write(temporary)
@@ -62,10 +52,6 @@ pub(super) fn load(path: &Path, cache: Option<&Path>, temporary: bool) -> Result
             }
             #[cfg(any(target_os = "linux", target_os = "android"))]
             if let Ok(data) = lease::map(&file, len, &directory) {
-                return Ok(data);
-            }
-            #[cfg(windows)]
-            if denies_writers && let Ok(data) = windows::map(&file, len, &directory) {
                 return Ok(data);
             }
             if let Ok(private) = duplicate(&mut file, len, &directory)

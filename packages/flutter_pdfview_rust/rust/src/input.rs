@@ -19,7 +19,7 @@ pub(crate) enum Backing {
     #[cfg(not(target_arch = "wasm32"))]
     Private(File),
     /// The caller's file, mapped while nothing can change it.
-    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     Original(crate::snapshot::Original),
 }
 
@@ -91,7 +91,7 @@ impl Backing {
                     .map_err(|_| ERR_INTERNAL)?;
                 Ok(Arc::new(data).into())
             }
-            #[cfg(any(target_os = "linux", target_os = "android", windows))]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             Self::Original(original) => original.append(len, tail),
         }
     }
