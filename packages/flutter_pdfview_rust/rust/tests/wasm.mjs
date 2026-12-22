@@ -21,6 +21,8 @@ assert.equal(api.fpv_alloc((512 << 20) + 1), 0);
 assert.equal(api.fpv_open_buffer(0, (512 << 20) + 1, 0, 0), -6);
 
 const password = copy(Buffer.from('hunter2'));
+assert.equal(api.fpv_snapshot_path(password, 7, 0, 0, 0), -7);
+assert.equal(api.fpv_open_snapshot(1, password, 7), -5);
 const outputs = api.fpv_alloc(8);
 const tileSize = 128 * 128 * 4;
 const tile = api.fpv_alloc(tileSize);

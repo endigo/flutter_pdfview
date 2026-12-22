@@ -27,11 +27,17 @@ class DocumentOpener {
   final PdfEngine Function() createEngine;
 
   PdfEngine? _engine;
+  Future<PdfFileSnapshot>? _snapshot;
 
   /// Reads bytes only when the engine cannot open the source directly.
-  Future<Uint8List?> read() => _describingFailures(() async {
+  /// A session that sets [allowRetry] must call [releaseSnapshot] when done.
+  Future<Uint8List?> read({bool allowRetry = false}) => _describingFailures(() async {
     if (filePath case final String path) {
-      if ((_engine ??= _loadEngine()) is PdfFileEngine) return null;
+      final PdfEngine engine = _engine ??= _loadEngine();
+      if (engine is PdfFileEngine) {
+        if (allowRetry) await (_snapshot ??= engine.snapshotFile(path));
+        return null;
+      }
       return readDocumentFile(path);
     }
     if (assetPath case final String asset) return _readAsset(asset);
@@ -56,13 +62,36 @@ class DocumentOpener {
       _describingFailures(() async {
         final PdfEngine engine = _engine ??= _loadEngine();
         final String? secret = password == null || password.isEmpty ? null : password;
-        final PdfEngineDocument document = bytes == null
-            ? await (engine as PdfFileEngine).openFile(filePath!, password: secret)
-            : await engine.open(bytes, password: secret);
+        final PdfEngineDocument document;
+        if (bytes != null) {
+          document = await engine.open(bytes, password: secret);
+        } else if (_snapshot case final Future<PdfFileSnapshot> file) {
+          document = await (await file).open(password: secret);
+        } else {
+          document = await (engine as PdfFileEngine).openFile(filePath!, password: secret);
+        }
         if (document.pageSizes.isNotEmpty) return document;
         closeUnused(document);
         throw const PdfDocumentException(PdfDocumentError.invalid, 'PDF has no pages.');
       });
+
+  /// Also releases a snapshot still being read when the viewer goes away.
+  void releaseSnapshot() {
+    final Future<PdfFileSnapshot>? snapshot = _snapshot;
+    _snapshot = null;
+    if (snapshot == null) return;
+    unawaited(
+      snapshot
+          .then<void>(
+            (file) => file.close(),
+            // A failed read is already reported by open.
+            onError: (Object _) {},
+          )
+          .catchError((Object error) {
+            debugPrint('flutter_pdfview: closing a snapshot failed: $error');
+          }),
+    );
+  }
 
   PdfEngine _loadEngine() {
     try {

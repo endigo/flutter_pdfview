@@ -13,12 +13,15 @@ import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         PdfDocumentError,
         PdfDocumentException,
         PdfDocumentParams,
+        PdfViewCreationParams,
+        PdfViewSettings,
         PdfPlatformDocument,
         PdfPageRenderParams;
 import 'package:flutter_pdfview_rust/flutter_pdfview_rust.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
 import 'package:flutter_pdfview_rust/src/engine/ffi/jobs.dart' show maxDocumentMiB;
+import 'package:flutter_pdfview_rust/src/viewer/document_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Uint8List fixture(String name) => File('../flutter_pdfview/example/assets/$name').readAsBytesSync();
@@ -38,6 +41,27 @@ void main() {
     width: 400,
     height: 600,
   );
+
+  test('password retries keep the snapshot after the original is deleted', () async {
+    final Directory dir = await Directory.systemTemp.createTemp('pdfview');
+    addTearDown(() => dir.delete(recursive: true));
+    final File file = File('${dir.path}/protected.pdf');
+    await file.writeAsBytes(fixture('demo-protected.pdf'));
+    final List<String?> failures = <String?>[];
+    final DocumentSession session = DocumentSession(
+      params: PdfViewCreationParams(filePath: file.path, settings: PdfViewSettings()),
+      createEngine: () => engine,
+      onOpened: (_) {},
+      onFailed: (_, failure) => failures.add(failure?.name),
+    );
+    addTearDown(session.dispose);
+    expect(await session.open(null), isFalse);
+    await file.delete();
+    expect(await session.open('wrong'), isFalse);
+    expect(failures, <String>['missing', 'incorrect']);
+    expect(await session.open('hunter2'), isTrue);
+    expect(await session.document!.render(firstPage).pixels, hasLength(400 * 600 * 4));
+  });
 
   test('opens a file URI with a password and draws after truncation', () async {
     final Directory dir = await Directory.systemTemp.createTemp('pdfview');

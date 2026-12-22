@@ -614,7 +614,8 @@ fn shared_buffer_requires_an_exact_allocation_and_survives_free() {
 
 #[test]
 fn snapshot_survives_truncation_and_a_rejected_second_open() {
-    let path = std::env::temp_dir().join(format!("fpv-{}-文.pdf", std::process::id()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("文.pdf");
     let name = path.to_str().unwrap();
     let load = || unsafe { fpv_open_path(name.as_ptr(), name.len(), null(), 0, null(), 0, 0) };
     std::fs::write(&path, fixture("demo-text")).unwrap();
@@ -630,4 +631,29 @@ fn snapshot_survives_truncation_and_a_rejected_second_open() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(load(), -7);
     assert_eq!(doc.json(0, true)["text"], "Alpha searchable Beta");
+}
+
+#[test]
+fn snapshot_retries_and_close_are_independent_of_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("locked.pdf");
+    std::fs::write(&path, fixture("demo-protected")).unwrap();
+    let name = path.to_str().unwrap();
+    let snapshot = || unsafe { fpv_snapshot_path(name.as_ptr(), name.len(), null(), 0, 0) };
+    let unlock = |id| unsafe { fpv_open_snapshot(id, b"hunter2".as_ptr(), 7) };
+    let cancelled = snapshot();
+    assert!(cancelled > 0);
+    assert_eq!(unsafe { fpv_open_snapshot(cancelled, null(), 0) }, -2);
+    fpv_close(cancelled);
+    assert_eq!(unlock(cancelled), -5);
+    let source = snapshot();
+    assert!(source > 0);
+    std::fs::remove_file(path).unwrap();
+    let wrong = || unsafe { fpv_open_snapshot(source, b"wrong".as_ptr(), 5) };
+    assert_eq!(wrong(), -3);
+    let doc = Doc(unlock(source));
+    assert_eq!(wrong(), -3);
+    fpv_close(source);
+    assert_eq!(unlock(source), -5);
+    assert_eq!(fpv_page_count(doc.0), 2);
 }

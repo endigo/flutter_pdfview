@@ -53,6 +53,22 @@ final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int
     >('fpv_open_path') ??
     native.fpvOpenPath;
 
+/// `fpv_snapshot_path`.
+final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, int) fpvSnapshotPath =
+    _android?.lookupFunction<
+      Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint32),
+      int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, int)
+    >('fpv_snapshot_path') ??
+    native.fpvSnapshotPath;
+
+/// `fpv_open_snapshot`.
+final int Function(int, Pointer<Uint8>, int) fpvOpenSnapshot =
+    _android?.lookupFunction<
+      Int32 Function(Int32, Pointer<Uint8>, Size),
+      int Function(int, Pointer<Uint8>, int)
+    >('fpv_open_snapshot') ??
+    native.fpvOpenSnapshot;
+
 /// `fpv_close`.
 final void Function(int) fpvClose =
     _android?.lookupFunction<Void Function(Int32), void Function(int)>('fpv_close') ??
