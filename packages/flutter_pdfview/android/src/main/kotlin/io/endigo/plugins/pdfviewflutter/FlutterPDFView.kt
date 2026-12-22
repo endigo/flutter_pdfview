@@ -99,7 +99,6 @@ class FlutterPDFView(
     private val methodChannel = MethodChannel(messenger, "plugins.endigo.io/pdfview_$id")
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val loader = SandboxedPdfLoader(context, Dispatchers.IO)
     private val displayDensity = context.resources.displayMetrics.density
     private val viewId = id
     private var pdfContext = themedPdfContext(context, isDarkMode = params["colorMode"] == "dark")
@@ -399,6 +398,10 @@ class FlutterPDFView(
         }
     }
 
+    // androidx.pdf does not guard a document's pages against simultaneous requests: one can
+    // close a page that another is drawing, which leaves it blank or with a default size.
+    private fun newLoader() = SandboxedPdfLoader(context, Dispatchers.IO.limitedParallelism(1))
+
     private fun openDocument(password: String?, result: Result?) {
         val generation = ++openGeneration
         activeUnlockCanceller?.invoke()
@@ -442,7 +445,7 @@ class FlutterPDFView(
                 )
                 // NonCancellable ensures a doc returned right at cancellation is recorded and closed.
                 val doc = withContext(NonCancellable) {
-                    loader.openDocument(uri, effectivePassword).also { opened = it }
+                    newLoader().openDocument(uri, effectivePassword).also { opened = it }
                 }
                 Log.i(TAG, "Opened document: ${doc.pageCount} pages")
                 if (!isActiveOpen(generation)) {
@@ -1461,10 +1464,10 @@ class FlutterPDFView(
         query: String,
         caseSensitive: Boolean,
     ): List<SearchMatch> {
-        val hits = doc.searchDocument(query, 0 until doc.pageCount)
         val matches = ArrayList<SearchMatch>()
         for (page in 0 until doc.pageCount) {
-            val pageHits = hits.get(page) ?: continue
+            // One page per request, so that pages can be drawn during a long search.
+            val pageHits = doc.searchDocument(query, page..page).get(page) ?: continue
             if (pageHits.isEmpty()) continue
             // PdfRenderer searches case-insensitively; narrow the hits against
             // the page text when the caller asked for an exact-case match.
