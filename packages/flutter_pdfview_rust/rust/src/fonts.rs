@@ -288,7 +288,9 @@ mod system {
     use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
     use super::Script::*;
-    use super::Style::{Mono, Sans, Serif};
+    use super::Style::Sans;
+    #[cfg(not(target_os = "ios"))]
+    use super::Style::{Mono, Serif};
     use super::{FaceEntry, FaceId, FontData, Script};
 
     /// Larger files are not fonts.
@@ -335,7 +337,9 @@ mod system {
         }
     }
 
+    #[cfg(not(target_os = "ios"))]
     const ALPHABETS: &[Script] = &[Latin, Greek, Cyrillic, Hebrew, Arabic];
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
     const EUROPEAN: &[Script] = &[Latin, Greek, Cyrillic];
 
     const fn face(
