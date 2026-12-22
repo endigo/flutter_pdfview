@@ -30,3 +30,8 @@ HTML report and rendered PNGs are written to `build/compare/report/index.html`.
 Linux CI installs DejaVu and Noto including CJK. The five pages that compare
 non-embedded page fonts use separate Linux tolerances for differences in glyph
 outlines. Each sample line must also contain ink. A page size mismatch always fails.
+
+After the comparison, run `build/compare-venv/bin/python scripts/compare/mutate.py`
+to exercise the native engine on each seed and deterministic mutations. Each seed
+runs in its own process with a 15-second timeout. Invalid inputs may be rejected.
+A panic, internal error, crash or timeout fails the run.

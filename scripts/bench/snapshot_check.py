@@ -21,10 +21,33 @@ def render(lib, doc, page):
     return hashlib.sha256(out).digest()
 
 
-def check(path, cache, temporary):
+def engine_v4():
     lib = engine(LIB)
     assert lib.fpv_abi_version() == 4
     lib.fpv_open_path.argtypes = lib.fpv_open.argtypes + [ffi.c_char_p, ffi.c_size_t, ffi.c_uint32]
+    return lib
+
+
+def check_appearance():
+    lib = engine_v4()
+    source = Path("build/large/annotated800.pdf")
+    name = bytes(source)
+    before = source.stat()
+    doc = lib.fpv_open_path(name, len(name), None, 0, None, 0, 0)
+    assert doc > 0
+    try:
+        pixel = ffi.create_string_buffer(4)
+        assert lib.fpv_render(doc, 0, 1, 100, 742, 1, 1, 0, pixel, 4) == 0
+        assert pixel.raw == bytes([0, 255, 0, 255])
+    finally:
+        lib.fpv_close(doc)
+    assert before.st_size == source.stat().st_size
+    assert before.st_mtime_ns == source.stat().st_mtime_ns
+    print("800 MB generated square visible, original size and mtime unchanged")
+
+
+def check(path, cache, temporary):
+    lib = engine_v4()
     name, folder = bytes(path), bytes(cache)
 
     def open_file(flags):
@@ -44,6 +67,7 @@ def check(path, cache, temporary):
 
 
 if __name__ == "__main__":
+    check_appearance()
     for temporary in (False, True):
         with tempfile.TemporaryDirectory(dir="build") as root:
             source = Path(root) / "source.pdf"

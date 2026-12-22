@@ -74,6 +74,10 @@ jobs:
           python -m venv build/compare-venv
           build/compare-venv/bin/python -m pip install pypdfium2==5.16.0 pillow==13.0.0 numpy==2.5.5
           build/compare-venv/bin/python scripts/compare/compare.py --build --check
+      - name: Open and render mutated comparison fixtures
+        working-directory: .
+        timeout-minutes: 5
+        run: build/compare-venv/bin/python scripts/compare/mutate.py
 
   web:
     # dart2js and dart2wasm, and the engine's WebAssembly module in Chrome.
