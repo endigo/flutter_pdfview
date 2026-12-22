@@ -5,7 +5,8 @@ For `flutter_pdfview` 2.6.0.
 - **Large documents**: a large local file stays on disk instead of being read into memory.
   Documents can be up to 1 GiB, or 512 MiB on 32-bit Android and the web (it was 256 MiB). While a
   file of 128 MB or more is open on Android or Linux, writing to it can take seconds: see the README
-- **Scans**: zooming in and jumping to a page are several times faster
+- **Speed**: on Android, zooming into a scan is several times faster, and opening a scan or jumping to a
+  page takes about half the time. Two pages can be drawn at the same time
 - **Form fields and annotations without an appearance** are drawn: text fields, lists, check boxes,
   highlights, notes, ink, shapes and stamps
 - **Text without an embedded font** uses the system's fonts, also for Chinese, Japanese, Korean,
