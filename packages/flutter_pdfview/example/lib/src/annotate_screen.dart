@@ -113,6 +113,8 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
         annotations: _marks,
         onAnnotationTap: _remove,
         onPageTap: _placeMarker,
+        // Without double taps to wait for, a marker can appear at once.
+        enableDoubleTap: !_placing,
         onViewCreated: (PDFViewController controller) => _controller = controller,
         onTextSelectionChanged: (String? text) => setState(() => _hasSelection = text != null),
       ),

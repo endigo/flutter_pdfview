@@ -17,10 +17,14 @@ abstract interface class ViewerGestureHandler {
   /// A pointer went down; nothing is decided yet.
   void onPointerDown();
 
+  /// Whether a double tap at [position] does anything. If not, a tap there is
+  /// a single tap right away.
+  bool canDoubleTap(Offset position, PointerDeviceKind kind);
+
   /// A tap ended. Comes right away, before a double tap can be ruled out.
   void onTapUp(Offset position, PointerDeviceKind kind);
 
-  /// A tap was not followed by a second one.
+  /// A tap was not followed by a second one, or did not have to wait for it.
   void onSingleTap();
 
   /// A second tap followed the first.
@@ -300,6 +304,11 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
       return;
     }
     if (previous != null) handler.onSingleTap();
+    if (!handler.canDoubleTap(tap.position, tap.kind)) {
+      handler.onTapUp(tap.position, tap.kind);
+      handler.onSingleTap();
+      return;
+    }
     _lastTap = tap;
     _doubleTapTimer = Timer(kDoubleTapTimeout, () {
       _lastTap = null;

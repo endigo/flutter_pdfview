@@ -73,6 +73,18 @@ class ViewerInput implements ViewerGestureHandler {
   }
 
   @override
+  bool canDoubleTap(Offset position, PointerDeviceKind kind) {
+    if (kind != PointerDeviceKind.mouse) return core.options.enableDoubleTap;
+    // A double click selects a word, so only text has to wait for one.
+    if (!core.options.enableTextSelection) return false;
+    final PagePoint? at = core.viewport.hitTest(position);
+    if (at == null) return false;
+    final text = core.content.textOf(at.page);
+    // As far from the text as selectWord reaches. Text that is not loaded may be there.
+    return text == null || text.characterAt(at.point, slop: 3) != null;
+  }
+
+  @override
   void onTapUp(Offset position, PointerDeviceKind kind) {
     focusNode.requestFocus();
     // Stopping a fling is not meant as a tap on what happens to be there.

@@ -91,7 +91,7 @@ void main() {
       expect(await viewer.scale(), 3);
     });
 
-    testWidgets('a double tap does nothing without enableDoubleTap', (WidgetTester tester) async {
+    testWidgets('a double tap does not zoom without enableDoubleTap', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);
       final PdfViewSettings off = PdfViewSettings(enableDoubleTap: false);
       await viewer.pump(settings: off);
@@ -105,10 +105,29 @@ void main() {
 
       await doubleTap();
       expect(await viewer.scale(), 1);
-      expect(viewer.events, isNot(contains('tap')));
+      expect(viewer.events.where((String event) => event == 'tap'), hasLength(2));
       await viewer.controller!.updateSettings(off.updatesMap(PdfViewSettings()));
       await doubleTap();
       expect(await viewer.scale(), 2);
+    });
+
+    testWidgets('a tap waits for a second one only if that would zoom', (
+      WidgetTester tester,
+    ) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await tester.tapAt(center);
+      expect(viewer.pageTaps, isEmpty);
+      await viewer.waitForDoubleTap();
+      expect(viewer.pageTaps, hasLength(1));
+
+      await viewer.controller!.updateSettings(
+        PdfViewSettings().updatesMap(PdfViewSettings(enableDoubleTap: false)),
+      );
+      await tester.tapAt(center);
+      expect(viewer.pageTaps, hasLength(2));
+      await viewer.waitForDoubleTap();
+      expect(viewer.pageTaps, hasLength(2));
     });
 
     testWidgets('a tap is reported once', (WidgetTester tester) async {
@@ -414,6 +433,25 @@ void main() {
       await tester.pumpAndSettle();
       expect((await viewer.position()).dy, lessThan(-100));
       expect(await viewer.controller!.getSelectedText(), startsWith('second line\nNext page'));
+    });
+
+    testWidgets('a click waits for a second one only on text', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester, engine: engine);
+      await viewer.pump();
+      // Selecting a word loads the text of the page, as hovering over it does.
+      await tester.tapAt(charCenter(8), kind: ui.PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(charCenter(8), kind: ui.PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(viewer.pageTaps, isEmpty);
+
+      await tester.tapAt(const Offset(200, 500), kind: ui.PointerDeviceKind.mouse);
+      expect(viewer.pageTaps, hasLength(1));
+
+      await tester.tapAt(charCenter(8), kind: ui.PointerDeviceKind.mouse);
+      expect(viewer.pageTaps, hasLength(1));
+      await viewer.waitForDoubleTap();
+      expect(viewer.pageTaps, hasLength(2));
     });
 
     testWidgets('a double click selects a word', (WidgetTester tester) async {

@@ -1,3 +1,8 @@
+## Unreleased
+
+- On desktop systems, also in a browser, `onAnnotationTap` is only called for clicks on the mark
+  itself. A click up to 8 points beside it counted too, as it still does on phones and tablets
+
 ## 2.4.0
 
 - Show network download progress with `onDownloadProgress` or `loadingBuilder`.
