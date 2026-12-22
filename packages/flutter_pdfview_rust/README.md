@@ -64,8 +64,10 @@ documents, add this to `macos/Runner/DebugProfile.entitlements` and
   first document opens, not when your app starts.
 - `PdfSource.network` is subject to CORS: the server must allow your site to read
   the file.
-- With a Content-Security-Policy, allow `worker-src 'self'` and
-  `script-src 'self' 'wasm-unsafe-eval'`.
+- With a Content-Security-Policy, allow `script-src 'self' 'wasm-unsafe-eval'`,
+  `worker-src 'self'` and `connect-src 'self'`. Network documents, picked files and engine
+  files from another origin need more: see
+  [Content-Security-Policy](https://endigo.github.io/flutter_pdfview/platforms/web-desktop/#content-security-policy).
 - A right click opens the browser's menu. To get the viewer's own menu with *Copy* and
   *Select all*, call `BrowserContextMenu.disableContextMenu()` in your app.
 - No special headers are needed. The module does not use `SharedArrayBuffer`.

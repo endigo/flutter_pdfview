@@ -16,5 +16,8 @@
     "astro": "^7.3.6",
     "sharp": "^0.35.3"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "css-what": "^8.1.0"
+  }
 }
