@@ -15,7 +15,6 @@ class PageContent extends ChangeNotifier {
   final void Function(int page, Object error) onPageError;
 
   PdfEngineDocument? _document;
-  bool _disposed = false;
   late final _PageMap<PdfPageText> _text = _PageMap<PdfPageText>(
     this,
     const PdfPageText('', <Rect>[]),
@@ -32,6 +31,13 @@ class PageContent extends ChangeNotifier {
 
   /// Uses [document] from now on.
   void attach(PdfEngineDocument document) => _document = document;
+
+  /// Forgets the document and everything read from it.
+  void detach() {
+    _document = null;
+    _text.clear();
+    _links.clear();
+  }
 
   /// The text of [page] if it is loaded.
   PdfPageText? textOf(int page) => _text.cached(page);
@@ -58,10 +64,7 @@ class PageContent extends ChangeNotifier {
 
   @override
   void dispose() {
-    _disposed = true;
-    _document = null;
-    _text.clear();
-    _links.clear();
+    detach();
     super.dispose();
   }
 }
@@ -93,6 +96,7 @@ class _PageMap<T extends Object> {
 
   void clear() {
     _loaded.clear();
+    _loading.clear();
     _failed.clear();
     _bytes = 0;
   }
@@ -121,14 +125,15 @@ class _PageMap<T extends Object> {
     try {
       return await future;
     } finally {
-      _loading.remove(page)?.ignore();
+      if (identical(_loading[page], future)) _loading.remove(page)?.ignore();
     }
   }
 
   Future<T> _load(int page, {required bool keep}) async {
+    final PdfEngineDocument document = _owner._document!;
     try {
-      final T value = await _read(_owner._document!, page);
-      if (keep && !_owner._disposed) {
+      final T value = await _read(document, page);
+      if (keep && identical(document, _owner._document)) {
         _loaded[page] = value;
         _bytes += _estimateBytes(value);
         _trim();
@@ -137,7 +142,9 @@ class _PageMap<T extends Object> {
       return value;
     } on Exception catch (error) {
       // Closing the document fails whatever is still loading; nobody waits.
-      if (!_owner._disposed && _failed.add(page)) _owner.onPageError(page, error);
+      if (identical(document, _owner._document) && _failed.add(page)) {
+        _owner.onPageError(page, error);
+      }
       return _empty;
     }
   }

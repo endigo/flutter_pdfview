@@ -142,7 +142,7 @@ void main() {
         failures.add(failure);
       },
     );
-    addTearDown(session.dispose);
+    addTearDown(session.close);
     await session.open('');
     await session.open('wrong');
     expect(failures, <PDFPasswordFailure>[

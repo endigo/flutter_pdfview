@@ -54,12 +54,12 @@ void main() {
       );
       final Future<bool> attempt = session.open(null);
       await engine.started.future;
-      if (pending) session.dispose();
+      if (pending) session.close();
       engine.reading.complete(snapshot);
       expect(await attempt, isFalse);
       if (!pending) {
         expect(snapshot.closes, 0);
-        session.dispose();
+        session.close();
       }
       await Future<void>.delayed(Duration.zero);
       expect(snapshot.closes, 1);

@@ -62,6 +62,12 @@ class PageRenderer extends ChangeNotifier {
     _pageSizes = pageSizes;
   }
 
+  /// Stops rendering until the next [attach].
+  void detach() {
+    _document = null;
+    reset();
+  }
+
   /// Device pixels per point of the sharp tiles of [page].
   double targetScale(ViewportModel viewport, int page) =>
       viewport.layout!.fitScale(page) * _zoom * _devicePixelRatio;
@@ -395,8 +401,7 @@ class PageRenderer extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    reset();
-    _document = null;
+    detach();
     super.dispose();
   }
 }

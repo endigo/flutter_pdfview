@@ -140,6 +140,7 @@ class DocumentOpener {
         'cannot create document: The document uses encryption that is not supported.',
       PdfEngineError.unavailable =>
         'cannot create document: The PDF engine could not be loaded$details.',
+      PdfEngineError.unreadable => 'cannot create document: The file cannot be read$details.',
       PdfEngineError.invalidArgument ||
       PdfEngineError.internal => 'cannot create document: The PDF engine failed$details.',
     };
@@ -153,7 +154,9 @@ PdfDocumentError documentErrorOf(PdfEngineException error) => switch (error.erro
   PdfEngineError.passwordIncorrect => PdfDocumentError.passwordIncorrect,
   PdfEngineError.unsupportedEncryption => PdfDocumentError.unsupported,
   PdfEngineError.invalidArgument => PdfDocumentError.invalidArgument,
-  PdfEngineError.unavailable || PdfEngineError.internal => PdfDocumentError.internal,
+  PdfEngineError.unavailable ||
+  PdfEngineError.unreadable ||
+  PdfEngineError.internal => PdfDocumentError.internal,
 };
 
 /// Closes a [document] that nobody waits for.

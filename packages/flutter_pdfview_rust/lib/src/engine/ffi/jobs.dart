@@ -32,6 +32,7 @@ PdfEngineException _failure(int code) => switch (code) {
   -4 => const PdfEngineException(PdfEngineError.unsupportedEncryption),
   -5 => const PdfEngineException(PdfEngineError.invalidArgument),
   -6 => documentTooLarge,
+  -7 => const PdfEngineException(PdfEngineError.unreadable),
   _ => PdfEngineException(PdfEngineError.internal, 'engine error $code'),
 };
 

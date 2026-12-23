@@ -117,6 +117,7 @@ class ViewerCore {
   bool _updateScheduled = false;
   bool _renderPending = false;
   bool _loadReported = false;
+  bool _isUnreadable = false;
   int? _reportedPage;
   (Offset, double)? _drawn;
   bool _disposed = false;
@@ -163,8 +164,14 @@ class ViewerCore {
     _callbacks?.onError?.call(message);
   }
 
-  void _onPageError(int page, Object error) =>
-      _callbacks?.onPageError?.call(page, error.toString());
+  void _onPageError(int page, Object error) {
+    _callbacks?.onPageError?.call(page, error.toString());
+    final bool isUnreadable =
+        error is PdfEngineException && error.error == PdfEngineError.unreadable;
+    if (!isUnreadable || _isUnreadable) return;
+    _isUnreadable = true;
+    _onFailed('The file changed or can no longer be read.', null);
+  }
 
   /// Reports a tap that is not part of a double tap, at the place [at] on a page.
   void reportTap(PagePoint? at) {
@@ -186,15 +193,28 @@ class ViewerCore {
   }
 
   /// Draws the document again from its first page. Tries to open it again if
-  /// that failed before.
+  /// that failed before, or if its file became unreadable.
   Future<bool> reload() async {
     if (_disposed) return false;
+    if (_isUnreadable) _closeDocument();
     if (document == null) return _session.open(_session.password);
     motion.stop();
     renderer.reset();
     viewport.reset(page: 0);
     _changed();
     return true;
+  }
+
+  void _closeDocument() {
+    motion.stop();
+    text
+      ..clearSelection()
+      ..clearSearch();
+    renderer.detach();
+    content.detach();
+    _session.close();
+    _initialPage = 0;
+    _loadReported = _isUnreadable = false;
   }
 
   /// Shows [page], or remembers it until the document is open.
@@ -396,7 +416,7 @@ class ViewerCore {
     content.dispose();
     viewport.dispose();
     _appearance.dispose();
-    _session.dispose();
+    _session.close();
   }
 }
 

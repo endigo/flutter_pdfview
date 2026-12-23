@@ -634,7 +634,7 @@ mod tests {
                 std::fs::write(path, []).unwrap();
             },
         );
-        assert_eq!(running.join().unwrap(), ERR_INTERNAL);
+        assert_eq!(running.join().unwrap(), crate::ERR_FILE);
         assert_eq!(render(), crate::ERR_FILE);
         assert!(crate::fpv_page_count(handle) < 0);
         let mut out = ptr::null_mut();

@@ -54,7 +54,7 @@ void main() {
       onOpened: (_) {},
       onFailed: (_, failure) => failures.add(failure?.name),
     );
-    addTearDown(session.dispose);
+    addTearDown(session.close);
     expect(await session.open(null), isFalse);
     await file.delete();
     expect(await session.open('wrong'), isFalse);

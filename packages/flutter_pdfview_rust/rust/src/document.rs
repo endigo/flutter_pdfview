@@ -14,7 +14,7 @@ const STREAM_BUDGET: usize = 64 << 20;
 
 // Cached pages and outlines can be returned without Hayro consulting the
 // backing bytes again. Check the backing on entry and before returning even
-// those results. The C ABI's guard turns an invalidated read into ERR_INTERNAL.
+// those results. The C ABI's guard turns an invalidated read into ERR_FILE.
 pub(super) struct Read<T> {
     value: T,
     data: PdfData,

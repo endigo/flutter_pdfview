@@ -161,6 +161,9 @@ enum PdfEngineError {
   /// The document is closed, or a page or region is out of range.
   invalidArgument,
 
+  /// The file cannot be read, or it changed while it was open.
+  unreadable,
+
   /// The engine failed unexpectedly.
   internal,
 }

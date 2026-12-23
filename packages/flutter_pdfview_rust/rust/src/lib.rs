@@ -61,7 +61,7 @@ fn document(doc: i32) -> Result<Arc<Document>, i32> {
 fn guard(run: impl FnOnce() -> Result<i32, i32>) -> i32 {
     match catch_unwind(AssertUnwindSafe(run)) {
         Ok(Ok(value)) | Ok(Err(value)) => value,
-        Err(_) => ERR_INTERNAL,
+        Err(payload) => payload.downcast().map_or(ERR_INTERNAL, |code| *code),
     }
 }
 

@@ -140,5 +140,33 @@ void main() {
     await viewer.pump();
     await viewer.scroll(const Offset(0, 10));
     expect(viewer.events.where((String event) => event.startsWith('pageError 0')), hasLength(1));
+    expect(viewer.events, isNot(contains(startsWith('error '))));
+  });
+
+  testWidgets('a file that changed while open is one error until it is reloaded', (
+    WidgetTester tester,
+  ) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    List<String> errors() =>
+        viewer.events.where((String event) => event.startsWith('error ')).toList();
+    viewer.engine
+      ..brokenPages.addAll(<int>[0, 1, 2])
+      ..brokenPageError = PdfEngineError.unreadable;
+    await viewer.pump();
+    await viewer.scroll(const Offset(0, 700));
+    expect(viewer.events, contains(startsWith('pageError 1')));
+    expect(errors(), <String>['error The file changed or can no longer be read.']);
+
+    viewer.engine.brokenPages.clear();
+    viewer.events.clear();
+    expect(await viewer.controller!.reload(), isTrue);
+    await tester.pumpAndSettle();
+    expect(viewer.engine.documents.map((FakeDocument document) => document.closed), <bool>[
+      true,
+      false,
+    ]);
+    expect(viewer.events, contains('load 5'));
+    expect(viewer.events.where((String event) => event.contains('rror ')), isEmpty);
+    expect(await viewer.page(), 0);
   });
 }

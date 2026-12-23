@@ -47,7 +47,7 @@ class DocumentSession {
 
   /// Reads the source and opens it with [password].
   ///
-  /// Returns whether the document is now open. A newer attempt or [dispose]
+  /// Returns whether the document is now open. A newer attempt or [close]
   /// silently ends an older one, which then returns false.
   Future<bool> open(String? password) async {
     final int attempt = ++_attempt;
@@ -82,7 +82,7 @@ class DocumentSession {
   }
 
   /// Closes the document and ends any attempt that is still running.
-  void dispose() {
+  void close() {
     _attempt++;
     _bytes = null;
     _opener.releaseSnapshot();
