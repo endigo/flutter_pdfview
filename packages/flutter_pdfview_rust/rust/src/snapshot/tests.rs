@@ -128,9 +128,20 @@ fn compare_snapshots() {
     }
 }
 
+/// Only a leased file can be copied when another program starts to change it.
+fn keeps_changed_files(dir: &Path) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return lease::on_local_disk(&File::open(dir).unwrap());
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    return dir.is_dir();
+}
+
 #[test]
 fn missing_cache_falls_back_to_the_original_bytes() {
     let dir = tempfile::tempdir().unwrap();
+    if !keeps_changed_files(dir.path()) {
+        return;
+    }
     let path = dir.path().join("original");
     let mut source = File::create(&path).unwrap();
     source.write_all(b"hello").unwrap();
@@ -162,6 +173,9 @@ fn only_an_owned_temporary_file_is_unlinked() {
 #[test]
 fn original_can_change_while_snapshot_is_open() {
     let dir = tempfile::tempdir().unwrap();
+    if !keeps_changed_files(dir.path()) {
+        return;
+    }
     let path = dir.path().join("source");
     let mut file = File::create(&path).unwrap();
     file.write_all(b"head").unwrap();
@@ -353,5 +367,221 @@ mod leased {
         in_another_thread(move || std::fs::write(target, b"changed").unwrap());
         assert_appended(updated.as_ref());
         assert_original(earlier.as_ref());
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod shared {
+    use super::*;
+    use crate::input::Backing;
+    use std::{
+        os::unix::{fs::FileExt, process::ExitStatusExt},
+        path::PathBuf,
+        process::{Command, ExitStatus},
+    };
+
+    const PDF: &[u8] = include_bytes!("../../../../flutter_pdfview/example/assets/demo-text.pdf");
+
+    fn shared(dir: &Path) -> (PathBuf, Input) {
+        let path = dir.join("source");
+        std::fs::write(&path, PDF).unwrap();
+        let file = File::open(&path).unwrap();
+        let input = lease::map_shared(&file, PDF.len() as u64, dir).unwrap();
+        (path, input)
+    }
+
+    fn truncate(path: &Path) {
+        let file = File::options().write(true).open(path).unwrap();
+        file.set_len(0).unwrap();
+    }
+
+    fn render(doc: i32) -> i32 {
+        let mut pixels = vec![0; 200 * 200 * 4];
+        unsafe {
+            crate::fpv_render(
+                doc,
+                0,
+                1.,
+                0,
+                0,
+                200,
+                200,
+                0,
+                0,
+                pixels.as_mut_ptr(),
+                pixels.len(),
+            )
+        }
+    }
+
+    /// Signal handlers belong to the process, so run such a test in its own.
+    fn in_child(test: &str, body: impl FnOnce()) -> Option<ExitStatus> {
+        const CHILD: &str = "FPV_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            body();
+            return None;
+        }
+        let test = format!("snapshot::tests::shared::{test}");
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env(CHILD, "1")
+            .status();
+        Some(status.unwrap())
+    }
+
+    /// Reads past the end of a mapping that does not belong to a document.
+    fn fault_elsewhere() {
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(1).unwrap();
+        let map = unsafe { Mmap::map(&file) }.unwrap();
+        file.set_len(0).unwrap();
+        std::hint::black_box(map[0]);
+    }
+
+    #[test]
+    fn shortening_the_file_during_a_read_does_not_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, input) = shared(dir.path());
+        let reading = input.data.as_ref();
+        truncate(&path);
+        assert!(reading.iter().all(|&byte| byte == 0));
+        assert!(input.data.as_ref().is_empty());
+        // Restoring the file does not bring back the replaced pages.
+        std::fs::write(&path, PDF).unwrap();
+        assert!(input.data.as_ref().is_empty());
+    }
+
+    #[test]
+    fn shortening_the_file_fails_only_its_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, input) = shared(dir.path());
+        let other = crate::open(PDF.to_vec().into(), None).unwrap();
+        let doc = crate::open(input, None).unwrap();
+        assert_eq!(render(doc), 0);
+        truncate(&path);
+        assert_eq!(render(doc), ERR_FILE);
+        assert_eq!(render(other), 0);
+        crate::fpv_close(doc);
+        crate::fpv_close(other);
+    }
+
+    #[test]
+    fn a_lost_lease_during_a_read_does_not_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source");
+        std::fs::write(&path, PDF).unwrap();
+        let file = File::open(&path).unwrap();
+        let Ok(input) = lease::map_leased(&file, PDF.len() as u64, dir.path()) else {
+            eprintln!("skipped: {} cannot be leased", dir.path().display());
+            return;
+        };
+        let reading = input.data.as_ref();
+        let Backing::Original(original) = &input.backing else {
+            unreachable!()
+        };
+        original.expire();
+        truncate(&path);
+        assert!(reading.iter().all(|&byte| byte == 0));
+        assert!(input.data.as_ref().is_empty());
+    }
+
+    #[test]
+    fn writing_in_place_invalidates_the_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, input) = shared(dir.path());
+        assert_eq!(input.data.as_ref(), PDF);
+        // File times can be as coarse as one kernel tick.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let file = File::options().write(true).open(path).unwrap();
+        file.write_all_at(b"%PDF", 0).unwrap();
+        assert!(input.data.as_ref().is_empty());
+    }
+
+    #[test]
+    fn replacing_or_deleting_the_file_keeps_the_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, input) = shared(dir.path());
+        let replacement = dir.path().join("replacement");
+        std::fs::write(&replacement, b"new").unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(input.data.as_ref(), PDF);
+    }
+
+    #[test]
+    fn an_appended_update_reads_the_file_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source");
+        let original = vec![b'a'; 200_000];
+        std::fs::write(&path, &original).unwrap();
+        let file = File::open(&path).unwrap();
+        let input = lease::map_shared(&file, original.len() as u64, dir.path()).unwrap();
+        drop(input.data);
+        let updated = input.backing.append(original.len(), b"update").unwrap();
+        let reading = updated.as_ref();
+        assert_eq!(reading, [&original[..], b"update"].concat());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        truncate(&path);
+        assert_eq!(reading[0], 0);
+        assert!(reading.ends_with(b"aupdate"));
+        assert!(updated.as_ref().is_empty());
+    }
+
+    #[test]
+    fn too_many_mappings_are_refused_until_one_closes() {
+        let status = in_child("too_many_mappings_are_refused_until_one_closes", || {
+            let dir = tempfile::tempdir().unwrap();
+            let (path, first) = shared(dir.path());
+            let file = File::open(path).unwrap();
+            let map = || lease::map_shared(&file, PDF.len() as u64, dir.path());
+            let others: Vec<_> = std::iter::from_fn(|| map().ok()).take(100).collect();
+            assert_eq!(others.len(), 63);
+            drop(first);
+            assert!(map().is_ok());
+        });
+        assert!(status.is_none_or(|status| status.success()));
+    }
+
+    #[test]
+    fn other_faults_reach_the_earlier_handler() {
+        extern "C" fn earlier(_: libc::c_int) {
+            unsafe { libc::_exit(42) };
+        }
+        let status = in_child("other_faults_reach_the_earlier_handler", || {
+            let handler = earlier as extern "C" fn(libc::c_int) as usize;
+            unsafe { libc::signal(libc::SIGBUS, handler) };
+            let dir = tempfile::tempdir().unwrap();
+            let _input = shared(dir.path());
+            fault_elsewhere();
+        });
+        assert!(status.is_none_or(|status| status.code() == Some(42)));
+    }
+
+    #[test]
+    fn other_faults_still_end_the_process() {
+        let status = in_child("other_faults_still_end_the_process", || {
+            unsafe { libc::signal(libc::SIGBUS, libc::SIG_DFL) };
+            let dir = tempfile::tempdir().unwrap();
+            let _input = shared(dir.path());
+            fault_elsewhere();
+        });
+        assert!(status.is_none_or(|status| status.signal() == Some(libc::SIGBUS)));
+    }
+
+    #[test]
+    fn a_later_crash_reporter_leads_to_a_copy() {
+        let status = in_child("a_later_crash_reporter_leads_to_a_copy", || {
+            let dir = tempfile::tempdir().unwrap();
+            let (path, _input) = shared(dir.path());
+            unsafe { libc::signal(libc::SIGBUS, libc::SIG_DFL) };
+            let refused = lease::map(&File::open(&path).unwrap(), PDF.len() as u64, dir.path());
+            assert_eq!(refused.err().unwrap().kind(), io::ErrorKind::Unsupported);
+            let file = File::options().write(true).open(&path).unwrap();
+            file.set_len(COPY_THRESHOLD).unwrap();
+            drop(file);
+            let copied = load(&path, Some(dir.path()), false).unwrap();
+            assert!(matches!(copied.backing, Backing::Private(_)));
+        });
+        assert!(status.is_none_or(|status| status.success()));
     }
 }

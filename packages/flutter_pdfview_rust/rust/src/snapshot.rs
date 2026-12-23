@@ -11,6 +11,8 @@ use memmap2::Mmap;
 use crate::{ERR_FILE, ERR_INTERNAL, ERR_TOO_LARGE, MAX_BYTES};
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
+mod fault;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod lease;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) use lease::Original;

@@ -311,6 +311,8 @@ impl Snapshot {
         let password = password.unwrap_or_default();
         let mut pdf =
             Pdf::new_with_password(data.clone(), password).map_err(|error| match error {
+                // The file changed or became unreadable while it was being parsed.
+                _ if data.as_ref().is_empty() => ERR_FILE,
                 LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
                     ERR_UNSUPPORTED_ENCRYPTION
                 }

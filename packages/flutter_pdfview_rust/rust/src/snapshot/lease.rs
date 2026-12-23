@@ -1,7 +1,10 @@
-//! Maps the original file under a read lease. The kernel makes anyone who opens
-//! the file for writing, or truncates it, wait until the lease is released. The
-//! watcher thread copies the file first and maps the copy at the same addresses
-//! before releasing the writer. A forced lease expiry can still race a reader.
+//! Maps the original file, under a read lease where possible. The kernel makes
+//! anyone who opens a leased file for writing, or truncates it, wait until the
+//! lease is released. The watcher thread copies the file first and maps the copy
+//! at the same addresses before releasing the writer.
+//!
+//! Without a lease, or after a forced expiry, a change makes the document fail.
+//! `fault` keeps a reader that is already inside the mapping from crashing.
 
 use std::{
     fs::File,
@@ -19,6 +22,7 @@ use std::{
 
 use hayro::hayro_syntax::PdfData;
 
+use super::fault;
 use crate::{
     ERR_INTERNAL,
     input::{Backing, Input},
@@ -42,28 +46,59 @@ pub(crate) struct Original {
 }
 
 pub(super) fn map(file: &File, len: u64, cache: &Path) -> io::Result<Input> {
-    if !on_local_disk(file) || !cfg!(panic = "unwind") {
-        return Err(io::ErrorKind::Unsupported.into());
+    if can_lease(file)? {
+        match map_leased(file, len, cache) {
+            // Someone is writing to the file, so only a copy can stay intact.
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Err(error),
+            Err(_) => {}
+            mapped => return mapped,
+        }
     }
-    let watcher = watcher().ok_or(io::ErrorKind::Unsupported)?;
-    let lease = Lease::acquire(file.try_clone()?, watcher.thread)?;
-    let metadata = lease.file.metadata()?;
-    if !metadata.is_file() || metadata.len() != len {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
+    map_shared(file, len, cache)
+}
+
+fn can_lease(file: &File) -> io::Result<bool> {
     #[cfg(target_os = "android")]
     {
         use std::os::unix::fs::MetadataExt;
         // A frozen app cannot answer an external writer. Limit exposure to
         // files owned by this app and writable only by its UID.
+        let metadata = file.metadata()?;
         if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o022 != 0 {
-            return Err(io::ErrorKind::Unsupported.into());
+            return Ok(false);
         }
+    }
+    Ok(on_local_disk(file))
+}
+
+pub(super) fn map_leased(file: &File, len: u64, cache: &Path) -> io::Result<Input> {
+    let watcher = watcher().ok_or(io::ErrorKind::Unsupported)?;
+    let source = Source::lease(file.try_clone()?, watcher.thread)?;
+    let (input, leased) = map_source(source, len, cache)?;
+    watcher.watch(&leased);
+    Ok(input)
+}
+
+pub(super) fn map_shared(file: &File, len: u64, cache: &Path) -> io::Result<Input> {
+    let source = Source {
+        file: file.try_clone()?,
+        leased: false,
+    };
+    Ok(map_source(source, len, cache)?.0)
+}
+
+fn map_source(source: Source, len: u64, cache: &Path) -> io::Result<(Input, Arc<Leased>)> {
+    if !cfg!(panic = "unwind") || !fault::is_handled() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let metadata = source.file.metadata()?;
+    if !metadata.is_file() || metadata.len() != len {
+        return Err(io::ErrorKind::InvalidData.into());
     }
     let leased = Arc::new(Leased {
         cache: cache.to_owned(),
         state: Mutex::new(State {
-            lease: Some(lease),
+            source: Some(source),
             private: None,
             len: len as usize,
             modified: metadata.modified()?,
@@ -75,14 +110,14 @@ pub(super) fn map(file: &File, len: u64, cache: &Path) -> io::Result<Input> {
     // Page dictionaries can be separated by megabytes of image data.
     // Reading ahead for each fault during indexing pulls in those images.
     view.mapping.advise(libc::MADV_RANDOM);
-    watcher.watch(&leased);
-    Ok(Input {
+    let input = Input {
         backing: Backing::Original(Original {
-            leased,
+            leased: leased.clone(),
             index_view: Arc::downgrade(&view),
         }),
         data: view.into(),
-    })
+    };
+    Ok((input, leased))
 }
 
 impl Drop for Original {
@@ -112,9 +147,18 @@ impl Original {
         Ok(Arc::new(view).into())
     }
 
+    /// Simulates an expiry without changing the machine's lease timeout.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn expire(&self) {
+        let state = self.leased.lock();
+        let fd = state.source.as_ref().unwrap().file.as_raw_fd();
+        fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK as libc::c_long).unwrap();
+    }
+
     #[cfg(test)]
     pub fn is_leased(&self) -> bool {
-        self.leased.lock().lease.is_some()
+        let state = self.leased.lock();
+        state.source.as_ref().is_some_and(|source| source.leased)
     }
 }
 
@@ -140,22 +184,23 @@ pub(super) fn on_local_disk(file: &File) -> bool {
     .contains(&kind)
 }
 
-struct Lease {
+struct Source {
     file: File,
+    leased: bool,
 }
 
-impl Lease {
-    fn acquire(file: File, watcher: libc::pid_t) -> io::Result<Self> {
+impl Source {
+    fn lease(file: File, watcher: libc::pid_t) -> io::Result<Self> {
         let fd = file.as_raw_fd();
         fcntl(fd, F_SETSIG, BREAK_SIGNAL as libc::c_long)?;
         fcntl(fd, libc::F_SETLEASE, libc::F_RDLCK as libc::c_long)?;
-        let lease = Self { file };
+        let source = Self { file, leased: true };
         let owner = OwnerEx {
             kind: F_OWNER_TID,
             pid: watcher,
         };
         fcntl(fd, F_SETOWN_EX, (&raw const owner).addr() as libc::c_long)?;
-        Ok(lease)
+        Ok(source)
     }
 
     fn is_held(&self) -> bool {
@@ -163,13 +208,15 @@ impl Lease {
     }
 }
 
-impl Drop for Lease {
+impl Drop for Source {
     fn drop(&mut self) {
-        let _ = fcntl(
-            self.file.as_raw_fd(),
-            libc::F_SETLEASE,
-            libc::F_UNLCK as libc::c_long,
-        );
+        if self.leased {
+            let _ = fcntl(
+                self.file.as_raw_fd(),
+                libc::F_SETLEASE,
+                libc::F_UNLCK as libc::c_long,
+            );
+        }
     }
 }
 
@@ -193,15 +240,18 @@ impl Leased {
 
     fn check(&self) -> bool {
         let mut state = self.lock();
-        if state.lease.as_ref().is_some_and(|lease| !lease.is_held()) {
-            state.detach(&self.cache);
+        match &state.source {
+            Some(source) if !source.leased => state.failed |= !state.is_unchanged(&source.file),
+            Some(source) if !source.is_held() => state.detach(&self.cache),
+            _ => {}
         }
         !state.failed
     }
 }
 
 struct State {
-    lease: Option<Lease>,
+    /// The caller's file, until a private copy replaces it.
+    source: Option<Source>,
     /// Holds bytes at their offsets in the document: the appended tail, and
     /// after a break also the copy of the original.
     private: Option<File>,
@@ -211,35 +261,38 @@ struct State {
     regions: Vec<Region>,
 }
 
-/// A mapping whose first `original` bytes still come from the leased file.
+/// A mapping whose first `original` bytes still come from the caller's file.
 struct Region {
     address: usize,
     original: usize,
 }
 
 impl State {
+    fn is_unchanged(&self, file: &File) -> bool {
+        file.metadata()
+            .is_ok_and(|m| m.len() == self.len as u64 && m.modified().ok() == Some(self.modified))
+    }
+
     fn map_original(&mut self, leased: &Arc<Leased>) -> io::Result<View> {
-        let file = match &self.lease {
-            Some(lease) => &lease.file,
-            None => self.private.as_ref().ok_or(io::ErrorKind::NotFound)?,
+        let (file, original) = match &self.source {
+            Some(source) => (&source.file, self.len),
+            None => (self.private.as_ref().ok_or(io::ErrorKind::NotFound)?, 0),
         };
         let mapping = Mapping::new(self.len, file)?;
-        if self.lease.is_some() {
-            self.track(&mapping, self.len);
-        }
-        Ok(View::new(mapping, leased))
+        self.view(mapping, original, leased)
     }
 
     fn map_appended(&mut self, leased: &Arc<Leased>, tail: &[u8]) -> io::Result<View> {
         let total = self.len + tail.len();
-        let Some(lease) = &self.lease else {
+        let Some(source) = &self.source else {
             let private = self.private.as_ref().ok_or(io::ErrorKind::NotFound)?;
             private.write_all_at(tail, self.len as u64)?;
-            return Ok(View::new(Mapping::new(total, private)?, leased));
+            let mapping = Mapping::new(total, private)?;
+            return self.view(mapping, 0, leased);
         };
         let split = self.len / page_size() * page_size();
         let mut last_page = vec![0; self.len - split];
-        lease.file.read_exact_at(&mut last_page, split as u64)?;
+        source.file.read_exact_at(&mut last_page, split as u64)?;
         if self.private.is_none() {
             self.private = Some(private_file(&leased.cache)?);
         }
@@ -248,39 +301,45 @@ impl State {
         private.write_all_at(tail, self.len as u64)?;
         let mapping = Mapping::new(total, private)?;
         if split > 0 {
-            mapping.replace(split, &lease.file)?;
-            self.track(&mapping, split);
+            mapping.replace(split, &source.file)?;
         }
-        Ok(View::new(mapping, leased))
+        self.view(mapping, split, leased)
     }
 
-    fn track(&mut self, mapping: &Mapping, original: usize) {
-        self.regions.push(Region {
-            address: mapping.address.as_ptr().expose_provenance(),
-            original,
-        });
+    fn view(
+        &mut self,
+        mapping: Mapping,
+        original: usize,
+        leased: &Arc<Leased>,
+    ) -> io::Result<View> {
+        let mut guard = None;
+        if original > 0 {
+            let address = mapping.address.as_ptr().expose_provenance();
+            guard = Some(fault::Guard::new(address, original)?);
+            self.regions.push(Region { address, original });
+        }
+        Ok(View {
+            guard,
+            mapping,
+            leased: leased.clone(),
+        })
     }
 
     fn detach(&mut self, cache: &Path) {
-        let Some(lease) = self.lease.take() else {
+        let Some(source) = self.source.take() else {
             return;
         };
         // A suspended process can miss the entire break interval. Do not
         // accept a copy of bytes written after the kernel released the writer.
-        let unchanged = || {
-            lease.file.metadata().is_ok_and(|m| {
-                m.len() == self.len as u64 && m.modified().ok() == Some(self.modified)
-            })
-        };
-        let copy = if unchanged() {
+        let copy = if self.is_unchanged(&source.file) {
             self.private
                 .take()
                 .ok_or(io::ErrorKind::NotFound.into())
-                .and_then(|existing| copy_into(&lease.file, existing, self.len))
-                .or_else(|_| copy_into(&lease.file, private_file(cache)?, self.len))
-                .or_else(|_| copy_into(&lease.file, memory_file()?, self.len))
+                .and_then(|existing| copy_into(&source.file, existing, self.len))
+                .or_else(|_| copy_into(&source.file, private_file(cache)?, self.len))
+                .or_else(|_| copy_into(&source.file, memory_file()?, self.len))
                 .ok()
-                .filter(|_| unchanged())
+                .filter(|_| self.is_unchanged(&source.file))
         } else {
             None
         };
@@ -298,7 +357,7 @@ impl State {
             }
         }
         self.private = copy;
-        drop(lease);
+        drop(source);
     }
 }
 
@@ -332,7 +391,7 @@ fn page_size() -> usize {
 
 /// Maps `file` read-only over the first `len` bytes at `address`, or anonymous
 /// zero pages without a file. Readers of the range see either mapping.
-fn replace(address: *mut u8, len: usize, file: Option<&File>) -> io::Result<()> {
+pub(super) fn replace(address: *mut u8, len: usize, file: Option<&File>) -> io::Result<()> {
     let (flags, fd) = match file {
         Some(file) => (libc::MAP_SHARED, file.as_raw_fd()),
         None => (libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1),
@@ -379,6 +438,8 @@ impl Drop for Mapping {
 }
 
 struct View {
+    // Dropped before the mapping it covers.
+    guard: Option<fault::Guard>,
     mapping: Mapping,
     leased: Arc<Leased>,
 }
@@ -387,18 +448,9 @@ struct View {
 unsafe impl Send for View {}
 unsafe impl Sync for View {}
 
-impl View {
-    fn new(mapping: Mapping, leased: &Arc<Leased>) -> Self {
-        Self {
-            mapping,
-            leased: leased.clone(),
-        }
-    }
-}
-
 impl AsRef<[u8]> for View {
     fn as_ref(&self) -> &[u8] {
-        if !self.leased.check() {
+        if self.guard.as_ref().is_some_and(fault::Guard::faulted) || !self.leased.check() {
             return &[];
         }
         unsafe { std::slice::from_raw_parts(self.mapping.address.as_ptr(), self.mapping.len) }
@@ -429,9 +481,9 @@ impl Watcher {
         // A break that started before the watcher owned the lease sent no signal to it.
         if leased
             .lock()
-            .lease
+            .source
             .as_ref()
-            .is_some_and(|lease| !lease.is_held())
+            .is_some_and(|source| !source.is_held())
         {
             unsafe {
                 libc::syscall(libc::SYS_tgkill, libc::getpid(), self.thread, BREAK_SIGNAL);
@@ -515,7 +567,7 @@ mod tests {
         };
         // Simulate expiry without changing the machine's lease timeout.
         let state = original.leased.lock();
-        let fd = state.lease.as_ref().unwrap().file.as_raw_fd();
+        let fd = state.source.as_ref().unwrap().file.as_raw_fd();
         fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK as libc::c_long).unwrap();
         std::fs::write(path, []).unwrap();
         drop(state);
