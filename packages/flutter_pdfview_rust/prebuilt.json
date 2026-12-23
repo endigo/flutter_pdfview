@@ -1,14 +1,17 @@
 {
-  "release": "flutter_pdfview_rust-engine-v0.3.0",
+  "release": "flutter_pdfview_rust-engine-v0.3.1",
   "sha256": {
-    "aarch64-apple-darwin": "76e9f97db77ebf16510bd797f24c6a787c9e32be46e6068862a46f514d8d68a3",
-    "aarch64-linux-android": "47a204d497a2346948fc3bb6e5d614d13b56343cd4f10a0443f1159fa7612c97",
-    "aarch64-pc-windows-msvc": "e0a3f9f74e6d041e4b3a352a6d6c61651c63cbbae432000bf4605b224799a3a7",
-    "aarch64-unknown-linux-gnu": "552e3dea7b311eb1979825d4dfad58ed4cac06ddd48e5d25c856e7be2e0ea20d",
-    "armv7-linux-androideabi": "051cbbc01d7b621f4267a2f050171ed81019f7bb058271f465491ba077bca5cd",
-    "x86_64-apple-darwin": "ae754f8e4b20023cd2ec98fbbf65c33870eaf07a04db5a9e5dd5ce818fffdd8a",
-    "x86_64-linux-android": "de44b81f6e4a75cce495dff6a0a65dd58bf1aca2dbc185974dff6e35e87f5946",
-    "x86_64-pc-windows-msvc": "a19e45d2b05f908af1f8ddeb61c21fa25abe9e637d31aa251dd1f651fef5163a",
-    "x86_64-unknown-linux-gnu": "8291bdaa890b865ebb4f0517d220d10f96201ca64bee030f304d54d401a390cc"
+    "aarch64-apple-darwin": "8d3a122a651b82a2bde16a91f72d6f2f546c0fdaae9554b1172374741e41da19",
+    "aarch64-apple-ios-sim": "8dc918a92fb92a99b16fbf4657f59b35942fbf57df7ace4e958ed692ebd8da9f",
+    "aarch64-apple-ios": "e903b5c192cfbc4a6f1cec9faf99055a61bb62992608153090f750fb873c70ff",
+    "aarch64-linux-android": "9c5a3ba5634ac525070ef733247fe548bfd1328e2742480eb6efd28450513f59",
+    "aarch64-pc-windows-msvc": "e603a090d1addec683440889b944a06c94a9de947d1476be4a276a9f7e7c023d",
+    "aarch64-unknown-linux-gnu": "0cacc492c46a394f0183e71d22d858009fd0a88dd4424276bbb3a0a26e932d1e",
+    "armv7-linux-androideabi": "248ca6dbf66e27531efab458a68f490cebb88f9ef18317488f4bee96168da61d",
+    "x86_64-apple-darwin": "f0b1c056c90e02b3fa37140a09c3123124276a3f17c3d008e668ae01b4af5db1",
+    "x86_64-apple-ios": "86b01c556950605a6d3f1032ffc4eb5ea30242cec436dc3d846b0c911ed47a5f",
+    "x86_64-linux-android": "bf401db800352de32bacf6c842aa6975b7fb188629be4fd0e7b6c6dd371c92f0",
+    "x86_64-pc-windows-msvc": "3a747ed6915a172e3d1b283c08e80f86f981e0d713445bb93091783c67e284f8",
+    "x86_64-unknown-linux-gnu": "72516895fa121ab3a02deb8a9335b31f85ee5f26666cfb31ee4c319b71aa436c"
   }
 }
