@@ -378,6 +378,7 @@ mod shared {
         os::unix::{fs::FileExt, process::ExitStatusExt},
         path::PathBuf,
         process::{Command, ExitStatus},
+        sync::atomic::{AtomicUsize, Ordering::Relaxed},
     };
 
     const PDF: &[u8] = include_bytes!("../../../../flutter_pdfview/example/assets/demo-text.pdf");
@@ -564,6 +565,27 @@ mod shared {
             fault_elsewhere();
         });
         assert!(status.is_none_or(|status| status.code() == Some(42)));
+    }
+
+    #[test]
+    fn a_handler_for_one_signal_is_called_once() {
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        extern "C" fn once(_: libc::c_int) {
+            CALLS.fetch_add(1, Relaxed);
+        }
+        let status = in_child("a_handler_for_one_signal_is_called_once", || {
+            let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+            action.sa_sigaction = once as extern "C" fn(libc::c_int) as usize;
+            action.sa_flags = libc::SA_RESETHAND;
+            unsafe { libc::sigaction(libc::SIGBUS, &action, std::ptr::null_mut()) };
+            let dir = tempfile::tempdir().unwrap();
+            let _input = shared(dir.path());
+            unsafe { libc::raise(libc::SIGBUS) };
+            if CALLS.load(Relaxed) == 1 {
+                unsafe { libc::raise(libc::SIGBUS) };
+            }
+        });
+        assert!(status.is_none_or(|status| status.signal() == Some(libc::SIGBUS)));
     }
 
     #[test]

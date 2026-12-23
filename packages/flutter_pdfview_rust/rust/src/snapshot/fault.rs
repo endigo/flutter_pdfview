@@ -25,6 +25,7 @@ static PREVIOUS: OnceLock<libc::sigaction> = OnceLock::new();
 
 struct Slot {
     taken: AtomicBool,
+    uses: AtomicUsize,
     start: AtomicUsize,
     len: AtomicUsize,
     faulted: AtomicBool,
@@ -34,6 +35,7 @@ impl Slot {
     const fn new() -> Self {
         Self {
             taken: AtomicBool::new(false),
+            uses: AtomicUsize::new(0),
             start: AtomicUsize::new(0),
             len: AtomicUsize::new(0),
             faulted: AtomicBool::new(false),
@@ -41,12 +43,12 @@ impl Slot {
     }
 
     fn recover(&self, address: usize) -> bool {
+        let uses = self.uses.load(SeqCst);
         let start = self.start.load(SeqCst);
         let len = self.len.load(SeqCst);
-        // The slot of the faulting mapping cannot change here, but another can.
-        if start == 0
-            || !(start..start + len).contains(&address)
-            || self.start.load(SeqCst) != start
+        // Another slot can change here. The one that matches cannot: its reader
+        // is stopped in this handler and keeps the mapping alive.
+        if start == 0 || self.uses.load(SeqCst) != uses || !(start..start + len).contains(&address)
         {
             return false;
         }
@@ -64,6 +66,7 @@ impl Guard {
             .iter()
             .find(|slot| !slot.taken.swap(true, SeqCst))
             .ok_or(io::ErrorKind::ResourceBusy)?;
+        slot.uses.fetch_add(1, SeqCst);
         slot.faulted.store(false, SeqCst);
         slot.len.store(len, SeqCst);
         slot.start.store(start, SeqCst);
@@ -122,6 +125,15 @@ fn set(action: &libc::sigaction) -> io::Result<()> {
     Ok(())
 }
 
+fn previous_action() -> libc::sigaction {
+    static USED: AtomicBool = AtomicBool::new(false);
+    PREVIOUS
+        .get()
+        .filter(|action| action.sa_flags & libc::SA_RESETHAND == 0 || !USED.swap(true, SeqCst))
+        .copied()
+        .unwrap_or_else(default_action)
+}
+
 // Only async-signal-safe work: atomics, mmap, sigaction and raise.
 extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     let sent_by_a_process = unsafe { (*info).si_code } <= 0;
@@ -135,7 +147,7 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
             return;
         }
     }
-    let previous = PREVIOUS.get().copied().unwrap_or_else(default_action);
+    let previous = previous_action();
     match previous.sa_sigaction {
         libc::SIG_IGN if sent_by_a_process => {}
         libc::SIG_DFL | libc::SIG_IGN => {

@@ -157,7 +157,16 @@ void main() {
     expect(viewer.events, contains(startsWith('pageError 1')));
     expect(errors(), <String>['error The file changed or can no longer be read.']);
 
-    viewer.engine.brokenPages.clear();
+    viewer.engine.openError = const PdfEngineException(PdfEngineError.unreadable);
+    expect(await viewer.controller!.reload(), isFalse);
+    await tester.pumpAndSettle();
+    expect(errors().last, contains('The file cannot be read'));
+    expect(await viewer.controller!.getPageCount(), isNull);
+    expect(await viewer.controller!.getCurrentPage(), isNull);
+
+    viewer.engine
+      ..openError = null
+      ..brokenPages.clear();
     viewer.events.clear();
     expect(await viewer.controller!.reload(), isTrue);
     await tester.pumpAndSettle();
@@ -168,5 +177,19 @@ void main() {
     expect(viewer.events, contains('load 5'));
     expect(viewer.events.where((String event) => event.contains('rror ')), isEmpty);
     expect(await viewer.page(), 0);
+  });
+
+  testWidgets('a page error can reload a file that changed', (WidgetTester tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    viewer.engine
+      ..brokenPages.add(0)
+      ..brokenPageError = PdfEngineError.unreadable;
+    viewer.onPageError = () {
+      viewer.engine.brokenPages.clear();
+      unawaited(viewer.controller!.reload());
+    };
+    await viewer.pump();
+    expect(viewer.engine.documents, hasLength(2));
+    expect(viewer.events.last, 'load 5');
   });
 }

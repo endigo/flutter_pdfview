@@ -165,12 +165,12 @@ class ViewerCore {
   }
 
   void _onPageError(int page, Object error) {
+    final bool becameUnreadable =
+        !_isUnreadable && error is PdfEngineException && error.error == PdfEngineError.unreadable;
+    // Set first, so that a callback can already reload.
+    if (becameUnreadable) _isUnreadable = true;
     _callbacks?.onPageError?.call(page, error.toString());
-    final bool isUnreadable =
-        error is PdfEngineException && error.error == PdfEngineError.unreadable;
-    if (!isUnreadable || _isUnreadable) return;
-    _isUnreadable = true;
-    _onFailed('The file changed or can no longer be read.', null);
+    if (becameUnreadable) _onFailed('The file changed or can no longer be read.', null);
   }
 
   /// Reports a tap that is not part of a double tap, at the place [at] on a page.
@@ -213,6 +213,10 @@ class ViewerCore {
     renderer.detach();
     content.detach();
     _session.close();
+    viewport.clearLayout();
+    text.pageCount = 0;
+    _pageSizes = null;
+    _reportedPage = null;
     _initialPage = 0;
     _loadReported = _isUnreadable = false;
   }

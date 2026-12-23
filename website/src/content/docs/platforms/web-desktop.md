@@ -87,10 +87,11 @@ header but the `.js` files do not.
 - PDFs can be up to 1 GiB, or 512 MiB on 32-bit Android and the web.
 - Large local files stay on disk. The open document stays intact when the file is renamed, replaced or
   deleted. Assets, bytes and everything on the web are held in memory.
-- On Android and Linux, a file of 128 MB or more is read in place. If another program changes it while
+- On Android and Linux, a file of 128 MiB or more is read in place. If another program changes it while
   it is open, `onError` reports that once, and `reload()` opens the new version. A file in your app's
   own storage, or on Linux any file of yours on a local disk, is copied before the change instead, so
-  the document stays intact. The program that writes waits for that copy, which can take seconds: do it
+  the document normally stays intact. It reports the change if that copy fails, or if the system had
+  suspended your app for too long to make it. The program that writes waits for that copy, which can take seconds: do it
   away from the main thread, or save to a new file and rename it.
 - Windows copies a file of that size when it is opened. Android and Linux do so if another program is
   already writing to it. The copy needs as much free space in the cache folder; without it, the file is
