@@ -288,9 +288,7 @@ mod system {
     use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
     use super::Script::*;
-    use super::Style::Sans;
-    #[cfg(not(target_os = "ios"))]
-    use super::Style::{Mono, Serif};
+    use super::Style::{Mono, Sans, Serif};
     use super::{FaceEntry, FaceId, FontData, Script};
 
     /// Larger files are not fonts.
@@ -332,14 +330,22 @@ mod system {
         if cfg!(windows) && Path::new(path).is_relative() {
             let root = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
             PathBuf::from(root).join("Fonts").join(path)
+        } else if let Some(root) = simulator_root() {
+            // A simulated app sees the files of the Mac.
+            PathBuf::from(root).join(path.trim_start_matches('/'))
         } else {
             PathBuf::from(path)
         }
     }
 
-    #[cfg(not(target_os = "ios"))]
+    fn simulator_root() -> Option<std::ffi::OsString> {
+        cfg!(target_os = "ios")
+            .then(|| std::env::var_os("IPHONE_SIMULATOR_ROOT"))
+            .flatten()
+    }
+
     const ALPHABETS: &[Script] = &[Latin, Greek, Cyrillic, Hebrew, Arabic];
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+    #[cfg(not(windows))]
     const EUROPEAN: &[Script] = &[Latin, Greek, Cyrillic];
 
     const fn face(
@@ -616,23 +622,83 @@ mod system {
     ];
 
     #[cfg(target_os = "ios")]
-    pub(super) const FACES: [FaceEntry; 3] = [
+    pub(super) const FACES: [FaceEntry; 12] = [
         face(
-            &["/System/Library/Fonts/Core/PingFang.ttc"],
+            &["/System/Library/Fonts/Core/Helvetica.ttc"],
+            0,
+            EUROPEAN,
+            Sans,
+        ),
+        face(
+            &["/System/Library/Fonts/Core/TimesNewRoman.ttf"],
+            0,
+            ALPHABETS,
+            Serif,
+        ),
+        face(
+            &["/System/Library/Fonts/Core/CourierNew.ttf"],
+            0,
+            ALPHABETS,
+            Mono,
+        ),
+        face(
+            &["/System/Library/Fonts/Core/ArialHB.ttc"],
+            0,
+            &[Hebrew],
+            Sans,
+        ),
+        face(
+            &["/System/Library/Fonts/Core/GeezaPro.ttc"],
+            0,
+            &[Arabic],
+            Sans,
+        ),
+        face(
+            &["/System/Library/Fonts/Core/Thonburi.ttc"],
+            0,
+            &[Thai],
+            Sans,
+        ),
+        face(
+            &["/System/Library/Fonts/LanguageSupport/Kohinoor.ttc"],
+            0,
+            &[Devanagari],
+            Sans,
+        ),
+        // Recent versions of iOS only have PingFang with outlines in a format of Apple,
+        // which skrifa cannot read. Hiragino Sans has most Traditional characters and
+        // about two thirds of the Simplified ones.
+        face(
+            &[
+                "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
+                "/System/Library/Fonts/Core/PingFang.ttc",
+            ],
             0,
             &[Simplified, Traditional],
             Sans,
         ),
         face(
-            &["/System/Library/Fonts/Core/HiraginoSans-W3.ttc"],
+            &["/System/Library/Fonts/Core/HiraginoKakuGothic.ttc"],
+            4,
+            &[Japanese, Simplified, Traditional],
+            Sans,
+        ),
+        face(
+            &["/System/Library/Fonts/AppFonts/HiraginoMincho.ttc"],
             0,
             &[Japanese],
-            Sans,
+            Serif,
         ),
         face(
             &["/System/Library/Fonts/Core/AppleSDGothicNeo.ttc"],
             0,
             &[Korean],
+            Sans,
+        ),
+        face(
+            &["/System/Library/Fonts/Core/AppleSymbols.ttf"],
+            0,
+            &[Other],
             Sans,
         ),
     ];
@@ -713,6 +779,21 @@ mod tests {
             "helvetica",
         ] {
             assert!(!lower.contains(word));
+        }
+    }
+
+    #[cfg(target_os = "ios")]
+    #[test]
+    fn ios_has_a_face_for_every_script() {
+        for c in "Ąλжשسกअ中國か한→".chars() {
+            let face = candidates(script_of(c).unwrap_or(Script::Other), Style::Sans)
+                .into_iter()
+                .find_map(Face::load);
+            assert!(face.is_some_and(|face| face.glyph(c).is_some()), "{c}");
+        }
+        for (script, c) in [(Script::Latin, 'A'), (Script::Japanese, 'か')] {
+            let serif = candidates(script, Style::Serif)[0];
+            assert!(Face::load(serif).unwrap().glyph(c).is_some());
         }
     }
 

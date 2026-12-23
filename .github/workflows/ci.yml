@@ -414,6 +414,12 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+      - name: Find the fonts of iOS
+        if: matrix.engine == 'rust'
+        working-directory: packages/flutter_pdfview_rust/rust
+        env:
+          CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER: xcrun simctl spawn ${{ env.SIMULATOR }}
+        run: cargo test --release --lib --target aarch64-apple-ios-sim fonts::
       - name: Run integration tests
         working-directory: packages/flutter_pdfview/example
         run: >-

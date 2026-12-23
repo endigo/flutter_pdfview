@@ -58,6 +58,10 @@ hooks:
 
 ## Limitations
 
+- **Chinese text whose font is not in the PDF** misses some characters: about a third of the
+  Simplified ones, and a few of the common Traditional ones. Recent versions of iOS only have a
+  complete Chinese font in a format that the engine cannot read. Fonts in the PDF, which most
+  documents have, are not affected
 - `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio`
   have no effect, as with PDFKit
 - **Privacy manifest:** the engine asks the system for details of the files it opens (`stat`), for

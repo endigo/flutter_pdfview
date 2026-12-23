@@ -29,6 +29,7 @@ need Rust: the first build downloads the engine and checks its SHA-256 sum.
 | `setPage(withAnimation:)` | Ignored | ✅ |
 | Right-to-left pairs of pages with different sizes | Drawn in the wrong places in some modes | ✅ |
 | Form fields without an appearance | Usually drawn | Drawn, except signatures |
+| Chinese text whose font is not in the PDF | ✅ | Some characters are missing |
 
 App Store Connect may ask why the engine reads details of files. See the
 [package's limitations](https://pub.dev/packages/flutter_pdfview_ios_rust#limitations).
@@ -45,6 +46,7 @@ Lower is better, and the better of each row is bold:
 | Open detailed vector drawings | 611 ms | **158 ms** |
 | Jump to a page, 1000 pages of text | **50 ms** | 65 ms |
 | Jump to a page, scan | 160 ms | **100 ms** |
+| Jump to a page, detailed vector drawings | 365 ms | **133 ms** |
 | Zoom in, 1000 pages of text | **49 ms** | 66 ms |
 | Zoom in, scan | 148 ms | **103 ms** |
 | Zoom in, detailed vector drawings | **100 ms** | 112 ms |

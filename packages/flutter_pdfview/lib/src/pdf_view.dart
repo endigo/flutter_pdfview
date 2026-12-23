@@ -317,7 +317,7 @@ class PDFView extends StatefulWidget {
 
   /// Indicates whether or not the viewer snaps to a page after the user has scrolled to it.
   ///
-  /// If set to true, snapping is enabled. No effect on iOS.
+  /// If set to true, snapping is enabled. No effect with PDFKit on iOS.
   final bool pageSnap;
 
   /// Controls whether the PDF renderer uses anti-aliasing when compositing
