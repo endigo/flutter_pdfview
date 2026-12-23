@@ -2,7 +2,7 @@ name: flutter_pdfview_rust
 description: >-
   Web, macOS, Windows and Linux implementation of flutter_pdfview, drawing
   pages with a PDF engine written in Rust.
-version: 0.1.8
+version: 0.1.9
 homepage: https://github.com/endigo/flutter_pdfview
 repository: https://github.com/endigo/flutter_pdfview
 issue_tracker: https://github.com/endigo/flutter_pdfview/issues

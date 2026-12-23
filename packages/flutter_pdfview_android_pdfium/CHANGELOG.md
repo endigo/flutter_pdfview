@@ -1,3 +1,9 @@
+## 1.2.1
+
+- Add an example with horizontal paging and a password, and a link to the
+  [documentation](https://endigo.github.io/flutter_pdfview/platforms/android/)
+- No code changes
+
 ## 1.2.0
 
 For `flutter_pdfview` 2.3.0.

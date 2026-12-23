@@ -1,3 +1,8 @@
+## 1.5.1
+
+- Add an example of an implementation, and a link to the [documentation](https://endigo.github.io/flutter_pdfview/project/architecture/)
+- No code changes
+
 ## 1.5.0
 
 Add `FlutterPdfViewPlatform.openDocument` and `isDocumentSupported`, to draw pages without a
