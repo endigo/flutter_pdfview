@@ -32,8 +32,8 @@ PDFView(source: PdfSource.uri(pickedUri))
 On the web, macOS, Windows, Linux and with `flutter_pdfview_android_rust` or
 `flutter_pdfview_ios_rust`, large local files stay
 on disk while they are open, and so do Android `content:` URIs, which are first copied to a
-temporary file. If that fails, for example because storage is full, the file is read into memory
-instead. Assets, bytes and everything on the web are read into memory, and the renderer takes its own copy,
+temporary file. On every platform, iOS included, a file that the renderer cannot copy or map, for
+example because storage is full, is read into memory instead. Assets, bytes and everything on the web are read into memory, and the renderer takes its own copy,
 so plan on twice the document's size while they open. For a large document, prefer
 `PdfSource.file`.
 :::
