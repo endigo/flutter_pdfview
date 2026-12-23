@@ -36,7 +36,7 @@ class StatementScreen extends StatefulWidget {
 
 class _StatementScreenState extends State<StatementScreen> {
   PDFViewController? _controller;
-  bool _locked = false;
+  PDFPasswordFailure? _locked;
   String _title = 'Statement';
 
   @override
@@ -45,12 +45,15 @@ class _StatementScreenState extends State<StatementScreen> {
       appBar: AppBar(title: Text(_title)),
       body: Column(
         children: [
-          if (_locked)
+          if (_locked != null)
             Padding(
               padding: const EdgeInsets.all(16),
               child: TextField(
                 obscureText: true,
-                decoration: const InputDecoration(labelText: 'Password'),
+                decoration: InputDecoration(
+                  labelText: 'Password',
+                  errorText: _locked == PDFPasswordFailure.incorrect ? 'Wrong password' : null,
+                ),
                 onSubmitted: (password) => _controller?.unlock(password),
               ),
             ),
@@ -60,8 +63,8 @@ class _StatementScreenState extends State<StatementScreen> {
               swipeHorizontal: true,
               fitPolicy: FitPolicy.BOTH,
               onViewCreated: (controller) => _controller = controller,
-              onPasswordRequired: (_) => setState(() => _locked = true),
-              onRender: (_) => setState(() => _locked = false),
+              onPasswordRequired: (failure) => setState(() => _locked = failure),
+              onRender: (_) => setState(() => _locked = null),
               onPageChanged: (page, total) =>
                   setState(() => _title = 'Page ${(page ?? 0) + 1} of $total'),
               onError: (error) => debugPrint('PDF error: $error'),

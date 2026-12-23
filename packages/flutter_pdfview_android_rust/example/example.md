@@ -43,24 +43,28 @@ class _BookScreenState extends State<BookScreen> {
     if (mounted && contents != null) setState(() => _contents = contents);
   }
 
+  Iterable<Widget> _tiles(List<PdfOutlineEntry> entries, [int depth = 0]) sync* {
+    for (final entry in entries) {
+      final page = entry.pageIndex;
+      yield ListTile(
+        contentPadding: EdgeInsets.only(left: 16 + 16.0 * depth, right: 16),
+        title: Text(entry.title),
+        onTap: page == null
+            ? null
+            : () {
+                Navigator.pop(context);
+                _controller?.setPage(page);
+              },
+      );
+      yield* _tiles(entry.children, depth + 1);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Book')),
-      drawer: Drawer(
-        child: ListView(
-          children: [
-            for (final entry in _contents)
-              ListTile(
-                title: Text(entry.title),
-                onTap: () {
-                  Navigator.pop(context);
-                  if (entry.pageIndex case final page?) _controller?.setPage(page);
-                },
-              ),
-          ],
-        ),
-      ),
+      drawer: Drawer(child: ListView(children: [..._tiles(_contents)])),
       body: PDFView(
         source: const PdfSource.asset('assets/manual.pdf'),
         swipeHorizontal: true,

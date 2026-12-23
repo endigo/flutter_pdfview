@@ -35,23 +35,17 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen> {
   PDFViewController? _controller;
-  int? _matches;
-
-  Future<void> _search(String query) async {
-    final matches = await _controller?.searchText(query);
-    if (mounted) setState(() => _matches = matches?.length);
-  }
+  bool _ready = false;
+  String? _result;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: TextField(
-          decoration: InputDecoration(
-            hintText: 'Find in document',
-            suffixText: _matches == null ? null : '$_matches found',
-          ),
-          onSubmitted: _search,
+          enabled: _ready,
+          decoration: InputDecoration(hintText: 'Find in document', suffixText: _result),
+          onSubmitted: (query) => _controller?.searchText(query),
         ),
         actions: [
           IconButton(
@@ -69,6 +63,9 @@ class _SearchScreenState extends State<SearchScreen> {
       body: PDFView(
         source: const PdfSource.asset('assets/manual.pdf'),
         onViewCreated: (controller) => _controller = controller,
+        onRender: (_) => setState(() => _ready = true),
+        onSearchResultChanged: (current, total) =>
+            setState(() => _result = total == 0 ? 'Not found' : '${current + 1} of $total'),
         onError: (error) => debugPrint('PDF error: $error'),
       ),
     );

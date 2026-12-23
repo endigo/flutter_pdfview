@@ -73,13 +73,16 @@ Future<PdfSource> savedPdf(String url) async {
 
 Call it once, for example in `initState`, and show the result with a `FutureBuilder`.
 
-- A saved file opens without a download until it expires, as set by the server's `Cache-Control`
-  header. After that it is downloaded again.
+- A saved file opens without a download until it expires: after the `max-age` that the server sends,
+  at once with `no-cache`, and otherwise after 7 days. Then it is downloaded again.
+- `no-store` and `max-age=0` have no effect in `flutter_cache_manager` 3.6.0. Do not save documents
+  this way that must not stay on the device, or that must always be up to date.
 - By default files are removed when they have not been used for 30 days, or when there are more
   than 200. They are in the app's temporary folder, so the system can remove them sooner. For
   documents that must stay, save them in the app's documents folder instead.
-- Files are stored by URL. If the same URL gives each user a different document, pass a different
-  `key` per user to both calls, and call `emptyCache()` on sign-out.
+- Files are stored by URL. If the same URL gives each user a different document, use a key made
+  of the user and the URL, such as `'$userId $url'`: `getSingleFile(url, key: key)` and
+  `getFileFromCache(key)`. Call `emptyCache()` on sign-out.
 
 ### Moving from flutter_cached_pdfview
 
