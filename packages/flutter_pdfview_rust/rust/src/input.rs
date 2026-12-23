@@ -40,11 +40,15 @@ impl From<Vec<u8>> for Input {
 
 impl Backing {
     pub fn prepare(self, pdf: Pdf, password: &str) -> Result<Pdf, i32> {
-        let Some(tail) = appearance::prepare(&pdf)? else {
+        let tail = appearance::prepare(&pdf)?;
+        let original = pdf.data().as_ref().len();
+        if original == 0 {
+            return Err(crate::ERR_FILE);
+        }
+        let Some(tail) = tail else {
             return Ok(pdf);
         };
         let pages = pdf.pages().len();
-        let original = pdf.data().as_ref().len();
         // Release the read-only mapping or the last parser reference to the Vec.
         drop(pdf);
         let data = self.append(original, &tail)?;

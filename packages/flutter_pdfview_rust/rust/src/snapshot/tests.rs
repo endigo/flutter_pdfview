@@ -439,6 +439,15 @@ mod shared {
     }
 
     #[test]
+    fn preparing_a_parsed_document_rejects_a_revoked_mapping() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, input) = shared(dir.path());
+        let pdf = hayro::hayro_syntax::Pdf::new(input.data).unwrap();
+        truncate(&path);
+        assert_eq!(input.backing.prepare(pdf, "").err(), Some(ERR_FILE));
+    }
+
+    #[test]
     fn shortening_the_file_during_a_read_does_not_crash() {
         let dir = tempfile::tempdir().unwrap();
         let (path, input) = shared(dir.path());

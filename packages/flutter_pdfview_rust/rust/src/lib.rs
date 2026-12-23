@@ -331,6 +331,9 @@ impl Snapshot {
             drop(input.data);
             pdf = input.backing.prepare(pdf, password)?;
         }
+        if pdf.data().as_ref().is_empty() {
+            return Err(ERR_FILE);
+        }
         *self = Self::Prepared(pdf.data().clone());
         let doc = Arc::new(Document::new(pdf, password));
         let mut registry = registry();
