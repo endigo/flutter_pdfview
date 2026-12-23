@@ -58,11 +58,13 @@ The session cache ends with the app. To open a document again later, or offline,
 ```dart
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
-/// Downloads [url] once. Offline, an expired copy is better than none.
+/// Downloads [url] once. If the server cannot be reached, opens an expired copy.
 Future<PdfSource> savedPdf(String url) async {
   final cache = DefaultCacheManager();
   try {
     return PdfSource.file((await cache.getSingleFile(url)).path);
+  } on HttpExceptionWithStatus {
+    rethrow; // The server refused, so do not show the saved copy.
   } catch (_) {
     final saved = await cache.getFileFromCache(url);
     if (saved == null) rethrow;
