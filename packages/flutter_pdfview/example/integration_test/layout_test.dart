@@ -14,8 +14,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Which Android engine the example was built with; see text_layer_test.dart.
-const String androidEngine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
+/// Which opt-in engine the example was built with; see text_layer_test.dart.
+const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
+
+final bool isPdfKit = Platform.isIOS && engine != 'rust';
 
 /// "Version 26.5 (Build …)" → 26.
 final int _iosVersion = int.parse(
@@ -183,7 +185,7 @@ void main() {
           final List<({double left, double right})> last = await pagesShown(controller!, size);
           expect(last, hasLength(1), reason: '$reason: $last');
           expect(last.single.left, closeTo(size.width - last.single.right, 2), reason: reason);
-          if (Platform.isIOS) {
+          if (isPdfKit) {
             // As wide as one page of a pair of its own size. Pairs that do not
             // slide have wider margins at the sides, and before iOS 27 none do.
             final bool slides = animate && _iosVersion >= 27;
@@ -285,7 +287,11 @@ void main() {
       for (final (int page, double width) in <(int, double)>[(3, 600), (4, 300), (1, 400)]) {
         await controller!.setPage(page);
         await settle(tester);
-        expect(await controller!.getScale(), closeTo(360 / width, 0.02), reason: 'page $page');
+        expect(
+          await controller!.getScale(),
+          closeTo(isPdfKit ? 360 / width : 1, 0.02),
+          reason: 'page $page',
+        );
       }
     }
   }, skip: !Platform.isIOS);
@@ -424,7 +430,7 @@ void main() {
     }
     expect(pages, <int>[0, 3, 4, 1]);
     // AndroidPdfViewer shows one page at a time.
-  }, skip: Platform.isAndroid && androidEngine == 'pdfium');
+  }, skip: Platform.isAndroid && engine == 'pdfium');
 
   testWidgets('a pair fits the view, and auto follows its width', (WidgetTester tester) async {
     for (final bool horizontal in <bool>[false, true]) {
@@ -447,7 +453,7 @@ void main() {
         await settle(tester);
         expect(
           await controller!.getScale(),
-          closeTo(width / pointsPerRow, 0.02),
+          closeTo(isPdfKit ? width / pointsPerRow : 1, 0.02),
           reason: '$width wide, horizontal: $horizontal',
         );
       }

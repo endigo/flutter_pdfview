@@ -38,7 +38,7 @@ It was last checked on **December 22, 2026**. If something is out of date,
 | Web | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | macOS, Windows | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
 | Linux | ✅ | — | ✅ | ✅ | ✅ | — | — |
-| Renderer on phones | The system's; [Rust or PDFium](/platforms/android/) opt-in on Android | The system's | PDFium, bundled; [CoreGraphics](https://pub.dev/packages/pdfrx_coregraphics) opt-in on iOS | Its own, in Dart | See its docs | Its own SDK | Its own SDK |
+| Renderer on phones | The system's; [Rust or PDFium](/platforms/android/) opt-in on Android, [Rust](/platforms/ios/#the-rust-engine) on iOS | The system's | PDFium, bundled; [CoreGraphics](https://pub.dev/packages/pdfrx_coregraphics) opt-in on iOS | Its own, in Dart | See its docs | Its own SDK | Its own SDK |
 
 ## Features
 

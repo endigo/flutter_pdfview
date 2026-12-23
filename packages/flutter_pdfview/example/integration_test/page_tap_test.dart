@@ -1,7 +1,7 @@
 // Taps on a page, including rotated and cropped ones.
 //
-// Only for the engines drawn by Flutter (web, desktop and
-// flutter_pdfview_android_rust): a test cannot touch the native viewers.
+// Only for the engines drawn by Flutter (web, desktop, flutter_pdfview_android_rust
+// and flutter_pdfview_ios_rust): a test cannot touch the native viewers.
 //
 //   flutter test integration_test/page_tap_test.dart -d macos
 
@@ -13,10 +13,10 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-/// Which Android engine the example was built with; see text_layer_test.dart.
-const String androidEngine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
+/// Which opt-in engine the example was built with; see text_layer_test.dart.
+const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
 
-bool get isNative => !kIsWeb && (Platform.isIOS || (Platform.isAndroid && androidEngine != 'rust'));
+bool get isNative => !kIsWeb && (Platform.isAndroid || Platform.isIOS) && engine != 'rust';
 
 /// Where the magenta square is on every page of demo-outline.pdf, and how wide
 /// the page is, as shown; see scripts/make_outline_pdf.py.

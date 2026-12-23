@@ -1,6 +1,7 @@
 // Horizontal paging with real gestures, in the viewer that is a Flutter widget:
-// web, desktop, and Android with flutter_pdfview_android_rust. Flutter's test
-// gestures do not reach the platform views that the other engines use.
+// web, desktop, and phones with flutter_pdfview_android_rust or
+// flutter_pdfview_ios_rust. Flutter's test gestures do not reach the platform
+// views that the other engines use.
 //
 //   flutter test integration_test/paging_test.dart
 
@@ -11,8 +12,8 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-/// Which Android engine the example was built with; see text_layer_test.dart.
-const String androidEngine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
+/// Which opt-in engine the example was built with; see text_layer_test.dart.
+const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -50,5 +51,5 @@ void main() {
     await tester.drag(find.byType(PDFView), swipe);
     await until(() => pages.last == 0);
     expect(pages, isNot(contains(2)));
-  }, skip: Platform.isIOS || (Platform.isAndroid && androidEngine != 'rust'));
+  }, skip: (Platform.isAndroid || Platform.isIOS) && engine != 'rust');
 }

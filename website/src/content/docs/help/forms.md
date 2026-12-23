@@ -10,7 +10,7 @@ entered or saved.
 |:---------|:-------|:---------------------------------|
 | Android  | Android's PDF renderer (default), or PDFium in `flutter_pdfview_android_pdfium` | Widget appearance streams (`/AP`) are painted. Neither regenerates appearances from `/V` and `/DA` the way Adobe Reader does. |
 | iOS      | PDFKit | The system renderer, usually more tolerant of incomplete appearances. |
-| Web, desktop, `flutter_pdfview_android_rust` | Our Rust engine, on hayro | Appearance streams are painted, and missing ones are drawn for text fields, lists, check boxes, radio buttons and push buttons. Signature fields without one stay empty. |
+| Web, desktop, `flutter_pdfview_android_rust`, `flutter_pdfview_ios_rust` | Our Rust engine, on hayro | Appearance streams are painted, and missing ones are drawn for text fields, lists, check boxes, radio buttons and push buttons. Signature fields without one stay empty. |
 
 ## Fields that do not show on Android
 

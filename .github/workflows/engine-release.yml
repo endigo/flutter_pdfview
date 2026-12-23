@@ -1,8 +1,8 @@
 name: Release engine libraries
 
-# Builds the native libraries that flutter_pdfview_rust and
-# flutter_pdfview_android_rust download while an app is built, and attaches them to the GitHub release of the tag, for example
-# flutter_pdfview_rust-engine-v0.1.0.
+# Builds the native libraries that flutter_pdfview_rust, flutter_pdfview_android_rust and
+# flutter_pdfview_ios_rust download while an app is built, and attaches them to the GitHub
+# release of the tag, for example flutter_pdfview_rust-engine-v0.1.0.
 #
 # Run this before publishing the package: its prebuilt.json must hold the
 # checksums of these files. See packages/flutter_pdfview_rust/tool/README.md.
@@ -41,6 +41,15 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
             library: libflutter_pdfview_engine.so
+          - target: aarch64-apple-ios
+            os: macos-latest
+            library: libflutter_pdfview_engine.dylib
+          - target: aarch64-apple-ios-sim
+            os: macos-latest
+            library: libflutter_pdfview_engine.dylib
+          - target: x86_64-apple-ios
+            os: macos-latest
+            library: libflutter_pdfview_engine.dylib
           - target: aarch64-linux-android
             os: ubuntu-latest
             library: libflutter_pdfview_engine.so
@@ -71,6 +80,7 @@ jobs:
       - name: Build
         env:
           MACOSX_DEPLOYMENT_TARGET: '10.15'
+          IPHONEOS_DEPLOYMENT_TARGET: '13.0'
           # Flutter rewrites the install name to a longer one.
           RUSTFLAGS: ${{ contains(matrix.target, 'apple') && '-C link-arg=-Wl,-headerpad_max_install_names' || '' }}
         run: |
@@ -123,4 +133,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --latest=false \
             --title "$GITHUB_REF_NAME" \
-            --notes "Native libraries for flutter_pdfview_rust and flutter_pdfview_android_rust. Apps download them while building; there is nothing to install by hand."
+            --notes "Native libraries for flutter_pdfview_rust, flutter_pdfview_android_rust and flutter_pdfview_ios_rust. Apps download them while building; there is nothing to install by hand."

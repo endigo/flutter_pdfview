@@ -18,6 +18,7 @@ workspace:
   - packages/flutter_pdfview_platform_interface
   - packages/flutter_pdfview_android_pdfium
   - packages/flutter_pdfview_android_rust
+  - packages/flutter_pdfview_ios_rust
   - packages/flutter_pdfview_rust
 
 dev_dependencies:

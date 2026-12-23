@@ -1,3 +1,15 @@
+## 2.7.0
+
+The Rust engine on iOS, if you want it. PDFKit stays the default there.
+
+- **New iOS engine**: add `flutter_pdfview_ios_rust` to your app to use the viewer of the web, desktop
+  and `flutter_pdfview_android_rust` on iOS 13 and later. It is a Flutter widget, so `ColorFiltered`,
+  `ShaderMask` and `Opacity` apply to the pages
+  ([#213](https://github.com/endigo/flutter_pdfview/issues/213)). It opens documents faster than PDFKit
+  and adds about 6 MB to the app. With it, `getScale` and `setScale` are relative to the fitted page, as
+  on every other platform
+- Requires `flutter_pdfview_rust ^0.1.8`
+
 ## 2.6.0
 
 Large documents, and a better Rust renderer on the web, desktop and with

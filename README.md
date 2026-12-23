@@ -1,6 +1,6 @@
 # flutter_pdfview monorepo
 
-Native PDF viewing for Flutter — PDFKit on iOS, Jetpack [`androidx.pdf`][androidx-pdf] (default) or an opt-in engine on Android — and a Rust renderer on the web, macOS, Windows and Linux.
+Native PDF viewing for Flutter — PDFKit on iOS, Jetpack [`androidx.pdf`][androidx-pdf] by default on Android, opt-in engines for both — and a Rust renderer on the web, macOS, Windows and Linux.
 
 **Using the plugin? You want [`packages/flutter_pdfview`](packages/flutter_pdfview) —
 its README is the user-facing documentation, and it is what is published to
@@ -16,6 +16,7 @@ describes the repository layout.
 | [`packages/flutter_pdfview_android_pdfium`](packages/flutter_pdfview_android_pdfium) | [`flutter_pdfview_android_pdfium`][pub-pdfium] | Opt-in PDFium Android engine for Android 5.0–8.1, horizontal paging, or password-protected PDFs on Android 9–10. |
 | [`packages/flutter_pdfview_rust`](packages/flutter_pdfview_rust) | [`flutter_pdfview_rust`][pub-rust] | The web, macOS, Windows and Linux implementation: a Rust engine with a viewer in Flutter. Included automatically. |
 | [`packages/flutter_pdfview_android_rust`](packages/flutter_pdfview_android_rust) | [`flutter_pdfview_android_rust`][pub-android-rust] | Opt-in: that engine on Android 7.0 and later. |
+| [`packages/flutter_pdfview_ios_rust`](packages/flutter_pdfview_ios_rust) | [`flutter_pdfview_ios_rust`][pub-ios-rust] | Opt-in: that engine on iOS 13 and later. |
 | [`packages/flutter_pdfview_platform_interface`](packages/flutter_pdfview_platform_interface) | [`flutter_pdfview_platform_interface`][pub-pi] | The interface every platform implementation implements, plus the shared value types and the default method-channel implementation. |
 
 The repository is a [Dart pub workspace][workspace] driven by [Melos][melos].
@@ -59,6 +60,7 @@ Issues and pull requests: <https://github.com/endigo/flutter_pdfview/issues>.
 [pub-pdfium]: https://pub.dev/packages/flutter_pdfview_android_pdfium
 [pub-rust]: https://pub.dev/packages/flutter_pdfview_rust
 [pub-android-rust]: https://pub.dev/packages/flutter_pdfview_android_rust
+[pub-ios-rust]: https://pub.dev/packages/flutter_pdfview_ios_rust
 [pub-pi]: https://pub.dev/packages/flutter_pdfview_platform_interface
 [federated]: https://docs.flutter.dev/packages-and-plugins/developing-packages#federated-plugins
 [workspace]: https://dart.dev/tools/pub/workspaces

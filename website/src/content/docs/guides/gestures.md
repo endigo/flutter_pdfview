@@ -43,7 +43,7 @@ embedded native view ([#133](https://github.com/endigo/flutter_pdfview/issues/13
 also turns off zooming by dragging after a double tap. A double click with a mouse still
 selects a word.
 
-With the Rust viewer (web, desktop and `flutter_pdfview_android_rust`), a tap is reported about
+With the Rust viewer (web, desktop, `flutter_pdfview_android_rust` and `flutter_pdfview_ios_rust`), a tap is reported about
 300 ms late where a double tap would do something: for touches, which zoom, and for mouse clicks
 on text, which select a word. Everywhere else it is reported at once, and two quick taps count as
 two. If your app acts on taps, such as placing markers, `enableDoubleTap: false` removes the

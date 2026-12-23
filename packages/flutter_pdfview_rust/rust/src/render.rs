@@ -153,9 +153,9 @@ mod worker {
         }
 
         pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile, order: u32) -> Result<Pixmap, i32> {
-            // Match PageRenderer's alternating 1024 px bands on Android.
+            // Match PageRenderer's alternating 1024 px bands on phones.
             // Keep pages with image resources on the worker that decoded them.
-            let band = if cfg!(target_os = "android")
+            let band = if cfg!(any(target_os = "android", target_os = "ios"))
                 && tile.y >= 1024
                 && pdf
                     .pages()

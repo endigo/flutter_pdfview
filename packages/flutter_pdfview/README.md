@@ -3,8 +3,8 @@
 PDF viewer for Flutter on iOS, Android, web, macOS, Windows and Linux. On mobile it
 shows documents with the platform's own renderer, so there is no PDF engine to
 bundle: PDFKit on iOS, and Jetpack `androidx.pdf` on Android. On the web and desktop
-it draws them with a [renderer written in Rust](#web-and-desktop), which Android apps can
-[choose as well](#android-engines).
+it draws them with a [renderer written in Rust](#web-and-desktop), which apps can also
+choose [on Android](#android-engines) and [on iOS](#ios-engines).
 
 **[Documentation](https://endigo.github.io/flutter_pdfview/)** · **[Live demo](https://endigo.github.io/flutter_pdfview/demo/)** (the example app on the web)
 
@@ -71,7 +71,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.6.0
+  flutter_pdfview: ^2.7.0
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -276,8 +276,8 @@ await _controller!.setScale(scale * 1.5);
 ```
 
 `minZoom` and `maxZoom` are relative to the fitted page on every platform: `1.0` is
-fitted per `fitPolicy`. So are `getScale` and `setScale`, except on iOS. There they
-use PDFKit's own scale, where `1.0` is one logical pixel per PDF point and a fitted
+fitted per `fitPolicy`. So are `getScale` and `setScale`, except with PDFKit on
+iOS. There they use PDFKit's own scale, where `1.0` is one logical pixel per PDF point and a fitted
 page has another value. Multiplying what `getScale` returns works everywhere.
 `setScale` stays within the zoom limits, except on the PDFium engine.
 
@@ -285,8 +285,8 @@ page has another value. Multiplying what `getScale` returns works everywhere.
 
 Use `PdfPageScrubber` inside a Material surface to preview a page number while
 dragging and jump once on release. `PdfZoomPresets` offers percentages of a
-reference scale. A fitted page has scale 1, except on iOS, where rotating or
-resizing the view changes it. `getFitScale()` tells it at the moment it is
+reference scale. A fitted page has scale 1, except with PDFKit on iOS, where
+rotating or resizing the view changes it. `getFitScale()` tells it at the moment it is
 asked, so multiply by it when a preset is chosen.
 
 ```dart
@@ -429,7 +429,7 @@ Add **one** of them next to `flutter_pdfview`:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.6.0
+  flutter_pdfview: ^2.7.0
   flutter_pdfview_android_rust: ^0.1.3
   # or: flutter_pdfview_android_pdfium: ^1.2.0
 ```
@@ -473,14 +473,61 @@ three runs, from the request until the page is sharp on screen. Memory is that o
 The default engine uses the PDF renderer of the phone's Android version, so it can be faster or
 slower on other phones. All three scrolled smoothly, with 2–6% of the frames late.
 
+## iOS engines
+
+PDFKit, which is part of iOS, draws the pages unless your app chooses the engine and viewer of the
+[web and desktop](#web-and-desktop) instead. Add its package next to `flutter_pdfview`:
+
+```yaml
+dependencies:
+  flutter_pdfview: ^2.7.0
+  flutter_pdfview_ios_rust: ^0.1.0
+```
+
+Nothing else changes in your code, unless it relies on PDFKit's zoom values. Other platforms are
+unaffected.
+
+| | Default (PDFKit) | `flutter_pdfview_ios_rust` |
+|---|---|---|
+| Minimum iOS | 13 | 13 |
+| Drawn as | Platform view | Flutter widget, so `ColorFiltered`, `ShaderMask` and `Opacity` apply to the pages |
+| `getScale` and `setScale` | `1.0` is one logical pixel per PDF point | `1.0` is the fitted page, as on every other platform |
+| `setPage(withAnimation:)` | Ignored | ✅ |
+| Right-to-left pairs of pages with different sizes | Drawn in the wrong places in some modes | ✅ |
+| Form fields without an appearance | Usually drawn | Drawn, except signatures |
+
+### Speed, memory and size on iOS
+
+Lower is better, and the better of each row is bold:
+
+| | Default (PDFKit) | `flutter_pdfview_ios_rust` |
+|---|---|---|
+| Open a 36-page guide | 354 ms | **75 ms** |
+| Open 1000 pages of text | 395 ms | **75 ms** |
+| Open a scan (300 dpi) | 395 ms | **107 ms** |
+| Open detailed vector drawings | 611 ms | **158 ms** |
+| Jump to a page, 1000 pages of text | **50 ms** | 65 ms |
+| Jump to a page, scan | 160 ms | **100 ms** |
+| Zoom in, 1000 pages of text | **49 ms** | 66 ms |
+| Zoom in, scan | 148 ms | **103 ms** |
+| Zoom in, detailed vector drawings | **100 ms** | 112 ms |
+| Memory, 1000 pages of text | 230 MB | **165 MB** |
+| Memory, scan | 258 MB | **197 MB** |
+| Added to the app | **Nothing** | 6 MB, 3 MB compressed |
+
+Measured in release mode on one phone, an iPhone 15 Pro with a beta of iOS 27.4, just before 2.7.0:
+the median of three rounds, from the request until the page stops changing on screen. The times come
+from recorded frames, so differences of less than about 17 ms mean little. Memory is that of the whole
+app.
+
 ## Web and desktop
 
 On the web, macOS, Windows and Linux, `flutter_pdfview` uses
 [`flutter_pdfview_rust`](https://pub.dev/packages/flutter_pdfview_rust), which it
 already depends on. Pages are drawn by [hayro](https://github.com/LaurenzV/hayro), a
 PDF renderer written in Rust, off the UI thread. You do not need Rust to build your
-app. Mobile apps do not contain the renderer, unless an Android app
-[opts in](#android-engines).
+app. Mobile apps do not contain the renderer, unless they opt in on
+[Android](#android-engines) or [iOS](#ios-engines).
 
 | | Supported systems |
 |---|---|
@@ -505,7 +552,8 @@ renderer yourself, Content-Security-Policy and known limitations.
 
 ## All options
 
-With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* column.
+With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* column. With
+`flutter_pdfview_ios_rust`, so does iOS.
 
 | Name | Android (default) | Android ([PDFium](#android-engines)) | iOS | [Web and desktop](#web-and-desktop) | Default |
 |:-----|:-----:|:-----:|:-----:|:-----:|:-----:|
@@ -594,7 +642,7 @@ PDFView(
 | getScreenshot      |               Create a PNG of the contents of the PDFView and save to fileName. Returns an empty string on the web, which has no files |                `String fileName`                 | `Future<String>` |
 | getPosition        | Get the position of the top left of the PDF with respect to the origin (top left of PDFView) |                        -                         | `Future<Offset>` |
 | getScale           |                             Get the PDF zoom value, for zooming                              |                        -                         | `Future<double>` |
-| getFitScale        |      The zoom value of a fitted page: 1, except on iOS, where it changes with rotation       |                        -                         | `Future<double>` |
+| getFitScale        |      The zoom value of a fitted page: 1, except with PDFKit, where it changes with rotation       |                        -                         | `Future<double>` |
 | setPosition        | Set the position of the top left of the PDF with respect to the origin (top left of PDFView) |                `Offset position`                 |  `Future<bool>`  |
 | setScale           |                             Set the PDF zoom value, for zooming                              |                  `double scale`                  |  `Future<bool>`  |
 | setZoomLimits      |                  Set the minimum, maximum and mid bounds of the zoom limits                  | `double minZoom, double midZoom, double maxZoom` |  `Future<bool>`  |
@@ -888,8 +936,8 @@ should stay sharp when zooming. This plugin sets the platform view’s
 `contentScaleFactor` / layer `contentsScale` to the native display scale so
 Flutter embedding never leaves the layer at 1×.
 
-**Web, desktop and `flutter_pdfview_android_rust`** draw the visible part of each page again at the new zoom, so text
-stays sharp. The knobs below do not apply.
+**Web, desktop, `flutter_pdfview_android_rust` and `flutter_pdfview_ios_rust`** draw the visible part
+of each page again at the new zoom, so text stays sharp. The knobs below do not apply.
 
 **Android, default engine (`androidx.pdf`)**: rendering, tiling and caching are
 managed by Android's own renderer; the knobs below do not apply.
@@ -938,7 +986,7 @@ This plugin is a **viewer**, not a form editor. Platform behavior:
 |:---------|:-------|:---------------------------------|
 | Android  | Android's PDF renderer (default, via `androidx.pdf`) or Pdfium (via [AndroidPdfViewer](https://github.com/barteksc/AndroidPdfViewer) in `flutter_pdfview_android_pdfium`) | Widget appearance streams (`/AP`) are painted. Neither regenerates appearances from `/V` + `/DA` the way Adobe Reader does. |
 | iOS      | PDFKit | Uses the system renderer; typically more tolerant of incomplete appearances. |
-| Web, desktop and `flutter_pdfview_android_rust` | Our Rust engine, on hayro | Appearance streams are painted, and missing ones are drawn for text fields, lists, check boxes, radio buttons and push buttons. Signature fields without one stay empty. |
+| Web, desktop, `flutter_pdfview_android_rust` and `flutter_pdfview_ios_rust` | Our Rust engine, on hayro | Appearance streams are painted, and missing ones are drawn for text fields, lists, check boxes, radio buttons and push buttons. Signature fields without one stay empty. |
 
 **Implication:** if a PDF’s form field has a missing, empty, or **broken** `/AP` entry, Android can omit that field even when Adobe shows it. A common producer-side failure mode (seen with PDFBox + incremental saves / digital signing) is an object-number collision where the field’s `/AP` indirect reference is later reused for an XRef stream — the field value is still in the file, but the appearance object is no longer valid. See [#303](https://github.com/endigo/flutter_pdfview/issues/303).
 
@@ -954,7 +1002,9 @@ There is no plugin API that can repair malformed form appearances without embedd
 ## BackdropFilter / ColorFiltered over PDFView (iOS)
 
 On mobile, `PDFView` is a **platform view** (`UiKitView` on iOS, hybrid composition on
-Android). On the web and desktop it is an ordinary widget, and none of this applies. Flutter composites native views outside the normal Flutter layer
+Android). On the web and desktop, and with the Rust engines for
+[Android](#android-engines) and [iOS](#ios-engines), it is an ordinary widget, and none of this
+applies. Flutter composites native views outside the normal Flutter layer
 tree, so some widgets that sample or recolor the scene **do not apply to the
 PDF pixels** — especially on iOS.
 
@@ -969,7 +1019,7 @@ This is **not a bug in flutter_pdfview**. Flutter documents it under
 within the constraints of the
 [iOS Platform View Backdrop Filter design](https://flutter.dev/go/ios-platformview-backdrop-filter-blur).
 
-**Workarounds**
+**Workarounds**, if your app does not use [`flutter_pdfview_ios_rust`](#ios-engines):
 
 1. **Color inversion / dark pages** — Prefer the plugin API instead of wrapping
    the view in `ColorFiltered`:
@@ -1121,7 +1171,7 @@ system update; elsewhere `onError` says so. Add
 layer. Check `isTextLayerSupported()` before showing search UI.
 
 **`ColorFiltered`, `ShaderMask` or `BackdropFilter` have no effect on iOS.** This
-is a Flutter platform-view limit; see
+is a Flutter platform-view limit. They work with the [Rust engine](#ios-engines); see also
 [the workarounds](#backdropfilter--colorfiltered-over-pdfview-ios).
 
 **Form fields are missing on Android.** Usually a broken appearance stream in the
@@ -1151,8 +1201,8 @@ PDF; see [AcroForm / fillable form fields](#acroform--fillable-form-fields).
   The opt-in `flutter_pdfview_android_pdfium` package uses
   [AndroidPdfViewer](https://github.com/barteksc/AndroidPdfViewer) (via
   `com.github.marain87:AndroidPdfViewer`) and supports Android 5.0+.
-- **Web, macOS, Windows, Linux, and Android with `flutter_pdfview_android_rust`:** [hayro](https://github.com/LaurenzV/hayro), in Rust, as a
-  native library or WebAssembly, with a viewer in Dart (`flutter_pdfview_rust`).
+- **Web, macOS, Windows, Linux, and phones with `flutter_pdfview_android_rust` or
+  `flutter_pdfview_ios_rust`:** [hayro](https://github.com/LaurenzV/hayro), in Rust, as a native library or WebAssembly, with a viewer in Dart (`flutter_pdfview_rust`).
 - **Federated:** all of them talk to Dart through `flutter_pdfview_platform_interface`, which
   other platform implementations can build on.
 

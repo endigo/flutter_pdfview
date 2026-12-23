@@ -14,7 +14,7 @@ and Linux, so there is nothing to add:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.6.0
+  flutter_pdfview: ^2.7.0
 ```
 
 This package has no API of its own. Import
@@ -31,8 +31,9 @@ and iOS.
 | Web | WebAssembly in a Web Worker | Any browser Flutter supports |
 
 Flutter 3.44 or later is required. Android and iOS apps contain none of this: they
-use the viewers in `flutter_pdfview`. To use this engine on Android as well, add
-[`flutter_pdfview_android_rust`](https://pub.dev/packages/flutter_pdfview_android_rust).
+use the viewers in `flutter_pdfview`. To use this engine on phones as well, add
+[`flutter_pdfview_android_rust`](https://pub.dev/packages/flutter_pdfview_android_rust),
+[`flutter_pdfview_ios_rust`](https://pub.dev/packages/flutter_pdfview_ios_rust), or both.
 
 **You do not need Rust.** The first desktop build downloads the library for its
 platform (about 5 MB) from this repository's GitHub releases and checks it against

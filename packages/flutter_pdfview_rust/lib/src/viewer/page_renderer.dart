@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 
 import '../engine/engine.dart';
+import 'phone.dart';
 import 'tile_cache.dart';
 import 'viewport_model.dart';
 
@@ -41,7 +42,6 @@ class PageRenderer extends ChangeNotifier {
   List<ui.Size> _pageSizes = const <ui.Size>[];
   final Map<TileKey, _Job> _active = <TileKey, _Job>{};
   static const int _workers = kIsWeb ? 1 : 2;
-  static bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final List<_Job?> _rendering = List<_Job?>.filled(_workers, null);
   int _pendingPixels = 0;
   List<_Job> _queue = <_Job>[];
@@ -108,7 +108,7 @@ class PageRenderer extends ChangeNotifier {
     }
     final double viewBytes =
         viewport.size.width * viewport.size.height * devicePixelRatio * devicePixelRatio * 4;
-    cache.maxBytes = _android
+    cache.maxBytes = isPhone
         ? (viewBytes * 3).round().clamp(32 << 20, 512 << 20)
         : (viewBytes * 5).round().clamp(64 << 20, 512 << 20);
 
@@ -276,7 +276,7 @@ class PageRenderer extends ChangeNotifier {
     // Keep the same grid as the user pans, even if a tile is still in flight.
     final id = (page, scale);
     final _Grid grid = _grids[id] ??= _Grid.cover(pixels, pageWidth, pageHeight);
-    final rows = grid.rows.intersect(pixels.top, pixels.bottom, pageHeight, split: _android);
+    final rows = grid.rows.intersect(pixels.top, pixels.bottom, pageHeight, split: isPhone);
     final columns = grid.columns.intersect(pixels.left, pixels.right, pageWidth);
     for (final (int y, int height) in rows) {
       for (final (int x, int width) in columns) {
@@ -415,7 +415,7 @@ class _Job {
   final int width;
   final int height;
   int get worker {
-    final int band = PageRenderer._android ? y ~/ PageRenderer.tileSize : 0;
+    final int band = isPhone ? y ~/ PageRenderer.tileSize : 0;
     return (key.page + band) % PageRenderer._workers;
   }
 

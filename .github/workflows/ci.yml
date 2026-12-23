@@ -31,7 +31,7 @@ jobs:
         # Infos are not fatal: newer Flutter releases add deprecations (e.g. the
         # material.dart move) that the package's minimum Flutter cannot adopt.
         run: |
-          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example packages/flutter_pdfview_android_pdfium packages/flutter_pdfview_rust packages/flutter_pdfview_android_rust; do
+          for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example packages/flutter_pdfview_android_pdfium packages/flutter_pdfview_rust packages/flutter_pdfview_android_rust packages/flutter_pdfview_ios_rust; do
             (cd "$pkg" && flutter analyze --no-pub --no-fatal-infos .)
           done
       - name: Test
@@ -368,9 +368,13 @@ jobs:
             --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }}
 
   ios:
-    # Builds the Swift plugin and exercises PDFKit on the simulator.
-    name: iOS simulator
+    # Exercises PDFKit, and the opt-in Rust engine, on the simulator.
+    name: iOS simulator${{ matrix.engine == 'rust' && ' (Rust engine)' || '' }}
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [pdfkit, rust]
     # Three attempts and two reboots can take 65 minutes.
     timeout-minutes: 75
     steps:
@@ -381,6 +385,20 @@ jobs:
         with:
           channel: stable
           pub-cache: true
+      - name: Install Rust for iOS
+        if: matrix.engine == 'rust'
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target aarch64-apple-ios --target aarch64-apple-ios-sim --target x86_64-apple-ios
+          rustup default stable
+      - uses: ./.github/actions/cache-engine
+        if: matrix.engine == 'rust'
+        with:
+          variant: ios
+      - name: Opt the example into the Rust engine
+        if: matrix.engine == 'rust'
+        working-directory: packages/flutter_pdfview/example
+        run: dart pub add 'flutter_pdfview_ios_rust:{"path":"../../flutter_pdfview_ios_rust"}'
       - name: Resolve workspace
         run: flutter pub get
       - name: Boot an iPhone simulator
@@ -402,3 +420,14 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/run_ios_integration_tests.sh"
           --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true
           --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true
+          --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }}
+      - name: Build for an iPhone
+        if: matrix.engine == 'rust'
+        working-directory: packages/flutter_pdfview/example
+        run: |
+          flutter build ios --release --no-codesign
+          test -f build/ios/iphoneos/Runner.app/Frameworks/flutter_pdfview_engine.framework/flutter_pdfview_engine
+          if grep FLTPDFViewFlutterPlugin ios/Runner/GeneratedPluginRegistrant.m; then
+            echo "::error::PDFKit's plugin is registered as well"
+            exit 1
+          fi
