@@ -4,6 +4,7 @@ For `flutter_pdfview` 2.7.0.
 
 - **iOS**: `flutter_pdfview_ios_rust` can use this engine and viewer, with the fonts of iOS for text
   whose font is not in the PDF
+- Turning `enableCopy` off also stops a copy that still waits for the text of a long selection
 - Uses version 0.3.1 of the engine library, which the next build downloads. On other platforms it
   works like 0.3.0
 

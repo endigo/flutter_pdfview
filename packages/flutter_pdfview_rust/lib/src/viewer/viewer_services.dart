@@ -30,7 +30,8 @@ class ViewerServices {
   static bool _canDefer = isPhone;
 
   /// iOS takes the GPU from apps in the background. A deferred image that fails
-  /// to upload stays blank, while the other way waits.
+  /// to upload stays blank, while the other way waits. Flutter finishes the
+  /// uploads that started before.
   static bool get _deferUpload =>
       _canDefer &&
       (defaultTargetPlatform != TargetPlatform.iOS ||

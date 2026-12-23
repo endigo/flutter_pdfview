@@ -60,6 +60,9 @@ class FakeEngine implements PdfEngine {
   /// When set, every render waits for it.
   Completer<void>? renderGate;
 
+  /// When set, reading the text of a page waits for it.
+  Completer<void>? textGate;
+
   /// Pages that cannot be drawn.
   final Set<int> brokenPages = <int>{};
   PdfEngineError brokenPageError = PdfEngineError.internal;
@@ -109,6 +112,7 @@ class FakeDocument implements PdfEngineDocument {
   Future<PdfPageText> pageText(int pageIndex) async {
     if (closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
     textRequests.add(pageIndex);
+    await engine.textGate?.future;
     return layOutText(engine.texts[pageIndex] ?? '');
   }
 

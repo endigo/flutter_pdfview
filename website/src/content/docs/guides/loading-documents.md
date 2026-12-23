@@ -31,9 +31,11 @@ PDFView(source: PdfSource.uri(pickedUri))
 :::note[The Rust renderer]
 On the web, macOS, Windows, Linux and with `flutter_pdfview_android_rust` or
 `flutter_pdfview_ios_rust`, large local files stay
-on disk while they are open. Assets, bytes, Android `content:` URIs and everything on the web are
-read into memory, and the renderer takes its own copy, so plan on twice the document's size while
-they open. For a large document, prefer `PdfSource.file`.
+on disk while they are open, and so do Android `content:` URIs, which are first copied to a
+temporary file. If the device has no room for a copy it needs, the file is read into memory instead.
+Assets, bytes and everything on the web are read into memory, and the renderer takes its own copy,
+so plan on twice the document's size while they open. For a large document, prefer
+`PdfSource.file`.
 :::
 
 ## Files the user picks in a browser
@@ -68,8 +70,8 @@ picker package gives you the bytes, pass them to `PdfSource.bytes`.
 
 - **Prefer file sources over bytes.** PDFKit and Android's default and PDFium engines get
   `PdfSource.bytes` as a copy across the platform channel, and Android then writes it to a file
-  anyway, because the renderer needs one. The Rust renderer keeps large files on disk, but bytes
-  in memory.
+  anyway, because the renderer needs one. The Rust renderer normally keeps large files on disk,
+  but bytes in memory.
 - **Changing `source` loads the new document** in the same `PDFView`, in a new viewer
   underneath: `onViewCreated` hands you a new controller. Sources compare by value, so
   rebuilding with an equal source keeps the document open.
