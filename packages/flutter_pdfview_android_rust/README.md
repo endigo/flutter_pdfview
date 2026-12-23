@@ -1,5 +1,7 @@
 # flutter_pdfview_android_rust
 
+**[Documentation](https://endigo.github.io/flutter_pdfview/platforms/android/)** · **[Live demo](https://endigo.github.io/flutter_pdfview/demo/)**
+
 An opt-in Android engine for [`flutter_pdfview`](https://pub.dev/packages/flutter_pdfview),
 written in Rust.
 

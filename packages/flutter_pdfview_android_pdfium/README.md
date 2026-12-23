@@ -1,5 +1,7 @@
 # flutter_pdfview_android_pdfium
 
+**[Documentation](https://endigo.github.io/flutter_pdfview/platforms/android/)** · **[Live demo](https://endigo.github.io/flutter_pdfview/demo/)**
+
 The opt-in **PDFium** Android engine for [`flutter_pdfview`](https://pub.dev/packages/flutter_pdfview).
 
 Since `flutter_pdfview` 2.0, Android renders PDFs with Android's own PDF

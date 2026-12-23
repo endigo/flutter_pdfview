@@ -72,8 +72,9 @@ These are not viewers, or build on one:
 - [pdf](https://pub.dev/packages/pdf) creates PDFs and [printing](https://pub.dev/packages/printing)
   prints them. Show the result with `PdfSource.bytes`.
 - [flutter_cached_pdfview](https://pub.dev/packages/flutter_cached_pdfview) builds on
-  `flutter_pdfview` for Android and iOS, and keeps downloaded files. `flutter_pdfview` itself can
-  [reuse downloads for a while](/guides/downloads/).
+  `flutter_pdfview` 1.x for Android and iOS, and keeps downloaded files. `flutter_pdfview` itself can
+  [reuse downloads while the app runs](/guides/downloads/#the-session-cache), and
+  [keep them after a restart](/guides/downloads/#keep-documents-after-an-app-restart) with one more package.
 - [pdf_manipulator](https://pub.dev/packages/pdf_manipulator) merges, splits, signs and encrypts
   PDFs.
 

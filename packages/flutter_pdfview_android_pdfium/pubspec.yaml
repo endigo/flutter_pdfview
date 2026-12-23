@@ -6,6 +6,7 @@ version: 1.2.0
 homepage: https://github.com/endigo/flutter_pdfview
 repository: https://github.com/endigo/flutter_pdfview
 issue_tracker: https://github.com/endigo/flutter_pdfview/issues
+documentation: https://endigo.github.io/flutter_pdfview/platforms/android/
 
 # Resolved as part of the workspace declared in the repository-root pubspec.
 resolution: workspace

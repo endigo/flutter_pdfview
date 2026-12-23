@@ -6,7 +6,9 @@ bundle: PDFKit on iOS, and Jetpack `androidx.pdf` on Android. On the web and des
 it draws them with a [renderer written in Rust](#web-and-desktop), which apps can also
 choose [on Android](#android-engines) and [on iOS](#ios-engines).
 
-**[Documentation](https://endigo.github.io/flutter_pdfview/)** · **[Live demo](https://endigo.github.io/flutter_pdfview/demo/)** (the example app on the web)
+**[Documentation](https://endigo.github.io/flutter_pdfview/)** · **[Quick start](https://endigo.github.io/flutter_pdfview/start/quick-start/)** ·
+**[Live demo](https://endigo.github.io/flutter_pdfview/demo/)** · [Compared with other packages](https://endigo.github.io/flutter_pdfview/start/comparison/) ·
+[Roadmap](https://endigo.github.io/flutter_pdfview/project/roadmap/)
 
 <p align="center">
 <a  href="https://www.buymeacoffee.com/endigo" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/lato-blue.png" alt="Buy Me A Coffee" height=60 ></a>
@@ -20,6 +22,17 @@ choose [on Android](#android-engines) and [on iOS](#ios-engines).
 - **Table of contents** read from the document ([Contents](#contents-outline))
 - **Pages as images,** without a viewer, for thumbnails and covers ([Pages as images](#pages-as-images))
 - **Paging, zoom, fit and alignment** controls, driven from Dart through `PDFViewController`
+
+## Documentation
+
+The [documentation site](https://endigo.github.io/flutter_pdfview/) has search and a page for every topic:
+
+| Section | Pages |
+|:--------|:------|
+| **Start** | [Installation](https://endigo.github.io/flutter_pdfview/start/installation/) · [Quick start](https://endigo.github.io/flutter_pdfview/start/quick-start/) · [Migrating from 1.x](https://endigo.github.io/flutter_pdfview/start/migrating/) · [Compared with other packages](https://endigo.github.io/flutter_pdfview/start/comparison/) |
+| **Guides** | [Loading documents](https://endigo.github.io/flutter_pdfview/guides/loading-documents/) · [Downloads and caching](https://endigo.github.io/flutter_pdfview/guides/downloads/) · [Navigation and zoom](https://endigo.github.io/flutter_pdfview/guides/navigation/) · [Page layout](https://endigo.github.io/flutter_pdfview/guides/page-layout/) · [Reader controls](https://endigo.github.io/flutter_pdfview/guides/reader-controls/) · [Text layer](https://endigo.github.io/flutter_pdfview/guides/text-layer/) · [Highlights](https://endigo.github.io/flutter_pdfview/guides/annotations/) · [Passwords](https://endigo.github.io/flutter_pdfview/guides/passwords/) · [Pages as images](https://endigo.github.io/flutter_pdfview/guides/pages-as-images/) |
+| **Platforms** | [Android](https://endigo.github.io/flutter_pdfview/platforms/android/) · [iOS](https://endigo.github.io/flutter_pdfview/platforms/ios/) · [Web and desktop](https://endigo.github.io/flutter_pdfview/platforms/web-desktop/) |
+| **Reference** | [Options](https://endigo.github.io/flutter_pdfview/reference/options/) · [Controller](https://endigo.github.io/flutter_pdfview/reference/controller/) · [Troubleshooting](https://endigo.github.io/flutter_pdfview/help/troubleshooting/) · [Limitations](https://endigo.github.io/flutter_pdfview/help/limitations/) |
 
 ## Screenshots
 
@@ -60,7 +73,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 - [Loading documents](#loading-documents) · [Download progress and caching](#download-progress-and-caching)
 - [Reader controls and saved pages](#reader-controls-and-saved-pages) · [Viewer capabilities](#viewer-capabilities)
 - [Navigating and zooming](#navigating-and-zooming) · [Page layout](#page-layout) · [Contents](#contents-outline)
-- [Android engines](#android-engines) · [Web and desktop](#web-and-desktop)
+- [Android engines](#android-engines) · [iOS engines](#ios-engines) · [Web and desktop](#web-and-desktop)
 - [All options](#all-options) · [Controller methods](#controller-methods)
 - [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer) · [Highlights and markers](#highlights-and-markers) · [Pages as images](#pages-as-images)
 - [Migrating from 1.x](#migrating-from-1x)
@@ -142,6 +155,8 @@ asset.
 
 ## Loading documents
 
+*On the docs site: [Loading documents](https://endigo.github.io/flutter_pdfview/guides/loading-documents/)*
+
 Pass a `PdfSource` as `source`:
 
 | Source | Use it for | How it loads |
@@ -202,9 +217,9 @@ Tips:
   anyway, because the renderer needs one.
 - **Changing `source` loads the new document** in the same `PDFView`. Sources
   compare by value, so rebuilding with an equal source keeps the document open.
-- **Network caching is opt-in.** For offline files that survive an app restart,
-  download the file yourself (for example with `package:http` and
-  `path_provider`) and pass `PdfSource.file`.
+- **Network caching is opt-in** and lasts while the app runs. To open documents again after a
+  restart, or offline, see
+  [Keep documents after an app restart](https://endigo.github.io/flutter_pdfview/guides/downloads/#keep-documents-after-an-app-restart).
 - **Plain `http://` URLs are blocked by default** on Android 9+ and iOS. Use
   `https://`.
 - **On the web, the server must allow your site to read the file** (CORS), including any
@@ -214,6 +229,8 @@ Tips:
 - PDF is the only document format.
 
 ### Download progress and caching
+
+*On the docs site: [Downloads and caching](https://endigo.github.io/flutter_pdfview/guides/downloads/)*
 
 Create a cache once outside `build` and share it between views for the same
 user. Leave out `cache` to release each download when its viewer closes.
@@ -247,6 +264,8 @@ open viewers readable. Responses with `no-store` or `no-cache` are skipped
 and a shorter `max-age` limits retention. The cache does not revalidate files.
 
 ## Navigating and zooming
+
+*On the docs site: [Navigation and zoom](https://endigo.github.io/flutter_pdfview/guides/navigation/)*
 
 `onViewCreated` hands you a `PDFViewController`. It, together with
 `onPageChanged`, is all you need for your own page slider, "go to page" field or
@@ -282,6 +301,8 @@ page has another value. Multiplying what `getScale` returns works everywhere.
 `setScale` stays within the zoom limits, except on the PDFium engine.
 
 ### Reader controls and saved pages
+
+*On the docs site: [Reader controls](https://endigo.github.io/flutter_pdfview/guides/reader-controls/)*
 
 Use `PdfPageScrubber` inside a Material surface to preview a page number while
 dragging and jump once on release. `PdfZoomPresets` offers percentages of a
@@ -347,6 +368,8 @@ A document can still have no outline or searchable text.
 
 ## Page layout
 
+*On the docs site: [Page layout](https://endigo.github.io/flutter_pdfview/guides/page-layout/)*
+
 Pages scroll vertically, one below the other, unless you ask for something else:
 
 ```dart
@@ -380,6 +403,8 @@ All of these except `fitPolicy` and `swipeHorizontal` can change while the docum
 
 ## Contents (outline)
 
+*On the docs site: [Contents](https://endigo.github.io/flutter_pdfview/guides/outline/)*
+
 `getOutline()` returns the bookmarks of the document as a tree:
 
 ```dart
@@ -408,6 +433,8 @@ the Rust engine. The example app's
 [`contents_panel.dart`](example/lib/src/contents_panel.dart) shows the tree in a sheet.
 
 ## Android engines
+
+*On the docs site: [Android](https://endigo.github.io/flutter_pdfview/platforms/android/)*
 
 Since 2.0, Android renders PDFs with **Android's own PDF engine** through
 Jetpack [`androidx.pdf`](https://developer.android.com/jetpack/androidx/releases/pdf),
@@ -475,6 +502,8 @@ slower on other phones. All three scrolled smoothly, with 2–6% of the frames l
 
 ## iOS engines
 
+*On the docs site: [iOS](https://endigo.github.io/flutter_pdfview/platforms/ios/)*
+
 PDFKit, which is part of iOS, draws the pages unless your app chooses the engine and viewer of the
 [web and desktop](#web-and-desktop) instead. Add its package next to `flutter_pdfview`:
 
@@ -524,6 +553,8 @@ app.
 
 ## Web and desktop
 
+*On the docs site: [Web and desktop](https://endigo.github.io/flutter_pdfview/platforms/web-desktop/)*
+
 On the web, macOS, Windows and Linux, `flutter_pdfview` uses
 [`flutter_pdfview_rust`](https://pub.dev/packages/flutter_pdfview_rust), which it
 already depends on. Pages are drawn by [hayro](https://github.com/LaurenzV/hayro), a
@@ -553,6 +584,8 @@ other effects apply to it. The
 renderer yourself, Content-Security-Policy and known limitations.
 
 ## All options
+
+*On the docs site: [Options](https://endigo.github.io/flutter_pdfview/reference/options/)*
 
 With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* column. With
 `flutter_pdfview_ios_rust`, so does iOS.
@@ -635,6 +668,8 @@ PDFView(
 
 ## Controller methods
 
+*On the docs site: [Controller](https://endigo.github.io/flutter_pdfview/reference/controller/)*
+
 | Name               |                                         Description                                          |                    Parameters                    |      Return      |
 |:-------------------|:--------------------------------------------------------------------------------------------:|:------------------------------------------------:|:----------------:|
 | getPageCount       |                                     Get total page count                                     |                        -                         | `Future<int?>`   |
@@ -664,6 +699,8 @@ PDFView(
 | clearSelection     | Clear the current text selection | - | `Future<void>` |
 
 ## Password-protected documents
+
+*On the docs site: [Passwords](https://endigo.github.io/flutter_pdfview/guides/passwords/)*
 
 Pass the password up front with `password` when you already know it. When you do
 not, `onPasswordRequired` tells you that the document is encrypted — either
@@ -696,6 +733,8 @@ password can be retried as often as needed without rebuilding the viewer.
 this callback existed keep working.
 
 ## Text layer
+
+*On the docs site: [Text layer](https://endigo.github.io/flutter_pdfview/guides/text-layer/)*
 
 Text selection ([#285](https://github.com/endigo/flutter_pdfview/issues/285)),
 find-in-document ([#137](https://github.com/endigo/flutter_pdfview/issues/137))
@@ -764,6 +803,8 @@ extracting text from a copy of the file obtained elsewhere.
 
 ## Highlights and markers
 
+*On the docs site: [Highlights and markers](https://endigo.github.io/flutter_pdfview/guides/annotations/)*
+
 Your app can draw highlights and markers on top of the pages, with every engine:
 
 ```dart
@@ -807,6 +848,8 @@ store as JSON, and `PdfAnnotation.fromMap()` reads it back. Other PDF apps do no
 app's [`annotate_screen.dart`](example/lib/src/annotate_screen.dart) shows all of this together.
 
 ## Pages as images
+
+*On the docs site: [Pages as images](https://endigo.github.io/flutter_pdfview/guides/pages-as-images/)*
 
 `PdfDocument` opens a document without a `PDFView` and draws its pages into images:
 
@@ -1116,6 +1159,8 @@ enableCopy: false, // hide copy / share / look-up in the selection menu
 
 ## Migrating from 1.x
 
+*On the docs site: [Migrating from 1.x](https://endigo.github.io/flutter_pdfview/start/migrating/)*
+
 1. **Flutter, Dart and Android requirements.** Requires Flutter >= 3.44.0,
    Dart >= 3.12.0, AGP >= 8.9.1, `compileSdk 36`, `compileSdkExtension 19`, and
    `minSdkVersion 28` ([Platform setup](#platform-setup)), or add
@@ -1139,6 +1184,8 @@ enableCopy: false, // hide copy / share / look-up in the selection menu
 The [CHANGELOG](CHANGELOG.md) lists every change.
 
 ## Troubleshooting
+
+*On the docs site: [Troubleshooting](https://endigo.github.io/flutter_pdfview/help/troubleshooting/)*
 
 **Nothing shows, or the view stays blank.** Add an `onError` callback first:
 every engine reports why a document did not open (file not found, asset not

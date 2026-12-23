@@ -1,5 +1,7 @@
 # flutter_pdfview_ios_rust
 
+**[Documentation](https://endigo.github.io/flutter_pdfview/platforms/ios/)** · **[Live demo](https://endigo.github.io/flutter_pdfview/demo/)**
+
 An opt-in iOS engine for [`flutter_pdfview`](https://pub.dev/packages/flutter_pdfview),
 written in Rust.
 
