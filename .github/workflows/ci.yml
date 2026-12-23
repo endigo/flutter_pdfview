@@ -63,6 +63,21 @@ jobs:
       - name: Test
         # Optimized: the fixtures are drawn in full.
         run: cargo test --locked --release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compare rendering with PDFium
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-dejavu-core fonts-noto-core fonts-noto-cjk
+          python -m venv build/compare-venv
+          build/compare-venv/bin/python -m pip install pypdfium2==5.16.0 pillow==13.0.0 numpy==2.5.5
+          build/compare-venv/bin/python scripts/compare/compare.py --build --check
+      - name: Open and render mutated comparison fixtures
+        working-directory: .
+        timeout-minutes: 5
+        run: build/compare-venv/bin/python scripts/compare/mutate.py
 
   web:
     # dart2js and dart2wasm, and the engine's WebAssembly module in Chrome.
@@ -221,6 +236,7 @@ jobs:
         run: dart pub add 'flutter_pdfview_android_${{ matrix.engine }}:{"path":"../../flutter_pdfview_android_${{ matrix.engine }}"}'
       - name: Resolve workspace
         run: flutter pub get
+      - uses: ./.github/actions/install-ndk
       - name: Build example APK
         working-directory: packages/flutter_pdfview/example
         run: flutter build apk --debug
@@ -331,6 +347,7 @@ jobs:
         run: dart pub add 'flutter_pdfview_android_${{ matrix.engine }}:{"path":"../../flutter_pdfview_android_${{ matrix.engine }}"}'
       - name: Resolve workspace
         run: flutter pub get
+      - uses: ./.github/actions/install-ndk
       - name: Pre-build the test APK
         # Building outside the emulator step keeps the emulator's lifetime short.
         working-directory: packages/flutter_pdfview/example

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
+import 'package:flutter_pdfview_rust/src/engine/engine.dart';
+import 'package:flutter_pdfview_rust/src/viewer/document_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_engine.dart';
@@ -9,7 +11,62 @@ import 'viewer_tester.dart';
 const String passwordError = 'error Password required or incorrect password.';
 const List<String> loaded = <String>['page 0/5', 'render 5', 'load 5'];
 
+class _FileEngine extends FakeEngine implements PdfFileEngine {
+  final Completer<PdfFileSnapshot> reading = Completer<PdfFileSnapshot>();
+  final Completer<void> started = Completer<void>();
+
+  @override
+  Future<PdfFileSnapshot> snapshotFile(String path) {
+    started.complete();
+    return reading.future;
+  }
+
+  @override
+  Future<PdfEngineDocument> openFile(String path, {String? password}) => fail('reopened path');
+}
+
+class _Snapshot implements PdfFileSnapshot {
+  int opens = 0;
+  int closes = 0;
+
+  @override
+  Future<PdfEngineDocument> open({String? password}) async {
+    opens++;
+    throw const PdfEngineException(PdfEngineError.passwordMissing);
+  }
+
+  @override
+  Future<void> close() async {
+    closes++;
+  }
+}
+
 void main() {
+  for (final bool pending in <bool>[true, false]) {
+    test('dispose releases the file snapshot with read pending=$pending', () async {
+      final _FileEngine engine = _FileEngine();
+      final _Snapshot snapshot = _Snapshot();
+      final DocumentSession session = DocumentSession(
+        params: PdfViewCreationParams(filePath: 'locked.pdf', settings: PdfViewSettings()),
+        createEngine: () => engine,
+        onOpened: (_) => fail('unexpected open'),
+        onFailed: (_, failure) => expect(failure, PDFPasswordFailure.missing),
+      );
+      final Future<bool> attempt = session.open(null);
+      await engine.started.future;
+      if (pending) session.close();
+      engine.reading.complete(snapshot);
+      expect(await attempt, isFalse);
+      if (!pending) {
+        expect(snapshot.closes, 0);
+        session.close();
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(snapshot.closes, 1);
+      expect(snapshot.opens, pending ? 0 : 1);
+    });
+  }
+
   testWidgets('asks for a password, then unlocks in place', (WidgetTester tester) async {
     final ViewerTester viewer = ViewerTester(tester, engine: FakeEngine(password: 'hunter2'));
     await viewer.pump();

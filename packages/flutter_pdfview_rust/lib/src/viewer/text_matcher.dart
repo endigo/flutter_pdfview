@@ -4,22 +4,21 @@
 /// length of a string (a sharp s becomes "ss"), so the search runs on a folded
 /// copy that remembers where each of its code units came from. A run of white
 /// space matches any other, because a phrase may continue on the next line.
-List<({int start, int end})> findTextMatches(
+Iterable<({int start, int end})> findTextMatches(
   String text,
   String query, {
   bool caseSensitive = false,
-}) {
+}) sync* {
   final String needle = _Folded(query, caseSensitive: caseSensitive).text;
-  final List<({int start, int end})> matches = <({int start, int end})>[];
-  if (needle.isEmpty) return matches;
+  if (needle.isEmpty) return;
   final _Folded folded = _Folded(text, caseSensitive: caseSensitive);
   int from = 0;
   while (true) {
     final int found = folded.text.indexOf(needle, from);
-    if (found < 0) return matches;
+    if (found < 0) return;
     final int start = folded.starts[found];
     final int end = folded.ends[found + needle.length - 1];
-    matches.add((start: start, end: end));
+    yield (start: start, end: end);
     from = found + needle.length;
     // A match that ended inside an expanded character used all of it.
     while (from < folded.starts.length && folded.starts[from] < end) {

@@ -62,7 +62,7 @@ class ScenePainter extends CustomPainter {
     if (viewport.layout == null) return;
     final ({int first, int last}) pages = viewport.visiblePages();
     for (int page = pages.first; page <= pages.last; page++) {
-      _paintPage(canvas, page);
+      _paintPage(canvas, page, view);
     }
     paintHighlights(canvas);
     if (options.showScrollIndicators) _paintIndicators(canvas);
@@ -76,13 +76,12 @@ class ScenePainter extends CustomPainter {
     return Offset(align(rect.left), align(rect.top)) & rect.size;
   }
 
-  void _paintPage(Canvas canvas, int page) {
+  void _paintPage(Canvas canvas, int page, Rect view) {
     final Rect rect = alignedPageRect(page);
     final double scale = viewport.pageScale(page);
     final double target = renderer.targetScale(viewport, page);
     canvas.save();
     canvas.clipRect(rect, doAntiAlias: false);
-    canvas.drawColor(options.paperColor, BlendMode.src);
     // Previews first, then sharper and sharper tiles on top of them, with the
     // ones for the current zoom last.
     final List<Tile> tiles = renderer.cache.tilesOf(page).toList()
@@ -91,17 +90,25 @@ class ScenePainter extends CustomPainter {
       ..isAntiAlias = false
       ..colorFilter = options.pageFilter
       ..filterQuality = FilterQuality.medium;
-    for (final Tile tile in tiles) {
-      final Rect region = tile.region;
+    Rect destination(Rect region) => Rect.fromLTRB(
+      region.left * scale,
+      region.top * scale,
+      region.right * scale,
+      region.bottom * scale,
+    ).shift(rect.topLeft);
+
+    // Engine pixels are opaque. A single sharp crop often covers the entire
+    // view, even though the preview remains cached for the next pan.
+    final Rect visible = rect.intersect(view);
+    final bool covered =
+        tiles.isNotEmpty && destination(tiles.last.region).intersect(visible) == visible;
+    if (!covered) canvas.drawColor(options.paperColor, BlendMode.src);
+    for (int i = covered ? tiles.length - 1 : 0; i < tiles.length; i++) {
+      final Tile tile = tiles[i];
       canvas.drawImageRect(
         tile.image,
         Offset.zero & ui.Size(tile.image.width.toDouble(), tile.image.height.toDouble()),
-        Rect.fromLTRB(
-          region.left * scale,
-          region.top * scale,
-          region.right * scale,
-          region.bottom * scale,
-        ).shift(rect.topLeft),
+        destination(tile.region),
         paint,
       );
     }
@@ -109,8 +116,8 @@ class ScenePainter extends CustomPainter {
   }
 
   static double _order(Tile tile, double target) {
-    if (tile.key.isPreview) return tile.key.scale - 1e9;
-    return tile.key.scale == target ? double.infinity : tile.key.scale;
+    if (tile.key.scale == target) return double.infinity;
+    return tile.key.isPreview ? tile.key.scale - 1e9 : tile.key.scale;
   }
 
   /// Draws the app's marks, the search matches and the selection on the visible

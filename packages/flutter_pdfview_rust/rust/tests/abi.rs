@@ -80,6 +80,7 @@ impl Doc {
                     w,
                     h,
                     flags,
+                    0,
                     out.as_mut_ptr(),
                     out.len(),
                 )
@@ -106,7 +107,7 @@ fn near(value: &Value, expected: f64) {
 
 #[test]
 fn fixtures() {
-    assert_eq!(fpv_abi_version(), 2);
+    assert_eq!(fpv_abi_version(), 4);
     assert_eq!(open(&fixture("corrupted"), None), -1);
     for (name, count) in [
         ("coast", 5),
@@ -324,17 +325,17 @@ fn invalid_arguments_and_close() {
         assert_eq!(fpv_page_links(id, 3, &mut buf, &mut len), -5);
         for scale in [0., -1., f32::NAN, f32::INFINITY, f32::MAX] {
             assert_eq!(
-                fpv_render(id, 0, scale, 0, 0, 1, 1, 0, pixel.as_mut_ptr(), 4),
+                fpv_render(id, 0, scale, 0, 0, 1, 1, 0, 0, pixel.as_mut_ptr(), 4),
                 -5
             );
         }
-        assert_eq!(fpv_render(id, 0, 1., 0, 0, 1, 1, 0, null_mut(), 4), -5);
+        assert_eq!(fpv_render(id, 0, 1., 0, 0, 1, 1, 0, 0, null_mut(), 4), -5);
         assert_eq!(
-            fpv_render(id, 0, 1., 0, 0, 8193, 1, 0, pixel.as_mut_ptr(), 4),
+            fpv_render(id, 0, 1., 0, 0, 8193, 1, 0, 0, pixel.as_mut_ptr(), 4),
             -5
         );
         assert_eq!(
-            fpv_render(id, 0, 1., 0, 0, 1, 1, 0, pixel.as_mut_ptr(), 3),
+            fpv_render(id, 0, 1., 0, 0, 1, 1, 0, 0, pixel.as_mut_ptr(), 3),
             -5
         );
         drop(doc);
@@ -345,7 +346,7 @@ fn invalid_arguments_and_close() {
         assert_eq!(fpv_page_links(id, 0, &mut buf, &mut len), -5);
         assert_eq!(fpv_outline(id, &mut buf, &mut len), -5);
         assert_eq!(
-            fpv_render(id, 0, 1., 0, 0, 1, 1, 0, pixel.as_mut_ptr(), 4),
+            fpv_render(id, 0, 1., 0, 0, 1, 1, 0, 0, pixel.as_mut_ptr(), 4),
             -5
         );
     }
@@ -374,6 +375,45 @@ fn stream(attrs: &str, data: &str) -> String {
 
 const ROOT: &str = "<< /Type /Catalog /Pages 2 0 R >>";
 const TREE: &str = "<< /Type /Pages /Count 1 /Kids [3 0 R] >>";
+
+#[test]
+fn concurrent_scan_caches_belong_to_their_document() {
+    fn scan(value: &str) -> Doc {
+        Doc::new(
+            &pdf(&[
+                ROOT,
+                TREE,
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 16 16] /Contents 4 0 R
+                    /Resources << /XObject << /Scan 5 0 R >> >> >>",
+                &stream("", "q 16 0 0 16 0 0 cm /Scan Do Q"),
+                &stream(
+                    "/Type /XObject /Subtype /Image /Width 16 /Height 16
+                    /ColorSpace /DeviceGray /BitsPerComponent 8",
+                    &value.repeat(256),
+                ),
+            ]),
+            None,
+        )
+    }
+
+    let first = scan("a");
+    let second = scan("z");
+    std::thread::scope(|scope| {
+        for (doc, gray) in [(&first, b'a'), (&second, b'z')] {
+            scope.spawn(move || {
+                for scale in [0.5, 1., 2.5, 1.] {
+                    let pixels = doc.render(0, scale, [0, 0, 8, 8], 0);
+                    assert_eq!(pixels, [gray, gray, gray, 255].repeat(64));
+                }
+            });
+        }
+    });
+    drop(first);
+    assert_eq!(
+        second.render(0, 1., [3, 4, 1, 1], 0),
+        [b'z', b'z', b'z', 255]
+    );
+}
 
 #[test]
 fn dark_and_out_of_page_pixels() {
@@ -492,7 +532,7 @@ fn use_page(objects: &[&str]) -> (i32, i32) {
     let doc = Doc::new(&pdf(objects), None);
     let mut pixels = [0; 4];
     let (mut text, mut len) = (null_mut(), 0);
-    let drawn = unsafe { fpv_render(doc.0, 0, 1., 0, 0, 1, 1, 0, pixels.as_mut_ptr(), 4) };
+    let drawn = unsafe { fpv_render(doc.0, 0, 1., 0, 0, 1, 1, 0, 0, pixels.as_mut_ptr(), 4) };
     let read = unsafe { fpv_page_text(doc.0, 0, &mut text, &mut len) };
     if read >= 0 {
         unsafe { fpv_free(text, len) };
@@ -555,4 +595,66 @@ fn forms_that_multiply_are_refused() {
     objects.push(stream("/Subtype /Form /BBox [0 0 20 20]", "0 0 9 9 re f"));
     let objects: Vec<&str> = objects.iter().map(String::as_str).collect();
     assert_eq!(use_page(&objects), (-1, -1));
+}
+
+#[test]
+fn shared_buffer_requires_an_exact_allocation_and_survives_free() {
+    let bytes = fixture("demo-text");
+    unsafe {
+        let ptr = fpv_alloc(bytes.len());
+        assert!(!ptr.is_null());
+        ptr.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        assert_eq!(fpv_open_buffer(ptr.add(1), bytes.len() - 1, null(), 0), -5);
+        assert_eq!(fpv_open_buffer(ptr, bytes.len() - 1, null(), 0), -5);
+        let doc = Doc(fpv_open_buffer(ptr, bytes.len(), null(), 0));
+        assert!(doc.0 > 0);
+        fpv_free(ptr, bytes.len());
+        assert_eq!(doc.json(0, true)["text"], "Alpha searchable Beta");
+    }
+}
+
+#[test]
+fn snapshot_survives_truncation_and_a_rejected_second_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("文.pdf");
+    let name = path.to_str().unwrap();
+    let load = || unsafe { fpv_open_path(name.as_ptr(), name.len(), null(), 0, null(), 0, 0) };
+    std::fs::write(&path, fixture("demo-text")).unwrap();
+    let doc = Doc(load());
+    assert!(doc.0 > 0);
+    let file = std::fs::File::create(&path).unwrap();
+    assert_eq!(load(), -1);
+    let limit = if usize::BITS == 32 { 512 } else { 1024 } << 20;
+    file.set_len(limit + 1).unwrap();
+    assert_eq!(load(), -6);
+    assert!(fpv_alloc(limit as usize + 1).is_null());
+    drop(file);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(load(), -7);
+    assert_eq!(doc.json(0, true)["text"], "Alpha searchable Beta");
+}
+
+#[test]
+fn snapshot_retries_and_close_are_independent_of_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("locked.pdf");
+    std::fs::write(&path, fixture("demo-protected")).unwrap();
+    let name = path.to_str().unwrap();
+    let snapshot = || unsafe { fpv_snapshot_path(name.as_ptr(), name.len(), null(), 0, 0) };
+    let unlock = |id| unsafe { fpv_open_snapshot(id, b"hunter2".as_ptr(), 7) };
+    let cancelled = snapshot();
+    assert!(cancelled > 0);
+    assert_eq!(unsafe { fpv_open_snapshot(cancelled, null(), 0) }, -2);
+    fpv_close(cancelled);
+    assert_eq!(unlock(cancelled), -5);
+    let source = snapshot();
+    assert!(source > 0);
+    std::fs::remove_file(path).unwrap();
+    let wrong = || unsafe { fpv_open_snapshot(source, b"wrong".as_ptr(), 5) };
+    assert_eq!(wrong(), -3);
+    let doc = Doc(unlock(source));
+    assert_eq!(wrong(), -3);
+    fpv_close(source);
+    assert_eq!(unlock(source), -5);
+    assert_eq!(fpv_page_count(doc.0), 2);
 }

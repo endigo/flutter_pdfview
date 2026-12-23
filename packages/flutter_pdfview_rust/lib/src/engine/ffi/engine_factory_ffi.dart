@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:ffi' hide Size;
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Size;
 
@@ -9,8 +8,10 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
     show PdfOutlineEntry;
 
+import '../../viewer/platform/platform_files_io.dart';
 import '../engine.dart';
 import 'jobs.dart';
+import 'library.dart';
 import 'worker_pool.dart';
 
 /// Creates the engine for this platform. Cheap: loading happens on first open.
@@ -20,17 +21,62 @@ PdfEngine createPdfEngine() => const _FfiEngine();
 /// One core is left for the UI.
 final WorkerPool _pool = WorkerPool((Platform.numberOfProcessors - 1).clamp(1, 4));
 
-final class _FfiEngine implements PdfEngine {
+final class _FfiEngine implements PdfFileEngine {
   const _FfiEngine();
 
   @override
   Future<PdfEngineDocument> open(Uint8List bytes, {String? password}) async {
-    final Pointer<Uint8> data = malloc<Uint8>(math.max(bytes.length, 1));
-    data.asTypedList(bytes.length).setAll(0, bytes);
-    final OpenedDocument? opened = await _pool
-        .submit(OpenJob(data.address, bytes.length, password), urgent: true)
-        .result;
-    return _FfiDocument(opened!);
+    if (bytes.length > maxDocumentMiB << 20) throw documentTooLarge;
+    if (bytes.isEmpty) throw const PdfEngineException(PdfEngineError.invalid);
+    checkLibrary();
+    final Pointer<Uint8> data = fpvAlloc(bytes.length);
+    if (data == nullptr) {
+      throw const PdfEngineException(PdfEngineError.internal, 'Cannot allocate PDF buffer.');
+    }
+    try {
+      data.asTypedList(bytes.length).setAll(0, bytes);
+      return await _open(OpenJob.buffer(data.address, bytes.length, password));
+    } finally {
+      fpvFree(data, bytes.length);
+    }
+  }
+
+  @override
+  Future<PdfFileSnapshot> snapshotFile(String path) =>
+      withDocumentPath(path, (String local, bool temporary) async {
+        final int? handle = await _pool
+            .submit(SnapshotJob(local, temporary: temporary), urgent: true)
+            .result;
+        return _FfiSnapshot(handle!);
+      });
+
+  @override
+  Future<PdfEngineDocument> openFile(String path, {String? password}) async {
+    final PdfFileSnapshot snapshot = await snapshotFile(path);
+    try {
+      return await snapshot.open(password: password);
+    } finally {
+      await snapshot.close();
+    }
+  }
+}
+
+Future<PdfEngineDocument> _open(OpenJob job) async {
+  final OpenedDocument? opened = await _pool.submit(job, urgent: true).result;
+  return _FfiDocument(opened!);
+}
+
+final class _FfiSnapshot implements PdfFileSnapshot {
+  const _FfiSnapshot(this._handle);
+
+  final int _handle;
+
+  @override
+  Future<PdfEngineDocument> open({String? password}) => _open(OpenJob.snapshot(_handle, password));
+
+  @override
+  Future<void> close() async {
+    await _pool.submit(CloseJob(_handle), urgent: true).result;
   }
 }
 
@@ -47,6 +93,7 @@ final class _FfiDocument implements PdfEngineDocument {
 
   /// Queued and running work, so that [close] can drop what has not started.
   final Set<WorkerTask<Object?>> _tasks = <WorkerTask<Object?>>{};
+  int _renders = 0;
 
   @override
   final List<Size> pageSizes;
@@ -98,7 +145,10 @@ final class _FfiDocument implements PdfEngineDocument {
 
 final class _FfiRenderTask implements PdfRenderTask {
   _FfiRenderTask(_FfiDocument document, PdfRenderRequest request)
-    : _task = document._submit(RenderJob(document._handle, request), urgent: true) {
+    : _task = document._submit(
+        RenderJob(document._handle, request, document._renders++),
+        urgent: true,
+      ) {
     pixels = _task.result.then((int? address) {
       if (address == null) {
         return null;

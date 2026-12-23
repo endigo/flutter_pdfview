@@ -1,6 +1,10 @@
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod budget_tests;
+mod scan;
+
 use std::sync::Arc;
 
-use hayro::hayro_interpret::{InterpreterSettings, TransformExt};
+use hayro::hayro_interpret::TransformExt;
 use hayro::hayro_syntax::Pdf;
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
@@ -25,41 +29,61 @@ struct Local<'a> {
     cache: RenderCache<'a>,
     page: usize,
     uses: u8,
+    scan: Option<scan::Scan<'a>>,
 }
 
 impl<'a> Local<'a> {
     fn draw(&mut self, pdf: &'a Pdf, tile: Tile) -> Result<Pixmap, i32> {
+        let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
+        if self.page != tile.index || self.uses == 0 {
+            self.scan = scan::Scan::new(page);
+        }
         if self.page != tile.index || self.uses >= 64 {
             self.cache = RenderCache::new();
             self.page = tile.index;
             self.uses = 0;
         }
         self.uses += 1;
-        let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
         let transform = Affine::translate((-f64::from(tile.x), -f64::from(tile.y)))
             * Affine::scale(f64::from(tile.scale))
             * page.initial_transform(true).to_kurbo();
+        if let Some(scan) = &mut self.scan {
+            if let Some(pixels) = scan.draw(page, tile.width, tile.height, transform) {
+                return Ok(pixels);
+            }
+            self.scan = None;
+        }
         let mut context = RenderContext::new(tile.width, tile.height);
         render_into(
             page,
             &self.cache,
-            &InterpreterSettings::default(),
+            crate::fonts::settings(),
             &RenderSettings::default(),
             &mut context,
             transform,
         );
-        context.flush();
-        let mut pixmap = Pixmap::new(tile.width, tile.height);
-        context.render_with(
-            &mut pixmap,
-            &mut Resources::default(),
-            RasterizerSettings {
-                target_init: TargetInit::Clear(WHITE),
-                ..Default::default()
-            },
-        );
-        Ok(pixmap)
+        Ok(rasterize(context))
     }
+}
+
+fn rasterize(context: RenderContext) -> Pixmap {
+    let height = context.height();
+    rasterize_rows(context, 0, height)
+}
+
+fn rasterize_rows(mut context: RenderContext, start: u16, height: u16) -> Pixmap {
+    context.flush();
+    let mut pixmap = Pixmap::new(context.width(), height);
+    context.render_with(
+        &mut pixmap,
+        &mut Resources::default(),
+        RasterizerSettings {
+            target_init: TargetInit::Clear(WHITE),
+            offset: (0, -i32::from(start)),
+            ..Default::default()
+        },
+    );
+    pixmap
 }
 
 // Only the worker touches Rc. The last document reference closes its channel,
@@ -72,23 +96,38 @@ mod worker {
         mpsc::{self, SyncSender},
     };
 
-    struct Request(Tile, SyncSender<Result<Pixmap, i32>>);
+    enum Request {
+        Draw(Tile, u32, SyncSender<Result<Pixmap, i32>>),
+        Trim,
+    }
 
     struct Worker {
         sender: SyncSender<Request>,
         thread: std::thread::JoinHandle<()>,
     }
 
-    fn start(pdf: Arc<Pdf>) -> Option<Worker> {
+    fn start(pdf: Arc<Pdf>, scans: Arc<scan::Store>, slot: usize) -> Option<Worker> {
         let (sender, rx) = mpsc::sync_channel::<Request>(1);
         let thread = std::thread::Builder::new()
             .name("fpv-render".into())
             .stack_size(8 << 20)
             .spawn(move || {
                 let mut local = Local::default();
-                while let Ok(Request(tile, reply)) = rx.recv() {
+                while let Ok(request) = rx.recv() {
+                    let Request::Draw(tile, order, reply) = request else {
+                        scans.clear(slot);
+                        local = Local::default();
+                        continue;
+                    };
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        local.draw(&pdf, tile)
+                        if let Some(scan) = &mut local.scan {
+                            scans.restore(slot, scan);
+                        }
+                        let result = local.draw(&pdf, tile);
+                        if let Some(scan) = &mut local.scan {
+                            scans.retain(slot, order, scan);
+                        }
+                        result
                     }))
                     .unwrap_or_else(|_| {
                         local = Local::default();
@@ -102,19 +141,47 @@ mod worker {
     }
 
     #[derive(Default)]
-    pub(crate) struct Cache(OnceLock<Option<Worker>>);
+    pub(crate) struct Cache {
+        workers: [OnceLock<Option<Worker>>; 2],
+        scans: Arc<scan::Store>,
+    }
 
     impl Cache {
-        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
-            let worker = self
-                .0
-                .get_or_init(|| start(pdf.clone()))
+        #[cfg(test)]
+        pub(super) fn retained(&self) -> [usize; 2] {
+            self.scans.sizes()
+        }
+
+        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile, order: u32) -> Result<Pixmap, i32> {
+            // Match PageRenderer's alternating 1024 px bands on Android.
+            // Keep pages with image resources on the worker that decoded them.
+            let band = if cfg!(target_os = "android")
+                && tile.y >= 1024
+                && pdf
+                    .pages()
+                    .get(tile.index)
+                    .is_some_and(|page| page.resources().x_objects.is_empty())
+            {
+                tile.y as usize / 1024
+            } else {
+                0
+            };
+            let slot = (tile.index + band) % self.workers.len();
+            // Above the viewer's whole-page limit a crop may need a full
+            // resolution scan. Release the other worker's cached page.
+            if u32::from(tile.width) * u32::from(tile.height) > 2 << 20
+                && let Some(Some(other)) = self.workers[1 - slot].get()
+            {
+                let _ = other.sender.try_send(Request::Trim);
+            }
+            let worker = self.workers[slot]
+                .get_or_init(|| start(pdf.clone(), self.scans.clone(), slot))
                 .as_ref()
                 .ok_or(ERR_INTERNAL)?;
             let (tx, rx) = mpsc::sync_channel(1);
             worker
                 .sender
-                .send(Request(tile, tx))
+                .send(Request::Draw(tile, order, tx))
                 .map_err(|_| ERR_INTERNAL)?;
             rx.recv().map_err(|_| ERR_INTERNAL)?
         }
@@ -122,7 +189,11 @@ mod worker {
 
     impl Drop for Cache {
         fn drop(&mut self) {
-            if let Some(Some(worker)) = self.0.take() {
+            for worker in self
+                .workers
+                .iter_mut()
+                .filter_map(|slot| slot.take().flatten())
+            {
                 drop(worker.sender);
                 let _ = worker.thread.join();
             }
@@ -155,7 +226,7 @@ mod worker {
     pub(crate) struct Cache(OnceLock<Weak<Pdf>>);
 
     impl Cache {
-        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile) -> Result<Pixmap, i32> {
+        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile, _: u32) -> Result<Pixmap, i32> {
             self.0.get_or_init(|| Arc::downgrade(pdf));
             LAST.with_borrow_mut(|slot| {
                 if slot
@@ -209,24 +280,63 @@ mod tests {
         let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
         let pdf = Arc::new(Pdf::new(bytes.to_vec()).unwrap());
         let cache = Cache::default();
-        cache
-            .render(
-                &pdf,
-                Tile {
-                    index: 0,
-                    scale: 1.,
-                    x: 0,
-                    y: 0,
-                    width: 10,
-                    height: 10,
-                },
-            )
-            .unwrap();
+        for index in [0, 1] {
+            cache
+                .render(
+                    &pdf,
+                    Tile {
+                        index,
+                        scale: 1.,
+                        x: 0,
+                        y: 0,
+                        width: 10,
+                        height: 10,
+                    },
+                    0,
+                )
+                .unwrap();
+        }
         let weak = Arc::downgrade(&pdf);
         drop(pdf);
         assert!(weak.upgrade().is_some());
         drop(cache);
         assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn adjacent_tiles_join_like_a_single_render() {
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let pdf = Pdf::new(bytes.to_vec()).unwrap();
+        let mut local = Local::default();
+        let mut draw = |x, y, width, height| {
+            local
+                .draw(
+                    &pdf,
+                    Tile {
+                        index: 0,
+                        scale: 2700. / 612.,
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                )
+                .unwrap()
+        };
+        let whole = draw(512, 256, 1536, 128);
+        for (x, width) in [(0, 256), (256, 1280)] {
+            for (y, height) in [(0, 32), (32, 96)] {
+                let tile = draw(512 + x, 256 + y, width, height);
+                let stride = usize::from(width) * 4;
+                for (row, pixels) in tile.data_as_u8_slice().chunks_exact(stride).enumerate() {
+                    let start = ((y as usize + row) * 1536 + x as usize) * 4;
+                    assert!(
+                        pixels == &whole.data_as_u8_slice()[start..start + stride],
+                        "tile ({x}, {y}), row {row}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

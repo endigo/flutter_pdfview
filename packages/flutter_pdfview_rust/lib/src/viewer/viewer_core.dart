@@ -117,6 +117,7 @@ class ViewerCore {
   bool _updateScheduled = false;
   bool _renderPending = false;
   bool _loadReported = false;
+  bool _isUnreadable = false;
   int? _reportedPage;
   (Offset, double)? _drawn;
   bool _disposed = false;
@@ -163,8 +164,14 @@ class ViewerCore {
     _callbacks?.onError?.call(message);
   }
 
-  void _onPageError(int page, Object error) =>
-      _callbacks?.onPageError?.call(page, error.toString());
+  void _onPageError(int page, Object error) {
+    final bool becameUnreadable =
+        !_isUnreadable && error is PdfEngineException && error.error == PdfEngineError.unreadable;
+    // Set first, so that a callback can already reload.
+    if (becameUnreadable) _isUnreadable = true;
+    _callbacks?.onPageError?.call(page, error.toString());
+    if (becameUnreadable) _onFailed('The file changed or can no longer be read.', null);
+  }
 
   /// Reports a tap that is not part of a double tap, at the place [at] on a page.
   void reportTap(PagePoint? at) {
@@ -186,15 +193,32 @@ class ViewerCore {
   }
 
   /// Draws the document again from its first page. Tries to open it again if
-  /// that failed before.
+  /// that failed before, or if its file became unreadable.
   Future<bool> reload() async {
     if (_disposed) return false;
+    if (_isUnreadable) _closeDocument();
     if (document == null) return _session.open(_session.password);
     motion.stop();
     renderer.reset();
     viewport.reset(page: 0);
     _changed();
     return true;
+  }
+
+  void _closeDocument() {
+    motion.stop();
+    text
+      ..clearSelection()
+      ..clearSearch();
+    renderer.detach();
+    content.detach();
+    _session.close();
+    viewport.clearLayout();
+    text.pageCount = 0;
+    _pageSizes = null;
+    _reportedPage = null;
+    _initialPage = 0;
+    _loadReported = _isUnreadable = false;
   }
 
   /// Shows [page], or remembers it until the document is open.
@@ -207,6 +231,7 @@ class ViewerCore {
     }
     if (page >= text.pageCount) return false;
     navigator.goToPage(page, animate: animate);
+    if (!motion.isActive) settleZoom();
     return true;
   }
 
@@ -304,6 +329,8 @@ class ViewerCore {
   void settleZoom() {
     _settleTimer?.cancel();
     _settleTimer = null;
+    // Let the worker start during the wait for vsync. Callbacks stay after paint.
+    if (!_renderPending && !_disposed) _renderViewport();
     _scheduleUpdate();
   }
 
@@ -320,6 +347,9 @@ class ViewerCore {
     _updateScheduled = false;
     if (_disposed || viewport.layout == null) return;
     _reportPage();
+    // Any callback can reload, which closes an unreadable document.
+    if (viewport.layout == null) return;
+    final bool opening = _renderPending;
     if (_renderPending) {
       _renderPending = false;
       _drawn = (viewport.offset, viewport.zoom);
@@ -331,19 +361,24 @@ class ViewerCore {
     } else {
       _reportDraw();
     }
-    final bool settled = _settleTimer == null;
+    if (viewport.layout == null) return;
+    _renderViewport(opening: opening);
+    _loadContent(linksToo: _settleTimer == null && !motion.isActive);
+  }
+
+  void _renderViewport({bool opening = false}) {
     renderer.update(
       viewport: viewport,
       devicePixelRatio: devicePixelRatio,
       dark: options.dark,
-      settled: settled,
+      settled: _settleTimer == null,
+      opening: opening,
     );
-    _loadContent(linksToo: settled && !motion.isActive);
   }
 
   void _loadContent({required bool linksToo}) {
     final ({int first, int last}) pages = viewport.visiblePages();
-    content.reserve(pages.last - pages.first + 1);
+    content.reserve(pages.first, pages.last);
     for (int page = pages.first; page <= pages.last; page++) {
       // Links are needed the moment the user taps or points at one.
       if (linksToo && content.linksOf(page) == null) unawaited(content.loadLinks(page));
@@ -388,7 +423,7 @@ class ViewerCore {
     content.dispose();
     viewport.dispose();
     _appearance.dispose();
-    _session.dispose();
+    _session.close();
   }
 }
 

@@ -8,22 +8,24 @@ import '../engine/engine.dart';
 import 'tile_cache.dart';
 import 'viewport_model.dart';
 
-/// Renders the pages near the viewport: first each whole page at a low
-/// resolution, then sharp tiles of the part that is visible.
+/// Renders visible pages and prepares nearby tiles while scrolling.
 class PageRenderer extends ChangeNotifier {
   /// Creates a renderer that decodes with [decodePixels] and reports each page
   /// that fails to [onPageError] once.
   PageRenderer({required this.decodePixels, required this.onPageError});
 
-  /// The edge of a tile, in device pixels. Every tile makes the engine go
+  /// The usual edge of a tile, in device pixels. Every tile makes the engine go
   /// through the whole page, so small tiles would multiply that work.
   static const int tileSize = 1024;
+
+  static const int _maxPixels = maxConcurrent * tileSize * tileSize;
+  static const int _maxEdge = 4096;
+  static const int _wholePagePixels = 2 * tileSize * tileSize;
 
   /// The longest edge of a whole-page preview, in device pixels.
   static const int previewSize = 768;
 
-  /// How many renders the engine is given at a time. The rest wait here, where
-  /// they can still be reordered as the user scrolls.
+  /// Maximum number of tiles being rendered or uploaded at once.
   static const int maxConcurrent = 4;
 
   /// Turns pixels into an image.
@@ -38,9 +40,17 @@ class PageRenderer extends ChangeNotifier {
   PdfEngineDocument? _document;
   List<ui.Size> _pageSizes = const <ui.Size>[];
   final Map<TileKey, _Job> _active = <TileKey, _Job>{};
+  static const int _workers = kIsWeb ? 1 : 2;
+  static bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  final List<_Job?> _rendering = List<_Job?>.filled(_workers, null);
+  int _pendingPixels = 0;
   List<_Job> _queue = <_Job>[];
   final Set<TileKey> _failed = <TileKey>{};
   final Set<int> _reportedPages = <int>{};
+  final Map<(int, double), _Grid> _grids = {};
+  double? _lastOffset;
+  bool _prefetch = false;
+  bool _jump = false;
   double _zoom = 1;
   double _devicePixelRatio = 1;
   bool _dark = false;
@@ -50,6 +60,12 @@ class PageRenderer extends ChangeNotifier {
   void attach(PdfEngineDocument document, List<ui.Size> pageSizes) {
     _document = document;
     _pageSizes = pageSizes;
+  }
+
+  /// Stops rendering until the next [attach].
+  void detach() {
+    _document = null;
+    reset();
   }
 
   /// Device pixels per point of the sharp tiles of [page].
@@ -68,99 +84,204 @@ class PageRenderer extends ChangeNotifier {
     required double devicePixelRatio,
     required bool dark,
     required bool settled,
+    bool opening = false,
   }) {
     if (_document == null || viewport.layout == null || _disposed) return;
     if (dark != _dark) {
       _dark = dark;
       cache.removeWhere((TileKey key) => key.dark != dark);
     }
+    final double offset = viewport.mainOffset;
+    final double extent = viewport.horizontal ? viewport.size.width : viewport.size.height;
+    if (!settled || viewport.zoom != _zoom) {
+      _prefetch = _jump = false;
+    } else if (_lastOffset != null && offset != _lastOffset) {
+      // After a jump either worker's next scan can evict the current page.
+      // Resume prefetch when the viewport starts scrolling again.
+      _jump = (offset - _lastOffset!).abs() >= extent;
+      _prefetch = !_jump;
+    }
+    _lastOffset = offset;
     if (settled) {
       _zoom = viewport.zoom;
       _devicePixelRatio = devicePixelRatio;
     }
     final double viewBytes =
         viewport.size.width * viewport.size.height * devicePixelRatio * devicePixelRatio * 4;
-    cache.maxBytes = (viewBytes * 5).round().clamp(64 << 20, 512 << 20);
+    cache.maxBytes = _android
+        ? (viewBytes * 3).round().clamp(32 << 20, 512 << 20)
+        : (viewBytes * 5).round().clamp(64 << 20, 512 << 20);
 
     final ui.Rect view = ui.Offset.zero & viewport.size;
-    final double margin = (viewport.horizontal ? view.width : view.height) / 2;
+    final double margin = extent / 2;
     final ui.Rect near = viewport.horizontal
         ? ui.Rect.fromLTRB(view.left - margin, view.top, view.right + margin, view.bottom)
         : ui.Rect.fromLTRB(view.left, view.top - margin, view.right, view.bottom + margin);
-    // Insertion order is the rendering order.
     final Map<TileKey, _Job> wanted = <TileKey, _Job>{};
+    final int current = viewport.currentPage;
     for (final (ui.Rect area, double extra) in <(ui.Rect, double)>[(view, 0), (near, margin)]) {
-      final ({int first, int last}) pages = viewport.visiblePages(extra);
-      for (int page = pages.first; page <= pages.last; page++) {
-        _addPreview(wanted, viewport, page);
+      if (extra > 0 && !_prefetch) break;
+      final (:int first, :int last) = viewport.visiblePages(extra);
+      void addPage(int page) {
+        final ui.Rect rect = viewport.pageRect(page);
+        final ui.Rect shown = rect.intersect(area);
+        if (shown.isEmpty) return;
+        final double scale = targetScale(viewport, page);
+        final ui.Size size = _pageSizes[page] * scale;
+        final int width = _pixels(size.width);
+        final int height = _pixels(size.height);
+        final bool whole =
+            width <= _maxEdge && height <= _maxEdge && width * height <= _wholePagePixels;
+        if (!settled || (opening && kIsWeb) || !whole) {
+          _addPreview(wanted, page, scale);
+        }
+        if (!settled) return;
+        if (whole) {
+          final _Job fitted = _pageImage(page, scale);
+          wanted.putIfAbsent(fitted.key, () => fitted).fitted = true;
+          if (_failed.contains(fitted.key) && fitted.pixels > 1) {
+            final _Job fallback = _fallback(fitted);
+            wanted.putIfAbsent(fallback.key, () => fallback);
+          }
+        } else {
+          _addTiles(wanted, page, scale, shown.shift(-rect.topLeft), width, height);
+        }
       }
-      if (!settled) continue;
-      for (int page = pages.first; page <= pages.last; page++) {
-        _addTiles(wanted, viewport, page, area);
+
+      if (current >= first && current <= last) addPage(current);
+      for (int page = first; page <= last; page++) {
+        if (page != current) addPage(page);
+      }
+      if (extra == 0) {
+        for (final _Job job in wanted.values) {
+          job.visible = true;
+        }
       }
     }
 
+    if (_jump && !kIsWeb && settled) {
+      _fillGap(wanted, viewport, current);
+    }
+
+    // Requests are in display priority order. Pinned images cannot be evicted.
+    int remaining = cache.maxBytes;
+    wanted.removeWhere((TileKey key, _Job job) {
+      if (_failed.contains(key)) return false;
+      final int bytes = job.pixels * 4;
+      if (bytes > remaining) return true;
+      remaining -= bytes;
+      return false;
+    });
     cache.pinned = wanted.keys.toSet();
+    _failed.retainAll(cache.pinned);
     for (final MapEntry<TileKey, _Job> entry in _active.entries.toList()) {
-      if (!wanted.containsKey(entry.key)) _cancel(entry.value);
+      final _Job? next = wanted[entry.key];
+      if (next == null) {
+        _cancel(entry.value);
+      } else {
+        entry.value.visible = next.visible;
+        entry.value.fitted = next.fitted;
+      }
     }
     wanted.keys.forEach(cache.touch);
     cache.trim();
+    _grids.removeWhere((id, _) {
+      final (page, scale) = id;
+      bool matches(TileKey key) => key.page == page && !key.isPreview && key.scale == scale;
+      return !wanted.keys.any(matches) && !cache.tilesOf(page).any((tile) => matches(tile.key));
+    });
     _queue = <_Job>[
       for (final _Job job in wanted.values)
         if (!cache.contains(job.key) && !_active.containsKey(job.key) && !_failed.contains(job.key))
           job,
     ];
+    // Request the current page last so its scan can stay decoded for zoom.
+    // Native workers still draw adjacent pages concurrently.
+    if (settled &&
+        !_prefetch &&
+        !opening &&
+        _queue.length == 2 &&
+        _queue.first.key.page == current &&
+        _queue.last.key.page != current &&
+        _queue.every((job) => job.key.isPreview)) {
+      _queue = _queue.reversed.toList();
+    }
     _pump();
     if (settled) _dropStaleScales(viewport);
+  }
+
+  // A short jump can leave one missing page between two cached stretches.
+  // Complete that stretch only if it fits without displacing another tile.
+  void _fillGap(Map<TileKey, _Job> wanted, ViewportModel viewport, int current) {
+    if (wanted.isEmpty || wanted.values.any((job) => !job.fitted || !cache.contains(job.key))) {
+      return;
+    }
+    final (:first, :last) = viewport.visiblePages();
+    for (final (page, beyond) in [(first - 1, first - 2), (last + 1, last + 2)]) {
+      if (beyond < 0 || beyond >= _pageSizes.length || page % _workers == current % _workers) {
+        continue;
+      }
+      if (!cache.contains(_pageImage(beyond, targetScale(viewport, beyond)).key)) continue;
+      final job = _pageImage(page, targetScale(viewport, page));
+      if (job.width <= _maxEdge &&
+          job.height <= _maxEdge &&
+          job.pixels <= _wholePagePixels &&
+          job.pixels * 4 <= cache.maxBytes - cache.bytes &&
+          !cache.contains(job.key)) {
+        wanted[job.key] = job..fitted = true;
+        return;
+      }
+    }
   }
 
   double _previewScale(int page, double target) =>
       math.min(target, previewSize / math.max(1, _pageSizes[page].longestSide));
 
-  void _addPreview(Map<TileKey, _Job> wanted, ViewportModel viewport, int page) {
-    final double scale = _previewScale(page, targetScale(viewport, page));
-    final TileKey key = TileKey.preview(page: page, scale: scale, dark: _dark);
-    final ui.Size size = _pageSizes[page] * scale;
-    wanted.putIfAbsent(
-      key,
-      () => _Job(key, x: 0, y: 0, width: _pixels(size.width), height: _pixels(size.height)),
+  void _addPreview(Map<TileKey, _Job> wanted, int page, double target) {
+    // A fitted page already in memory can stand in for a low resolution preview.
+    final Tile? cached = cache.tilesOf(page).where((tile) => tile.key.isPreview).firstOrNull;
+    final TileKey? pending = _active.keys
+        .where((key) => key.page == page && key.dark == _dark && key.isPreview)
+        .firstOrNull;
+    final preview = _pageImage(
+      page,
+      cached?.key.scale ?? pending?.scale ?? _previewScale(page, target),
     );
+    wanted.putIfAbsent(preview.key, () => preview);
   }
 
-  void _addTiles(Map<TileKey, _Job> wanted, ViewportModel viewport, int page, ui.Rect area) {
-    final double scale = targetScale(viewport, page);
-    if (_previewScale(page, scale) == scale) return;
-    final ui.Rect pageRect = viewport.pageRect(page);
-    final ui.Rect shown = pageRect.intersect(area);
-    if (shown.width <= 0 || shown.height <= 0) return;
-    final int pageWidth = _pixels(_pageSizes[page].width * scale);
-    final int pageHeight = _pixels(_pageSizes[page].height * scale);
-    int tileAt(double position) => (position * _devicePixelRatio / tileSize).floor();
-    final int lastColumn = math.min(
-      tileAt(shown.right - pageRect.left),
-      (pageWidth - 1) ~/ tileSize,
+  _Job _fallback(_Job job) =>
+      _pageImage(job.key.page, _previewScale(job.key.page, job.key.scale / 2));
+
+  _Job _pageImage(int page, double scale) {
+    final TileKey key = TileKey.preview(page: page, scale: scale, dark: _dark);
+    final ui.Size size = _pageSizes[page] * scale;
+    return _Job(key, x: 0, y: 0, width: _pixels(size.width), height: _pixels(size.height));
+  }
+
+  void _addTiles(
+    Map<TileKey, _Job> wanted,
+    int page,
+    double scale,
+    ui.Rect shown,
+    int pageWidth,
+    int pageHeight,
+  ) {
+    final ui.Rect pixels = ui.Rect.fromLTRB(
+      shown.left * _devicePixelRatio,
+      shown.top * _devicePixelRatio,
+      shown.right * _devicePixelRatio,
+      shown.bottom * _devicePixelRatio,
     );
-    final int lastRow = math.min(tileAt(shown.bottom - pageRect.top), (pageHeight - 1) ~/ tileSize);
-    for (int row = tileAt(shown.top - pageRect.top); row <= lastRow; row++) {
-      for (int column = tileAt(shown.left - pageRect.left); column <= lastColumn; column++) {
-        final TileKey key = TileKey(
-          page: page,
-          scale: scale,
-          dark: _dark,
-          column: column,
-          row: row,
-        );
-        wanted.putIfAbsent(
-          key,
-          () => _Job(
-            key,
-            x: column * tileSize,
-            y: row * tileSize,
-            width: math.min(tileSize, pageWidth - column * tileSize),
-            height: math.min(tileSize, pageHeight - row * tileSize),
-          ),
-        );
+    // Keep the same grid as the user pans, even if a tile is still in flight.
+    final id = (page, scale);
+    final _Grid grid = _grids[id] ??= _Grid.cover(pixels, pageWidth, pageHeight);
+    final rows = grid.rows.intersect(pixels.top, pixels.bottom, pageHeight, split: _android);
+    final columns = grid.columns.intersect(pixels.left, pixels.right, pageWidth);
+    for (final (int y, int height) in rows) {
+      for (final (int x, int width) in columns) {
+        final TileKey key = TileKey(page: page, scale: scale, dark: _dark, column: x, row: y);
+        wanted.putIfAbsent(key, () => _Job(key, x: x, y: y, width: width, height: height));
       }
     }
   }
@@ -173,18 +294,28 @@ class PageRenderer extends ChangeNotifier {
     if (!isIdle) return;
     cache.removeWhere((TileKey key) {
       final double target = targetScale(viewport, key.page);
-      return key.scale != (key.isPreview ? _previewScale(key.page, target) : target);
+      if (cache.pinned.contains(key)) return false;
+      return key.scale != target &&
+          !(key.isPreview && key.scale == _previewScale(key.page, target));
     });
   }
 
   void _pump() {
+    // Keep work here until its native worker is free so jumps can replace it.
     while (_active.length < maxConcurrent && _queue.isNotEmpty) {
-      unawaited(_run(_queue.removeAt(0)));
+      final int index = _queue.indexWhere((job) => _rendering[job.worker] == null);
+      if (index < 0) return;
+      final _Job job = _queue[index];
+      if (!job.visible && (index != 0 || _pendingPixels != 0)) return;
+      if (_pendingPixels + job.pixels > _maxPixels) return;
+      _queue.removeAt(index);
+      _pendingPixels += job.pixels;
+      _active[job.key] = _rendering[job.worker] = job;
+      unawaited(_run(job));
     }
   }
 
-  Future<void> _run(_Job job) async {
-    _active[job.key] = job;
+  Future<Uint8List?> _render(_Job job) async {
     try {
       final PdfRenderTask task = job.task = _document!.render(
         PdfRenderRequest(
@@ -197,7 +328,18 @@ class PageRenderer extends ChangeNotifier {
           dark: job.key.dark,
         ),
       );
-      final Uint8List? pixels = await task.pixels;
+      return await task.pixels;
+    } finally {
+      if (_rendering[job.worker] == job) {
+        _rendering[job.worker] = null;
+        _pump();
+      }
+    }
+  }
+
+  Future<void> _run(_Job job) async {
+    try {
+      final Uint8List? pixels = await _render(job);
       if (pixels != null && !job.cancelled) {
         final ui.Image image = await decodePixels(pixels, job.width, job.height);
         if (job.cancelled) {
@@ -216,14 +358,25 @@ class PageRenderer extends ChangeNotifier {
     } on Exception catch (error) {
       if (!job.cancelled) {
         _failed.add(job.key);
+        if (job.fitted && job.pixels > 1) {
+          final fallback = _fallback(job)..visible = job.visible;
+          if (cache.pinned.add(fallback.key) && !cache.contains(fallback.key)) {
+            if (job.visible) {
+              _queue.insert(0, fallback);
+            } else {
+              _queue.add(fallback);
+            }
+          }
+        }
         if (_reportedPages.add(job.key.page)) onPageError(job.key.page, error);
       }
+    } finally {
+      // Cancelling an upload cannot release its pixels until the decoder returns.
+      _pendingPixels -= job.pixels;
+      if (!job.cancelled) _active.remove(job.key);
+      _pump();
+      if (!job.cancelled) notifyListeners();
     }
-    // A cancelled job already gave up its place.
-    if (job.cancelled) return;
-    _active.remove(job.key);
-    _pump();
-    notifyListeners();
   }
 
   void _cancel(_Job job) {
@@ -235,7 +388,11 @@ class PageRenderer extends ChangeNotifier {
   /// Drops every image and pending render, and forgets failures.
   void reset() {
     _queue = <_Job>[];
+    _rendering.fillRange(0, _workers, null);
     _active.values.toList().forEach(_cancel);
+    _grids.clear();
+    _lastOffset = null;
+    _prefetch = _jump = false;
     _failed.clear();
     _reportedPages.clear();
     cache.clear();
@@ -244,8 +401,7 @@ class PageRenderer extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    reset();
-    _document = null;
+    detach();
     super.dispose();
   }
 }
@@ -258,6 +414,71 @@ class _Job {
   final int y;
   final int width;
   final int height;
+  int get worker {
+    final int band = PageRenderer._android ? y ~/ PageRenderer.tileSize : 0;
+    return (key.page + band) % PageRenderer._workers;
+  }
+
+  int get pixels => width * height;
   PdfRenderTask? task;
+  bool fitted = false;
+  bool visible = false;
   bool cancelled = false;
+}
+
+class _Grid {
+  const _Grid(this.columns, this.rows);
+
+  factory _Grid.cover(ui.Rect pixels, int width, int height) {
+    // Align image sampling with the original 1024 px tiles.
+    final columns = _Axis.cover(pixels.left, pixels.right, width, 256);
+    final rows = _Axis.cover(pixels.top, pixels.bottom, height, 16);
+    if (columns.step <= PageRenderer._maxEdge &&
+        rows.step <= PageRenderer._maxEdge &&
+        columns.step * rows.step <= PageRenderer._maxPixels) {
+      return _Grid(columns, rows);
+    }
+    const axis = _Axis(0, PageRenderer.tileSize);
+    return const _Grid(axis, axis);
+  }
+
+  final _Axis columns;
+  final _Axis rows;
+}
+
+class _Axis {
+  const _Axis(this.origin, this.step);
+
+  factory _Axis.cover(double start, double end, int length, int alignment) {
+    final int origin = start ~/ alignment * alignment;
+    final int extent = ((end - origin) / alignment).ceil() * alignment;
+    return _Axis(origin, math.min(length, math.max(PageRenderer.tileSize, extent)));
+  }
+
+  final int origin;
+  final int step;
+
+  Iterable<(int, int)> intersect(double start, double end, int length, {bool split = false}) sync* {
+    // Outside the initial view, a pan needs only a strip along its edge.
+    const int strip = PageRenderer.tileSize;
+    final int first = origin + ((start - origin) / strip).floor() * strip;
+    for (int at = first; at < origin && at < end; at += strip) {
+      final int left = math.max(0, at);
+      yield (left, at + strip - left);
+    }
+    final int limit = math.min(origin + step, length);
+    // Two tall bands can render and upload independently. Keep their boundary
+    // fixed when panning so the same key always describes the same pixels.
+    if (split && limit - origin >= 2 * strip) {
+      final int middle = origin + strip;
+      if (start < middle && end > origin) yield (origin, strip);
+      if (start < limit && end > middle) yield (middle, limit - middle);
+    } else if (start < limit && end > origin) {
+      yield (origin, limit - origin);
+    }
+    final int after = limit + math.max(0, (start - limit) ~/ strip) * strip;
+    for (int at = after; at < end && at < length; at += strip) {
+      yield (at, math.min(strip, length - at));
+    }
+  }
 }

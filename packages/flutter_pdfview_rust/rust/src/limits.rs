@@ -3,6 +3,7 @@
 //! Hayro copes with broken and recursive input by itself. What is left are small
 //! files that expand without bound, so these limits sit far above real pages.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hayro::hayro_syntax::{
     Filter, Pdf,
@@ -24,18 +25,28 @@ const MAX_FORM_DEPTH: usize = 64;
 const MAX_DEFLATE_RATIO: usize = 1032;
 
 pub(super) fn document(pdf: &Pdf) -> Result<(), i32> {
+    check_pages(pdf, |_, _| {})
+}
+
+pub(super) fn check_pages<'a>(
+    pdf: &'a Pdf,
+    mut visit: impl FnMut(usize, &'a Page<'a>),
+) -> Result<(), i32> {
     let pages = pdf.pages();
-    let drawable = pages.iter().all(|page| {
-        let (w, h) = page.render_dimensions();
-        [w, h].iter().all(|v| (0.001..=1_000_000.).contains(v))
-    });
-    if pages.is_empty() || pages.len() > MAX_PAGES || !drawable {
+    if pages.is_empty() || pages.len() > MAX_PAGES {
         return Err(ERR_INVALID);
+    }
+    for (index, page) in pages.iter().enumerate() {
+        let (w, h) = page.render_dimensions();
+        if ![w, h].iter().all(|v| (0.001..=1_000_000.).contains(v)) {
+            return Err(ERR_INVALID);
+        }
+        visit(index, page);
     }
     Ok(())
 }
 
-pub(super) fn content(page: &Page<'_>) -> Result<(), i32> {
+pub(super) fn content(page: &Page<'_>, decoded: &AtomicUsize) -> Result<(), i32> {
     match page.raw().get::<Object<'_>>(b"Contents") {
         Some(Object::Stream(s)) => check_size(&s)?,
         Some(Object::Array(a)) => a
@@ -43,9 +54,10 @@ pub(super) fn content(page: &Page<'_>) -> Result<(), i32> {
             .try_for_each(|s| check_size(&s))?,
         _ => {}
     }
+    let stream = page.page_stream().unwrap_or_default();
+    decoded.fetch_add(stream.len(), Ordering::Relaxed);
     let mut forms = Forms::default();
-    let mut total =
-        forms.operations(page.page_stream().unwrap_or_default(), page.resources(), 0)?;
+    let mut total = forms.operations(stream, page.resources(), 0)?;
     let annots = page.raw().get::<Array<'_>>(b"Annots").unwrap_or_default();
     for annot in annots.filter_iter::<Dict<'_>>() {
         let normal =
@@ -165,7 +177,7 @@ mod tests {
         let compress = |len| miniz_oxide::deflate::compress_to_vec_zlib(&vec![b' '; len], 1);
         for (len, expected) in [(1 << 20, Ok(())), (MAX_CONTENT + 1, Err(ERR_INVALID))] {
             let pdf = page_with(&compress(len));
-            assert_eq!(content(&pdf.pages()[0]), expected);
+            assert_eq!(content(&pdf.pages()[0], &AtomicUsize::new(0)), expected);
         }
     }
 }

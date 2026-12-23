@@ -1,3 +1,17 @@
+## 2.6.0
+
+Large documents, and a better Rust renderer on the web, desktop and with
+`flutter_pdfview_android_rust`. The default engines of Android and iOS are the same.
+
+- **Large documents**: a large local file stays on disk and needs far less memory. Documents can be
+  up to 1 GiB, or 512 MiB on 32-bit Android and the web. If the file changes while it is open,
+  `onError` can report that, and `reload()` opens it again
+- **Scans** zoom several times faster on Android, and open and jump about twice as fast
+- **Form fields, notes and other annotations** that some PDFs store without an appearance are drawn,
+  in Latin, Cyrillic, Greek, Arabic, Hebrew, Chinese, Japanese and Korean. The web has no system
+  fonts, so letters that no font in the PDF has show as boxes there
+- Requires `flutter_pdfview_rust ^0.1.7`
+
 ## 2.5.0
 
 Draw pages without a viewer.

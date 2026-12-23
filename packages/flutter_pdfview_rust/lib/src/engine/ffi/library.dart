@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'bindings.dart' as native;
 
-export 'bindings.dart' show kEngineAbiVersion, kRenderDark;
+export 'bindings.dart' show kEngineAbiVersion, kRenderDark, kTemporary;
 
 /// The engine on Android, where `flutter_pdfview_android_rust` bundles it.
 ///
@@ -30,13 +30,44 @@ final void Function(Pointer<Uint8>, int) fpvFree =
         ) ??
     native.fpvFree;
 
-/// `fpv_open`.
-final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int) fpvOpen =
+/// `fpv_alloc`.
+final Pointer<Uint8> Function(int) fpvAlloc =
+    _android?.lookupFunction<Pointer<Uint8> Function(Size), Pointer<Uint8> Function(int)>(
+      'fpv_alloc',
+    ) ??
+    native.fpvAlloc;
+
+/// `fpv_open_buffer`.
+final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int) fpvOpenBuffer =
     _android?.lookupFunction<
       Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
       int Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
-    >('fpv_open') ??
-    native.fpvOpen;
+    >('fpv_open_buffer') ??
+    native.fpvOpenBuffer;
+
+/// `fpv_open_path`.
+final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, int) fpvOpenPath =
+    _android?.lookupFunction<
+      Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint32),
+      int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, int)
+    >('fpv_open_path') ??
+    native.fpvOpenPath;
+
+/// `fpv_snapshot_path`.
+final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, int) fpvSnapshotPath =
+    _android?.lookupFunction<
+      Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint32),
+      int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, int)
+    >('fpv_snapshot_path') ??
+    native.fpvSnapshotPath;
+
+/// `fpv_open_snapshot`.
+final int Function(int, Pointer<Uint8>, int) fpvOpenSnapshot =
+    _android?.lookupFunction<
+      Int32 Function(Int32, Pointer<Uint8>, Size),
+      int Function(int, Pointer<Uint8>, int)
+    >('fpv_open_snapshot') ??
+    native.fpvOpenSnapshot;
 
 /// `fpv_close`.
 final void Function(int) fpvClose =
@@ -57,10 +88,22 @@ final int Function(int, Pointer<Float>, int) fpvPageSizes =
     native.fpvPageSizes;
 
 /// `fpv_render`.
-final int Function(int, int, double, int, int, int, int, int, Pointer<Uint8>, int) fpvRender =
+final int Function(int, int, double, int, int, int, int, int, int, Pointer<Uint8>, int) fpvRender =
     _android?.lookupFunction<
-      Int32 Function(Int32, Int32, Float, Int32, Int32, Int32, Int32, Uint32, Pointer<Uint8>, Size),
-      int Function(int, int, double, int, int, int, int, int, Pointer<Uint8>, int)
+      Int32 Function(
+        Int32,
+        Int32,
+        Float,
+        Int32,
+        Int32,
+        Int32,
+        Int32,
+        Uint32,
+        Uint32,
+        Pointer<Uint8>,
+        Size,
+      ),
+      int Function(int, int, double, int, int, int, int, int, int, Pointer<Uint8>, int)
     >('fpv_render') ??
     native.fpvRender;
 

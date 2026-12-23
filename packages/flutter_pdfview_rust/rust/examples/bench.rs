@@ -33,6 +33,7 @@ fn measure(doc: i32) -> Result<(), String> {
                 512,
                 512,
                 0,
+                0,
                 out.as_mut_ptr(),
                 out.len(),
             )

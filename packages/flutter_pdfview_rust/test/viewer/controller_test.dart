@@ -31,6 +31,19 @@ void main() {
     expect(await viewer.page(), 4);
   });
 
+  testWidgets('jumps and settled zooms start rendering before the next frame', (tester) async {
+    final ViewerTester viewer = ViewerTester(tester);
+    await viewer.pump(devicePixelRatio: 2);
+    await viewer.controller!.setPage(3);
+    expect(viewer.engine.document.tasks.last.request.pageIndex, 3);
+    expect(viewer.events, isNot(contains('page 3/5')));
+    await tester.pumpAndSettle();
+    expect(viewer.events, contains('page 3/5'));
+    await viewer.controller!.setScale(2.5);
+    expect(viewer.engine.document.tasks.last.request.scale, 5);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('sets position and scale in the order of the calls', (WidgetTester tester) async {
     final ViewerTester viewer = ViewerTester(tester);
     await viewer.pump();

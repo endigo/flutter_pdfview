@@ -125,15 +125,18 @@ class TextLayer {
     if (text == null) {
       final int drag = _drag;
       unawaited(
-        content.loadText(to.page).then((_) {
-          // Continues only if the drag is still aimed at this page.
-          if (drag == _drag && !_disposed && _extendTo == to && content.textOf(to.page) != null) {
-            extendSelection(to);
+        content.loadText(to.page).then((PdfPageText loaded) {
+          if (drag == _drag && !_disposed && _extendTo == to) {
+            _extend(anchor, to, loaded);
           }
         }),
       );
       return;
     }
+    _extend(anchor, to, text);
+  }
+
+  void _extend(({PagePosition start, PagePosition end}) anchor, PagePoint to, PdfPageText text) {
     final PagePosition focus = (page: to.page, offset: text.caretAt(to.point));
     final bool before =
         focus.page < anchor.start.page ||
@@ -234,6 +237,10 @@ class TextLayer {
 
   void _onSelectionChanged() {
     final int report = ++_report;
+    if (callbacks()?.onTextSelectionChanged == null) {
+      _reportedText = null;
+      return;
+    }
     final String? text = selection.textIfLoaded(content.textOf);
     if (text != null) {
       _reportText(text);
@@ -249,7 +256,8 @@ class TextLayer {
   void _reportText(String text) {
     final String? selected = text.isEmpty ? null : text;
     if (selected == _reportedText) return;
-    _reportedText = selected;
+    // Null means the selection was cleared. Don't retain a whole book to deduplicate events.
+    _reportedText = text.length <= 65536 ? selected : '';
     callbacks()?.onTextSelectionChanged?.call(selected);
   }
 

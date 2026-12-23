@@ -1,3 +1,9 @@
+## 0.1.3
+
+- For `flutter_pdfview` 2.6.0: large documents, faster scans, and form fields and annotations without
+  an appearance. See the changelog of `flutter_pdfview`
+- Uses version 0.3.0 of the engine library, which the next build downloads
+
 ## 0.1.2
 
 - For `flutter_pdfview` 2.3.0: highlights and markers, and the areas of the selected text. See the

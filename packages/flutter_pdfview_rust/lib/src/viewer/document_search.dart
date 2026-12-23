@@ -56,7 +56,10 @@ class DocumentSearch extends ChangeNotifier {
     final int run = ++_run;
     final List<SearchMatch> found = <SearchMatch>[];
     final Map<int, List<int>> byPage = <int, List<int>>{};
+    int remainingUnits = 8 << 20;
+    int remainingRects = 250000;
     final Stopwatch slice = Stopwatch()..start();
+    pages:
     for (int page = 0; page < pageCount; page++) {
       final PdfPageText text = await loadText(page);
       if (run != _run) return null;
@@ -65,14 +68,16 @@ class DocumentSearch extends ChangeNotifier {
         query,
         caseSensitive: caseSensitive,
       )) {
+        remainingUnits -= match.end - match.start;
+        if (remainingUnits < 0) break pages;
+        final List<Rect> rects = text.lineRects(match.start, match.end);
+        remainingRects -= rects.length;
+        if (remainingRects < 0) break pages;
         (byPage[page] ??= <int>[]).add(found.length);
         found.add(
-          SearchMatch(
-            page: page,
-            text: text.text.substring(match.start, match.end),
-            rects: text.lineRects(match.start, match.end),
-          ),
+          SearchMatch(page: page, text: text.text.substring(match.start, match.end), rects: rects),
         );
+        if (found.length == 100000 || remainingUnits == 0 || remainingRects == 0) break pages;
       }
       // Text that is already loaded arrives without returning to the event
       // loop, so a long document would otherwise hold up frames.
@@ -102,6 +107,8 @@ class DocumentSearch extends ChangeNotifier {
   @override
   void dispose() {
     _run++;
+    _matches = const <SearchMatch>[];
+    _byPage = const <int, List<int>>{};
     super.dispose();
   }
 }

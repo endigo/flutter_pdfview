@@ -76,8 +76,13 @@ void main() {
         await two.moveBy(const Offset(6, 0));
         await tester.pump(const Duration(milliseconds: 16));
       }
+      final double target = await viewer.scale();
+      bool requested() => viewer.engine.document.tasks.any((task) => task.request.scale == target);
+      expect(requested(), isFalse);
       await one.up();
       await two.up();
+      await tester.pump();
+      expect(requested(), isTrue);
       await tester.pumpAndSettle();
       final double scale = await viewer.scale();
       expect(scale, inInclusiveRange(2, 3.5));
@@ -413,6 +418,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     await pad.panZoomEnd();
+    await tester.pump(const Duration(milliseconds: 100));
+    bool sharp() => viewer.engine.document.tasks.any((task) => task.request.scale > 1.9);
+    expect(sharp(), isFalse);
+    await tester.pump(const Duration(milliseconds: 51));
+    expect(sharp(), isTrue);
     await tester.pumpAndSettle();
     expect(await viewer.scale(), closeTo(2, 1e-6));
   });

@@ -10,7 +10,7 @@ PdfEngineException abiErrorToException(int code, [String? message]) {
     -2 => PdfEngineError.passwordMissing,
     -3 => PdfEngineError.passwordIncorrect,
     -4 => PdfEngineError.unsupportedEncryption,
-    -5 => PdfEngineError.invalidArgument,
+    -5 || -6 => PdfEngineError.invalidArgument,
     _ => PdfEngineError.internal,
   };
   return PdfEngineException(error, message ?? 'Engine returned error code $code.');

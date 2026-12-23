@@ -47,13 +47,13 @@ class DocumentSession {
 
   /// Reads the source and opens it with [password].
   ///
-  /// Returns whether the document is now open. A newer attempt or [dispose]
+  /// Returns whether the document is now open. A newer attempt or [close]
   /// silently ends an older one, which then returns false.
   Future<bool> open(String? password) async {
     final int attempt = ++_attempt;
     this.password = password;
     try {
-      final Uint8List bytes = _bytes ?? await _opener.read();
+      final Uint8List? bytes = _bytes ?? await _opener.read(allowRetry: true);
       if (attempt != _attempt) return false;
       _bytes = bytes;
       final PdfEngineDocument document = await _opener.open(bytes, password: password);
@@ -62,26 +62,30 @@ class DocumentSession {
         return false;
       }
       _bytes = null;
+      _opener.releaseSnapshot();
       _document = document;
       onOpened(document);
       return true;
     } on PdfDocumentException catch (error) {
       if (attempt != _attempt) return false;
-      onFailed(error.message!, switch (error.error) {
+      final PDFPasswordFailure? failure = switch (error.error) {
         PdfDocumentError.passwordMissing || PdfDocumentError.passwordIncorrect =>
           password == null || password.isEmpty
               ? PDFPasswordFailure.missing
               : PDFPasswordFailure.incorrect,
         _ => null,
-      });
+      };
+      if (failure == null) _opener.releaseSnapshot();
+      onFailed(error.message!, failure);
       return false;
     }
   }
 
   /// Closes the document and ends any attempt that is still running.
-  void dispose() {
+  void close() {
     _attempt++;
     _bytes = null;
+    _opener.releaseSnapshot();
     final PdfEngineDocument? document = _document;
     _document = null;
     if (document != null) closeUnused(document);

@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
@@ -16,20 +15,29 @@ class PageContent extends ChangeNotifier {
   final void Function(int page, Object error) onPageError;
 
   PdfEngineDocument? _document;
-  bool _disposed = false;
   late final _PageMap<PdfPageText> _text = _PageMap<PdfPageText>(
     this,
     const PdfPageText('', <Rect>[]),
     (PdfEngineDocument document, int page) => document.pageText(page),
+    (PdfPageText text) => text.boxes.length * 48,
   );
   late final _PageMap<List<PdfPageLink>> _links = _PageMap<List<PdfPageLink>>(
     this,
     const <PdfPageLink>[],
     (PdfEngineDocument document, int page) => document.pageLinks(page),
+    (List<PdfPageLink> links) =>
+        links.fold<int>(0, (int size, PdfPageLink link) => size + 96 + 2 * (link.uri?.length ?? 0)),
   );
 
   /// Uses [document] from now on.
   void attach(PdfEngineDocument document) => _document = document;
+
+  /// Forgets the document and everything read from it.
+  void detach() {
+    _document = null;
+    _text.clear();
+    _links.clear();
+  }
 
   /// The text of [page] if it is loaded.
   PdfPageText? textOf(int page) => _text.cached(page);
@@ -46,32 +54,52 @@ class PageContent extends ChangeNotifier {
   /// Loads the links of [page]. A page that cannot be read has none.
   Future<List<PdfPageLink>> loadLinks(int page) => _links.load(page);
 
-  /// Keeps at least the [pages] that are visible.
-  void reserve(int pages) {
-    _text.reserve(pages);
-    _links.reserve(pages);
+  /// Keeps visible pages while making room for newly loaded content.
+  void reserve(int first, int last) {
+    _text.reserve(first, last);
+    _links.reserve(first, last);
   }
 
   void _changed() => notifyListeners();
 
   @override
   void dispose() {
-    _disposed = true;
-    _document = null;
+    detach();
     super.dispose();
   }
 }
 
-class _PageMap<T> {
-  _PageMap(this._owner, this._empty, this._read);
+class _PageMap<T extends Object> {
+  _PageMap(this._owner, this._empty, this._read, this._estimateBytes);
 
-  /// One box per character adds up, so only the pages in use are kept.
-  static const int _defaultCapacity = 32;
-  int _capacity = _defaultCapacity;
+  final int Function(T value) _estimateBytes;
+  int _bytes = 0;
+  int _first = 0;
+  int _last = -1;
 
-  /// Makes room for at least twice [pages]: evicting what is on screen would
-  /// load it again at once, over and over.
-  void reserve(int pages) => _capacity = math.max(_defaultCapacity, pages * 2);
+  void reserve(int first, int last) {
+    _first = first;
+    _last = last;
+    _trim();
+  }
+
+  void _trim() {
+    while (_loaded.length > 32 || _bytes > 16 << 20) {
+      final int page = _loaded.keys.firstWhere(
+        (int page) => page < _first || page > _last,
+        orElse: () => -1,
+      );
+      if (page == -1) break;
+      _bytes -= _estimateBytes(_loaded.remove(page)!);
+    }
+  }
+
+  void clear() {
+    _loaded.clear();
+    _loading.clear();
+    _failed.clear();
+    _bytes = 0;
+  }
 
   final PageContent _owner;
   final T _empty;
@@ -97,24 +125,26 @@ class _PageMap<T> {
     try {
       return await future;
     } finally {
-      _loading.remove(page)?.ignore();
+      if (identical(_loading[page], future)) _loading.remove(page)?.ignore();
     }
   }
 
   Future<T> _load(int page, {required bool keep}) async {
+    final PdfEngineDocument document = _owner._document!;
     try {
-      final T value = await _read(_owner._document!, page);
-      if (keep && !_owner._disposed) {
+      final T value = await _read(document, page);
+      if (keep && identical(document, _owner._document)) {
         _loaded[page] = value;
-        while (_loaded.length > _capacity) {
-          _loaded.remove(_loaded.keys.first);
-        }
+        _bytes += _estimateBytes(value);
+        _trim();
         _owner._changed();
       }
       return value;
     } on Exception catch (error) {
       // Closing the document fails whatever is still loading; nobody waits.
-      if (!_owner._disposed && _failed.add(page)) _owner.onPageError(page, error);
+      if (identical(document, _owner._document) && _failed.add(page)) {
+        _owner.onPageError(page, error);
+      }
       return _empty;
     }
   }

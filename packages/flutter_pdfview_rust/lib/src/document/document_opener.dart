@@ -27,10 +27,19 @@ class DocumentOpener {
   final PdfEngine Function() createEngine;
 
   PdfEngine? _engine;
+  Future<PdfFileSnapshot>? _snapshot;
 
-  /// Reads the whole source.
-  Future<Uint8List> read() => _describingFailures(() async {
-    if (filePath case final String path) return readDocumentFile(path);
+  /// Reads bytes only when the engine cannot open the source directly.
+  /// A session that sets [allowRetry] must call [releaseSnapshot] when done.
+  Future<Uint8List?> read({bool allowRetry = false}) => _describingFailures(() async {
+    if (filePath case final String path) {
+      final PdfEngine engine = _engine ??= _loadEngine();
+      if (engine is PdfFileEngine) {
+        if (allowRetry) await (_snapshot ??= engine.snapshotFile(path));
+        return null;
+      }
+      return readDocumentFile(path);
+    }
     if (assetPath case final String asset) return _readAsset(asset);
     final Uint8List? data = pdfData;
     if (data == null) {
@@ -48,17 +57,41 @@ class DocumentOpener {
     return data;
   });
 
-  /// Opens the document in [bytes]. An empty [password] counts as none.
-  Future<PdfEngineDocument> open(Uint8List bytes, {String? password}) =>
+  /// Opens [bytes] or the native file. An empty [password] counts as none.
+  Future<PdfEngineDocument> open(Uint8List? bytes, {String? password}) =>
       _describingFailures(() async {
-        final PdfEngineDocument document = await (_engine ??= _loadEngine()).open(
-          bytes,
-          password: password == null || password.isEmpty ? null : password,
-        );
+        final PdfEngine engine = _engine ??= _loadEngine();
+        final String? secret = password == null || password.isEmpty ? null : password;
+        final PdfEngineDocument document;
+        if (bytes != null) {
+          document = await engine.open(bytes, password: secret);
+        } else if (_snapshot case final Future<PdfFileSnapshot> file) {
+          document = await (await file).open(password: secret);
+        } else {
+          document = await (engine as PdfFileEngine).openFile(filePath!, password: secret);
+        }
         if (document.pageSizes.isNotEmpty) return document;
         closeUnused(document);
         throw const PdfDocumentException(PdfDocumentError.invalid, 'PDF has no pages.');
       });
+
+  /// Also releases a snapshot still being read when the viewer goes away.
+  void releaseSnapshot() {
+    final Future<PdfFileSnapshot>? snapshot = _snapshot;
+    _snapshot = null;
+    if (snapshot == null) return;
+    unawaited(
+      snapshot
+          .then<void>(
+            (file) => file.close(),
+            // A failed read is already reported by open.
+            onError: (Object _) {},
+          )
+          .catchError((Object error) {
+            debugPrint('flutter_pdfview: closing a snapshot failed: $error');
+          }),
+    );
+  }
 
   PdfEngine _loadEngine() {
     try {
@@ -107,6 +140,7 @@ class DocumentOpener {
         'cannot create document: The document uses encryption that is not supported.',
       PdfEngineError.unavailable =>
         'cannot create document: The PDF engine could not be loaded$details.',
+      PdfEngineError.unreadable => 'cannot create document: The file cannot be read$details.',
       PdfEngineError.invalidArgument ||
       PdfEngineError.internal => 'cannot create document: The PDF engine failed$details.',
     };
@@ -120,7 +154,9 @@ PdfDocumentError documentErrorOf(PdfEngineException error) => switch (error.erro
   PdfEngineError.passwordIncorrect => PdfDocumentError.passwordIncorrect,
   PdfEngineError.unsupportedEncryption => PdfDocumentError.unsupported,
   PdfEngineError.invalidArgument => PdfDocumentError.invalidArgument,
-  PdfEngineError.unavailable || PdfEngineError.internal => PdfDocumentError.internal,
+  PdfEngineError.unavailable ||
+  PdfEngineError.unreadable ||
+  PdfEngineError.internal => PdfDocumentError.internal,
 };
 
 /// Closes a [document] that nobody waits for.

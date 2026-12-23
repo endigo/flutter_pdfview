@@ -1,3 +1,23 @@
+## 0.1.7
+
+For `flutter_pdfview` 2.6.0.
+
+- **Large documents**: a large local file stays on disk instead of being read into memory.
+  Documents can be up to 1 GiB, or 512 MiB on 32-bit Android and the web (it was 256 MiB). Android and
+  Linux read a file of 128 MiB or more in place: see the README for what happens when it changes
+- **`onError`** also reports a file that changed or can no longer be read while it is open, and
+  `reload()` then opens it again
+- **Speed**: on Android, zooming into a scan is several times faster, and opening a scan or jumping to a
+  page takes about half the time. Two pages can be drawn at the same time
+- **Form fields and annotations without an appearance** are drawn: text fields, lists, check boxes,
+  highlights, notes, ink, shapes and stamps
+- **Text without an embedded font** uses the system's fonts, also for Chinese, Japanese, Korean,
+  Cyrillic and Greek. The web has no system fonts
+- A search stops after 100,000 matches
+- On the web, an image that does not fit in memory no longer closes the other documents, and an
+  outdated `pdf_worker.js` from the browser's cache is reported instead of drawing wrong colors
+- Uses version 0.3.0 of the engine library, which the next build downloads
+
 ## 0.1.6
 
 Draw pages without a viewer, for `PdfDocument` and `PdfPageThumbnail` in flutter_pdfview 2.5.0. The

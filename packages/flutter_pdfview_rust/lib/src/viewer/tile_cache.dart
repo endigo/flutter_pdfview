@@ -28,10 +28,10 @@ class TileKey {
   /// Whether the page was drawn inverted.
   final bool dark;
 
-  /// The horizontal tile index, or -1 for a preview.
+  /// The horizontal pixel offset, or -1 for a preview.
   final int column;
 
-  /// The vertical tile index, or -1 for a preview.
+  /// The vertical pixel offset, or -1 for a preview.
   final int row;
 
   /// Whether this is the whole page in one image.
@@ -129,7 +129,10 @@ class TileCache {
   }
 
   /// Drops everything.
-  void clear() => removeWhere((_) => true);
+  void clear() {
+    pinned = const <TileKey>{};
+    removeWhere((_) => true);
+  }
 
   void _remove(TileKey key) {
     final Tile? tile = _tiles.remove(key);

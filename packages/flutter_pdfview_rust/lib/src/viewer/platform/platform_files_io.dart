@@ -9,9 +9,13 @@ const bool canWriteFiles = true;
 
 /// Reads the document that `PdfViewCreationParams.filePath` names: a path, a
 /// `file:` URI or, on Android, a `content:` URI.
-Future<Uint8List> readDocumentFile(String filePath) async {
+Future<Uint8List> readDocumentFile(String filePath) =>
+    withDocumentPath(filePath, (String path, bool temporary) => _readFile(path));
+
+/// Resolves a local path for the duration of [use], including Android copies.
+Future<T> withDocumentPath<T>(String filePath, Future<T> Function(String, bool) use) async {
   if (Platform.isAndroid && filePath.toLowerCase().startsWith('content:')) {
-    return readContentUri(filePath);
+    return withContentPath(filePath, (String copy) => use(copy, true));
   }
   if (RegExp('^[a-z][a-z0-9+.-]+://', caseSensitive: false).hasMatch(filePath) &&
       !_isFileUri(filePath)) {
@@ -27,6 +31,10 @@ Future<Uint8List> readDocumentFile(String filePath) async {
       'cannot create document: File not found at $path.',
     );
   }
+  return use(path, false);
+}
+
+Future<Uint8List> _readFile(String path) async {
   try {
     return await File(path).readAsBytes();
   } on FileSystemException catch (error) {
@@ -40,12 +48,16 @@ Future<Uint8List> readDocumentFile(String filePath) async {
 
 const MethodChannel _android = MethodChannel('plugins.endigo.io/pdfview_android_rust');
 
-/// Reads a document that another Android app provides.
+/// Reads a temporary copy of a content URI.
+@visibleForTesting
+Future<Uint8List> readContentUri(String uri) => withContentPath(uri, _readFile);
+
+/// Opens a document that another Android app provides.
 ///
 /// Only Android itself can open it, so `flutter_pdfview_android_rust` copies it
 /// to a temporary file.
 @visibleForTesting
-Future<Uint8List> readContentUri(String uri) async {
+Future<T> withContentPath<T>(String uri, Future<T> Function(String) use) async {
   final String path;
   try {
     path = (await _android.invokeMethod<String>('copyContent', uri))!;
@@ -57,12 +69,7 @@ Future<Uint8List> readContentUri(String uri) async {
   }
   final File copy = File(path);
   try {
-    return await copy.readAsBytes();
-  } on FileSystemException catch (error) {
-    throw PdfDocumentException(
-      PdfDocumentError.notFound,
-      'cannot create document: Could not read $uri: ${error.message}.',
-    );
+    return await use(path);
   } finally {
     await copy.delete().then<void>((_) {}, onError: (_) {});
   }

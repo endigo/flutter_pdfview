@@ -9,7 +9,8 @@ library;
 import 'dart:ffi';
 
 /// The ABI version these bindings are written for.
-const int kEngineAbiVersion = 2;
+const int kEngineAbiVersion = 4;
+const int kTemporary = 1;
 
 /// Render flag: invert luminance, keep hue.
 const int kRenderDark = 1;
@@ -20,8 +21,38 @@ external int fpvAbiVersion();
 @Native<Void Function(Pointer<Uint8>, Size)>(symbol: 'fpv_free')
 external void fpvFree(Pointer<Uint8> ptr, int len);
 
-@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size)>(symbol: 'fpv_open')
-external int fpvOpen(Pointer<Uint8> data, int len, Pointer<Uint8> password, int passwordLen);
+@Native<Pointer<Uint8> Function(Size)>(symbol: 'fpv_alloc')
+external Pointer<Uint8> fpvAlloc(int len);
+
+@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size)>(symbol: 'fpv_open_buffer')
+external int fpvOpenBuffer(Pointer<Uint8> data, int len, Pointer<Uint8> password, int passwordLen);
+
+@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint32)>(
+  symbol: 'fpv_open_path',
+)
+external int fpvOpenPath(
+  Pointer<Uint8> path,
+  int len,
+  Pointer<Uint8> password,
+  int passwordLen,
+  Pointer<Uint8> cache,
+  int cacheLen,
+  int flags,
+);
+
+@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint32)>(
+  symbol: 'fpv_snapshot_path',
+)
+external int fpvSnapshotPath(
+  Pointer<Uint8> path,
+  int len,
+  Pointer<Uint8> cache,
+  int cacheLen,
+  int flags,
+);
+
+@Native<Int32 Function(Int32, Pointer<Uint8>, Size)>(symbol: 'fpv_open_snapshot')
+external int fpvOpenSnapshot(int snapshot, Pointer<Uint8> password, int passwordLen);
 
 @Native<Void Function(Int32)>(symbol: 'fpv_close')
 external void fpvClose(int doc);
@@ -33,7 +64,19 @@ external int fpvPageCount(int doc);
 external int fpvPageSizes(int doc, Pointer<Float> out, int capacity);
 
 @Native<
-  Int32 Function(Int32, Int32, Float, Int32, Int32, Int32, Int32, Uint32, Pointer<Uint8>, Size)
+  Int32 Function(
+    Int32,
+    Int32,
+    Float,
+    Int32,
+    Int32,
+    Int32,
+    Int32,
+    Uint32,
+    Uint32,
+    Pointer<Uint8>,
+    Size,
+  )
 >(symbol: 'fpv_render')
 external int fpvRender(
   int doc,
@@ -44,6 +87,7 @@ external int fpvRender(
   int width,
   int height,
   int flags,
+  int order,
   Pointer<Uint8> out,
   int outLen,
 );

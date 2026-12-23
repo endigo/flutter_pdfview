@@ -84,9 +84,29 @@ header but the `.js` files do not.
 
 ## Limitations
 
+- PDFs can be up to 1 GiB, or 512 MiB on 32-bit Android and the web.
+- Large local files stay on disk. The open document stays intact when the file is renamed, replaced or
+  deleted. Assets, bytes and everything on the web are held in memory.
+- On Android and Linux, a file of 128 MiB or more is read in place. If another program changes it while
+  it is open, `onError` reports that once, when the viewer next reads from the file, and `reload()`
+  opens the new version. A file in your app's own storage, or on Linux any file of yours on a local
+  disk, is copied before the change instead, so the document normally stays intact. It reports the
+  change in the same way if that copy fails, or if the system had suspended your app for too long to
+  make it. The program that writes waits for that copy, which can take seconds: do it away from the
+  main thread, or save to a new file and rename it.
+- Windows copies a file of that size when it is opened. Android and Linux do so if another program is
+  already writing to it. The copy needs as much free space in the cache folder; without it, the file is
+  read into memory.
+- On Android and Linux, start a crash reporter for native code before you open a large PDF. Otherwise
+  it can report a crash when another program shortens the file, and later large files are copied.
+- A search stops after 100,000 matches.
 - Blend modes inside isolated or knockout transparency groups may look different from other
   viewers.
 - Form fields are drawn but cannot be filled in.
+- Text without an embedded font uses the fonts of the system. The web has none: there, letters
+  outside the Latin alphabet show as boxes in form fields and notes, and Chinese, Japanese and Korean
+  page text without its font stays blank.
+- In form fields and notes the viewer has to draw itself, Hindi and Thai are not fully shaped.
 - Text can be searched and selected only if the document contains it. Scanned pages without a
   text layer have none.
 - Text in right-to-left scripts is found in the order the document stores it.

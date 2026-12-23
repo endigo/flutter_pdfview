@@ -262,6 +262,10 @@ flutter test                         # hook, native bindings and viewer
 tool/build_wasm.sh && flutter test --platform chrome test/engine/web_engine_test.dart
 ```
 
+`scripts/compare/` draws test PDFs with the Rust engine and with PDFium and fails on new
+differences; CI runs it. Add a PDF there when changing how pages are drawn. `scripts/bench/`
+measures scans and large files.
+
 `example/integration_test/` drives the real native viewers end to end (`password_test.dart`,
 `text_layer_test.dart`, `layout_test.dart`, `page_tap_test.dart`, `outline_test.dart`, `annotation_test.dart`, `pdf_document_test.dart`); `all_suites.dart`
 runs them all, so add new files there. Fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`,

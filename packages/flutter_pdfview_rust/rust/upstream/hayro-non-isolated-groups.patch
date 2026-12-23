@@ -1,0 +1,50 @@
+--- a/hayro/src/lib.rs
++++ b/hayro/src/lib.rs
+@@ -105,6 +105,8 @@
+     pub(crate) inside_pattern: bool,
+     pub(crate) soft_mask_cache: FxHashMap<u128, Mask>,
+     pub(crate) in_type3_glyph: bool,
++    /// Whether each open transparency group pushed a layer.
++    group_layers: Vec<bool>,
+ }
+ 
+ impl<'r> Renderer<'r> {
+@@ -115,6 +117,7 @@
+             inside_pattern: false,
+             soft_mask_cache: FxHashMap::default(),
+             in_type3_glyph: false,
++            group_layers: Vec::new(),
+         }
+     }
+ 
+@@ -163,10 +166,17 @@
+         opacity: f32,
+         mask: Option<SoftMask<'a>>,
+         blend_mode: BlendMode,
++        isolated: bool,
+         _: bool,
+-        _: bool,
+     ) {
+-        Self::push_transparency_group(self, opacity, mask, blend_mode);
++        // Layers are isolated. A non-isolated group that is composited like its
++        // content alone, opaque, unmasked and normal, draws onto the backdrop instead.
++        let needs_layer =
++            isolated || opacity != 1.0 || mask.is_some() || blend_mode != BlendMode::Normal;
++        self.group_layers.push(needs_layer);
++        if needs_layer {
++            Self::push_transparency_group(self, opacity, mask, blend_mode);
++        }
+     }
+ 
+     fn pop_clip(&mut self) {
+@@ -174,7 +184,9 @@
+     }
+ 
+     fn pop_transparency_group(&mut self) {
+-        Self::pop_transparency_group(self);
++        if self.group_layers.pop().unwrap_or(true) {
++            Self::pop_transparency_group(self);
++        }
+     }
+ 
+     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, draw_mode: &DrawMode) {

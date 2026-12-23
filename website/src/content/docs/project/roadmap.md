@@ -19,11 +19,10 @@ building.
 [Highlights, markers](/guides/annotations/), [page taps](/guides/gestures/#where-the-tap-was) and
 [pages as images](/guides/pages-as-images/) are the first part of this.
 
-## 2. Large documents
+## 2. Remote documents
 
-Measure first: the time until the first page is sharp, jumps, zooming, dropped frames, memory and
-app size. The results decide what to improve, and whether loading only parts of a remote file is
-worth adding.
+Show the first pages of a large PDF before all of it is downloaded, for servers that can send parts
+of a file.
 
 ## 3. Editing, as an option
 
@@ -37,8 +36,8 @@ The [Rust engine](/project/architecture/) already draws the pages on the web and
 opt-in on Android. We want it to work the same on every platform, so that a feature works
 everywhere at once:
 
-- Faster scans and zooming
-- A larger set of test PDFs, compared with the renderers of Android and iOS
+- Speed close to PDFium on phones, for every kind of document
+- Correct shaping of Hindi and Thai in form fields
 - An opt-in package for iOS
 
 In the long term it could become the default on phones too, if it does as well there. It makes an

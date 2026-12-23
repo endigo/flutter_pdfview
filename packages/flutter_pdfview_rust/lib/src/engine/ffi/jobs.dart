@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'dart:ffi' hide Size;
 import 'dart:ffi' as ffi show Size;
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Color, Offset, Rect, Size;
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfOutlineEntry;
+    show PdfDocumentError, PdfDocumentException, PdfOutlineEntry;
 
 import '../engine.dart';
 import '../outline_codec.dart';
@@ -17,18 +18,28 @@ import 'worker_pool.dart';
 /// A document as opened by the engine.
 typedef OpenedDocument = ({int handle, List<Size> pageSizes});
 
+/// Maximum input size of this native build, in MiB.
+final int maxDocumentMiB = sizeOf<IntPtr>() == 4 ? 512 : 1024;
+
+/// Rejected before allocating a copy of the input.
+PdfEngineException get documentTooLarge =>
+    PdfEngineException(PdfEngineError.invalidArgument, 'PDF exceeds $maxDocumentMiB MiB.');
+
 PdfEngineException _failure(int code) => switch (code) {
   -1 => const PdfEngineException(PdfEngineError.invalid),
   -2 => const PdfEngineException(PdfEngineError.passwordMissing),
   -3 => const PdfEngineException(PdfEngineError.passwordIncorrect),
   -4 => const PdfEngineException(PdfEngineError.unsupportedEncryption),
   -5 => const PdfEngineException(PdfEngineError.invalidArgument),
+  -6 => documentTooLarge,
+  -7 => const PdfEngineException(PdfEngineError.unreadable),
   _ => PdfEngineException(PdfEngineError.internal, 'engine error $code'),
 };
 
 int _check(int result) => result < 0 ? throw _failure(result) : result;
 
-void _checkLibrary() {
+/// Check before allocating a shared buffer or opening a path.
+void checkLibrary() {
   final int version;
   try {
     version = fpvAbiVersion();
@@ -47,15 +58,61 @@ void _checkLibrary() {
   }
 }
 
-/// Opens the document in native memory at [address], then frees that memory.
-final class OpenJob extends WorkerJob<OpenedDocument> {
-  /// Takes ownership of [length] bytes allocated with [malloc] at [address].
-  const OpenJob(this.address, this.length, this.password);
+/// Reads a file into a private native snapshot.
+final class SnapshotJob extends WorkerJob<int> {
+  /// Reads a snapshot from [path].
+  const SnapshotJob(this.path, {required this.temporary});
 
-  /// Address of the document.
+  /// Only the private Android content URI copy can be unlinked.
+  final bool temporary;
+
+  /// Local path.
+  final String path;
+
+  @override
+  int run() {
+    checkLibrary();
+    return using((Arena arena) {
+      final Uint8List name = utf8.encode(path);
+      final Pointer<Uint8> data = arena<Uint8>(name.length)
+        ..asTypedList(name.length).setAll(0, name);
+      final Uint8List? cache = Platform.isAndroid ? utf8.encode(Directory.systemTemp.path) : null;
+      final Pointer<Uint8> directory = cache == null
+          ? nullptr
+          : (arena<Uint8>(cache.length)..asTypedList(cache.length).setAll(0, cache));
+      final int result = fpvSnapshotPath(
+        data,
+        name.length,
+        directory,
+        cache?.length ?? 0,
+        temporary ? kTemporary : 0,
+      );
+      if (result == -7) {
+        throw PdfDocumentException(
+          PdfDocumentError.notFound,
+          'cannot create document: File is not readable at $path.',
+        );
+      }
+      return _check(result);
+    });
+  }
+}
+
+/// Opens a snapshot or shared engine buffer on a worker.
+final class OpenJob extends WorkerJob<OpenedDocument> {
+  /// The caller holds the buffer until the job completes.
+  const OpenJob.buffer(this.address, this.length, this.password) : snapshot = null;
+
+  /// Tries a password against a private copy.
+  const OpenJob.snapshot(this.snapshot, this.password) : address = 0, length = 0;
+
+  /// Native snapshot handle, if any.
+  final int? snapshot;
+
+  /// Address of the shared buffer.
   final int address;
 
-  /// Size of the document in bytes.
+  /// Size of the shared buffer.
   final int length;
 
   /// The password to try, if any.
@@ -63,35 +120,34 @@ final class OpenJob extends WorkerJob<OpenedDocument> {
 
   @override
   OpenedDocument run() {
-    final Pointer<Uint8> data = Pointer<Uint8>.fromAddress(address);
-    try {
-      _checkLibrary();
-      return using((Arena arena) {
-        Pointer<Uint8> secret = nullptr;
-        int secretLength = 0;
-        if (password case final String password) {
-          final Uint8List bytes = utf8.encode(password);
-          secretLength = bytes.length;
-          // Not null even when empty: null means no password was given.
-          secret = arena<Uint8>(secretLength + 1)..asTypedList(secretLength + 1).setAll(0, bytes);
-        }
-        final int handle = _check(fpvOpen(data, length, secret, secretLength));
-        try {
-          final int count = _check(fpvPageCount(handle));
-          final Pointer<Float> sizes = arena<Float>(count * 2 + 1);
-          _check(fpvPageSizes(handle, sizes, count * 2));
-          return (
-            handle: handle,
-            pageSizes: <Size>[for (int i = 0; i < count; i++) Size(sizes[i * 2], sizes[i * 2 + 1])],
-          );
-        } catch (_) {
-          fpvClose(handle);
-          rethrow;
-        }
-      });
-    } finally {
-      malloc.free(data);
-    }
+    checkLibrary();
+    return using((Arena arena) {
+      Pointer<Uint8> secret = nullptr;
+      int secretLength = 0;
+      if (password case final String password) {
+        final Uint8List bytes = utf8.encode(password);
+        secretLength = bytes.length;
+        // Not null even when empty: null means no password was given.
+        secret = arena<Uint8>(secretLength + 1)..asTypedList(secretLength + 1).setAll(0, bytes);
+      }
+      final int handle = _check(
+        snapshot == null
+            ? fpvOpenBuffer(Pointer<Uint8>.fromAddress(address), length, secret, secretLength)
+            : fpvOpenSnapshot(snapshot!, secret, secretLength),
+      );
+      try {
+        final int count = _check(fpvPageCount(handle));
+        final Pointer<Float> sizes = arena<Float>(count * 2 + 1);
+        _check(fpvPageSizes(handle, sizes, count * 2));
+        return (
+          handle: handle,
+          pageSizes: <Size>[for (int i = 0; i < count; i++) Size(sizes[i * 2], sizes[i * 2 + 1])],
+        );
+      } catch (_) {
+        fpvClose(handle);
+        rethrow;
+      }
+    });
   }
 }
 
@@ -111,13 +167,17 @@ final class CloseJob extends WorkerJob<void> {
 /// frees with [malloc]. Sending an address avoids copying the pixels.
 final class RenderJob extends WorkerJob<int> {
   /// Draws [request] from the document [handle].
-  const RenderJob(this.handle, this.request);
+  const RenderJob(this.handle, this.request, this.order);
 
   /// The document.
   final int handle;
 
   /// What to draw.
   final PdfRenderRequest request;
+
+  /// Counts the requests of the document. Two jobs can start in either order,
+  /// and the engine keeps the decoded scan of the latest request.
+  final int order;
 
   @override
   int run() {
@@ -137,6 +197,7 @@ final class RenderJob extends WorkerJob<int> {
           request.width,
           request.height,
           request.dark ? kRenderDark : 0,
+          order,
           pixels,
           length,
         ),

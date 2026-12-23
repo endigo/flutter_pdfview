@@ -62,6 +62,8 @@ class FakeEngine implements PdfEngine {
 
   /// Pages that cannot be drawn.
   final Set<int> brokenPages = <int>{};
+  PdfEngineError brokenPageError = PdfEngineError.internal;
+  int? maxRenderPixels;
 
   final List<String?> openedWith = <String?>[];
   final List<FakeDocument> documents = <FakeDocument>[];
@@ -140,8 +142,10 @@ class FakeRenderTask implements PdfRenderTask {
     await document.engine.renderGate?.future;
     if (cancelled) return null;
     if (document.closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
-    if (document.engine.brokenPages.contains(request.pageIndex)) {
-      throw const PdfEngineException(PdfEngineError.internal, 'broken page');
+    final int? limit = document.engine.maxRenderPixels;
+    if (document.engine.brokenPages.contains(request.pageIndex) ||
+        (limit != null && request.width * request.height > limit)) {
+      throw PdfEngineException(document.engine.brokenPageError, 'broken page');
     }
     return Uint8List(request.width * request.height * 4);
   }
@@ -157,11 +161,15 @@ class FakeDecoder {
   /// When set, decoding waits for it.
   Completer<void>? gate;
 
+  /// Thrown instead of returning an image.
+  Object? error;
+
   /// Whether images get their real size, which takes time and memory.
   bool realSize = false;
 
   Future<ui.Image> call(Uint8List pixels, int width, int height) async {
     await gate?.future;
+    if (error case final Object error) throw error;
     final ui.Image image = realSize ? solidImage(width, height) : solidImage(2, 2);
     images.add(image);
     return image;

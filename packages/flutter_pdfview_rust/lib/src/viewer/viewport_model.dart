@@ -61,6 +61,14 @@ class ViewportModel extends ChangeNotifier {
     );
   }
 
+  /// Forgets the arrangement, as before a document is open.
+  void clearLayout() {
+    _layout = null;
+    _pinnedPage = null;
+    _offset = Offset.zero;
+    notifyListeners();
+  }
+
   /// Replaces the arrangement, keeping the zoom and the place in the document.
   ///
   /// Does not notify: it runs while the widget tree is being laid out.
