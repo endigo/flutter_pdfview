@@ -1,5 +1,7 @@
 # flutter_pdfview_rust
 
+**[Documentation](https://endigo.github.io/flutter_pdfview/platforms/web-desktop/)** · **[Live demo](https://endigo.github.io/flutter_pdfview/demo/)**
+
 The web, macOS, Windows and Linux implementation of
 [`flutter_pdfview`](https://pub.dev/packages/flutter_pdfview).
 

@@ -1,5 +1,7 @@
 # flutter_pdfview_platform_interface
 
+**[Documentation](https://endigo.github.io/flutter_pdfview/project/architecture/)** · **[Live demo](https://endigo.github.io/flutter_pdfview/demo/)**
+
 The common platform interface for the [`flutter_pdfview`][pub] plugin.
 
 This package declares the interface that platform-specific implementations of
