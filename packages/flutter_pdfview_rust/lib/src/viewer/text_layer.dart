@@ -218,10 +218,10 @@ class TextLayer {
       if (clear) clearSelection();
     } else {
       unawaited(
-        selectedText().then((String? text) async {
+        selectedText().then((String? text) {
           if (text == null || _disposed || !_mayCopy) return;
+          unawaited(_copy(text));
           if (clear) clearSelection();
-          await _copy(text);
         }),
       );
     }
