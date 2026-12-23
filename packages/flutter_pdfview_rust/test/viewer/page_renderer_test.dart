@@ -95,31 +95,33 @@ void main() {
     rig.renderer.dispose();
   });
 
-  test('tall Android crops dispatch two adjoining bands before either finishes', () async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    final rig = Rig(pageSizes: const [ui.Size(595, 842)], size: const ui.Size(360, 800), ratio: 3)
-      ..update();
-    await rig.finish();
-    final gate = rig.engine.renderGate = Completer<void>();
-    rig.viewport.zoomTo(2.5, const ui.Offset(180, 400));
-    rig.update();
-    final requests = rig.document.tasks.skip(1).map((task) => task.request);
-    expect(requests, hasLength(2));
-    final top = requests.first;
-    final bottom = requests.last;
-    expect((top.x, top.width), (bottom.x, bottom.width));
-    expect(top.y + top.height, bottom.y);
-    expect(top.y, lessThanOrEqualTo(710));
-    expect(bottom.y + bottom.height, greaterThanOrEqualTo(3110));
-    gate.complete();
-    await rig.finish();
-    rig.viewport.scrollTo(rig.viewport.maxOffset);
-    rig.update();
-    await rig.finish();
-    expect(requests.where((r) => r.x == top.x && r.y == bottom.y), hasLength(1));
-    rig.renderer.dispose();
-  }, skip: kIsWeb);
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    test('tall crops dispatch two adjoining bands at once on ${platform.name}', () async {
+      debugDefaultTargetPlatformOverride = platform;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final rig = Rig(pageSizes: const [ui.Size(595, 842)], size: const ui.Size(360, 800), ratio: 3)
+        ..update();
+      await rig.finish();
+      final gate = rig.engine.renderGate = Completer<void>();
+      rig.viewport.zoomTo(2.5, const ui.Offset(180, 400));
+      rig.update();
+      final requests = rig.document.tasks.skip(1).map((task) => task.request);
+      expect(requests, hasLength(2));
+      final top = requests.first;
+      final bottom = requests.last;
+      expect((top.x, top.width), (bottom.x, bottom.width));
+      expect(top.y + top.height, bottom.y);
+      expect(top.y, lessThanOrEqualTo(710));
+      expect(bottom.y + bottom.height, greaterThanOrEqualTo(3110));
+      gate.complete();
+      await rig.finish();
+      rig.viewport.scrollTo(rig.viewport.maxOffset);
+      rig.update();
+      await rig.finish();
+      expect(requests.where((r) => r.x == top.x && r.y == bottom.y), hasLength(1));
+      rig.renderer.dispose();
+    }, skip: kIsWeb);
+  }
 
   test('a desktop zoom uses one tile and panning adds only adjacent tiles', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;

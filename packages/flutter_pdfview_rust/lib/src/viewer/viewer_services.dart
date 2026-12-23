@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../engine/engine.dart';
 import '../engine/engine_factory.dart';
+import 'phone.dart';
 
 /// What a viewer needs from outside, so that tests can replace it.
 class ViewerServices {
@@ -26,7 +27,15 @@ class ViewerServices {
   /// Opens a link outside the app and returns whether that worked.
   final Future<bool> Function(Uri url) openUrl;
 
-  static bool _deferUpload = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  static bool _canDefer = isPhone;
+
+  /// iOS takes the GPU from apps in the background. A deferred image that fails
+  /// to upload stays blank, while the other way waits. Flutter finishes the
+  /// uploads that started before.
+  static bool get _deferUpload =>
+      _canDefer &&
+      (defaultTargetPlatform != TargetPlatform.iOS ||
+          SchedulerBinding.instance.lifecycleState == AppLifecycleState.resumed);
 
   static Future<ui.Image> _decodePixels(Uint8List pixels, int width, int height) {
     if (_deferUpload) {
@@ -40,7 +49,7 @@ class ViewerServices {
       } on String catch (error) {
         // Flutter throws strings here, also when the device falls back to Skia.
         if (!error.contains('not implemented on Skia')) throw Exception(error);
-        _deferUpload = false;
+        _canDefer = false;
       }
     }
     final Completer<ui.Image> image = Completer<ui.Image>();

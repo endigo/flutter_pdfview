@@ -344,7 +344,7 @@ void main() {
       (WidgetTester tester) async {
         // On iOS the scale of a pair that fits can be well below 1.
         final bool iOS = defaultTargetPlatform == TargetPlatform.iOS;
-        scale = iOS ? 0.5 : 1;
+        scale = fitScale = iOS ? 0.5 : 1;
         await pumpReader(tester);
         await _nativeCallback(tester, viewIds.single, 'onRender', <String, Object?>{'pages': 3});
         await tester.pump();
@@ -356,7 +356,7 @@ void main() {
           viewCalls
               .where((MethodCall c) => c.method == 'setScale')
               .map((MethodCall c) => (c.arguments as Map<Object?, Object?>)['scale']),
-          iOS ? <Matcher>[equals(0.75), closeTo(1 / 3, 1e-9)] : <double>[1.5, 1],
+          iOS ? <double>[0.75, 0.5] : <double>[1.5, 1],
         );
       },
       variant: const TargetPlatformVariant(<TargetPlatform>{

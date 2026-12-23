@@ -13,6 +13,7 @@ or replaced without changing your code.
 | [`flutter_pdfview_platform_interface`](https://pub.dev/packages/flutter_pdfview_platform_interface) | The interface every implementation extends, the shared value types, and the method-channel implementation used on iOS and Android. |
 | [`flutter_pdfview_rust`](https://pub.dev/packages/flutter_pdfview_rust) | The web, macOS, Windows and Linux implementation: the hayro renderer in Rust, with a viewer in Dart. |
 | [`flutter_pdfview_android_rust`](https://pub.dev/packages/flutter_pdfview_android_rust) | Opt-in: that engine and viewer on Android. |
+| [`flutter_pdfview_ios_rust`](https://pub.dev/packages/flutter_pdfview_ios_rust) | Opt-in: that engine and viewer on iOS. |
 | [`flutter_pdfview_android_pdfium`](https://pub.dev/packages/flutter_pdfview_android_pdfium) | Opt-in: the 1.x PDFium engine on Android. |
 
 ## Renderers
@@ -22,7 +23,8 @@ or replaced without changing your code.
   (`pdf-viewer`, `pdf-document-service`) on Android's own PDF renderer, in Kotlin.
 - **Android (5.0+), opt-in:** [AndroidPdfViewer](https://github.com/barteksc/AndroidPdfViewer) and
   PDFium, in `flutter_pdfview_android_pdfium`.
-- **Web, macOS, Windows, Linux, and Android with `flutter_pdfview_android_rust`:**
+- **Web, macOS, Windows, Linux, and phones with `flutter_pdfview_android_rust` or
+  `flutter_pdfview_ios_rust`:**
   [hayro](https://github.com/LaurenzV/hayro), in Rust, as a native library or WebAssembly, drawn by
   a viewer written in Dart.
 

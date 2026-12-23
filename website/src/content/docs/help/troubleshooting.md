@@ -56,8 +56,8 @@ They are read when the view is created. Give the `PDFView` a new `Key`. See
 
 ### `ColorFiltered`, `ShaderMask` or `BackdropFilter` have no effect on iOS
 
-This is a Flutter platform-view limit; see
-[the workarounds](/platforms/ios/#flutter-effects-over-the-viewer).
+This is a Flutter platform-view limit. They work with the
+[Rust engine](/platforms/ios/#the-rust-engine); see also [the workarounds](/platforms/ios/#flutter-effects-over-the-viewer).
 
 ### A network document does not open on the web
 

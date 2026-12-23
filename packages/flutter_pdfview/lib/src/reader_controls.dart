@@ -57,8 +57,8 @@ class _PdfPageScrubberState extends State<PdfPageScrubber> {
 
 /// A Material menu of zoom factors relative to a reference scale.
 ///
-/// A fitted page has scale 1, except on iOS, where rotating or resizing the
-/// view changes its scale. There, multiply the chosen factor by
+/// A fitted page has scale 1, except with PDFKit on iOS, where rotating or
+/// resizing the view changes its scale. There, multiply the chosen factor by
 /// [PDFViewController.getFitScale] when it is chosen, rather than passing a
 /// [baseScale] read earlier:
 ///

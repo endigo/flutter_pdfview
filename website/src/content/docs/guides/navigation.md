@@ -35,12 +35,12 @@ Rust and PDFium engines, the web and desktop; elsewhere it jumps.
 ## Zoom scale
 
 `minZoom` and `maxZoom` are relative to the fitted page on every platform: `1.0` is fitted
-per `fitPolicy`. So are `getScale` and `setScale`, **except on iOS**. There they use PDFKit's
+per `fitPolicy`. So are `getScale` and `setScale`, **except with PDFKit on iOS**. There they use PDFKit's
 own scale, where `1.0` is one logical pixel per PDF point and a fitted page has another value.
 
 - Multiplying what `getScale` returns works everywhere.
-- To go to a fixed zoom, such as 200%, multiply by `getFitScale()`, which is 1 except on iOS:
-  `setScale(2 * await controller.getFitScale())`. On iOS, rotating or resizing the view
+- To go to a fixed zoom, such as 200%, multiply by `getFitScale()`, which is 1 except with PDFKit:
+  `setScale(2 * await controller.getFitScale())`. With PDFKit, rotating or resizing the view
   changes it, so ask when the zoom is chosen.
 - `setScale` stays within the zoom limits, except on the PDFium engine.
 - `setZoomLimits(minZoom, midZoom, maxZoom)` changes the limits after the view is created.

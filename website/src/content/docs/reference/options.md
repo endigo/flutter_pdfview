@@ -3,7 +3,8 @@ title: PDFView options
 description: Every PDFView parameter, which engines support it, and its default.
 ---
 
-With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* column.
+With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* column. With
+`flutter_pdfview_ios_rust`, so does iOS.
 
 | Name | Android (default) | Android ([PDFium](/platforms/android/)) | iOS | [Web and desktop](/platforms/web-desktop/) | Default |
 |:-----|:-----:|:-----:|:-----:|:-----:|:-----:|
@@ -101,7 +102,7 @@ previous document.
 ## Without a viewer
 
 [Pages as images](/guides/pages-as-images/) work on Android's default engine, iOS, the web, desktop
-and with `flutter_pdfview_android_rust`, but not with the PDFium engine.
+and with `flutter_pdfview_android_rust` or `flutter_pdfview_ios_rust`, but not with the PDFium engine.
 
 | `PdfDocument` | Default |
 |:-----|:-----|

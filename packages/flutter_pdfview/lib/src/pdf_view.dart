@@ -265,7 +265,7 @@ class PDFView extends StatefulWidget {
   /// Indicates whether or not the PDF viewer should show scroll indicators - scroll handles on
   /// Android and scrollbars elsewhere.
   ///
-  /// NB: on iOS, if [pageFling] is set to true, scroll indicators will not show.
+  /// NB: with PDFKit on iOS, if [pageFling] is set to true, scroll indicators will not show.
   final bool showScrollIndicators;
 
   /// The password for a password-protected PDF document. It can be nullable.
@@ -317,7 +317,7 @@ class PDFView extends StatefulWidget {
 
   /// Indicates whether or not the viewer snaps to a page after the user has scrolled to it.
   ///
-  /// If set to true, snapping is enabled. No effect on iOS.
+  /// If set to true, snapping is enabled. No effect with PDFKit on iOS.
   final bool pageSnap;
 
   /// Controls whether the PDF renderer uses anti-aliasing when compositing
@@ -398,7 +398,8 @@ class PDFView extends StatefulWidget {
   ///   ([#108](https://github.com/endigo/flutter_pdfview/issues/108)).
   /// - **Android** (default `androidx.pdf` engine): `false` clears any selection
   ///   and drops new ones as they appear, at runtime.
-  /// - **Web, desktop and `flutter_pdfview_android_rust`**: `false` clears any selection and prevents new ones.
+  /// - **Web, desktop, `flutter_pdfview_android_rust` and `flutter_pdfview_ios_rust`**: `false`
+  ///   clears any selection and prevents new ones.
   /// - **Android with `flutter_pdfview_android_pdfium`**: no selection UI, so
   ///   `false` only suppresses the long-press callback, applied on the next
   ///   document load.
@@ -411,8 +412,9 @@ class PDFView extends StatefulWidget {
   ///
   /// On Android's default `androidx.pdf` engine it removes Copy, Copy link and
   /// smart actions from the selection menu. On the web and desktop, and
-  /// with `flutter_pdfview_android_rust`, it disables the copy shortcut and removes Copy
-  /// from the menu. No effect with `flutter_pdfview_android_pdfium`, which has no selection.
+  /// with `flutter_pdfview_android_rust` and `flutter_pdfview_ios_rust`, it disables
+  /// the copy shortcut and removes Copy from the menu. No effect with
+  /// `flutter_pdfview_android_pdfium`, which has no selection.
   final bool enableCopy;
 
   /// Highlights and markers to draw on top of the pages, the last one uppermost.

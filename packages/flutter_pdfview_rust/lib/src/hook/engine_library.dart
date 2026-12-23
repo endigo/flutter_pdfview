@@ -17,23 +17,26 @@ const String _crate = 'flutter_pdfview_engine';
 /// Name of the library that holds the `@Native` bindings.
 const String kEngineAssetName = 'src/engine/ffi/bindings.dart';
 
-/// Key under which the hook of this package tells the one of
-/// `flutter_pdfview_android_rust` where the engine is.
+/// Key under which the hook of this package tells those of the packages for
+/// phones where the engine is.
 const String _packageRootKey = 'package_root';
 
 /// The Rust target to build for, or null where there is no engine library.
-String? rustTarget(OS os, Architecture architecture) => switch ((os, architecture)) {
-  (OS.macOS, Architecture.arm64) => 'aarch64-apple-darwin',
-  (OS.macOS, Architecture.x64) => 'x86_64-apple-darwin',
-  (OS.windows, Architecture.x64) => 'x86_64-pc-windows-msvc',
-  (OS.windows, Architecture.arm64) => 'aarch64-pc-windows-msvc',
-  (OS.linux, Architecture.x64) => 'x86_64-unknown-linux-gnu',
-  (OS.linux, Architecture.arm64) => 'aarch64-unknown-linux-gnu',
-  (OS.android, Architecture.arm64) => 'aarch64-linux-android',
-  (OS.android, Architecture.arm) => 'armv7-linux-androideabi',
-  (OS.android, Architecture.x64) => 'x86_64-linux-android',
-  _ => null,
-};
+String? rustTarget(OS os, Architecture architecture, {bool simulator = false}) =>
+    switch ((os, architecture)) {
+      (OS.iOS, Architecture.arm64) => simulator ? 'aarch64-apple-ios-sim' : 'aarch64-apple-ios',
+      (OS.iOS, Architecture.x64) => 'x86_64-apple-ios',
+      (OS.macOS, Architecture.arm64) => 'aarch64-apple-darwin',
+      (OS.macOS, Architecture.x64) => 'x86_64-apple-darwin',
+      (OS.windows, Architecture.x64) => 'x86_64-pc-windows-msvc',
+      (OS.windows, Architecture.arm64) => 'aarch64-pc-windows-msvc',
+      (OS.linux, Architecture.x64) => 'x86_64-unknown-linux-gnu',
+      (OS.linux, Architecture.arm64) => 'aarch64-unknown-linux-gnu',
+      (OS.android, Architecture.arm64) => 'aarch64-linux-android',
+      (OS.android, Architecture.arm) => 'armv7-linux-androideabi',
+      (OS.android, Architecture.x64) => 'x86_64-linux-android',
+      _ => null,
+    };
 
 /// The file name of the library for [target] in a release.
 String prebuiltFileName(String target, OS os) =>
@@ -42,14 +45,14 @@ String prebuiltFileName(String target, OS os) =>
 /// Adds the engine library for a desktop platform to [output].
 ///
 /// Phones get nothing: Android and iOS apps use the viewers in
-/// `flutter_pdfview`, unless `flutter_pdfview_android_rust` adds the library
-/// with [buildAndroidEngineLibrary].
+/// `flutter_pdfview`, unless `flutter_pdfview_android_rust` or
+/// `flutter_pdfview_ios_rust` adds the library.
 Future<void> buildEngineLibrary(BuildInput input, BuildOutputBuilder output) async {
   if (!input.config.buildCodeAssets) {
     return;
   }
   final OS os = input.config.code.targetOS;
-  if (os == OS.android) {
+  if (os == OS.android || os == OS.iOS) {
     output.metadata[_packageRootKey] = input.packageRoot.toFilePath();
   } else if (os == OS.macOS || os == OS.windows || os == OS.linux) {
     await _addLibrary(input, output, enginePackage: input.packageRoot, asset: kEngineAssetName);
@@ -58,8 +61,16 @@ Future<void> buildEngineLibrary(BuildInput input, BuildOutputBuilder output) asy
 
 /// Adds the engine library for Android to [output], on behalf of
 /// `flutter_pdfview_android_rust`.
-Future<void> buildAndroidEngineLibrary(BuildInput input, BuildOutputBuilder output) async {
-  if (!input.config.buildCodeAssets || input.config.code.targetOS != OS.android) {
+Future<void> buildAndroidEngineLibrary(BuildInput input, BuildOutputBuilder output) =>
+    _buildPhoneEngineLibrary(input, output, OS.android);
+
+/// Adds the engine library for iOS to [output], on behalf of
+/// `flutter_pdfview_ios_rust`.
+Future<void> buildIosEngineLibrary(BuildInput input, BuildOutputBuilder output) =>
+    _buildPhoneEngineLibrary(input, output, OS.iOS);
+
+Future<void> _buildPhoneEngineLibrary(BuildInput input, BuildOutputBuilder output, OS os) async {
+  if (!input.config.buildCodeAssets || input.config.code.targetOS != os) {
     return;
   }
   final Object? root = input.metadata['flutter_pdfview_rust'][_packageRootKey];
@@ -77,7 +88,11 @@ Future<void> _addLibrary(
 }) async {
   final CodeConfig code = input.config.code;
   final OS os = code.targetOS;
-  final String? target = rustTarget(os, code.targetArchitecture);
+  final String? target = rustTarget(
+    os,
+    code.targetArchitecture,
+    simulator: os == OS.iOS && code.iOS.targetSdk == IOSSdk.iPhoneSimulator,
+  );
   if (target == null) {
     throw UnsupportedError(
       '${input.packageName} does not support ${code.targetArchitecture} on $os yet.',
@@ -154,6 +169,11 @@ Future<File> _cargoBuild(
           'MACOSX_DEPLOYMENT_TARGET':
               '${code.macOS.deploymentVersion.major}.${code.macOS.deploymentVersion.minor}',
           // Flutter rewrites the install name to a longer one.
+          'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names',
+        },
+        if (code.targetOS == OS.iOS) ...<String, String>{
+          'IPHONEOS_DEPLOYMENT_TARGET':
+              '${code.iOS.deploymentVersion.major}.${code.iOS.deploymentVersion.minor}',
           'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names',
         },
         if (code.targetOS == OS.android) ...androidCargoEnvironment(code, target),

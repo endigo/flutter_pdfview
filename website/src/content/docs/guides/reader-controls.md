@@ -10,7 +10,7 @@ app; the viewer has no controls of its own.
 
 `PdfPageScrubber`, inside a Material surface, previews a page number while dragging and jumps
 once on release. `PdfZoomPresets` offers percentages of a reference scale. A fitted page has
-scale 1, except on iOS, where rotating or resizing the view changes it. `getFitScale()` tells
+scale 1, except with PDFKit on iOS, where rotating or resizing the view changes it. `getFitScale()` tells
 it at the moment it is asked, so multiply by it when a preset is chosen.
 
 ```dart

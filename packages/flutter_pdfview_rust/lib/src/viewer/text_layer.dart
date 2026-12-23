@@ -203,11 +203,13 @@ class TextLayer {
     return areas;
   }
 
+  bool get _mayCopy => options.enableCopy && options.enableTextSelection;
+
   /// Copies the selected text, if that is allowed. Returns whether it is.
   ///
   /// With [clear], nothing is selected afterwards.
   bool copySelection({bool clear = false}) {
-    if (!options.enableCopy || !options.enableTextSelection || selection.isEmpty) return false;
+    if (!_mayCopy || selection.isEmpty) return false;
     // A browser only lets a page write to the clipboard while it handles the
     // key press, so text that is already here must not wait.
     final String? loaded = selection.textIfLoaded(content.textOf);
@@ -216,10 +218,10 @@ class TextLayer {
       if (clear) clearSelection();
     } else {
       unawaited(
-        selectedText().then((String? text) async {
-          if (text == null || _disposed) return;
+        selectedText().then((String? text) {
+          if (text == null || _disposed || !_mayCopy) return;
+          unawaited(_copy(text));
           if (clear) clearSelection();
-          await _copy(text);
         }),
       );
     }

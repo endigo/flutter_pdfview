@@ -51,6 +51,15 @@ dart pub add 'flutter_pdfview_android_rust:{"path":"../../flutter_pdfview_androi
 flutter run --dart-define=PDFVIEW_ENGINE=rust   # or pdfium, with flutter_pdfview_android_pdfium
 ```
 
+On iOS the Rust engine needs the target of your iPhone or simulator:
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+cd packages/flutter_pdfview/example
+dart pub add 'flutter_pdfview_ios_rust:{"path":"../../flutter_pdfview_ios_rust"}'
+flutter run --dart-define=PDFVIEW_ENGINE=rust
+```
+
 Revert the `pubspec.yaml` change before committing.
 
 ## These docs

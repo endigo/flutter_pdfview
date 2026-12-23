@@ -20,6 +20,11 @@ Future<void> _wait(WidgetTester tester, bool Function() done, String reason) asy
   }
 }
 
+/// Which opt-in engine the example was built with; see text_layer_test.dart.
+const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
+
+final bool isPdfKit = Platform.isIOS && engine != 'rust';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -155,7 +160,6 @@ void main() {
     final PdfCapabilities caps = await controller!.getCapabilities();
     expect(caps.supportsSearch, await controller!.isTextLayerSupported());
     expect(caps.supportsOutline, await controller!.isOutlineSupported());
-    const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
     expect(caps.supportsHorizontalPaging, !Platform.isAndroid || engine != 'androidx');
     expect(caps.supportsDoublePage, !Platform.isAndroid || engine != 'pdfium');
     expect(caps.supportsRtl, !Platform.isAndroid || engine == 'rust');
@@ -169,7 +173,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 500));
     final double fit = await controller!.getFitScale();
-    expect(fit, Platform.isIOS ? isNot(1) : 1);
+    expect(fit, isPdfKit ? isNot(1) : 1);
     expect(await controller!.getScale(), closeTo(2 * fit, .05 * fit));
   });
 
@@ -212,7 +216,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     final double narrow = await controller!.getFitScale();
-    if (Platform.isIOS) {
+    if (isPdfKit) {
       expect(narrow, inInclusiveRange(.45 * wide, .75 * wide), reason: 'PDFKit fitted again');
       expect(
         await controller!.getScale(),

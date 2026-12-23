@@ -102,6 +102,16 @@ void main() {
     expect(rustTarget(OS.windows, Architecture.ia32), isNull);
   });
 
+  test('iPhones and simulators have their own libraries', () {
+    expect(rustTarget(OS.iOS, Architecture.arm64), 'aarch64-apple-ios');
+    expect(rustTarget(OS.iOS, Architecture.arm64, simulator: true), 'aarch64-apple-ios-sim');
+    expect(rustTarget(OS.iOS, Architecture.x64, simulator: true), 'x86_64-apple-ios');
+    expect(
+      prebuiltFileName('aarch64-apple-ios', OS.iOS),
+      'flutter_pdfview_engine-aarch64-apple-ios.dylib',
+    );
+  });
+
   test('phones get no library', () async {
     for (final OS os in <OS>[OS.android, OS.iOS]) {
       await testCodeBuildHook(
@@ -113,16 +123,22 @@ void main() {
     }
   });
 
-  test('flutter_pdfview_android_rust needs to know where the engine is', () async {
-    await expectLater(
-      testCodeBuildHook(
-        mainMethod: (List<String> args) => build(args, buildAndroidEngineLibrary),
-        targetOS: OS.android,
-        targetArchitecture: Architecture.arm64,
-        check: (_, _) {},
-      ),
-      throwsA(anything),
-    );
+  test('the packages for phones need to know where the engine is', () async {
+    for (final (OS os, Future<void> Function(BuildInput, BuildOutputBuilder) hook) in [
+      (OS.android, buildAndroidEngineLibrary),
+      (OS.iOS, buildIosEngineLibrary),
+    ]) {
+      await expectLater(
+        testCodeBuildHook(
+          mainMethod: (List<String> args) => build(args, hook),
+          targetOS: os,
+          targetArchitecture: Architecture.arm64,
+          check: (_, _) {},
+        ),
+        throwsA(anything),
+        reason: '$os',
+      );
+    }
   });
 
   test('the Android engine is linked with the NDK for 16 KB pages', () async {

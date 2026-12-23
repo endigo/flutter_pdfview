@@ -21,7 +21,7 @@ PDFView(
 | `getScreenshot` | Create a PNG of the contents of the PDFView and save to fileName. Returns an empty string on the web, which has no files | `String fileName` | `Future<String>` |
 | `getPosition` | Get the position of the top left of the PDF with respect to the origin (top left of PDFView) | - | `Future<Offset>` |
 | `getScale` | Get the PDF zoom value, for zooming | - | `Future<double>` |
-| `getFitScale` | The zoom value of a fitted page: 1, except on iOS, where it changes with rotation | - | `Future<double>` |
+| `getFitScale` | The zoom value of a fitted page: 1, except with PDFKit, where it changes with rotation | - | `Future<double>` |
 | `setPosition` | Set the position of the top left of the PDF with respect to the origin (top left of PDFView) | `Offset position` | `Future<bool>` |
 | `setScale` | Set the PDF zoom value, for zooming | `double scale` | `Future<bool>` |
 | `setZoomLimits` | Set the minimum, maximum and mid bounds of the zoom limits | `double minZoom, double midZoom, double maxZoom` | `Future<bool>` |
@@ -43,7 +43,7 @@ PDFView(
 ## Notes
 
 - Page indexes start at zero.
-- **Scale:** `getScale` and `setScale` are relative to the fitted page, except on iOS. Use
+- **Scale:** `getScale` and `setScale` are relative to the fitted page, except with PDFKit on iOS. Use
   `getFitScale` for a fixed zoom: see [Navigating and zooming](/guides/navigation/#zoom-scale).
 - **Unsupported features throw.** The text and outline methods throw `UnsupportedError` where
   the engine cannot do them, rather than return an empty result. Check

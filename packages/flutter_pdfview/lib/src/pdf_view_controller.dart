@@ -63,8 +63,8 @@ class PDFViewController {
 
   /// Returns the current zoom scale of the document.
   ///
-  /// A fitted page has scale 1, except on iOS, where this is PDFKit's scale:
-  /// logical pixels per PDF point.
+  /// A fitted page has scale 1, except with PDFKit on iOS, where this is its own
+  /// scale: logical pixels per PDF point.
   ///
   /// Waits for any pending [setScale] calls to settle first, so the returned
   /// value always reflects the latest requested scale.
@@ -72,7 +72,7 @@ class PDFViewController {
 
   /// The [getScale] of a page fitted to the view now, to zoom relative to it.
   ///
-  /// 1, except on iOS, where it is PDFKit's scale of a fitted page. That
+  /// 1, except with PDFKit on iOS, where it is its scale of a fitted page. That
   /// changes when the view is resized or rotated, so read it when it is needed:
   ///
   /// ```dart
@@ -122,9 +122,9 @@ class PDFViewController {
 
   /// Jumps to the zero-based [page] and returns whether the jump succeeded.
   ///
-  /// When [withAnimation] is true, the web, desktop, `flutter_pdfview_android_rust`
-  /// and `flutter_pdfview_android_pdfium` animate the scroll
-  /// ([#251](https://github.com/endigo/flutter_pdfview/pull/251)). iOS and
+  /// When [withAnimation] is true, the web, desktop, `flutter_pdfview_android_rust`,
+  /// `flutter_pdfview_ios_rust` and `flutter_pdfview_android_pdfium` animate the scroll
+  /// ([#251](https://github.com/endigo/flutter_pdfview/pull/251)). PDFKit and
   /// Android's default engine ignore the flag (instant jump). Defaults to
   /// `false` so existing callers keep the previous behaviour.
   Future<bool?> setPage(int page, {bool withAnimation = false}) =>

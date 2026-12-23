@@ -33,12 +33,11 @@ apps that only show PDFs stay small.
 ## One engine everywhere
 
 The [Rust engine](/project/architecture/) already draws the pages on the web and desktop, and is
-opt-in on Android. We want it to work the same on every platform, so that a feature works
+opt-in on Android and iOS. We want it to work the same on every platform, so that a feature works
 everywhere at once:
 
 - Speed close to PDFium on phones, for every kind of document
 - Correct shaping of Hindi and Thai in form fields
-- An opt-in package for iOS
 
 In the long term it could become the default on phones too, if it does as well there. It makes an
 app larger, so the system's renderers would stay available.

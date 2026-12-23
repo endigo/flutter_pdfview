@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -142,6 +144,27 @@ void main() {
     await viewer.controller!.updateSettings(<String, dynamic>{'enableCopy': true});
     await viewer.press(LogicalKeyboardKey.keyC, holding: control);
     expect(copied, hasLength(1));
+  });
+
+  testWidgets('enableCopy: false stops a copy that waits for text', (WidgetTester tester) async {
+    final FakeEngine engine = FakeEngine(
+      pageSizes: List<Size>.filled(50, const Size(400, 600)),
+      texts: <int, String>{for (int i = 0; i < 50; i++) i: 'secret'},
+    );
+    final ViewerTester viewer = ViewerTester(tester, engine: engine);
+    final List<String> copied = viewer.recordClipboard();
+    await viewer.pump();
+    await viewer.press(LogicalKeyboardKey.keyA, holding: control);
+    for (final bool allowed in <bool>[false, true]) {
+      await viewer.controller!.updateSettings(<String, dynamic>{'enableCopy': true});
+      engine.textGate = Completer<void>();
+      await viewer.press(LogicalKeyboardKey.keyC, holding: control);
+      expect(copied, isEmpty);
+      await viewer.controller!.updateSettings(<String, dynamic>{'enableCopy': allowed});
+      engine.textGate!.complete();
+      await tester.pumpAndSettle();
+      expect(copied, hasLength(allowed ? 1 : 0));
+    }
   });
 
   testWidgets('enableSwipe: false leaves the navigation keys alone', (WidgetTester tester) async {

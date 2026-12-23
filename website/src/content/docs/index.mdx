@@ -25,7 +25,7 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 ```yaml title="pubspec.yaml"
 dependencies:
-  flutter_pdfview: ^2.6.0
+  flutter_pdfview: ^2.7.0
 ```
 
 ```dart
@@ -34,8 +34,9 @@ PDFView(source: const PdfSource.asset('assets/manual.pdf'))
 
 <CardGrid>
 	<Card title="No engine to bundle on phones" icon="rocket">
-		PDFKit on iOS and Jetpack `androidx.pdf` on Android. Two
-		[opt-in engines](/platforms/android/) cover older Android versions and horizontal paging.
+		PDFKit on iOS and Jetpack `androidx.pdf` on Android. Opt-in engines
+		cover [older Android versions and horizontal paging](/platforms/android/), or draw pages the
+		same way [on iOS](/platforms/ios/#the-rust-engine) as everywhere else.
 	</Card>
 	<Card title="Open from anywhere" icon="document">
 		Assets, files, `content://` URIs, bytes and URLs, with
@@ -80,7 +81,8 @@ a page flip animation and an Arabic edition read from right to left. The
 
 | Platform | Renderer | Drawn as |
 |---|---|---|
-| iOS 13+ | PDFKit | Platform view |
+| iOS 13+ | PDFKit (default) | Platform view |
+| iOS 13+ | Rust engine, with [`flutter_pdfview_ios_rust`](/platforms/ios/#the-rust-engine) | Flutter widget |
 | Android 9+ | Jetpack `androidx.pdf` (default) | Platform view |
 | Android 7+ | Rust engine, with [`flutter_pdfview_android_rust`](/platforms/android/) | Flutter widget |
 | Android 5+ | PDFium, with [`flutter_pdfview_android_pdfium`](/platforms/android/) | Platform view |

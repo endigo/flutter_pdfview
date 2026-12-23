@@ -16,8 +16,9 @@ published, so a release has two steps.
    package and publishes it to pub.dev.
 
 Publish this package before a `flutter_pdfview` version that depends on it, and before
-`flutter_pdfview_android_rust`, which takes its library from the same engine release
-(tag `flutter_pdfview_android_rust-v<version>`).
+`flutter_pdfview_android_rust` and `flutter_pdfview_ios_rust`, which take their libraries from
+the same engine release (tags `flutter_pdfview_android_rust-v<version>` and
+`flutter_pdfview_ios_rust-v<version>`).
 
 Inside this repository the hook always builds the engine from `rust/` with
 cargo, so local changes take effect without a release. A macOS release build is
@@ -31,4 +32,10 @@ Android builds with `flutter_pdfview_android_rust` need the Android NDK and:
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+```
+
+iOS builds with `flutter_pdfview_ios_rust` need Xcode and the target of the iPhone or simulator:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
 ```
