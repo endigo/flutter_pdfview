@@ -347,6 +347,8 @@ class ViewerCore {
     _updateScheduled = false;
     if (_disposed || viewport.layout == null) return;
     _reportPage();
+    // Any callback can reload, which closes an unreadable document.
+    if (viewport.layout == null) return;
     final bool opening = _renderPending;
     if (_renderPending) {
       _renderPending = false;
@@ -359,6 +361,7 @@ class ViewerCore {
     } else {
       _reportDraw();
     }
+    if (viewport.layout == null) return;
     _renderViewport(opening: opening);
     _loadContent(linksToo: _settleTimer == null && !motion.isActive);
   }

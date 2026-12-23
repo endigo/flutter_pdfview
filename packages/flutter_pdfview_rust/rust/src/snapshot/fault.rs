@@ -129,7 +129,11 @@ fn previous_action() -> libc::sigaction {
     static USED: AtomicBool = AtomicBool::new(false);
     PREVIOUS
         .get()
-        .filter(|action| action.sa_flags & libc::SA_RESETHAND == 0 || !USED.swap(true, SeqCst))
+        .filter(|action| {
+            let one_shot =
+                action.sa_flags & libc::SA_RESETHAND != 0 && action.sa_sigaction != libc::SIG_IGN;
+            !one_shot || !USED.swap(true, SeqCst)
+        })
         .copied()
         .unwrap_or_else(default_action)
 }

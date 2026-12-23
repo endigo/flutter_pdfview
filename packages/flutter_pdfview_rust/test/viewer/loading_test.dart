@@ -192,4 +192,26 @@ void main() {
     expect(viewer.engine.documents, hasLength(2));
     expect(viewer.events.last, 'load 5');
   });
+
+  for (final String callback in <String>['onPageChanged', 'onDraw']) {
+    testWidgets('$callback can reload a file that changed', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      viewer.engine
+        ..brokenPages.add(0)
+        ..brokenPageError = PdfEngineError.unreadable;
+      await viewer.pump();
+      viewer.engine.brokenPages.clear();
+      void reload() {
+        viewer.onPageChanged = viewer.onDraw = null;
+        unawaited(viewer.controller!.reload());
+      }
+
+      callback == 'onDraw' ? viewer.onDraw = reload : viewer.onPageChanged = reload;
+      await viewer.controller!.setPage(2);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(viewer.engine.documents, hasLength(2));
+      expect(viewer.events.last, 'load 5');
+    });
+  }
 }

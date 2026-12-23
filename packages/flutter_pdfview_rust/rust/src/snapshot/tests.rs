@@ -581,11 +581,34 @@ mod shared {
             let dir = tempfile::tempdir().unwrap();
             let _input = shared(dir.path());
             unsafe { libc::raise(libc::SIGBUS) };
-            if CALLS.load(Relaxed) == 1 {
-                unsafe { libc::raise(libc::SIGBUS) };
+            assert_eq!(CALLS.load(Relaxed), 1);
+            let mut second = 0;
+            unsafe {
+                let fork = libc::fork();
+                if fork == 0 {
+                    libc::raise(libc::SIGBUS);
+                    libc::_exit(0);
+                }
+                assert_eq!(libc::waitpid(fork, &mut second, 0), fork);
             }
+            assert!(libc::WIFSIGNALED(second) && libc::WTERMSIG(second) == libc::SIGBUS);
         });
-        assert!(status.is_none_or(|status| status.signal() == Some(libc::SIGBUS)));
+        assert!(status.is_none_or(|status| status.success()));
+    }
+
+    #[test]
+    fn an_ignored_signal_stays_ignored() {
+        let status = in_child("an_ignored_signal_stays_ignored", || {
+            let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+            action.sa_sigaction = libc::SIG_IGN;
+            action.sa_flags = libc::SA_RESETHAND;
+            unsafe { libc::sigaction(libc::SIGBUS, &action, std::ptr::null_mut()) };
+            let dir = tempfile::tempdir().unwrap();
+            let _input = shared(dir.path());
+            unsafe { libc::raise(libc::SIGBUS) };
+            unsafe { libc::raise(libc::SIGBUS) };
+        });
+        assert!(status.is_none_or(|status| status.success()));
     }
 
     #[test]

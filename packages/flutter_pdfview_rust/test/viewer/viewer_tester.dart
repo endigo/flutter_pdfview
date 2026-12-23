@@ -26,6 +26,8 @@ class ViewerTester {
   final List<Uri> opened = <Uri>[];
   PdfViewPlatformController? controller;
   VoidCallback? onPageError;
+  VoidCallback? onPageChanged;
+  VoidCallback? onDraw;
   late PdfEngine Function() createEngine = () => engine;
 
   static const Size viewSize = Size(400, 600);
@@ -33,7 +35,10 @@ class ViewerTester {
   late final PdfViewCallbacks callbacks = PdfViewCallbacks(
     onRender: (int? pages) => events.add('render $pages'),
     onLoadComplete: (int? pages) => events.add('load $pages'),
-    onPageChanged: (int? page, int? total) => events.add('page $page/$total'),
+    onPageChanged: (int? page, int? total) {
+      events.add('page $page/$total');
+      onPageChanged?.call();
+    },
     onError: (dynamic error) => events.add('error $error'),
     onPageError: (int? page, dynamic error) {
       events.add('pageError $page $error');
@@ -41,7 +46,10 @@ class ViewerTester {
     },
     onPasswordRequired: (PDFPasswordFailure failure) => events.add('password ${failure.name}'),
     onLinkHandler: (String? uri) => events.add('link $uri'),
-    onDraw: (double x, double y, double scale) => draws.add((x, y, scale)),
+    onDraw: (double x, double y, double scale) {
+      draws.add((x, y, scale));
+      onDraw?.call();
+    },
     onTap: () => events.add('tap'),
     onPageTap: (int page, Offset position) => pageTaps.add((page, position)),
     onTextSelectionChanged: (String? text) => events.add('selection $text'),
