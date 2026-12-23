@@ -75,14 +75,18 @@ documents, add this to `macos/Runner/DebugProfile.entitlements` and
 ## Limitations
 
 - PDFs can be up to 1 GiB, or 512 MiB on 32-bit Android and the web.
-- Large local files stay on disk. The open document normally stays intact when the file changes or is
-  deleted. If the original bytes cannot be kept, for example because the disk is full, the document
-  reports an error instead. Assets, bytes and everything on the web are held in memory.
-- On Android and Linux, a file of 128 MB or more is read in place where the system allows it, instead
-  of being copied first. A program that writes to the file while it is open waits until the engine has
-  copied it, which can take seconds. Do that away from the main thread, or save to a new file and
-  rename it. On Android, Linux and Windows, files from 128 MiB need as much free space in the
-  cache folder; without it, the file is read into memory.
+- Large local files stay on disk. The open document stays intact when the file is renamed, replaced or
+  deleted. Assets, bytes and everything on the web are held in memory.
+- On Android and Linux, a file of 128 MB or more is read in place. If another program changes it while
+  it is open, `onError` reports that once, and `reload()` opens the new version. A file in your app's
+  own storage, or on Linux any file of yours on a local disk, is copied before the change instead, so
+  the document stays intact. The program that writes waits for that copy, which can take seconds: do it
+  away from the main thread, or save to a new file and rename it.
+- Windows copies a file of that size when it is opened. Android and Linux do so if another program is
+  already writing to it. The copy needs as much free space in the cache folder; without it, the file is
+  read into memory.
+- On Android and Linux, start a crash reporter for native code before you open a large PDF. Otherwise
+  it can report a crash when another program shortens the file, and later large files are copied.
 - A search stops after 100,000 matches.
 - Blend modes inside isolated or knockout transparency groups may look different
   from other viewers.

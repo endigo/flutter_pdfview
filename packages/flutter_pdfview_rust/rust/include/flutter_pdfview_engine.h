@@ -37,7 +37,9 @@ int32_t fpv_open(const uint8_t *data, size_t len, const uint8_t *password, size_
  * fpv_free afterwards on success or failure. The document holds its own reference. */
 int32_t fpv_open_buffer(const uint8_t *data, size_t len, const uint8_t *password, size_t password_len);
 /* Reads a snapshot of a regular file. UTF-8 paths, no terminator. Null cache
- * selects the system default. FPV_ERR_FILE on wasm. Normally flags must be 0.
+ * selects the system default. Linux and Android read a large file in place.
+ * If it changes and cannot be kept, every call on the document returns
+ * FPV_ERR_FILE. FPV_ERR_FILE on wasm. Normally flags must be 0.
  * FPV_TEMPORARY grants permission to unlink an exclusively owned private copy
  * with no other writers. Caller removes it if it still exists upon return. */
 #define FPV_TEMPORARY 1u
