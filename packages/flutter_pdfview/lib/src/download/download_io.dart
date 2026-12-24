@@ -68,18 +68,16 @@ Future<String?> _download(
   required Duration? idleTimeout,
   required bool Function() isCancelled,
 }) async {
+  Future<T> inTime<T>(Future<T> step) => idleTimeout == null ? step : step.timeout(idleTimeout);
   await Directory(directory).create(recursive: true);
   final int id = _nextDownloadId++;
   final File file = File(
     '$directory/download_${DateTime.now().microsecondsSinceEpoch}_${id}_${url.hashCode.toUnsigned(32)}.pdf',
   );
   try {
-    final HttpClientRequest request = await client.getUrl(url);
+    final HttpClientRequest request = await inTime(client.getUrl(url));
     headers?.forEach(request.headers.set);
-    final Future<HttpClientResponse> answer = request.close();
-    final HttpClientResponse response = await (idleTimeout == null
-        ? answer
-        : answer.timeout(idleTimeout));
+    final HttpClientResponse response = await inTime(request.close());
     final int status = response.statusCode;
     if (status != HttpStatus.notModified && (status < 200 || status >= 300)) {
       throw _HttpStatusException(status, url);

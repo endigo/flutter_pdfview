@@ -245,6 +245,26 @@ void main() {
     expect(await open(), '%PDF-1.4 first');
   });
 
+  test('a proxy that never answers does not keep the saved document away', () async {
+    headers['cache-control'] = 'no-cache';
+    await open(cacheKey: 'a');
+    final ServerSocket proxy = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final StreamSubscription<Socket> silent = proxy.listen((_) {});
+    final PdfSource source = PdfSource.network(
+      Uri.parse('https://example.com/a.pdf'),
+      cacheKey: 'a',
+      cache: PdfDownloadCache.persistent(name: name),
+    );
+    final PdfDocument document = await HttpOverrides.runZoned(
+      () => PdfDocument.open(source),
+      findProxyFromEnvironment: (_, _) => 'PROXY 127.0.0.1:${proxy.port}',
+    );
+    expect(File(platform.opened.last.filePath!).readAsStringSync(), '%PDF-1.4 first');
+    await document.close();
+    await silent.cancel();
+    await proxy.close();
+  });
+
   test('a refusal also counts for a request that fails later', () async {
     headers['cache-control'] = 'no-cache';
     await open();

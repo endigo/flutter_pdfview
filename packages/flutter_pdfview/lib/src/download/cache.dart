@@ -58,10 +58,10 @@ final class PdfDownloadCache {
 
   /// Removes all documents and prevents pending requests from refilling the cache.
   ///
-  /// Completes when the files are deleted, apart from those of open documents:
-  /// they go when the document closes. A [PdfDownloadCache.persistent] cache throws
-  /// if it could not delete everything. Those files are not used again, and calling
-  /// this again retries.
+  /// Completes when the files are deleted, apart from those of open documents and
+  /// of documents that are still loading: they go when the document closes. A
+  /// [PdfDownloadCache.persistent] cache throws if it could not delete everything.
+  /// Those files are not used again, and calling this again retries.
   Future<void> clear() => _store.clear();
 
   @override

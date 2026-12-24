@@ -102,7 +102,7 @@ Give each signed-in user a `name` of their own, and call
 the device could open the documents of the last one. The files are not encrypted.
 
 `clear()` throws if it could not delete everything; call it again to retry. The file of a document
-that is still open is deleted when that document closes, so close it first.
+that is still open or loading is deleted when that document closes, so close it first.
 :::
 
 ### Moving from flutter_cached_pdfview
