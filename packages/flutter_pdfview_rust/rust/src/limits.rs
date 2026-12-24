@@ -57,7 +57,7 @@ pub(super) fn content(page: &Page<'_>, decoded: &AtomicUsize) -> Result<(), i32>
     let stream = page.page_stream().unwrap_or_default();
     decoded.fetch_add(stream.len(), Ordering::Relaxed);
     let mut forms = Forms::default();
-    let mut total = forms.operations(stream, page.resources(), 0)?;
+    let mut total = 0u64;
     let annots = page.raw().get::<Array<'_>>(b"Annots").unwrap_or_default();
     for annot in annots.filter_iter::<Dict<'_>>() {
         let normal =
@@ -72,6 +72,12 @@ pub(super) fn content(page: &Page<'_>, decoded: &AtomicUsize) -> Result<(), i32>
             total = total.saturating_add(forms.form(&form, page.resources(), 0)?);
         }
     }
+    // An operator takes at least a byte, so most pages need no count.
+    let most = total.saturating_add(stream.len() as u64);
+    if page.resources().x_objects.is_empty() && most <= MAX_OPERATIONS {
+        return Ok(());
+    }
+    total = total.saturating_add(forms.operations(stream, page.resources(), 0)?);
     if total > MAX_OPERATIONS {
         return Err(ERR_INVALID);
     }
@@ -157,6 +163,30 @@ impl Forms {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn annotations_that_multiply_are_refused_on_a_page_without_objects() {
+        let mut file = String::from(
+            "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+             2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+             3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Annots[<</Type/Annot\
+             /Subtype/Stamp/Rect[0 0 9 9]/AP<</N 4 0 R>>>>]>>endobj\n",
+        );
+        for id in 4..12 {
+            let uses = "/F Do ".repeat(10);
+            file += &format!(
+                "{id} 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</XObject\
+                 <</F {} 0 R>>>>/Length {}>>stream\n{uses}\nendstream endobj\n",
+                id + 1,
+                uses.len()
+            );
+        }
+        file += "12 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 9 9]/Length 8>>stream\n\
+                 q Q q Q \nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF";
+        let pdf = Pdf::new(file.into_bytes()).unwrap();
+        let result = content(&pdf.pages()[0], &AtomicUsize::new(0));
+        assert_eq!(result, Err(ERR_INVALID));
+    }
 
     fn page_with(content: &[u8]) -> Pdf {
         let mut file = format!(
