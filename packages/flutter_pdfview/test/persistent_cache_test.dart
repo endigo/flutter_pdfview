@@ -346,6 +346,36 @@ void main() {
     expect(savedFiles(), isEmpty);
   });
 
+  test('a refusal from before clear leaves the document of a new sign-in alone', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    await openBehind(
+      early: (HttpResponse response) => response.write('%PDF-1.4 old'),
+      between: () async {
+        await PdfDownloadCache.persistent(name: name).clear();
+        before = (int request) => Future<void>.value();
+        expect(await open(), '%PDF-1.4 new');
+      },
+      then: (HttpResponse response) => response.write('%PDF-1.4 new'),
+      late: (HttpResponse response) => response.statusCode = 403,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(savedFiles(), hasLength(1));
+  });
+
+  test('a 304 without a cache is an error', () async {
+    answer = (HttpRequest request) => request.response.statusCode = HttpStatus.notModified;
+    await expectLater(
+      PdfDocument.open(
+        PdfSource.network(
+          Uri.parse('$origin/a.pdf'),
+          headers: const <String, String>{'If-None-Match': '"1"'},
+        ),
+      ),
+      refusedWith('304'),
+    );
+  });
+
   test('a refusal removes the document that another request saved meanwhile', () async {
     headers['cache-control'] = 'no-cache';
     await open();

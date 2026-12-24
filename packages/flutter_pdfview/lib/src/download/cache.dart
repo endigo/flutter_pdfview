@@ -214,11 +214,8 @@ final class _PdfStore {
     return _save();
   }
 
-  /// Forgets the document of [key], and keeps running requests from bringing it back.
-  Future<void> refuse(String key) {
-    refusals.update(key, (int count) => count + 1, ifAbsent: () => 1);
-    return forget(key);
-  }
+  /// Keeps running requests from saving or showing what they know about [key].
+  void refuse(String key) => refusals.update(key, (int count) => count + 1, ifAbsent: () => 1);
 
   Future<void> _save() async {
     try {
@@ -373,7 +370,9 @@ Future<_DownloadedPdf> _loadPdf(
       onProgress: onProgress,
     );
     onStart(download);
-    return _DownloadedPdf((await download.path)!);
+    final String? path = await download.path;
+    if (path == null) throw StateError('HTTP 304 while downloading the PDF');
+    return _DownloadedPdf(path);
   }
 
   // The cache has its own conditions, for the document that it holds.
@@ -412,6 +411,7 @@ Future<_DownloadedPdf> _loadPdf(
 
   final String resource = _resourceOf(source.url);
   final bool isSameResource = saved?.resource == resource;
+  bool isRetry = false;
   try {
     String? cacheControl;
     String? etag;
@@ -446,6 +446,7 @@ Future<_DownloadedPdf> _loadPdf(
         unawaited(saved!.release());
         saved = null;
         if (isCleared()) throw StateError('The document was refused');
+        isRetry = true;
         return await _loadPdf(
           source,
           onStart: onStart,
@@ -487,8 +488,13 @@ Future<_DownloadedPdf> _loadPdf(
     }
     return pdf;
   } catch (error) {
+    if (isRetry) rethrow;
     final int? status = httpStatusOf(error);
-    if (status == 403 || status == 404 || status == 410) await store.refuse(key);
+    if (status == 403 || status == 404 || status == 410) {
+      store.refuse(key);
+      // After clear(), the document can belong to a new sign-in.
+      if (!isCleared()) await store.forget(key);
+    }
     if (saved == null) rethrow;
     final bool isFinal = status != null && status < 500 && status != 408 && status != 429;
     unawaited(saved.release());
