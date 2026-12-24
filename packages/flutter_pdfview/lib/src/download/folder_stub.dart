@@ -8,12 +8,13 @@ final class PdfFolder {
   /// The absolute path.
   String get path => throw UnsupportedError('No files');
 
-  /// The contents of the index, or null without a readable one.
+  /// The contents of the index, or null if it is missing or damaged.
   Future<Object?> readIndex() => throw UnsupportedError('No files');
 
   /// Replaces the index.
   Future<void> writeIndex(Object index) => throw UnsupportedError('No files');
 
-  /// Deletes every document whose file name is not in [names].
-  Future<void> keepOnly(Set<String> names) => throw UnsupportedError('No files');
+  /// Deletes every document whose file name is not in [names]. Returns the paths
+  /// of those that it could not delete.
+  Future<List<String>> keepOnly(Set<String> names) => throw UnsupportedError('No files');
 }

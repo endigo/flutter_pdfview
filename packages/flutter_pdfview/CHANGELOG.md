@@ -10,6 +10,8 @@ Downloads that stay on the device.
   signed URLs and renewed tokens
 - `PdfDownloadCache.clear` returns a `Future` that completes when the files are deleted, apart from
   those of open documents, which go when the document closes
+- `PdfDownloadCache` counts the time that a document already spent in a CDN (`Age`), and a slow download
+  no longer replaces a newer one
 - New dependencies: `path_provider` and `crypto`
 - The documentation says that Android apps need the `INTERNET` permission in their main manifest for
   `PdfSource.network`. The example app has it in release builds now

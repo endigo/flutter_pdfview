@@ -16,7 +16,7 @@ PdfDownload startDownloadToTemporaryFile(
   Uri url, {
   Map<String, String>? headers,
   void Function(int received, int? total)? onProgress,
-  void Function(String? Function(String name) header)? onHeaders,
+  void Function(Uri servedBy, String? Function(String name) header)? onHeaders,
   String? directory,
   Duration? connectionTimeout,
   Duration? idleTimeout,

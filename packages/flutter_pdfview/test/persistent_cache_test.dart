@@ -414,8 +414,96 @@ void main() {
     expect(await open(), '%PDF-1.4 second');
   });
 
-  test('conditions in the headers of the app are not sent', () async {
-    await open(headers: <String, String>{'If-None-Match': '"mine"', 'X-App': 'yes'});
+  test('a slow download does not replace a newer document', () async {
+    final Object result = await openBehind(
+      early: (HttpResponse response) => response
+        ..headers.set('cache-control', 'max-age=60')
+        ..write('%PDF-1.4 second'),
+      late: (HttpResponse response) => response
+        ..headers.set('cache-control', 'max-age=60')
+        ..write('%PDF-1.4 late'),
+    );
+    expect(result, '%PDF-1.4 late');
+    expect(await open(), '%PDF-1.4 second');
+    expect(requests, hasLength(2));
+  });
+
+  test('a slow download is not saved after a newer no-store', () async {
+    await openBehind(
+      early: (HttpResponse response) => response
+        ..headers.set('cache-control', 'no-store')
+        ..write('%PDF-1.4 second'),
+      late: (HttpResponse response) => response
+        ..headers.set('cache-control', 'max-age=60')
+        ..write('%PDF-1.4 late'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(savedFiles(), isEmpty);
+  });
+
+  test('a slow "unchanged" does not replace a newer policy', () async {
+    headers = <String, String>{'cache-control': 'no-cache', 'etag': '"1"'};
+    await open();
+    void Function(HttpResponse) unchanged(String policy) =>
+        (HttpResponse response) => response
+          ..statusCode = HttpStatus.notModified
+          ..headers.set('cache-control', policy);
+    final Object result = await openBehind(
+      early: unchanged('no-cache'),
+      late: unchanged('max-age=60'),
+    );
+    expect(result, '%PDF-1.4 first');
+    await open();
+    expect(requests, hasLength(4), reason: 'no-cache means asking every time');
+  });
+
+  test('"unchanged" from another redirect target does not count', () async {
+    String target = 'first';
+    answer = (HttpRequest request) {
+      final HttpResponse response = request.response;
+      if (request.uri.path == '/latest.pdf') {
+        response.statusCode = HttpStatus.found;
+        response.headers.set('location', '/$target.pdf');
+        return;
+      }
+      response.headers
+        ..set('cache-control', 'no-cache')
+        ..set('etag', '"1"');
+      if (request.headers.value('if-none-match') == '"1"') {
+        response.statusCode = HttpStatus.notModified;
+      } else {
+        response.write('%PDF-1.4 $target');
+      }
+    };
+    expect(await open(path: 'latest.pdf'), '%PDF-1.4 first');
+    expect(await open(path: 'latest.pdf'), '%PDF-1.4 first');
+    expect(requests, hasLength(4), reason: 'the first target was asked whether it changed');
+    target = 'second';
+    final List<String> together = await Future.wait(<Future<String>>[
+      open(path: 'latest.pdf'),
+      open(path: 'latest.pdf'),
+    ]);
+    expect(together, everyElement('%PDF-1.4 second'));
+  });
+
+  test('time that a document spent in a CDN counts', () async {
+    headers['age'] = '60';
+    await open();
+    await open();
+    expect(requests, hasLength(2));
+  });
+
+  test('a cacheKey is not mistaken for the URL of another document', () async {
+    await open(path: 'a.pdf');
+    await open(path: 'b.pdf', cacheKey: '$origin/a.pdf');
+    expect(requests, hasLength(2));
+  });
+
+  test('conditions and ranges in the headers of the app are not sent', () async {
+    await open(
+      headers: <String, String>{'If-None-Match': '"mine"', 'Range': 'bytes=0-9', 'X-App': 'yes'},
+    );
+    expect(requests.single.value('range'), isNull);
     expect(requests.single.value('if-none-match'), isNull);
     expect(requests.single.value('x-app'), 'yes');
   });
@@ -524,8 +612,7 @@ void main() {
   test('clear works again once the folder can be opened', () async {
     await open();
     await restart();
-    File('${folderOf(name).path}/orphan.pdf').writeAsStringSync('%PDF');
-    await Process.run('chmod', <String>['500', folderOf(name).path]);
+    await Process.run('chmod', <String>['000', folderOf(name).path]);
     final PdfDownloadCache cache = PdfDownloadCache.persistent(name: name);
     final PdfDocument opened = await PdfDocument.open(
       PdfSource.network(Uri.parse('$origin/a.pdf'), cache: cache),
@@ -538,6 +625,48 @@ void main() {
     expect(savedFiles(), isEmpty);
     expect(file.existsSync(), isTrue, reason: 'it is still open');
     await opened.close();
+  }, skip: Platform.isWindows);
+
+  test('two calls of clear both wait until the folder can be opened', () async {
+    await open();
+    await restart();
+    await Process.run('chmod', <String>['000', folderOf(name).path]);
+    await open();
+    await Process.run('chmod', <String>['700', folderOf(name).path]);
+    final PdfDownloadCache cache = PdfDownloadCache.persistent(name: name);
+    final Future<void> first = cache.clear();
+    await cache.clear();
+    expect(savedFiles(), isEmpty);
+    await first;
+  }, skip: Platform.isWindows);
+
+  test('a file that cannot be deleted at the start does not hide a refusal', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    await restart();
+    File('${folderOf(name).path}/orphan.pdf').writeAsStringSync('%PDF');
+    answer = (HttpRequest request) => request.response.statusCode = 403;
+    await IOOverrides.runZoned(
+      () => expectLater(open(), refusedWith('403')),
+      createFile: (String path) => path.endsWith('orphan.pdf')
+          ? _SlowlyDeletedFile(Future<File>.error(const FileSystemException('busy')))
+          : Zone.root.run(() => File(path)),
+    );
+    await restart();
+    await server.close(force: true);
+    await expectLater(open(), throwsA(isA<PdfDocumentException>()));
+  });
+
+  test('a list that cannot be read now does not cost the documents', () async {
+    await open();
+    await restart();
+    String index() => '${folderOf(name).path}/index.json';
+    await server.close(force: true);
+    await Process.run('chmod', <String>['000', index()]);
+    await expectLater(open(), throwsA(isA<PdfDocumentException>()));
+    await Process.run('chmod', <String>['600', index()]);
+    await restart();
+    expect(await open(), '%PDF-1.4 first');
   }, skip: Platform.isWindows);
 
   test('clear reports files that it could not delete, and can be repeated', () async {

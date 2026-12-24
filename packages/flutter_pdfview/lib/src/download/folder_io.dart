@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'download_io.dart';
+
 /// A folder for saved documents, inside the cache folder of the app.
 final class PdfFolder {
   PdfFolder._(this.path);
@@ -20,11 +22,11 @@ final class PdfFolder {
 
   File get _index => File('$path/index.json');
 
-  /// The contents of the index, or null without a readable one.
+  /// The contents of the index, or null if it is missing or damaged.
   Future<Object?> readIndex() async {
     try {
-      return jsonDecode(await _index.readAsString());
-    } on FileSystemException {
+      return jsonDecode(utf8.decode(await _index.readAsBytes()));
+    } on PathNotFoundException {
       return null;
     } on FormatException {
       return null;
@@ -38,11 +40,19 @@ final class PdfFolder {
     await next.rename(_index.path);
   }
 
-  /// Deletes every document whose file name is not in [names].
-  Future<void> keepOnly(Set<String> names) async {
+  /// Deletes every document whose file name is not in [names]. Returns the paths
+  /// of those that it could not delete.
+  Future<List<String>> keepOnly(Set<String> names) async {
+    final List<String> undeleted = <String>[];
     await for (final FileSystemEntity file in Directory(path).list()) {
       final String name = file.uri.pathSegments.last;
-      if (file is File && name.endsWith('.pdf') && !names.contains(name)) await file.delete();
+      if (file is! File || !name.endsWith('.pdf') || names.contains(name)) continue;
+      try {
+        await deleteFile('$path/$name');
+      } on FileSystemException {
+        undeleted.add('$path/$name');
+      }
     }
+    return undeleted;
   }
 }

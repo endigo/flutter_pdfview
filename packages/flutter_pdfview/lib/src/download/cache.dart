@@ -92,6 +92,12 @@ final class _PdfStore {
   Object? _openError;
   Future<void> _saving = Future<void>.value();
 
+  /// How many downloads were started since the app started.
+  int requests = 0;
+
+  /// Which of [requests] last decided what is kept of each document.
+  final Map<String, int> decisions = <String, int>{};
+
   /// How often the server refused each document since the app started.
   final Map<String, int> refusals = <String, int>{};
 
@@ -120,14 +126,17 @@ final class _PdfStore {
               ..expiresAt = DateTime.fromMillisecondsSinceEpoch(expires)
               ..lifetime = Duration(milliseconds: lifetime)
               ..resource = entry['resource'] as String?
+              ..servedBy = entry['servedBy'] as String?
               ..etag = entry['etag'] as String?
               ..lastModified = entry['lastModified'] as String?;
           }
         }
       }
-      await opened.keepOnly(<String>{
-        for (final _DownloadedPdf pdf in restored.values) pdf.fileName,
-      });
+      _DownloadedPdf._undeleted.addAll(
+        await opened.keepOnly(<String>{
+          for (final _DownloadedPdf pdf in restored.values) pdf.fileName,
+        }),
+      );
       for (final MapEntry<String, _DownloadedPdf>(:String key, value: _DownloadedPdf pdf)
           in restored.entries) {
         unawaited(evict(key));
@@ -150,8 +159,9 @@ final class _PdfStore {
     if (_openError != null) {
       _openError = null;
       _opening = null;
-      await open();
     }
+    // Another call can be opening it again already.
+    await open();
     final List<_DownloadedPdf> removed = entries.values.toList();
     entries.clear();
     if (_openError case final Object error) {
@@ -234,6 +244,7 @@ final class _PdfStore {
             'expires': pdf.expiresAt.millisecondsSinceEpoch,
             'lifetime': pdf.lifetime.inMilliseconds,
             'resource': pdf.resource,
+            'servedBy': pdf.servedBy,
             'etag': pdf.etag,
             'lastModified': pdf.lastModified,
           },
@@ -258,8 +269,11 @@ final class _DownloadedPdf {
   /// How long the last answer of the server made this fresh.
   late Duration lifetime;
 
-  /// Which resource [etag] and [lastModified] belong to, see [_resourceOf].
+  /// Which resource this was requested as, see [_resourceOf].
   String? resource;
+
+  /// Which resource answered, after redirects. [etag] and [lastModified] are its own.
+  String? servedBy;
 
   /// What the server calls this version of the document.
   String? etag;
@@ -312,13 +326,14 @@ String _digest(Object value) => sha256.convert(utf8.encode(jsonEncode(value))).t
 /// and headers and URLs can hold secrets.
 String _cacheKeyOf(NetworkPdfSource source) {
   final String? key = source.cacheKey;
-  if (key != null) return _digest(<String>[key]);
+  if (key != null) return _digest(<String>['key', key]);
   final Map<String, String> headers = <String, String>{
     for (final MapEntry<String, String>(:String key, :String value)
         in (source.headers ?? const <String, String>{}).entries)
       key.toLowerCase(): value,
   };
   return _digest(<String>[
+    'url',
     '${source.url}',
     for (final String name in headers.keys.toList()..sort()) ...<String>[name, headers[name]!],
   ]);
@@ -330,11 +345,12 @@ String _cacheKeyOf(NetworkPdfSource source) {
 /// can outlive a move to another one.
 String _resourceOf(Uri url) => _digest(<String>[url.replace(query: '', fragment: '').toString()]);
 
-/// How long a response with [cacheControl] stays fresh, at most [limit].
+/// How long a response with [cacheControl] stays fresh, at most [limit]. It was
+/// already kept for [age] seconds on the way, for example by a CDN.
 ///
 /// Null when it must not be kept (`no-store`), and zero when it must be checked
 /// each time: `no-cache`, or a `max-age` that is zero, negative or not a number.
-Duration? _cacheLifetime(Duration limit, String? cacheControl) {
+Duration? _cacheLifetime(Duration limit, String? cacheControl, String? age) {
   Duration lifetime = limit;
   for (final String directive in (cacheControl ?? '').toLowerCase().split(',')) {
     final List<String> parts = directive.trim().split('=');
@@ -347,7 +363,9 @@ Duration? _cacheLifetime(Duration limit, String? cacheControl) {
         final int seconds =
             (parts.length == 2 ? int.tryParse(parts.last.replaceAll('"', '').trim()) : null) ?? 0;
         // Whole durations: a 1500 ms limit under max-age=1 keeps 1 s, not 1500 ms.
-        final Duration maxAge = Duration(seconds: math.max(0, seconds));
+        final Duration maxAge = Duration(
+          seconds: math.max(0, seconds - math.max(0, int.tryParse(age ?? '') ?? 0)),
+        );
         if (maxAge < lifetime) lifetime = maxAge;
     }
   }
@@ -375,9 +393,9 @@ Future<_DownloadedPdf> _loadPdf(
     return _DownloadedPdf(path);
   }
 
-  // The cache has its own conditions, for the document that it holds.
-  const Set<String> conditions = <String>{'if-none-match', 'if-modified-since'};
-  headers.removeWhere((String name, _) => conditions.contains(name.toLowerCase()));
+  // The cache has its own conditions, and keeps only whole documents.
+  const Set<String> ignored = <String>{'if-none-match', 'if-modified-since', 'range'};
+  headers.removeWhere((String name, _) => ignored.contains(name.toLowerCase()));
 
   final _PdfStore store = cache._store;
   final String key = _cacheKeyOf(source);
@@ -409,12 +427,16 @@ Future<_DownloadedPdf> _loadPdf(
     }
   }
 
-  final _DownloadedPdf? previous = store.entries[key];
+  final int request = ++store.requests;
+  bool isNewest() => request > (store.decisions[key] ?? 0);
   final String resource = _resourceOf(source.url);
   final bool isSameResource = saved?.resource == resource;
+  final bool asksForChanges = isSameResource && (saved?.etag ?? saved?.lastModified) != null;
   bool isRetry = false;
   try {
     String? cacheControl;
+    String? age;
+    String? servedBy;
     String? etag;
     String? lastModified;
     final PdfDownload download = startDownloadToTemporaryFile(
@@ -427,8 +449,10 @@ Future<_DownloadedPdf> _loadPdf(
         },
       },
       onProgress: onProgress,
-      onHeaders: (String? Function(String name) header) {
+      onHeaders: (Uri url, String? Function(String name) header) {
+        servedBy = _resourceOf(url);
         cacheControl = header('cache-control');
+        age = header('age');
         etag = header('etag');
         lastModified = header('last-modified');
       },
@@ -439,14 +463,22 @@ Future<_DownloadedPdf> _loadPdf(
     );
     onStart(download);
     final String? path = await download.path;
-    final Duration? lifetime = _cacheLifetime(cache.duration, cacheControl);
+    final Duration? lifetime = _cacheLifetime(cache.duration, cacheControl, age);
     if (path == null) {
+      if (saved == null) throw StateError('HTTP 304 while downloading the PDF');
       final bool kept = identical(store.entries[key], saved);
-      if (!kept && (isRefused() || !isCleared())) {
-        // Another request replaced the document meanwhile, or learned that it is refused.
-        unawaited(saved!.release());
+      final bool isOther = asksForChanges && servedBy != saved.servedBy;
+      if (isOther) {
+        // "Unchanged" is about the document that the address redirects to now.
+        saved
+          ..etag = null
+          ..lastModified = null;
+      }
+      if (isOther || (!kept && (isRefused() || !isCleared()))) {
+        // Or another request replaced the document meanwhile, or learned that it is refused.
+        unawaited(saved.release());
         saved = null;
-        if (isCleared()) throw StateError('The document was refused');
+        if (isCleared()) throw StateError('The saved document can no longer be used');
         isRetry = true;
         return await _loadPdf(
           source,
@@ -455,19 +487,25 @@ Future<_DownloadedPdf> _loadPdf(
           onProgress: onProgress,
         );
       }
-      if (lifetime == null) {
-        if (kept) await store.forget(key);
-        if (isRefused()) throw StateError('The document was refused');
-      } else {
-        // Without a new policy, the one that came with the document still holds.
-        saved!.renew(cacheControl == null && saved.lifetime < lifetime ? saved.lifetime : lifetime);
-        if (kept) store.touch(key, cache);
+      if (kept && isNewest()) {
+        store.decisions[key] = request;
+        if (lifetime == null) {
+          await store.forget(key);
+          if (isRefused()) throw StateError('The document was refused');
+        } else {
+          // Without a new policy, the one that came with the document still holds.
+          saved.renew(
+            cacheControl == null && saved.lifetime < lifetime ? saved.lifetime : lifetime,
+          );
+          store.touch(key, cache);
+        }
       }
-      return saved!;
+      return saved;
     }
 
     final _DownloadedPdf pdf = _DownloadedPdf(path)
       ..resource = resource
+      ..servedBy = servedBy
       ..etag = etag
       ..lastModified = lastModified;
     final bool isPdf = store.folder == null || await isPdfFile(path);
@@ -481,10 +519,11 @@ Future<_DownloadedPdf> _loadPdf(
         return current.retain();
       }
     }
-    if (isCleared() || !isCurrent() || !isPdf || isRefused()) return pdf;
+    if (isCleared() || !isCurrent() || !isPdf || isRefused() || !isNewest()) return pdf;
+    store.decisions[key] = request;
     if (lifetime != null && (lifetime > Duration.zero || store.folder != null)) {
       store.put(key, pdf, lifetime, cache);
-    } else if (identical(store.entries[key], previous)) {
+    } else {
       await store.forget(key);
     }
     return pdf;

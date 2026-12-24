@@ -16,6 +16,17 @@ final class PdfDownload {
   void cancel() => _cancel();
 }
 
+/// A response with another status than 2xx.
+final class _HttpStatusException implements Exception {
+  _HttpStatusException(this.statusCode, this._url);
+
+  final int statusCode;
+  final Uri _url;
+
+  @override
+  String toString() => 'Exception: HTTP $statusCode while downloading the PDF, uri = $_url';
+}
+
 /// Starts downloading [url] into memory, behind a `blob:` URL.
 ///
 /// The browser applies its own rules: the server must allow the app's origin
@@ -24,7 +35,7 @@ PdfDownload startDownloadToTemporaryFile(
   Uri url, {
   Map<String, String>? headers,
   void Function(int received, int? total)? onProgress,
-  void Function(String? Function(String name) header)? onHeaders,
+  void Function(Uri servedBy, String? Function(String name) header)? onHeaders,
   String? directory,
   Duration? connectionTimeout,
   Duration? idleTimeout,
@@ -41,7 +52,7 @@ Future<String> _download(
   Map<String, String>? headers,
   web.AbortSignal signal,
   void Function(int, int?)? onProgress,
-  void Function(String? Function(String name) header)? onHeaders,
+  void Function(Uri servedBy, String? Function(String name) header)? onHeaders,
 ) async {
   final web.Headers requestHeaders = web.Headers();
   headers?.forEach((String name, String value) => requestHeaders.set(name, value));
@@ -49,9 +60,9 @@ Future<String> _download(
       .fetch(url.toString().toJS, web.RequestInit(headers: requestHeaders, signal: signal))
       .toDart;
   if (!response.ok) {
-    throw Exception('HTTP ${response.status} while downloading the PDF, uri = $url');
+    throw _HttpStatusException(response.status, url);
   }
-  onHeaders?.call((String name) => response.headers.get(name));
+  onHeaders?.call(Uri.tryParse(response.url) ?? url, (String name) => response.headers.get(name));
   final web.Blob blob;
   final web.ReadableStream? body = response.body;
   if (onProgress == null || body == null) {
@@ -107,8 +118,8 @@ Future<bool> downloadedFileExists(String path) async => true;
 /// The same: this cannot fail on the web.
 Future<void> deleteFile(String path) => deleteDownloadedFile(path);
 
-/// Null: only saved documents need the status, and the web has none.
-int? httpStatusOf(Object error) => null;
+/// The status the server refused a download with, or null if [error] is something else.
+int? httpStatusOf(Object error) => error is _HttpStatusException ? error.statusCode : null;
 
 /// Only saved documents are checked, and the web has none.
 Future<bool> isPdfFile(String path) async => true;

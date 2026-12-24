@@ -104,7 +104,10 @@ void main() {
 
   test('a non-2xx response fails', () async {
     final Uri missing = Uri.base.resolve('/no-such-file-${DateTime.now().microsecond}.pdf');
-    await expectLater(startDownloadToTemporaryFile(missing).path, throwsA(anything));
+    await expectLater(
+      startDownloadToTemporaryFile(missing).path,
+      throwsA(predicate((Object error) => httpStatusOf(error) == 404)),
+    );
   });
 
   test('a cancelled download fails instead of completing', () async {

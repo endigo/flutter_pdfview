@@ -35,7 +35,7 @@ PdfDownload startDownloadToTemporaryFile(
   Uri url, {
   Map<String, String>? headers,
   void Function(int received, int? total)? onProgress,
-  void Function(String? Function(String name) header)? onHeaders,
+  void Function(Uri servedBy, String? Function(String name) header)? onHeaders,
   String? directory,
   Duration connectionTimeout = const Duration(seconds: 30),
   Duration? idleTimeout,
@@ -63,7 +63,7 @@ Future<String?> _download(
   Uri url, {
   Map<String, String>? headers,
   required void Function(int, int?)? onProgress,
-  required void Function(String? Function(String name) header)? onHeaders,
+  required void Function(Uri servedBy, String? Function(String name) header)? onHeaders,
   required String directory,
   required Duration? idleTimeout,
   required bool Function() isCancelled,
@@ -84,7 +84,11 @@ Future<String?> _download(
     if (status != HttpStatus.notModified && (status < 200 || status >= 300)) {
       throw _HttpStatusException(status, url);
     }
-    onHeaders?.call((String name) => response.headers[name]?.join(','));
+    final Uri servedBy = response.redirects.fold(
+      url,
+      (Uri from, RedirectInfo redirect) => from.resolveUri(redirect.location),
+    );
+    onHeaders?.call(servedBy, (String name) => response.headers[name]?.join(','));
     if (status == HttpStatus.notModified) {
       return null;
     }
