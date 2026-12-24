@@ -10,11 +10,13 @@ the largest difference, and the peak memory of a fresh process that opens, jumps
 
 import argparse
 import ctypes as ffi
+import math
 import resource
 import statistics
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 from scan_bench import engine
@@ -22,18 +24,18 @@ from scan_bench import engine
 WIDTH, VIEW = 1080, 2200
 ZOOM = 2.5
 PAGE = (595, 842)
-STEPS = ("open", "jump", "back", "zoom", "pan")
+STEPS = ("open", "next", "jump", "zoom", "pan")
 
 
 def page_tile(index, zoom=1.0, x=0, y=0, width=None, height=None):
     scale = WIDTH * zoom / PAGE[0]
-    return (index, scale, x, y, width or WIDTH, height or int(PAGE[1] * scale))
+    return (index, scale, x, y, width or WIDTH, height or math.ceil(PAGE[1] * scale))
 
 
 ZOOMED = [page_tile(0, ZOOM, 768, y, 1280, height) for y, height in ((800, 1024), (1824, VIEW - 1024))]
 PANNED = [page_tile(0, ZOOM, 2048, y, 652, height) for y, height in ((800, 1024), (1824, VIEW - 1024))]
 DRAWS = ([page_tile(0)], [page_tile(1)], [page_tile(2), page_tile(0)], ZOOMED, PANNED)
-BUFFER = WIDTH * int(PAGE[1] * WIDTH / PAGE[0]) * 4
+BUFFER = WIDTH * math.ceil(PAGE[1] * WIDTH / PAGE[0]) * 4
 
 
 def session(lib, data, keep=None):
@@ -62,16 +64,8 @@ def session(lib, data, keep=None):
 
 
 def difference(old, new):
-    if old == new:
-        return "same"
-    changed = largest = 0
-    for a, b in zip(old, new):
-        if a != b:
-            for left, right in zip(a, b):
-                if left != right:
-                    changed += 1
-                    largest = max(largest, abs(left - right))
-    return f"{changed}/{largest}"
+    gaps = Counter(abs(a - b) for x, y in zip(old, new) if x != y for a, b in zip(x, y) if a != b)
+    return f"{sum(gaps.values())}/{max(gaps)}" if gaps else "same"
 
 
 def peak(library, path):

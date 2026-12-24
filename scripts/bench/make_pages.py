@@ -18,6 +18,7 @@ from PIL import Image
 from make_scans import DRAW, HEIGHT, WIDTH, WORDS, Document, image, jpeg, raster, sheet, stream
 
 PAGES = 3
+STRIPS = 4
 FONTS = ["Georgia.ttf", "Verdana.ttf", "Times New Roman.ttf"]
 # (Qe, next state after an MPS, after an LPS, whether an LPS swaps the MPS)
 MQ_STATES = [
@@ -234,7 +235,7 @@ def main():
     with ProcessPoolExecutor(PAGES) as pool:
         encoded = list(pool.map(scans, range(1, PAGES + 1)))
     docs = {name: Document() for name in
-            (*encoded[0], "text", "vector", "annotations", "gallery", "large")}
+            (*encoded[0], "text", "vector", "annotations", "gallery", "large", "strips")}
     for name in encoded[0]:
         for page in encoded:
             docs[name].page(DRAW, {b"Scan": page[name]})
@@ -254,6 +255,12 @@ def main():
             {b"I%d" % i: raster(jpeg(detail, 1600, 1200), 1600, 1200) for i in range(24)})
         docs["large"].page(DRAW, {b"Scan": raster(jpeg(big, 2 * WIDTH, 2 * HEIGHT),
                                                   2 * WIDTH, 2 * HEIGHT)})
+        paper, rows = sheet(seed + 1)[0], HEIGHT // STRIPS
+        docs["strips"].page(
+            b"\n".join(b"q 595 0 0 %f 0 %f cm /I%d Do Q" % (842 / STRIPS, 842 - 842 * (i + 1) / STRIPS, i)
+                       for i in range(STRIPS)),
+            {b"I%d" % i: raster(jpeg(paper[i * rows * WIDTH * 3:(i + 1) * rows * WIDTH * 3], WIDTH, rows),
+                                WIDTH, rows) for i in range(STRIPS)})
     for name, doc in docs.items():
         doc.write(directory / f"{name}.pdf")
 
