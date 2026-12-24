@@ -113,8 +113,11 @@ COLUMNS = "".join(
     line(20, 200 - i * 14, f"left line {i}") + line(170, 200 - i * 14, f"right line {i}")
     for i in range(3)
 )
+# Each letter where the widths of Helvetica put it.
 BOLD = " ".join(
-    f"1 0 0 1 {20 + shift + i * 9} 180 Tm ({c}) Tj" for i, c in enumerate("BOLD") for shift in (0, 0.3)
+    f"1 0 0 1 {x + shift:g} 180 Tm ({c}) Tj"
+    for c, x in zip("BOLD", (20, 28, 37.34, 44.01))
+    for shift in (0, 0.3)
 )
 
 # File name, the PDF, the text a reader sees.
