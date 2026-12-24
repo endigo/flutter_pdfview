@@ -227,11 +227,11 @@ String _jsonSource(int Function(Pointer<Pointer<Uint8>> out, Pointer<ffi.Size> l
   });
 }
 
-Rect _rect(List<Object?> values, [int at = 0]) => Rect.fromLTRB(
-  (values[at]! as num).toDouble(),
-  (values[at + 1]! as num).toDouble(),
-  (values[at + 2]! as num).toDouble(),
-  (values[at + 3]! as num).toDouble(),
+Rect _rect(List<Object?> values) => Rect.fromLTRB(
+  (values[0]! as num).toDouble(),
+  (values[1]! as num).toDouble(),
+  (values[2]! as num).toDouble(),
+  (values[3]! as num).toDouble(),
 );
 
 /// Reads a page's text.
@@ -253,11 +253,16 @@ final class TextJob extends WorkerJob<PdfPageText> {
             })!
             as Map<String, Object?>;
     final String text = json['text']! as String;
-    final List<Object?> boxes = json['boxes']! as List<Object?>;
-    if (boxes.length != text.length * 4) {
+    final List<Object?> edges = json['boxes']! as List<Object?>;
+    if (edges.length != text.length * 4) {
       throw const PdfEngineException(PdfEngineError.internal, 'text and boxes differ in length');
     }
-    return PdfPageText(text, <Rect>[for (int i = 0; i < boxes.length; i += 4) _rect(boxes, i)]);
+    return PdfPageText.packed(
+      text: text,
+      edges: Float32List.fromList(<double>[
+        for (final Object? edge in edges) (edge! as num).toDouble(),
+      ]),
+    );
   }
 }
 

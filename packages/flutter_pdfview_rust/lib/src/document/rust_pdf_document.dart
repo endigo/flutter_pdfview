@@ -8,7 +8,7 @@ import '../engine/engine.dart';
 import 'document_opener.dart';
 
 /// A document whose pages are drawn without a viewer.
-class RustPdfDocument extends PdfPlatformDocument {
+class RustPdfDocument extends PdfPlatformDocument implements PdfTextPlatformDocument {
   /// Takes ownership of [_document].
   RustPdfDocument(this._document);
 
@@ -28,6 +28,15 @@ class RustPdfDocument extends PdfPlatformDocument {
   }
 
   @override
+  Future<PdfPageText> pageText(int pageIndex) async {
+    try {
+      return await _document.pageText(pageIndex);
+    } catch (error, stack) {
+      Error.throwWithStackTrace(_documentException(error), stack);
+    }
+  }
+
+  @override
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() {
@@ -37,6 +46,14 @@ class RustPdfDocument extends PdfPlatformDocument {
     return _document.close();
   }
 }
+
+PdfDocumentException _documentException(Object error) => switch (error) {
+  PdfEngineException(:final String? message) => PdfDocumentException(
+    documentErrorOf(error),
+    message,
+  ),
+  _ => PdfDocumentException(PdfDocumentError.internal, '$error'),
+};
 
 class _Render extends PdfPlatformRender {
   final Completer<Uint8List?> _pixels = Completer<Uint8List?>();
@@ -77,12 +94,8 @@ class _Render extends PdfPlatformRender {
       );
       final Uint8List? pixels = await task.pixels;
       if (!_pixels.isCompleted) _pixels.complete(pixels);
-    } on PdfEngineException catch (error, stack) {
-      if (_pixels.isCompleted) return;
-      _pixels.completeError(PdfDocumentException(documentErrorOf(error), error.message), stack);
     } catch (error, stack) {
-      if (_pixels.isCompleted) return;
-      _pixels.completeError(PdfDocumentException(PdfDocumentError.internal, '$error'), stack);
+      if (!_pixels.isCompleted) _pixels.completeError(_documentException(error), stack);
     }
   }
 

@@ -4,7 +4,6 @@ import 'dart:ui' show Rect;
 import 'package:flutter/foundation.dart';
 
 import '../engine/engine.dart';
-import 'page_text.dart';
 import 'text_matcher.dart';
 
 /// One occurrence of the search text.
@@ -70,7 +69,7 @@ class DocumentSearch extends ChangeNotifier {
       )) {
         remainingUnits -= match.end - match.start;
         if (remainingUnits < 0) break pages;
-        final List<Rect> rects = text.lineRects(match.start, match.end);
+        final List<Rect> rects = text.rectsOf(match.start, match.end);
         remainingRects -= rects.length;
         if (remainingRects < 0) break pages;
         (byPage[page] ??= <int>[]).add(found.length);

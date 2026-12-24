@@ -43,7 +43,7 @@ PdfPageText decodePageTextJson(String jsonSource) {
         (rawBoxes[base + 3]! as num).toDouble(),
       );
     }, growable: false);
-    return PdfPageText(text, boxes);
+    return PdfPageText(text: text, boxes: boxes);
   } on Object catch (e) {
     throw PdfEngineException(PdfEngineError.internal, 'Invalid page text payload: $e');
   }

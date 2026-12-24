@@ -625,6 +625,10 @@ final class _WebPdfDocument implements PdfEngineDocument {
       buildMessage: (id) =>
           _WorkerRequest.pageQuery(id: id, type: 'pageText', doc: _handle, page: pageIndex),
     );
+    if ((reply.text, reply.edges) case (final String text, final JSArrayBuffer edges)) {
+      return PdfPageText.packed(text: text, edges: edges.toDart.asFloat32List());
+    }
+    // A worker script that the browser kept from an earlier version sends JSON.
     final json = reply.json;
     if (json == null) {
       throw const PdfEngineException(PdfEngineError.internal, 'Missing page text payload.');
@@ -874,6 +878,13 @@ extension type _WorkerReply._(JSObject _) implements JSObject {
 
   @JS('pixels')
   external JSArrayBuffer? get pixels;
+
+  @JS('text')
+  external JSString? get _text;
+  String? get text => _text?.toDart;
+
+  @JS('edges')
+  external JSArrayBuffer? get edges;
 
   @JS('json')
   external JSString? get _json;

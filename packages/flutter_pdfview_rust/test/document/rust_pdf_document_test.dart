@@ -181,4 +181,15 @@ void main() {
     await expectLater(document.render(region).pixels, _failsWith(PdfDocumentError.invalidArgument));
     engine.renderGate!.complete();
   });
+
+  test('reads the text of a page, or says why not', () async {
+    useEngine(FakeEngine(texts: <int, String>{1: 'Hello'}));
+    final PdfPlatformDocument document = await open();
+    final PdfTextPlatformDocument texts = document as PdfTextPlatformDocument;
+    final PdfPageText page = await texts.pageText(1);
+    expect(page.text, 'Hello');
+    expect(page.wordAt(charCenter(2)), (start: 0, end: 5));
+    await document.close();
+    await expectLater(texts.pageText(1), _failsWith(PdfDocumentError.invalidArgument, 'closed'));
+  });
 }

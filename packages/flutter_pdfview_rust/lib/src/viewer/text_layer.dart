@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
-import '../engine/engine.dart';
 import 'document_search.dart';
 import 'page_content.dart';
 import 'page_text.dart';
@@ -91,12 +90,11 @@ class TextLayer {
     _byHandle = false;
     final PdfPageText text = await content.loadText(at.page);
     if (drag != _drag || _disposed || !options.enableTextSelection) return;
-    final int? character = text.characterAt(at.point, slop: wordSlop);
-    if (character == null) {
+    final ({int start, int end})? word = text.wordAt(at.point, slop: wordSlop);
+    if (word == null) {
       selection.clear();
       return;
     }
-    final ({int start, int end}) word = text.wordAt(character);
     _anchor = (start: (page: at.page, offset: word.start), end: (page: at.page, offset: word.end));
     touch.value = byTouch;
     selection.select(_anchor!.start, _anchor!.end);
@@ -154,7 +152,7 @@ class TextLayer {
     if (text == null) return false;
     final ({int start, int end})? range = selection.rangeOn(at.page, text.text.length);
     return range != null &&
-        text.lineRects(range.start, range.end).any((Rect line) => line.contains(at.point));
+        text.rectsOf(range.start, range.end).any((Rect line) => line.contains(at.point));
   }
 
   /// Selects the whole document.
@@ -197,7 +195,7 @@ class TextLayer {
       }
       final ({int start, int end})? range = selection.rangeOn(page, text.text.length);
       if (range == null) continue;
-      final List<Rect> rects = text.lineRects(range.start, range.end);
+      final List<Rect> rects = text.rectsOf(range.start, range.end);
       if (rects.isNotEmpty) areas.add(PdfTextArea(pageIndex: page, rects: rects));
     }
     return areas;
