@@ -80,7 +80,8 @@ caches with the same `name` share their documents.
 - The files are in the app's cache folder, so the system may delete them when it needs space. For a
   document that must stay, download it yourself to the app's documents folder and pass
   `PdfSource.file`.
-- On the web, documents are kept only while the page is open, as in the session cache.
+- On the web, documents are kept only while the page is open, as in the session cache. An expired one
+  is downloaded again, so it does not open without a connection.
 
 ### Tokens and signed URLs
 
@@ -101,8 +102,9 @@ Give each signed-in user a `name` of their own, and call
 `await PdfDownloadCache.persistent(name: userId).clear()` on sign-out. Otherwise the next user of
 the device could open the documents of the last one. The files are not encrypted.
 
-`clear()` throws if it could not delete everything; call it again to retry. The file of a document
-that is still open or loading is deleted when that document closes, so close it first.
+`clear()` throws if it could not delete the file of a closed document; call it again to retry. The
+file of a document that is still open or loading is deleted when that document closes, without an
+error if that fails, so close it first.
 :::
 
 ### Moving from flutter_cached_pdfview
