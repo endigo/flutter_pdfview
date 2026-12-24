@@ -148,6 +148,161 @@ void main() {
     });
   });
 
+  group('selection actions', () {
+    // Short titles: in tests every letter is as wide as the font is large.
+    PdfViewSettings withActions(List<String> titles, {bool enableCopy = true}) =>
+        PdfViewSettings(selectionActions: titles, enableCopy: enableCopy);
+
+    testWidgets('follow Copy and Select all, and report the selection', (
+      WidgetTester tester,
+    ) async {
+      final ViewerTester viewer = await pump(tester, settings: withActions(<String>['Mark']));
+      await longPress(tester, charCenter(8));
+      final List<double> lefts = <double>[
+        for (final String label in <String>['Copy', 'Select all', 'Mark'])
+          tester.getTopLeft(find.text(label)).dx,
+      ];
+      expect(lefts, orderedEquals(<double>[...lefts]..sort()));
+      await tester.tap(find.text('Mark'));
+      await tester.pumpAndSettle();
+      expect(viewer.selectionActions, hasLength(1));
+      final (int index, PdfSelection selection) = viewer.selectionActions.single;
+      expect(index, 0);
+      expect(selection.text, 'brave');
+      expect(selection.areas.single.pageIndex, 0);
+      expect(selection.areas.single.rects.single.left, closeTo(20 + 6 * charWidth, 0.01));
+      expect(handles, findsNothing, reason: 'as after Copy');
+    });
+
+    testWidgets('still show when copying is off, without Copy', (WidgetTester tester) async {
+      final ViewerTester viewer = await pump(
+        tester,
+        settings: withActions(<String>['Mark', 'Def'], enableCopy: false),
+      );
+      await longPress(tester, charCenter(8));
+      expect(find.text('Copy'), findsNothing);
+      await tester.tap(find.text('Def'));
+      await tester.pumpAndSettle();
+      expect(viewer.selectionActions.single.$1, 1);
+      expect(viewer.selectionActions.single.$2.text, 'brave');
+    });
+
+    testWidgets('change while the document is open', (WidgetTester tester) async {
+      final ViewerTester viewer = await pump(tester, settings: withActions(<String>['Old']));
+      await viewer.controller!.updateSettings(
+        PdfViewSettings(selectionActions: <String>['Old']).updatesMap(withActions(<String>['New'])),
+      );
+      await longPress(tester, charCenter(8));
+      expect(find.text('Old'), findsNothing);
+      expect(find.text('New'), findsOneWidget);
+    });
+
+    testWidgets('do not show without selected text', (WidgetTester tester) async {
+      await pump(tester, settings: withActions(<String>['Mark']));
+      await rightClick(tester, const Offset(200, 400));
+      expect(find.text('Select all'), findsOneWidget);
+      expect(find.text('Mark'), findsNothing);
+    }, skip: kIsWeb);
+
+    testWidgets('long titles and many actions fit a small phone', (WidgetTester tester) async {
+      final List<String> titles = <String>[
+        'Highlight',
+        'Look up in the dictionary of the app',
+        for (int i = 1; i <= 8; i++) 'Action $i',
+      ];
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        engine: FakeEngine(texts: <int, String>{0: 'Hello brave world'}),
+      );
+      const Rect phone = Rect.fromLTWH(0, 0, 320, 480);
+      await viewer.pump(
+        settings: withActions(titles),
+        wrap: (Widget viewer) => Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox.fromSize(size: phone.size, child: viewer),
+        ),
+      );
+      // The pages are fitted to the width of the phone.
+      await longPress(tester, charCenter(8) * (phone.width / ViewerTester.viewSize.width));
+      final Finder more = find.text('\u22EF');
+      expect(more, findsOneWidget);
+      final Finder labels = find.descendant(
+        of: find.byType(SelectionControls),
+        matching: find.byType(Text),
+      );
+      expect(labels, findsAtLeast(2));
+      for (final Element label in labels.evaluate()) {
+        final Rect shown = tester.getRect(find.byElementPredicate((Element e) => e == label));
+        expect(phone.contains(shown.topLeft) && phone.contains(shown.bottomRight), isTrue);
+      }
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(find.text('Copy'), findsNothing);
+      await tester.scrollUntilVisible(find.text('Action 8'), 40);
+      await tester.tap(find.text('Action 8'));
+      await tester.pumpAndSettle();
+      expect(viewer.selectionActions.single.$1, titles.indexOf('Action 8'));
+    });
+
+    testWidgets('the keyboard reaches them in the right-click menu', (WidgetTester tester) async {
+      final ViewerTester viewer = await pump(
+        tester,
+        settings: withActions(<String>['Mark', 'Def']),
+      );
+      await rightClick(tester, charCenter(8));
+      for (int i = 0; i < 2; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(viewer.selectionActions.single.$1, 0, reason: 'Copy, Select all, then Mark');
+      expect(find.text('Mark'), findsNothing);
+      expect(await viewer.controller!.getSelectedText(), 'brave', reason: 'as desktops do');
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect((await viewer.position()).dy, lessThan(0), reason: 'the viewer has the keyboard');
+    }, skip: kIsWeb);
+
+    testWidgets('the keyboard reaches them in the touch menu', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        engine: FakeEngine(texts: <int, String>{0: 'Hello brave world'}),
+      );
+      // The app's shortcuts move the focus with tab.
+      await viewer.pump(
+        settings: withActions(<String>['Mark']),
+        wrap: (Widget viewer) => WidgetsApp(
+          color: const Color(0xFF3390FF),
+          builder: (BuildContext context, Widget? child) => viewer,
+        ),
+      );
+      await longPress(tester, charCenter(8));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      for (int i = 0; i < 2; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(viewer.selectionActions.single.$1, 0);
+    });
+
+    testWidgets('screen readers can press them', (WidgetTester tester) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      final ViewerTester viewer = await pump(tester, settings: withActions(<String>['Mark']));
+      await longPress(tester, charCenter(8));
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Mark')),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+      tester.semantics.tap(find.semantics.byLabel('Mark'));
+      await tester.pumpAndSettle();
+      expect(viewer.selectionActions.single.$2.text, 'brave');
+      semantics.dispose();
+    });
+  });
+
   group('right click', () {
     testWidgets('selects the word and offers to copy it', (WidgetTester tester) async {
       final List<String> copied = recordClipboard(tester);

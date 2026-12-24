@@ -617,8 +617,26 @@ class _MenuButton extends StatefulWidget {
 }
 
 class _MenuButtonState extends State<_MenuButton> {
+  final FocusNode _focus = FocusNode(debugLabel: 'PDF selection menu button');
   bool _hovered = false;
   bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Not `autofocus`, which leaves the focus where it is: in the viewer.
+    if (widget.autofocus) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
 
   static const Map<ShortcutActivator, Intent> _keys = <ShortcutActivator, Intent>{
     SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
@@ -632,10 +650,11 @@ class _MenuButtonState extends State<_MenuButton> {
     final bool touch = style.touch;
     return Semantics(
       button: true,
+      onTap: widget.onPressed,
       label: widget.semanticsLabel,
       excludeSemantics: widget.semanticsLabel != null,
       child: FocusableActionDetector(
-        autofocus: widget.autofocus,
+        focusNode: _focus,
         mouseCursor: SystemMouseCursors.basic,
         shortcuts: _keys,
         actions: <Type, Action<Intent>>{
