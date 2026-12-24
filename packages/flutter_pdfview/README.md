@@ -108,6 +108,14 @@ android {
 }
 ```
 
+To open `PdfSource.network` documents, the app needs the internet permission. Flutter's
+template has it only for debug and profile builds, so downloads fail in the released app until
+you add it to `android/app/src/main/AndroidManifest.xml`, inside `<manifest>`:
+
+```xml
+<uses-permission android:name="android.permission.INTERNET"/>
+```
+
 Need an older Android version or horizontal paging? Add another engine instead of
 raising the minimum: see [Android engines](#android-engines).
 
@@ -1204,6 +1212,9 @@ listed in `pubspec.yaml`, not a PDF, password needed, HTTP status).
 
 **Android build fails mentioning `androidx.pdf`, `minSdkVersion` or
 `compileSdkExtension`.** Apply the [Android setup](#platform-setup).
+
+**Android: a network document opens in debug, but not in the released app.** Add the
+internet permission to the main manifest; see [Platform setup](#platform-setup).
 
 **Android: "Trying to create a platform view of unregistered type:
 plugins.endigo.io/pdfview".** The app is running without the plugin registered; the

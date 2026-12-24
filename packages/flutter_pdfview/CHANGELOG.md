@@ -11,6 +11,8 @@ Downloads that stay on the device.
 - `PdfDownloadCache.clear` returns a `Future` that completes when the files are deleted, apart from
   those of open documents, which go when the document closes
 - New dependencies: `path_provider` and `crypto`
+- The documentation says that Android apps need the `INTERNET` permission in their main manifest for
+  `PdfSource.network`. The example app has it in release builds now
 
 ## 2.7.1
 

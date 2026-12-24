@@ -6,6 +6,9 @@ description: Show download progress, offer a retry, reuse downloads, and keep do
 `PdfSource.network` downloads the document in Dart, then opens it like a file. `PDFView`
 reports the transfer and can draw its own loading and error states.
 
+On Android and macOS the app must be allowed to use the network; see
+[Platform setup](/start/installation/#platform-setup).
+
 ```dart
 final cache = PdfDownloadCache(maxEntries: 4, duration: const Duration(minutes: 15));
 

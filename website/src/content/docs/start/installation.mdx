@@ -33,6 +33,14 @@ android {
 }
 ```
 
+To open `PdfSource.network` documents, the app needs the internet permission. Flutter's
+template has it only for debug and profile builds, so downloads fail in the released app until
+you add it to `android/app/src/main/AndroidManifest.xml`, inside `<manifest>`:
+
+```xml
+<uses-permission android:name="android.permission.INTERNET"/>
+```
+
 Need an older Android version or horizontal paging? Add another engine instead of raising
 the minimum: see [Android engines](/platforms/android/).
 
