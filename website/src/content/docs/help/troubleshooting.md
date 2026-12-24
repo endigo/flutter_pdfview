@@ -59,6 +59,11 @@ They are read when the view is created. Give the `PDFView` a new `Key`. See
 This is a Flutter platform-view limit. They work with the
 [Rust engine](/platforms/ios/#the-rust-engine); see also [the workarounds](/platforms/ios/#flutter-effects-over-the-viewer).
 
+### Android: a network document opens in debug, but not in the released app
+
+Add the internet permission to the main manifest. Flutter's template has it only for debug and
+profile builds. See [Platform setup](/start/installation/#platform-setup).
+
 ### A network document does not open on the web
 
 The server must allow your site to read the file (CORS), including any custom headers. The

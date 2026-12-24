@@ -45,12 +45,17 @@ sealed class PdfSource {
   /// (an `Authorization` header, for example).
   ///
   /// The viewer downloads a temporary file (a blob on web) before opening
-  /// the document. Pass a shared [cache] to reuse completed downloads.
-  /// By default the file is released when the view closes or changes source.
+  /// the document. By default the file is released when the view closes or
+  /// changes source.
+  ///
+  /// Pass a [cache] to reuse completed downloads while the app runs, or
+  /// [PdfDownloadCache.persistent] to open them after a restart or offline too.
+  /// Give a [cacheKey] if the URL or headers of the document change.
   const factory PdfSource.network(
     Uri url, {
     Map<String, String>? headers,
     PdfDownloadCache? cache,
+    String? cacheKey,
   }) = NetworkPdfSource;
 }
 
@@ -151,7 +156,7 @@ final class UriPdfSource extends PdfSource {
 /// A document downloaded over HTTP(S). See [PdfSource.network].
 final class NetworkPdfSource extends PdfSource {
   /// Creates a source that downloads [url], sending [headers].
-  const NetworkPdfSource(this.url, {this.headers, this.cache}) : super._();
+  const NetworkPdfSource(this.url, {this.headers, this.cache, this.cacheKey}) : super._();
 
   /// The document's URL.
   final Uri url;
@@ -159,14 +164,22 @@ final class NetworkPdfSource extends PdfSource {
   /// Extra request headers, such as `Authorization`.
   final Map<String, String>? headers;
 
-  /// Optional session cache. Reuse the same instance across rebuilds.
+  /// Where the download is kept for the next time, if anywhere.
   final PdfDownloadCache? cache;
+
+  /// Identifies the document in [cache], instead of [url] and [headers].
+  ///
+  /// Give one if those change for the same document, such as a token that is
+  /// renewed or a signed URL. If each user gets another document, make the user
+  /// part of it.
+  final String? cacheKey;
 
   @override
   bool operator ==(Object other) =>
       other is NetworkPdfSource &&
       other.url == url &&
       other.cache == cache &&
+      other.cacheKey == cacheKey &&
       mapEquals(other.headers, headers);
 
   @override
@@ -174,6 +187,7 @@ final class NetworkPdfSource extends PdfSource {
     NetworkPdfSource,
     url,
     cache,
+    cacheKey,
     headers == null
         ? null
         : Object.hashAllUnordered(

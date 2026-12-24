@@ -48,10 +48,10 @@ void main() {
 
   test('a download is readable through a blob URL until it is deleted', () async {
     final List<int> sizes = <int>[];
-    final String path = await startDownloadToTemporaryFile(
+    final String path = (await startDownloadToTemporaryFile(
       document,
       onProgress: (int received, int? total) => sizes.add(received),
-    ).path;
+    ).path)!;
     expect(sizes.last, utf8.encode('%PDF-1.4 test').length);
     expect(path, startsWith('blob:'));
     expect(await _read(path), '%PDF-1.4 test');
@@ -66,10 +66,10 @@ void main() {
       web.Blob(<JSUint8Array>[bytes.toJS].toJS, web.BlobPropertyBag(type: 'application/pdf')),
     );
     final List<(int, int?)> progress = <(int, int?)>[];
-    final String path = await startDownloadToTemporaryFile(
+    final String path = (await startDownloadToTemporaryFile(
       Uri.parse(source),
       onProgress: (int received, int? total) => progress.add((received, total)),
-    ).path;
+    ).path)!;
     web.URL.revokeObjectURL(source);
     await deleteDownloadedFile(path);
     expect(progress, isNotEmpty);
@@ -88,10 +88,10 @@ void main() {
     await messages.moveNext();
     final int compressed = (messages.current as num).toInt();
     final List<(int, int?)> progress = <(int, int?)>[];
-    final String path = await startDownloadToTemporaryFile(
+    final String path = (await startDownloadToTemporaryFile(
       Uri.parse('http://127.0.0.1:$port/doc.pdf'),
       onProgress: (int received, int? total) => progress.add((received, total)),
-    ).path;
+    ).path)!;
     final String text = await _read(path);
     await deleteDownloadedFile(path);
     unawaited(server.sink.close());
@@ -104,7 +104,10 @@ void main() {
 
   test('a non-2xx response fails', () async {
     final Uri missing = Uri.base.resolve('/no-such-file-${DateTime.now().microsecond}.pdf');
-    await expectLater(startDownloadToTemporaryFile(missing).path, throwsA(anything));
+    await expectLater(
+      startDownloadToTemporaryFile(missing).path,
+      throwsA(predicate((Object error) => httpStatusOf(error) == 404)),
+    );
   });
 
   test('a cancelled download fails instead of completing', () async {

@@ -492,17 +492,21 @@ class _PDFViewState extends State<PDFView> {
 
     try {
       final _DownloadedPdf pdf = await _loadPdf(
-        url: source.url,
-        headers: source.headers,
-        cache: source.cache,
-        onStart: (PdfDownload download) => _activeDownload = download,
+        source,
+        onStart: (PdfDownload download) {
+          if (isCurrent()) {
+            _activeDownload = download;
+          } else {
+            download.cancel();
+          }
+        },
         isCurrent: isCurrent,
         onProgress: widget.onDownloadProgress == null && widget.loadingBuilder == null
             ? null
             : progress,
       );
       if (!isCurrent()) {
-        pdf.release();
+        unawaited(pdf.release());
         return;
       }
       setState(() => _downloaded = pdf);

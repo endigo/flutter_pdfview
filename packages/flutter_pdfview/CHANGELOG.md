@@ -1,3 +1,21 @@
+## 2.8.0
+
+Downloads that stay on the device.
+
+- **New**: `PdfDownloadCache.persistent` keeps downloads after a restart, so that they open without a
+  request, or offline. An expired document is checked with the server first, and not downloaded again
+  if an `ETag` or `Last-Modified` shows that it is unchanged. It works for `PDFView`, `PdfDocument` and `PdfPageThumbnail`. On the web, documents are kept
+  while the page is open
+- **New**: `PdfSource.network` has a `cacheKey`, for documents whose URL or headers change, such as
+  signed URLs and renewed tokens
+- `PdfDownloadCache.clear` returns a `Future` that completes when the files are deleted, apart from
+  those of open documents, which go when the document closes
+- `PdfDownloadCache` counts the time that a document already spent in a CDN (`Age`), and a slow download
+  no longer replaces a newer one
+- New dependencies: `path_provider` and `crypto`
+- The documentation says that Android apps need the `INTERNET` permission in their main manifest for
+  `PdfSource.network`. The example app has it in release builds now
+
 ## 2.7.1
 
 - The README links to the [documentation site](https://endigo.github.io/flutter_pdfview/) for every topic

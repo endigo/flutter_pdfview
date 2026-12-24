@@ -56,7 +56,7 @@ void main() {
     });
     addTearDown(() async {
       if (!finish.isCompleted) finish.complete();
-      cache.clear();
+      unawaited(cache.clear());
       await server.close(force: true);
     });
 
@@ -118,7 +118,7 @@ void main() {
     await expectOpen();
     expect(received, isEmpty);
     expect(requests, 2);
-    cache.clear();
+    unawaited(cache.clear());
     await open();
     await expectOpen();
     expect(requests, 3);

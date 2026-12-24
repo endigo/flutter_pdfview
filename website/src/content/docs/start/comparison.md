@@ -74,7 +74,7 @@ These are not viewers, or build on one:
 - [flutter_cached_pdfview](https://pub.dev/packages/flutter_cached_pdfview) builds on
   `flutter_pdfview` 1.x for Android and iOS, and keeps downloaded files. `flutter_pdfview` itself can
   [reuse downloads while the app runs](/guides/downloads/#the-session-cache), and
-  [keep them after a restart](/guides/downloads/#keep-documents-after-an-app-restart) with one more package.
+  [keep them after a restart](/guides/downloads/#keep-documents-after-an-app-restart) too.
 - [pdf_manipulator](https://pub.dev/packages/pdf_manipulator) merges, splits, signs and encrypts
   PDFs.
 

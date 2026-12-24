@@ -156,6 +156,20 @@ void main() {
       expect(authorization, 'Bearer t');
     });
 
+    testWidgets('a saved download opens without the server', (WidgetTester tester) async {
+      final PdfDownloadCache cache = PdfDownloadCache.persistent(name: 'integration test');
+      final PdfSource source = PdfSource.network(url('/doc.pdf'), cache: cache);
+      await cache.clear();
+      expect((await open(tester, source)).rendered, textPageCount);
+      await server.close(force: true);
+      final result = await open(tester, source);
+      expect(result.errors, isEmpty);
+      expect(result.rendered, textPageCount);
+      final Directory caches = await getApplicationCacheDirectory();
+      expect(Directory('${caches.path}/flutter_pdfview').existsSync(), isTrue);
+      await cache.clear();
+    });
+
     testWidgets('an HTTP error is reported, not shown as a blank view', (
       WidgetTester tester,
     ) async {
