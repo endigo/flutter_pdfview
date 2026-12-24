@@ -164,9 +164,7 @@ final class _PdfStore {
       // First the list: a file that it does not mention is never opened again.
       await _writeIndex();
     } finally {
-      for (final _DownloadedPdf pdf in removed) {
-        await pdf._expire();
-      }
+      await Future.wait(<Future<void>>[for (final _DownloadedPdf pdf in removed) pdf._expire()]);
       for (final String path in _DownloadedPdf._undeleted.toList()) {
         if (!path.startsWith('${folder!.path}/')) continue;
         await deleteFile(path);

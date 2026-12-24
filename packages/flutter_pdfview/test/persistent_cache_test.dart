@@ -493,6 +493,23 @@ void main() {
     deletion.completeError(const FileSystemException('busy'));
   });
 
+  test('clear does not miss files that another clear is deleting', () async {
+    await open(path: 'a.pdf');
+    await open(path: 'b.pdf');
+    final PdfDownloadCache cache = PdfDownloadCache.persistent(name: name);
+    final Completer<FileSystemEntity> deletion = Completer<FileSystemEntity>();
+    final Future<void> first = IOOverrides.runZoned(
+      cache.clear,
+      createFile: (String path) => path.endsWith('.pdf')
+          ? _SlowlyDeletedFile(deletion.future)
+          : Zone.root.run(() => File(path)),
+    );
+    await cache.clear();
+    expect(savedFiles(), isEmpty);
+    deletion.complete(caches);
+    await first;
+  });
+
   test('a lower maxEntries also applies to documents of earlier runs', () async {
     for (final String path in <String>['a.pdf', 'b.pdf', 'c.pdf']) {
       await open(path: path);
