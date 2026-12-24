@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview_example/src/annotate_screen.dart';
 import 'package:flutter_pdfview_example/src/demo_documents.dart';
+import 'package:flutter_pdfview_example/src/form_screen.dart';
 import 'package:flutter_pdfview_example/src/home_screen.dart';
 import 'package:flutter_pdfview_example/src/pages_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -124,6 +125,36 @@ void main() {
       <Object?>['highlight', 'marker'],
       reason: 'back below the marker added after it',
     );
+  }, variant: iOS);
+
+  testWidgets('the form screen offers Highlight, which marks the selection', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: FormScreen()));
+    await tester.pump();
+    expect(
+      find.textContaining('cannot show widgets on pages'),
+      findsOneWidget,
+      reason: 'the native viewer of iOS has no page widgets',
+    );
+    final int view = viewIds.single;
+    await _nativeCallback(tester, view, 'onSelectionAction', <String, Object?>{
+      'index': 0,
+      'text': 'searchable',
+      'areas': <Object?>[
+        <String, Object?>{
+          'page': 0,
+          'rects': <Object?>[
+            <double>[140, 60, 290, 84],
+          ],
+        },
+      ],
+    });
+    await tester.pump();
+    final MethodCall update = viewCalls.lastWhere((MethodCall c) => c.method == 'updateSettings');
+    final List<Object?> marks =
+        (update.arguments as Map<Object?, Object?>)['annotations']! as List<Object?>;
+    expect(PdfAnnotation.fromMap(marks.single! as Map<Object?, Object?>), isA<PdfHighlight>());
   }, variant: iOS);
 
   group('page grid', () {
