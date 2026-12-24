@@ -91,8 +91,10 @@ jobs:
             # API 24 supports Android packed relocations. RELR requires API 28.
             export RUSTFLAGS="-C link-arg=--target=${target/#armv7-/armv7a-}24 -C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android"
           fi
-          # Requesting an rlib alongside the cdylib prevents Cargo from applying release LTO.
-          cargo rustc --lib --crate-type cdylib --release --locked --target "$target"
+          # An rlib alongside the cdylib disables release LTO. Limit inlining in
+          # the final crate only, so the decoders keep their speed optimizations.
+          cargo rustc --lib --crate-type cdylib --release --locked --target "$target" \
+            -- -C llvm-args=--inline-threshold=50
           library='${{ matrix.library }}'
           mkdir dist
           cp "target/${{ matrix.target }}/release/$library" "dist/flutter_pdfview_engine-${{ matrix.target }}.${library##*.}"
