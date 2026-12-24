@@ -249,6 +249,57 @@ void main() {
     await slowFails;
   });
 
+  test('a refusal also counts for a request that hears "unchanged" later', () async {
+    headers = <String, String>{'cache-control': 'no-cache', 'etag': '"1"'};
+    await open();
+    final Completer<void> refused = Completer<void>();
+    before = (int request) => request == 2 ? refused.future : Future<void>.value();
+    bool unchanged = false;
+    answer = (HttpRequest request) {
+      request.response.statusCode = unchanged ? HttpStatus.notModified : 403;
+      unchanged = false;
+    };
+    final Future<void> slowFails = expectLater(open(), refusedWith('403'));
+    while (requests.length < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await expectLater(open(), refusedWith('403'));
+    unchanged = true;
+    refused.complete();
+    await slowFails;
+    expect(requests, hasLength(4), reason: 'it asked again without the saved document');
+  });
+
+  test('a lower maxEntries also applies to documents of earlier runs', () async {
+    for (final String path in <String>['a.pdf', 'b.pdf', 'c.pdf']) {
+      await open(path: path);
+    }
+    await restart();
+    await open(path: 'a.pdf', maxEntries: 1);
+    await restart();
+    expect(requests, hasLength(3));
+    expect(savedFiles(), hasLength(1));
+  });
+
+  test('clear works again once the folder can be opened', () async {
+    await open();
+    await restart();
+    File('${folderOf(name).path}/orphan.pdf').writeAsStringSync('%PDF');
+    await Process.run('chmod', <String>['500', folderOf(name).path]);
+    final PdfDownloadCache cache = PdfDownloadCache.persistent(name: name);
+    final PdfDocument opened = await PdfDocument.open(
+      PdfSource.network(Uri.parse('$origin/a.pdf'), cache: cache),
+    );
+    final File file = File(platform.opened.last.filePath!);
+    await expectLater(cache.clear(), throwsA(isA<FileSystemException>()));
+    expect(file.existsSync(), isTrue, reason: 'it is still open');
+    await Process.run('chmod', <String>['700', folderOf(name).path]);
+    await cache.clear();
+    expect(savedFiles(), isEmpty);
+    expect(file.existsSync(), isTrue, reason: 'it is still open');
+    await opened.close();
+  }, skip: Platform.isWindows);
+
   test('clear reports files that it could not delete, and can be repeated', () async {
     await open();
     await restart();

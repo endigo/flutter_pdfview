@@ -102,6 +102,7 @@ final class _PdfStore {
     try {
       final PdfFolder? opened = await PdfFolder.open(_digest(name));
       if (opened == null) return;
+      final Map<String, _DownloadedPdf> restored = <String, _DownloadedPdf>{};
       if (await opened.readIndex() case final List<Object?> index) {
         for (final Object? entry in index) {
           if (entry case {
@@ -110,7 +111,7 @@ final class _PdfStore {
             'expires': final int expires,
             'lifetime': final int lifetime,
           }) {
-            entries[key] = _DownloadedPdf('${opened.path}/$file')
+            restored[key] = _DownloadedPdf('${opened.path}/$file')
               ..expiresAt = DateTime.fromMillisecondsSinceEpoch(expires)
               ..lifetime = Duration(milliseconds: lifetime)
               ..resource = entry['resource'] as String?
@@ -120,8 +121,13 @@ final class _PdfStore {
         }
       }
       await opened.keepOnly(<String>{
-        for (final _DownloadedPdf pdf in entries.values) pdf.fileName,
+        for (final _DownloadedPdf pdf in restored.values) pdf.fileName,
       });
+      for (final MapEntry<String, _DownloadedPdf>(:String key, value: _DownloadedPdf pdf)
+          in restored.entries) {
+        unawaited(evict(key));
+        entries[key] = pdf;
+      }
       folder = opened;
     } catch (error) {
       _openError = error;
@@ -174,10 +180,8 @@ final class _PdfStore {
     final bool memoryOnly = _name != null && !saved;
     final int capacity = memoryOnly ? math.min(limits.maxEntries, 4) : limits.maxEntries;
     unawaited(evict(key));
-    while (entries.length >= capacity) {
-      unawaited(evict(entries.keys.first));
-    }
     entries[key] = pdf.retain();
+    _trim(capacity);
     pdf.renew(lifetime);
     if (saved) {
       unawaited(_save());
@@ -190,9 +194,16 @@ final class _PdfStore {
   }
 
   /// Makes the document of [key] the most recently used one.
-  void touch(String key) {
+  void touch(String key, PdfDownloadCache limits) {
     entries[key] = entries.remove(key)!;
+    _trim(limits.maxEntries);
     unawaited(_save());
+  }
+
+  void _trim(int capacity) {
+    while (entries.length > capacity) {
+      unawaited(evict(entries.keys.first));
+    }
   }
 
   /// Forgets the document of [key], also in the next run of the app.
@@ -361,7 +372,7 @@ Future<_DownloadedPdf> _loadPdf(
     }
     final bool kept = identical(store.entries[key], saved);
     if (kept && exists && DateTime.now().isBefore(saved.expiresAt)) {
-      store.touch(key);
+      store.touch(key, cache);
       return saved;
     }
     if (!kept || !exists || store.folder == null) {
@@ -402,12 +413,23 @@ Future<_DownloadedPdf> _loadPdf(
     final Duration? lifetime = _cacheLifetime(cache.duration, cacheControl);
     if (path == null) {
       final bool kept = identical(store.entries[key], saved);
+      if (!kept && !isCleared()) {
+        // Another request replaced the document meanwhile, or learned that it is refused.
+        unawaited(saved!.release());
+        saved = null;
+        return await _loadPdf(
+          source,
+          onStart: onStart,
+          isCurrent: isCurrent,
+          onProgress: onProgress,
+        );
+      }
       if (lifetime == null) {
         if (kept) store.forget(key);
       } else {
         // Without a new policy, the one that came with the document still holds.
         saved!.renew(cacheControl == null && saved.lifetime < lifetime ? saved.lifetime : lifetime);
-        if (kept) store.touch(key);
+        if (kept) store.touch(key, cache);
       }
       return saved!;
     }
@@ -418,7 +440,7 @@ Future<_DownloadedPdf> _loadPdf(
       ..lastModified = lastModified;
     final bool isPdf = store.folder == null || await isPdfFile(path);
     if (saved != null) {
-      if (!isPdf) {
+      if (!isPdf && identical(store.entries[key], saved)) {
         unawaited(pdf.release());
         return saved;
       }
@@ -440,7 +462,7 @@ Future<_DownloadedPdf> _loadPdf(
       store.forget(key);
     }
     unawaited(saved.release());
-    // Another request can have replaced the document meanwhile, or learned that it is refused.
+    // As above: only what the cache holds now may still be shown.
     final _DownloadedPdf? current = store.entries[key];
     if (current == null || isRefused || !isCurrent() || isCleared()) rethrow;
     return current.retain();
