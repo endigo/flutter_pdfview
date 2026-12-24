@@ -145,7 +145,12 @@ Future<bool> downloadedFileExists(String path) async => File(path).exists();
 ///
 /// Readers accept other bytes before the header, within the first 1024.
 Future<bool> isPdfFile(String path) async {
-  final RandomAccessFile file = await File(path).open();
+  final RandomAccessFile file;
+  try {
+    file = await File(path).open();
+  } on FileSystemException {
+    return false;
+  }
   try {
     final String start = String.fromCharCodes(await file.read(1024));
     final int header = start.indexOf(RegExp(r'%PDF-\d'));

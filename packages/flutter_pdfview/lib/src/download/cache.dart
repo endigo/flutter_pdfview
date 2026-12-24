@@ -92,6 +92,9 @@ final class _PdfStore {
   Object? _openError;
   Future<void> _saving = Future<void>.value();
 
+  /// How often the server refused each document since the app started.
+  final Map<String, int> refusals = <String, int>{};
+
   /// Null while documents are only kept as long as the app runs.
   PdfFolder? folder;
 
@@ -211,6 +214,12 @@ final class _PdfStore {
     return _save();
   }
 
+  /// Forgets the document of [key], and keeps running requests from bringing it back.
+  Future<void> refuse(String key) {
+    refusals.update(key, (int count) => count + 1, ifAbsent: () => 1);
+    return forget(key);
+  }
+
   Future<void> _save() async {
     try {
       await _writeIndex();
@@ -262,9 +271,6 @@ final class _DownloadedPdf {
   String? lastModified;
 
   String get fileName => path.substring(path.lastIndexOf('/') + 1);
-
-  /// Set once the server refuses this document, for every request that still holds it.
-  bool isRefused = false;
 
   /// Files that could not be deleted. [_PdfStore.clear] tries again.
   static final Set<String> _undeleted = <String>{};
@@ -359,10 +365,7 @@ Future<_DownloadedPdf> _loadPdf(
   required void Function(int, int?)? onProgress,
 }) async {
   final PdfDownloadCache? cache = source.cache;
-  // Without these, the server always answers with a whole document.
-  const Set<String> conditions = <String>{'if-none-match', 'if-modified-since'};
-  final Map<String, String> headers = <String, String>{...?source.headers}
-    ..removeWhere((String name, _) => conditions.contains(name.toLowerCase()));
+  final Map<String, String> headers = <String, String>{...?source.headers};
   if (cache == null) {
     final PdfDownload download = startDownloadToTemporaryFile(
       source.url,
@@ -373,10 +376,16 @@ Future<_DownloadedPdf> _loadPdf(
     return _DownloadedPdf((await download.path)!);
   }
 
+  // The cache has its own conditions, for the document that it holds.
+  const Set<String> conditions = <String>{'if-none-match', 'if-modified-since'};
+  headers.removeWhere((String name, _) => conditions.contains(name.toLowerCase()));
+
   final _PdfStore store = cache._store;
   final String key = _cacheKeyOf(source);
   final int generation = store.generation;
   bool isCleared() => generation != store.generation;
+  final int? refusals = store.refusals[key];
+  bool isRefused() => refusals != store.refusals[key];
   if (store._name != null) {
     await store.open();
     if (!isCurrent()) throw StateError('Download cancelled');
@@ -432,9 +441,9 @@ Future<_DownloadedPdf> _loadPdf(
     final Duration? lifetime = _cacheLifetime(cache.duration, cacheControl);
     if (path == null) {
       final bool kept = identical(store.entries[key], saved);
-      if (!kept && (saved!.isRefused || !isCleared())) {
+      if (!kept && (isRefused() || !isCleared())) {
         // Another request replaced the document meanwhile, or learned that it is refused.
-        unawaited(saved.release());
+        unawaited(saved!.release());
         saved = null;
         if (isCleared()) throw StateError('The document was refused');
         return await _loadPdf(
@@ -446,13 +455,13 @@ Future<_DownloadedPdf> _loadPdf(
       }
       if (lifetime == null) {
         if (kept) await store.forget(key);
-        if (saved!.isRefused) throw StateError('The document was refused');
+        if (isRefused()) throw StateError('The document was refused');
       } else {
         // Without a new policy, the one that came with the document still holds.
         saved!.renew(cacheControl == null && saved.lifetime < lifetime ? saved.lifetime : lifetime);
         if (kept) store.touch(key, cache);
       }
-      return saved;
+      return saved!;
     }
 
     final _DownloadedPdf pdf = _DownloadedPdf(path)
@@ -460,9 +469,7 @@ Future<_DownloadedPdf> _loadPdf(
       ..etag = etag
       ..lastModified = lastModified;
     final bool isPdf = store.folder == null || await isPdfFile(path);
-    bool wasRefused = false;
     if (saved != null) {
-      wasRefused = saved.isRefused;
       unawaited(saved.release());
       saved = null;
       final _DownloadedPdf? current = store.entries[key];
@@ -472,7 +479,7 @@ Future<_DownloadedPdf> _loadPdf(
         return current.retain();
       }
     }
-    if (isCleared() || !isCurrent() || !isPdf || wasRefused) return pdf;
+    if (isCleared() || !isCurrent() || !isPdf || isRefused()) return pdf;
     if (lifetime != null && (lifetime > Duration.zero || store.folder != null)) {
       store.put(key, pdf, lifetime, cache);
     } else {
@@ -480,17 +487,14 @@ Future<_DownloadedPdf> _loadPdf(
     }
     return pdf;
   } catch (error) {
-    if (saved == null) rethrow;
     final int? status = httpStatusOf(error);
-    final bool isRefused = status != null && status < 500 && status != 408 && status != 429;
-    if (status == 403 || status == 404 || status == 410) {
-      saved.isRefused = true;
-      if (identical(store.entries[key], saved)) await store.forget(key);
-    }
+    if (status == 403 || status == 404 || status == 410) await store.refuse(key);
+    if (saved == null) rethrow;
+    final bool isFinal = status != null && status < 500 && status != 408 && status != 429;
     unawaited(saved.release());
     // As above: only what the cache holds now may still be shown.
     final _DownloadedPdf? current = store.entries[key];
-    if (current == null || isRefused || !isCurrent() || isCleared()) rethrow;
+    if (current == null || isFinal || !isCurrent() || isCleared()) rethrow;
     store.touch(key, cache);
     return current.retain();
   }

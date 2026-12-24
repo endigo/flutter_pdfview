@@ -279,6 +279,7 @@ void main() {
     required void Function(HttpResponse response) early,
     required void Function(HttpResponse response) late,
     Future<void> Function()? between,
+    void Function(HttpResponse response)? then,
   }) async {
     final int first = requests.length + 1;
     final Completer<void> answered = Completer<void>();
@@ -286,7 +287,7 @@ void main() {
     void Function(HttpResponse response) next = early;
     answer = (HttpRequest request) {
       final void Function(HttpResponse response) current = next;
-      next = early;
+      next = then ?? early;
       current(request.response);
     };
     final Future<Object> slow = open().then<Object>(
@@ -323,6 +324,36 @@ void main() {
       late: (HttpResponse response) => response.write('%PDF-1.4 late'),
     );
     expect(result, '%PDF-1.4 late', reason: 'the server allowed this request');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(savedFiles(), isEmpty);
+  });
+
+  test('a first download that ends after a refusal is not saved either', () async {
+    headers['cache-control'] = 'no-cache';
+    final Object result = await openBehind(
+      early: (HttpResponse response) => response
+        ..headers.set('cache-control', 'no-cache')
+        ..write('%PDF-1.4 early'),
+      between: () async {
+        before = (int request) => Future<void>.value();
+        await expectLater(open(), throwsA(isA<PdfDocumentException>()));
+      },
+      late: (HttpResponse response) => response.write('%PDF-1.4 late'),
+      then: (HttpResponse response) => response.statusCode = 403,
+    );
+    expect(result, '%PDF-1.4 late', reason: 'the server allowed this request');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(savedFiles(), isEmpty);
+  });
+
+  test('a refusal removes the document that another request saved meanwhile', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    final Object result = await openBehind(
+      early: (HttpResponse response) => response.write('%PDF-1.4 second'),
+      late: (HttpResponse response) => response.statusCode = 403,
+    );
+    expect(result, isNot(isA<String>()));
     await Future<void>.delayed(const Duration(milliseconds: 60));
     expect(savedFiles(), isEmpty);
   });
