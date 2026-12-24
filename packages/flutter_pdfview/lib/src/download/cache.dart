@@ -269,7 +269,7 @@ final class _DownloadedPdf {
 
   String get fileName => path.substring(path.lastIndexOf('/') + 1);
 
-  /// Files that could not be deleted. [_PdfStore.clear] tries again.
+  /// Files whose deletion has not succeeded yet. [_PdfStore.clear] tries again.
   static final Set<String> _undeleted = <String>{};
 
   /// Makes this fresh for [lifetime] from now.
@@ -298,10 +298,12 @@ final class _DownloadedPdf {
   /// Deletes the file when its last owner is done with it.
   Future<void> release() async {
     if (--_references > 0) return;
+    _undeleted.add(path);
     try {
       await deleteFile(path);
+      _undeleted.remove(path);
     } catch (_) {
-      _undeleted.add(path);
+      // Stays in the list.
     }
   }
 }
@@ -409,6 +411,7 @@ Future<_DownloadedPdf> _loadPdf(
     }
   }
 
+  final _DownloadedPdf? previous = store.entries[key];
   final String resource = _resourceOf(source.url);
   final bool isSameResource = saved?.resource == resource;
   bool isRetry = false;
@@ -483,7 +486,7 @@ Future<_DownloadedPdf> _loadPdf(
     if (isCleared() || !isCurrent() || !isPdf || isRefused()) return pdf;
     if (lifetime != null && (lifetime > Duration.zero || store.folder != null)) {
       store.put(key, pdf, lifetime, cache);
-    } else {
+    } else if (identical(store.entries[key], previous)) {
       await store.forget(key);
     }
     return pdf;

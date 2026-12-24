@@ -15,6 +15,15 @@ import 'fake_documents.dart';
 
 const MethodChannel _paths = MethodChannel('plugins.flutter.io/path_provider');
 
+final class _SlowlyDeletedFile extends Fake implements File {
+  _SlowlyDeletedFile(this._deletion);
+
+  final Future<FileSystemEntity> _deletion;
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) => _deletion;
+}
+
 void main() {
   final TestWidgetsFlutterBinding binding = TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -388,6 +397,23 @@ void main() {
     expect(savedFiles(), isEmpty);
   });
 
+  test('no-store leaves the document that another request saved meanwhile', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    final Object result = await openBehind(
+      early: (HttpResponse response) => response
+        ..headers.set('cache-control', 'no-cache')
+        ..write('%PDF-1.4 second'),
+      late: (HttpResponse response) => response
+        ..headers.set('cache-control', 'no-store')
+        ..write('%PDF-1.4 late'),
+    );
+    expect(result, '%PDF-1.4 late');
+    await restart();
+    await server.close(force: true);
+    expect(await open(), '%PDF-1.4 second');
+  });
+
   test('conditions in the headers of the app are not sent', () async {
     await open(headers: <String, String>{'If-None-Match': '"mine"', 'X-App': 'yes'});
     expect(requests.single.value('if-none-match'), isNull);
@@ -449,6 +475,23 @@ void main() {
     await PdfDownloadCache.persistent(name: name).clear();
     expect(savedFiles(), isEmpty);
   }, skip: Platform.isWindows);
+
+  test('clear does not miss a file whose deletion is still running', () async {
+    final PdfDownloadCache cache = PdfDownloadCache.persistent(name: name);
+    final PdfDocument document = await PdfDocument.open(
+      PdfSource.network(Uri.parse('$origin/a.pdf'), cache: cache),
+    );
+    await cache.clear();
+    expect(savedFiles(), hasLength(1), reason: 'it is still open');
+    final Completer<FileSystemEntity> deletion = Completer<FileSystemEntity>();
+    await IOOverrides.runZoned(
+      document.close,
+      createFile: (String path) => _SlowlyDeletedFile(deletion.future),
+    );
+    await cache.clear();
+    expect(savedFiles(), isEmpty);
+    deletion.completeError(const FileSystemException('busy'));
+  });
 
   test('a lower maxEntries also applies to documents of earlier runs', () async {
     for (final String path in <String>['a.pdf', 'b.pdf', 'c.pdf']) {
