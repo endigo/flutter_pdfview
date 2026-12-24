@@ -1,3 +1,9 @@
+## 0.1.1
+
+- Add an example that puts a color filter on a document, and a link to the
+  [documentation](https://endigo.github.io/flutter_pdfview/platforms/ios/)
+- No code changes
+
 ## 0.1.0
 
 Initial release: the Rust engine and Flutter viewer of `flutter_pdfview_rust`, as an opt-in

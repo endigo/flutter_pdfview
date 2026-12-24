@@ -1,3 +1,9 @@
+## 0.1.4
+
+- Add an example with horizontal paging and the contents of a document, and a link to the
+  [documentation](https://endigo.github.io/flutter_pdfview/platforms/android/)
+- No code changes
+
 ## 0.1.3
 
 - For `flutter_pdfview` 2.6.0: large documents, faster scans, and form fields and annotations without

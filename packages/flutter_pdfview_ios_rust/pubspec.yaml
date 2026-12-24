@@ -2,7 +2,7 @@ name: flutter_pdfview_ios_rust
 description: >-
   Opt-in iOS implementation of flutter_pdfview drawn by a PDF engine written in
   Rust.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/endigo/flutter_pdfview
 repository: https://github.com/endigo/flutter_pdfview
 issue_tracker: https://github.com/endigo/flutter_pdfview/issues

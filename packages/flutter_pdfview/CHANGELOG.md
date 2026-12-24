@@ -1,3 +1,11 @@
+## 2.7.1
+
+- The README links to the [documentation site](https://endigo.github.io/flutter_pdfview/) for every topic
+- New in the documentation: how to
+  [keep documents after an app restart](https://endigo.github.io/flutter_pdfview/guides/downloads/#keep-documents-after-an-app-restart)
+  and how to move from `flutter_cached_pdfview`
+- No code changes
+
 ## 2.7.0
 
 The Rust engine on iOS, if you want it. PDFKit stays the default there.

@@ -1,3 +1,9 @@
+## 0.1.9
+
+- Add an example that searches a document, and a link to the
+  [documentation](https://endigo.github.io/flutter_pdfview/platforms/web-desktop/)
+- No code changes
+
 ## 0.1.8
 
 For `flutter_pdfview` 2.7.0.
