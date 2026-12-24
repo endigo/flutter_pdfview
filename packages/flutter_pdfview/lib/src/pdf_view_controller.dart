@@ -141,6 +141,7 @@ class PDFViewController {
     return PdfCapabilities._(
       await isTextLayerSupported(),
       await isOutlineSupported(),
+      await isPagePositionSupported(),
       Set<PdfLayoutFeature>.unmodifiable(layouts),
     );
   }
@@ -238,6 +239,48 @@ class PDFViewController {
     _ => throw UnsupportedError('This platform cannot read PDF outlines.'),
   };
 
+  /// Whether this platform can convert between places in the view and on a page.
+  ///
+  /// Branch on this before calling [viewToPage] or [pageToView].
+  Future<bool> isPagePositionSupported() async {
+    try {
+      await viewToPage(Offset.zero);
+      return true;
+    } on UnsupportedError {
+      return false;
+    } on Exception {
+      // A viewer that fails, for example while it has no document, does know how.
+      return true;
+    }
+  }
+
+  /// Returns the place on a page that is shown at [offset], in logical pixels from
+  /// the top left corner of the [PDFView].
+  ///
+  /// Null between and outside pages, and while no document is shown. The place is
+  /// the one [PDFView.onPageTap] reports for a tap at [offset].
+  ///
+  /// Waits for pending [setPosition] and [setScale] calls first. Throws an
+  /// [UnsupportedError] where [isPagePositionSupported] is `false`.
+  Future<PdfPagePosition?> viewToPage(Offset offset) async => switch (_platform) {
+    final PdfCoordinatesPlatformController platform => platform.viewToPage(offset),
+    _ => throw UnsupportedError('This platform cannot convert places in the view.'),
+  };
+
+  /// Returns where [position] is, in logical pixels from the top left corner of the
+  /// [PDFView].
+  ///
+  /// The offset is outside the view when the place is scrolled out of it. It is
+  /// only right until the view scrolls or zooms, which [PDFView.onDraw] reports.
+  /// Null when the document that is shown has no such page.
+  ///
+  /// Waits for pending [setPosition] and [setScale] calls first. Throws an
+  /// [UnsupportedError] where [isPagePositionSupported] is `false`.
+  Future<Offset?> pageToView(PdfPagePosition position) async => switch (_platform) {
+    final PdfCoordinatesPlatformController platform => platform.pageToView(position),
+    _ => throw UnsupportedError('This platform cannot convert places on a page.'),
+  };
+
   Future<void> _updateWidget(PDFView widget, {required PdfColorMode resolvedColorMode}) async {
     // Refresh callbacks even when no setting changed, so the native view never
     // dispatches into closures from a previous build.
@@ -258,7 +301,12 @@ class PDFViewController {
 /// Features available to a viewer on this device.
 @immutable
 final class PdfCapabilities {
-  const PdfCapabilities._(this.supportsSearch, this.supportsOutline, this._layouts);
+  const PdfCapabilities._(
+    this.supportsSearch,
+    this.supportsOutline,
+    this.supportsPagePositions,
+    this._layouts,
+  );
 
   final Set<PdfLayoutFeature> _layouts;
 
@@ -270,6 +318,9 @@ final class PdfCapabilities {
 
   /// Whether the engine can read an embedded table of contents.
   final bool supportsOutline;
+
+  /// Whether [PDFViewController.viewToPage] and [PDFViewController.pageToView] work.
+  final bool supportsPagePositions;
 
   /// Whether [PDFView.swipeHorizontal] can be enabled.
   bool get supportsHorizontalPaging => _layouts.contains(PdfLayoutFeature.horizontalPaging);

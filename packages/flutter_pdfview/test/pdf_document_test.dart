@@ -25,6 +25,28 @@ void main() {
     expect(await PdfDocument.isSupported(), isFalse);
   });
 
+  group('text', () {
+    test('reads a page that exists while the document is open', () async {
+      const PdfPageText text = PdfPageText(text: 'a', boxes: <Rect>[Rect.fromLTRB(1, 2, 3, 4)]);
+      final FakePlatform platform = FakePlatform.install()..text = text;
+      final PdfDocument document = await PdfDocument.open(source);
+      expect(document.isTextSupported, isTrue);
+      expect(await document.pageText(0), text);
+      await expectLater(document.pageText(1), failsWith(PdfDocumentError.invalidArgument));
+      await expectLater(document.pageText(-1), failsWith(PdfDocumentError.invalidArgument));
+      await document.close();
+      await expectLater(document.pageText(0), failsWith(PdfDocumentError.invalidArgument));
+      expect((platform.documents.single as FakeTextDocument).textRequests, <int>[0]);
+    });
+
+    test('is unsupported by an older implementation', () async {
+      FakePlatform.install();
+      final PdfDocument document = await PdfDocument.open(source);
+      expect(document.isTextSupported, isFalse);
+      await expectLater(document.pageText(0), throwsUnsupportedError);
+    });
+  });
+
   group('open', () {
     test('passes on the source and the password', () async {
       final FakePlatform platform = FakePlatform.install();

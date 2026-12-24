@@ -51,6 +51,7 @@ void main() {
         if (legacy) throw MissingPluginException();
         return <String>['doublePage', 'futureFeature'];
       }
+      if (call.method == 'viewToPage') return legacy ? throw MissingPluginException() : null;
       return call.method == 'isTextLayerSupported' && !legacy;
     });
     final PdfCapabilities modern = await controller.getCapabilities();
@@ -59,13 +60,48 @@ void main() {
     expect(modern.supportsDoublePage, isTrue);
     expect(modern.supportsHorizontalPaging, isFalse);
     expect(modern.supportsRtl, isFalse);
+    expect(modern.supportsPagePositions, isTrue);
     legacy = true;
     final PdfCapabilities pdfium = await controller.getCapabilities();
     expect(pdfium.supportsSearch, isFalse);
     expect(pdfium.supportsOutline, isFalse);
     expect(pdfium.supportsDoublePage, isFalse);
     expect(pdfium.supportsHorizontalPaging, isTrue);
+    expect(pdfium.supportsPagePositions, isFalse);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  group('places in the view and on a page', () {
+    const PdfPagePosition place = PdfPagePosition(pageIndex: 1, position: Offset(3, 4));
+    late PDFViewController controller;
+
+    setUp(() => controller = PDFViewController.test(_viewId, const PDFView(filePath: 'a')));
+    tearDown(() {
+      _mock(null);
+      controller.dispose();
+    });
+
+    test('convert both ways', () async {
+      _mock(
+        (MethodCall call) async => call.method == 'viewToPage'
+            ? <String, Object?>{'page': 1, 'x': 3.0, 'y': 4.0}
+            : <String, Object?>{'x': 5.0, 'y': 6.0},
+      );
+      expect(await controller.isPagePositionSupported(), isTrue);
+      expect(await controller.viewToPage(const Offset(5, 6)), place);
+      expect(await controller.pageToView(place), const Offset(5, 6));
+    });
+
+    test('are unsupported by an engine that does not know them', () async {
+      expect(await controller.isPagePositionSupported(), isFalse);
+      await expectLater(controller.viewToPage(Offset.zero), throwsUnsupportedError);
+      await expectLater(controller.pageToView(place), throwsUnsupportedError);
+    });
+
+    test('are supported by a viewer that has no document yet', () async {
+      _mock((_) async => throw PlatformException(code: 'INVALID_STATE'));
+      expect(await controller.isPagePositionSupported(), isTrue);
+    });
+  });
 
   group('PDFViewController deadlock regression', () {
     late PDFViewController controller;
