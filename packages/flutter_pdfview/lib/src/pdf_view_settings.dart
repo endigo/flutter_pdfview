@@ -37,6 +37,9 @@ PdfViewSettings _settingsFromWidget(PDFView widget, {required PdfColorMode resol
     enableTextSelection: widget.enableTextSelection,
     enableCopy: widget.enableCopy,
     annotations: widget.annotations,
+    selectionActions: <String>[
+      for (final PdfSelectionAction action in widget.selectionActions) action.title,
+    ],
   );
 }
 
@@ -90,6 +93,11 @@ PdfViewCallbacks _callbacksFromWidget(PDFView widget) {
           },
     onTextSelectionChanged: widget.onTextSelectionChanged,
     onSearchResultChanged: widget.onSearchResultChanged,
+    onSelectionAction: (int index, PdfSelection selection) {
+      final List<PdfSelectionAction> actions = widget.selectionActions;
+      if (index >= 0 && index < actions.length) actions[index].onPressed(selection);
+    },
+    pageWidgetsBuilder: widget.pageWidgetsBuilder,
   );
 }
 
