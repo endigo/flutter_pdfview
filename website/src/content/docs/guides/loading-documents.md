@@ -75,9 +75,8 @@ picker package gives you the bytes, pass them to `PdfSource.bytes`.
 - **Changing `source` loads the new document** in the same `PDFView`, in a new viewer
   underneath: `onViewCreated` hands you a new controller. Sources compare by value, so
   rebuilding with an equal source keeps the document open.
-- **Network caching is opt-in.** For offline files that survive an app restart, download the
-  file yourself (for example with `package:http` and `path_provider`) and pass
-  `PdfSource.file`.
+- **Network caching is opt-in.** It can last while the app runs, or
+  [keep documents after a restart](/guides/downloads/#keep-documents-after-an-app-restart).
 - **Plain `http://` URLs are blocked by default** on Android 9+ and iOS. Use `https://`.
 - **On the web, the server must allow your site to read the file** (CORS), including any
   custom `headers`.

@@ -35,9 +35,11 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
@@ -46,6 +48,7 @@ import 'package:material_ui/material_ui.dart'
     show Theme, Slider, PopupMenuButton, PopupMenuEntry, PopupMenuItem, Icons;
 
 import 'src/download/download.dart';
+import 'src/download/folder.dart';
 
 // The public value types live in the platform interface so that every
 // implementation shares them, but they stay part of this package's public API.

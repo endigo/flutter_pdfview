@@ -1,3 +1,16 @@
+## 2.8.0
+
+Downloads that stay on the device.
+
+- **New**: `PdfDownloadCache.persistent` keeps downloads after a restart, so that they open without a
+  request, or offline. An expired document is downloaded again only if the server says that it
+  changed. It works for `PDFView`, `PdfDocument` and `PdfPageThumbnail`. On the web, documents are kept
+  while the page is open
+- **New**: `PdfSource.network` has a `cacheKey`, for documents whose URL or headers change, such as
+  signed URLs and renewed tokens
+- `PdfDownloadCache.clear` returns a `Future` that completes when the files are deleted
+- New dependencies: `path_provider` and `crypto`
+
 ## 2.7.1
 
 - The README links to the [documentation site](https://endigo.github.io/flutter_pdfview/) for every topic

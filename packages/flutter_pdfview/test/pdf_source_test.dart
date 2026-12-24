@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -280,7 +281,7 @@ void main() {
       final File second = await openCached(tester, cache, 'b');
       expect(second.path, isNot(first.path));
       expect(requests, hasLength(2));
-      cache.clear();
+      unawaited(cache.clear());
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
       expect(await tester.runAsync(first.exists), isFalse);
       expect(await tester.runAsync(second.exists), isTrue);
@@ -298,7 +299,7 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       await openCached(tester, cache, 'a');
       expect(requests, hasLength(3));
-      cache.clear();
+      unawaited(cache.clear());
     }, variant: _iOS);
 
     testWidgets('max-age shortens a lifetime that is not whole seconds', (
@@ -314,7 +315,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 750));
       await openCached(tester, cache, 'a');
       expect(requests, hasLength(2), reason: 'past max-age, 1250 ms after the download');
-      cache.clear();
+      unawaited(cache.clear());
     }, variant: _iOS);
 
     testWidgets('a shorter cache lifetime wins over a longer max-age', (WidgetTester tester) async {
@@ -327,7 +328,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await openCached(tester, cache, 'a');
       expect(requests, hasLength(2));
-      cache.clear();
+      unawaited(cache.clear());
     }, variant: _iOS);
 
     testWidgets('a zero, negative or unreadable max-age is not cached', (
@@ -351,7 +352,7 @@ void main() {
       await openCached(tester, cache, 'a');
       await openCached(tester, cache, 'a');
       expect(requests, hasLength(headers.length * 2 + 1), reason: 'a quoted number is accepted');
-      cache.clear();
+      unawaited(cache.clear());
     }, variant: _iOS);
   });
 }

@@ -1,0 +1,278 @@
+@TestOn('vm')
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_pdfview/flutter_pdfview.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_documents.dart';
+
+const MethodChannel _paths = MethodChannel('plugins.flutter.io/path_provider');
+
+void main() {
+  final TestWidgetsFlutterBinding binding = TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory caches;
+  late HttpServer server;
+  late String origin;
+  late List<HttpHeaders> requests;
+  late FakePlatform platform;
+  late void Function(HttpRequest request) answer;
+  late String body;
+  late Map<String, String> headers;
+  int runs = 0;
+  late String name;
+
+  Directory folderOf(String name) =>
+      Directory('${caches.path}/flutter_pdfview/${sha256.convert(utf8.encode(jsonEncode(name)))}');
+
+  List<String> savedFiles() => <String>[
+    if (folderOf(name).existsSync())
+      for (final FileSystemEntity file in folderOf(name).listSync())
+        if (file.path.endsWith('.pdf')) file.path,
+  ];
+
+  /// Continues with the files of [name] under a name this process has not used,
+  /// so that they are read from the disk as in a new run of the app.
+  Future<void> restart() async {
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final String next = 'run ${runs++}';
+    folderOf(name).renameSync(folderOf(next).path);
+    name = next;
+  }
+
+  setUp(() async {
+    HttpOverrides.global = null;
+    caches = Directory.systemTemp.createTempSync('pdf_cache_test');
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      _paths,
+      (MethodCall call) async => caches.path,
+    );
+    platform = FakePlatform.install();
+    name = 'run ${runs++}';
+    requests = <HttpHeaders>[];
+    body = '%PDF first';
+    headers = <String, String>{'cache-control': 'max-age=60'};
+    answer = (HttpRequest request) {
+      headers.forEach(request.response.headers.set);
+      request.response.write(body);
+    };
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    origin = 'http://127.0.0.1:${server.port}';
+    server.listen((HttpRequest request) {
+      requests.add(request.headers);
+      answer(request);
+      request.response.close();
+    });
+  });
+
+  tearDown(() async {
+    await server.close(force: true);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    caches.deleteSync(recursive: true);
+  });
+
+  /// Opens the document as a new view would, and returns what the viewer reads.
+  Future<String> open({
+    int maxEntries = 50,
+    Duration duration = const Duration(days: 7),
+    String path = 'a.pdf',
+    Map<String, String>? headers,
+    String? cacheKey,
+  }) async {
+    final PdfDocument document = await PdfDocument.open(
+      PdfSource.network(
+        Uri.parse('$origin/$path'),
+        headers: headers,
+        cacheKey: cacheKey,
+        cache: PdfDownloadCache.persistent(name: name, maxEntries: maxEntries, duration: duration),
+      ),
+    );
+    final String text = File(platform.opened.last.filePath!).readAsStringSync();
+    await document.close();
+    return text;
+  }
+
+  Matcher refusedWith(String status) => throwsA(
+    isA<PdfDocumentException>().having(
+      (PdfDocumentException e) => '$e',
+      'message',
+      contains(status),
+    ),
+  );
+
+  test('a document opens after a restart without a request', () async {
+    expect(await open(), '%PDF first');
+    await restart();
+    expect(await open(), '%PDF first');
+    expect(requests, hasLength(1));
+  });
+
+  test('an expired document opens when the server cannot be reached', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    await restart();
+    await server.close(force: true);
+    expect(await open(), '%PDF first');
+  });
+
+  test('an expired document opens when the server fails', () async {
+    headers['cache-control'] = 'max-age=0';
+    await open();
+    answer = (HttpRequest request) => request.response.statusCode = 503;
+    expect(await open(), '%PDF first');
+  });
+
+  test('an unchanged document is not downloaded again', () async {
+    headers = <String, String>{'cache-control': 'no-cache', 'etag': '"1"'};
+    await open();
+    await restart();
+    answer = (HttpRequest request) {
+      request.response.statusCode = HttpStatus.notModified;
+      request.response.headers.set('cache-control', 'max-age=60');
+    };
+    expect(await open(), '%PDF first');
+    expect(requests.last.value('if-none-match'), '"1"');
+    await restart();
+    expect(await open(), '%PDF first');
+    expect(requests, hasLength(2), reason: 'the answer made it fresh again');
+  });
+
+  test('a changed document replaces the saved one', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    body = '%PDF second';
+    expect(await open(), '%PDF second');
+    await restart();
+    await server.close(force: true);
+    expect(await open(), '%PDF second');
+    expect(savedFiles(), hasLength(1));
+  });
+
+  test('a document the server refuses is not shown, now or offline', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    answer = (HttpRequest request) => request.response.statusCode = 403;
+    await expectLater(open(), refusedWith('403'));
+    await restart();
+    expect(savedFiles(), isEmpty);
+    await server.close(force: true);
+    await expectLater(open(), throwsA(isA<PdfDocumentException>()));
+  });
+
+  test('an expired sign-in does not lose the saved document', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    answer = (HttpRequest request) => request.response.statusCode = 401;
+    await expectLater(open(), refusedWith('401'));
+    await server.close(force: true);
+    expect(await open(), '%PDF first');
+  });
+
+  test('a sign-in page does not replace the saved document', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    body = '<html>Welcome to our Wi-Fi</html>';
+    expect(await open(), '%PDF first');
+  });
+
+  test('no-store is not saved', () async {
+    headers['cache-control'] = 'private, no-store';
+    await open();
+    await restart();
+    expect(savedFiles(), isEmpty);
+    await open();
+    expect(requests, hasLength(2));
+  });
+
+  test('other headers mean another document, unless there is a cacheKey', () async {
+    await open(headers: <String, String>{'Authorization': 'a'});
+    await open(headers: <String, String>{'Authorization': 'b'});
+    expect(requests, hasLength(2));
+    await open(path: 'a.pdf?signature=1', cacheKey: 'invoice 7');
+    await open(path: 'a.pdf?signature=2', cacheKey: 'invoice 7');
+    expect(requests, hasLength(3));
+  });
+
+  test('nothing secret is written next to the documents', () async {
+    await open(path: 'a.pdf?signature=s3cret', headers: <String, String>{'Authorization': 't0ken'});
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final String index = File('${folderOf(name).path}/index.json').readAsStringSync();
+    expect(index, isNot(anyOf(contains('s3cret'), contains('t0ken'), contains('a.pdf'))));
+  });
+
+  test('the least recently used document goes first', () async {
+    await open(maxEntries: 2, path: 'a.pdf');
+    await open(maxEntries: 2, path: 'b.pdf');
+    await open(maxEntries: 2, path: 'a.pdf');
+    await open(maxEntries: 2, path: 'c.pdf');
+    await restart();
+    expect(savedFiles(), hasLength(2));
+    await open(maxEntries: 2, path: 'a.pdf');
+    expect(requests, hasLength(3));
+    await open(maxEntries: 2, path: 'b.pdf');
+    expect(requests, hasLength(4));
+  });
+
+  test('clear deletes what earlier runs saved', () async {
+    await open();
+    await restart();
+    await PdfDownloadCache.persistent(name: name).clear();
+    expect(savedFiles(), isEmpty);
+    await open();
+    expect(requests, hasLength(2));
+  });
+
+  test('clear waits for open documents and drops running downloads', () async {
+    final PdfDownloadCache cache = PdfDownloadCache.persistent(name: name);
+    final PdfSource source = PdfSource.network(Uri.parse('$origin/a.pdf'), cache: cache);
+    final PdfDocument opened = await PdfDocument.open(source);
+    final File file = File(platform.opened.last.filePath!);
+    await cache.clear();
+    expect(file.existsSync(), isTrue);
+    await opened.close();
+
+    final Future<PdfDocument> late = PdfDocument.open(source);
+    await cache.clear();
+    await (await late).close();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(savedFiles(), isEmpty);
+  });
+
+  test('files that no list mentions are removed', () async {
+    await open();
+    await restart();
+    File('${folderOf(name).path}/orphan.pdf').writeAsStringSync('%PDF');
+    await open();
+    expect(savedFiles(), hasLength(1));
+  });
+
+  test('a damaged list starts an empty cache', () async {
+    await open();
+    await restart();
+    File('${folderOf(name).path}/index.json').writeAsStringSync('[{"key": 1}, "x"');
+    expect(await open(), '%PDF first');
+    expect(requests, hasLength(2));
+  });
+
+  test('without a cache folder it lasts while the app runs', () async {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      _paths,
+      (MethodCall call) async => throw PlatformException(code: 'none'),
+    );
+    await open();
+    await open();
+    expect(requests, hasLength(1));
+    await PdfDownloadCache.persistent(name: name).clear();
+  });
+
+  test('caches with the same name are equal, so a rebuild keeps the document', () {
+    expect(PdfDownloadCache.persistent(name: 'a'), PdfDownloadCache.persistent(name: 'a'));
+    expect(PdfDownloadCache.persistent(name: 'a'), isNot(PdfDownloadCache.persistent(name: 'b')));
+    expect(PdfDownloadCache(), isNot(PdfDownloadCache()));
+  });
+}

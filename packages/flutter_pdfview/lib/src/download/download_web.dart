@@ -8,7 +8,7 @@ final class PdfDownload {
   PdfDownload._(this.path, this._cancel);
 
   /// Resolves to a `blob:` URL holding the downloaded document.
-  final Future<String> path;
+  final Future<String?> path;
 
   final void Function() _cancel;
 
@@ -24,11 +24,13 @@ PdfDownload startDownloadToTemporaryFile(
   Uri url, {
   Map<String, String>? headers,
   void Function(int received, int? total)? onProgress,
-  void Function(String?)? onCacheControl,
+  void Function(String? Function(String name) header)? onHeaders,
+  String? directory,
+  Duration? connectionTimeout,
 }) {
   final web.AbortController abort = web.AbortController();
   return PdfDownload._(
-    _download(url, headers, abort.signal, onProgress, onCacheControl),
+    _download(url, headers, abort.signal, onProgress, onHeaders),
     () => abort.abort(),
   );
 }
@@ -38,7 +40,7 @@ Future<String> _download(
   Map<String, String>? headers,
   web.AbortSignal signal,
   void Function(int, int?)? onProgress,
-  void Function(String?)? onCacheControl,
+  void Function(String? Function(String name) header)? onHeaders,
 ) async {
   final web.Headers requestHeaders = web.Headers();
   headers?.forEach((String name, String value) => requestHeaders.set(name, value));
@@ -48,7 +50,7 @@ Future<String> _download(
   if (!response.ok) {
     throw Exception('HTTP ${response.status} while downloading the PDF, uri = $url');
   }
-  onCacheControl?.call(response.headers.get('cache-control'));
+  onHeaders?.call((String name) => response.headers.get(name));
   final web.Blob blob;
   final web.ReadableStream? body = response.body;
   if (onProgress == null || body == null) {
@@ -100,3 +102,9 @@ Future<void> deleteDownloadedFile(String path) async => web.URL.revokeObjectURL(
 
 /// Whether the temporary download is still available.
 Future<bool> downloadedFileExists(String path) async => true;
+
+/// Null: only saved documents need the status, and the web has none.
+int? httpStatusOf(Object error) => null;
+
+/// Only saved documents are checked, and the web has none.
+Future<bool> isPdfFile(String path) async => true;

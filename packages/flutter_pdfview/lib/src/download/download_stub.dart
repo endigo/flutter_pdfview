@@ -3,7 +3,7 @@ final class PdfDownload {
   PdfDownload._(this.path);
 
   /// Resolves to the downloaded temporary file path.
-  final Future<String> path;
+  final Future<String?> path;
 
   /// Aborts the download if it is still running.
   void cancel() {}
@@ -16,7 +16,9 @@ PdfDownload startDownloadToTemporaryFile(
   Uri url, {
   Map<String, String>? headers,
   void Function(int received, int? total)? onProgress,
-  void Function(String?)? onCacheControl,
+  void Function(String? Function(String name) header)? onHeaders,
+  String? directory,
+  Duration? connectionTimeout,
 }) {
   return PdfDownload._(
     Future<String>.error(UnsupportedError('PdfSource.network is not supported on this platform.')),
@@ -28,3 +30,9 @@ Future<void> deleteDownloadedFile(String path) async {}
 
 /// Whether the temporary download is still available.
 Future<bool> downloadedFileExists(String path) async => true;
+
+/// The status the server refused a download with, or null if [error] is something else.
+int? httpStatusOf(Object error) => null;
+
+/// Whether the file starts like a PDF.
+Future<bool> isPdfFile(String path) async => true;

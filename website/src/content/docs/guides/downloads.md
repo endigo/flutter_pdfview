@@ -51,43 +51,69 @@ authentication uses browser cookies. Clearing leaves open viewers readable.
 
 ## Keep documents after an app restart
 
-The session cache ends with the app. To open a document again later, or offline, keep the file with
-[`flutter_cache_manager`](https://pub.dev/packages/flutter_cache_manager) and open it with
-`PdfSource.file`. This works everywhere except on the web:
+Since 2.8.0, `PdfDownloadCache.persistent` saves downloads on the device. They open again after a
+restart, and without a connection:
 
 ```dart
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
-
-/// Downloads [url] once. If the server cannot be reached, opens an expired copy.
-Future<PdfSource> savedPdf(String url) async {
-  final cache = DefaultCacheManager();
-  try {
-    return PdfSource.file((await cache.getSingleFile(url)).path);
-  } on HttpExceptionWithStatus {
-    rethrow; // The server refused, so do not show the saved copy.
-  } catch (_) {
-    final saved = await cache.getFileFromCache(url);
-    if (saved == null) rethrow;
-    return PdfSource.file(saved.file.path);
-  }
-}
+PDFView(
+  source: PdfSource.network(url, cache: PdfDownloadCache.persistent()),
+)
 ```
 
-Call it once, for example in `initState`, and show the result with a `FutureBuilder`.
+It works for `PdfDocument` and `PdfPageThumbnail` too. You can create it anywhere, also in `build`:
+caches with the same `name` share their documents.
 
-- A saved file opens without a download until it expires: after the `max-age` that the server sends,
-  at once with `no-cache`, and otherwise after 7 days. Then it is downloaded again.
-- `no-store` and `max-age=0` have no effect in `flutter_cache_manager` 3.6.0. Do not save documents
-  this way that must not stay on the device, or that must always be up to date.
-- By default files are removed when they have not been used for 30 days, or when there are more
-  than 200. They are in the app's temporary folder, so the system can remove them sooner. For
-  documents that must stay, save them in the app's documents folder instead.
-- Files are stored by URL. If the same URL gives each user a different document, use a key made
-  of the user and the URL, such as `'$userId $url'`: `getSingleFile(url, key: key)` and
-  `getFileFromCache(key)`. Call `emptyCache()` on sign-out.
+| When you open a saved document | What happens |
+|---|---|
+| Less than `duration` has passed (7 days, or less if the server's `max-age` or `no-cache` says so) | It opens without a request |
+| Later | The server is asked whether it changed, and it is downloaded again only if it did |
+| The server cannot be reached, or fails | The saved document opens |
+| The server refuses, for example with 403 or 404 | `onError` reports it, and the document is not shown |
+
+- It keeps the 50 documents that were used last. Change that with `maxEntries`.
+- Documents sent with `no-store` are not saved.
+- The files are in the app's cache folder, so the system may delete them when it needs space. For a
+  document that must stay, download it yourself to the app's documents folder and pass
+  `PdfSource.file`.
+- On the web, documents are kept only while the page is open, as in the session cache.
+
+### Tokens and signed URLs
+
+A document is found again by its URL and headers. If those change for the same document, give it a
+`cacheKey`:
+
+```dart
+PdfSource.network(
+  signedUrl,
+  headers: {'Authorization': 'Bearer $token'},
+  cache: PdfDownloadCache.persistent(name: userId),
+  cacheKey: 'invoice-$invoiceId',
+)
+```
+
+:::caution[One name per account]
+Give each signed-in user a `name` of their own, and call
+`await PdfDownloadCache.persistent(name: userId).clear()` on sign-out. Otherwise the next user of
+the device could open the documents of the last one. The files are not encrypted.
+:::
 
 ### Moving from flutter_cached_pdfview
 
 [`flutter_cached_pdfview`](https://pub.dev/packages/flutter_cached_pdfview) 0.5.0 needs
-`flutter_pdfview` 1.x, so an app cannot use it together with 2.x. It saves files with
-`flutter_cache_manager` too, so the function above replaces `PDF().cachedFromUrl(url)`.
+`flutter_pdfview` 1.x, so an app cannot use it together with 2.x. Replace
+
+```dart
+PDF().cachedFromUrl(url, placeholder: ..., errorWidget: ...)
+```
+
+with
+
+```dart
+PDFView(
+  source: PdfSource.network(Uri.parse(url), cache: PdfDownloadCache.persistent()),
+  loadingBuilder: (context, progress) => ..., // from 0 to 1, or null
+  errorBuilder: (context, error, retry) => ...,
+)
+```
+
+Documents that it saved are downloaded once more.

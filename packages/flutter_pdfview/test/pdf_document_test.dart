@@ -1,6 +1,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -129,7 +130,7 @@ void main() {
       }
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(file.existsSync(), isTrue);
-      cache.clear();
+      unawaited(cache.clear());
       await expectDeleted(file);
     });
 
@@ -149,7 +150,7 @@ void main() {
       final PdfDownloadCache cache = PdfDownloadCache();
       addTearDown(cache.clear);
       final Future<PdfDocument> opening = PdfDocument.open(network(cache: cache));
-      cache.clear();
+      unawaited(cache.clear());
       final PdfDocument document = await opening;
       final File file = File(platform.opened.single.filePath!);
       expect(file.existsSync(), isTrue);
@@ -163,7 +164,7 @@ void main() {
       final PdfDocument first = await PdfDocument.open(network(cache: cache));
       final PdfDocument second = await PdfDocument.open(network(cache: cache));
       final File file = File(platform.opened.first.filePath!);
-      cache.clear();
+      unawaited(cache.clear());
       await first.close();
       expect(file.readAsStringSync(), '%PDF');
       await second.close();

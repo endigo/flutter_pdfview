@@ -19,12 +19,10 @@ class SourcesScreen extends StatefulWidget {
 }
 
 class _SourcesScreenState extends State<SourcesScreen> {
-  final PdfDownloadCache _cache = PdfDownloadCache();
   late final TextEditingController _url = TextEditingController(text: DemoDocuments.remoteUrl);
 
   @override
   void dispose() {
-    _cache.clear();
     _url.dispose();
     super.dispose();
   }
@@ -119,13 +117,13 @@ class _SourcesScreenState extends State<SourcesScreen> {
             icon: Icons.cloud_download_outlined,
             title: 'URL',
             description:
-                'Reuse downloads while this screen stays open. Add headers for authenticated '
+                'Saved on the device, so it opens offline next time. Add headers for authenticated '
                 'downloads; failures arrive in onError.',
             code:
                 'PDFView(\n'
                 '  source: PdfSource.network(\n'
                 "    Uri.parse('https://…/file.pdf'),\n"
-                '    cache: cache, // Reuse one PdfDownloadCache\n'
+                '    cache: PdfDownloadCache.persistent(),\n'
                 "    headers: {'Authorization': 'Bearer \$token'},\n"
                 '  ),\n'
                 '  placeholder: const CircularProgressIndicator(),\n'
@@ -143,7 +141,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 ).showSnackBar(const SnackBar(content: Text('Enter a full https:// URL.')));
                 return;
               }
-              _open('URL', PdfSource.network(url, cache: _cache));
+              _open('URL', PdfSource.network(url, cache: PdfDownloadCache.persistent()));
             },
           ),
           // A browser app has no file paths to open.

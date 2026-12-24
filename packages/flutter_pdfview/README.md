@@ -15,6 +15,7 @@ choose [on Android](#android-engines) and [on iOS](#ios-engines).
 </p>
 
 - **Open from anywhere:** assets, files, `content://` URIs, bytes and URLs ([Loading documents](#loading-documents))
+- **Offline:** downloads can stay on the device, and are checked for changes ([Caching](#download-progress-and-caching))
 - **Text layer:** search with highlights, text selection, and control over copying ([Text layer](#text-layer))
 - **Password-protected PDFs,** with a callback to prompt the user and retry ([Passwords](#password-protected-documents))
 - **Dark mode** that follows your app's theme, without turning photos into negatives, and sepia pages
@@ -84,7 +85,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.7.0
+  flutter_pdfview: ^2.8.0
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -217,9 +218,8 @@ Tips:
   anyway, because the renderer needs one.
 - **Changing `source` loads the new document** in the same `PDFView`. Sources
   compare by value, so rebuilding with an equal source keeps the document open.
-- **Network caching is opt-in** and lasts while the app runs. To open documents again after a
-  restart, or offline, see
-  [Keep documents after an app restart](https://endigo.github.io/flutter_pdfview/guides/downloads/#keep-documents-after-an-app-restart).
+- **Network caching is opt-in.** It can last while the app runs, or keep documents after a restart:
+  see [Download progress and caching](#download-progress-and-caching).
 - **Plain `http://` URLs are blocked by default** on Android 9+ and iOS. Use
   `https://`.
 - **On the web, the server must allow your site to read the file** (CORS), including any
@@ -262,6 +262,17 @@ request headers. Use a separate cache per account and call `cache.clear()` on
 sign-out, especially when authentication uses browser cookies. Clearing leaves
 open viewers readable. Responses with `no-store` or `no-cache` are skipped
 and a shorter `max-age` limits retention. The cache does not revalidate files.
+
+To open documents again after a restart, or offline, save them on the device:
+
+```dart
+PDFView(source: PdfSource.network(url, cache: PdfDownloadCache.persistent()))
+```
+
+A saved document opens without a request for up to 7 days. After that the server is asked whether it
+changed; if it cannot be reached, the saved document opens. Give each signed-in user a `name` of
+their own, and a document whose URL or token changes a `cacheKey`. See
+[Keep documents after an app restart](https://endigo.github.io/flutter_pdfview/guides/downloads/#keep-documents-after-an-app-restart).
 
 ## Navigating and zooming
 

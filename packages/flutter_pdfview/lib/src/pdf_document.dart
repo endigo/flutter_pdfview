@@ -57,7 +57,7 @@ final class PdfDocument {
       );
       return PdfDocument._(document, download);
     } catch (_) {
-      download?.release();
+      unawaited(download?.release());
       rethrow;
     }
   }
@@ -67,7 +67,7 @@ final class PdfDocument {
     FlutterPdfViewPlatform platform,
   ) async {
     final PdfDownloadCache? cache = source.cache;
-    final int? generation = cache?._generation;
+    final int? generation = cache?._store.generation;
     final Map<String, String>? headers = source.headers;
     final Map<String, String>? snapshot = headers == null ? null : Map<String, String>.of(headers);
     if (!await platform.isDocumentSupported()) {
@@ -75,9 +75,12 @@ final class PdfDocument {
     }
     try {
       return await _loadPdf(
-        url: source.url,
-        headers: snapshot,
-        cache: generation == cache?._generation ? cache : null,
+        NetworkPdfSource(
+          source.url,
+          headers: snapshot,
+          cacheKey: source.cacheKey,
+          cache: generation == cache?._store.generation ? cache : null,
+        ),
         onStart: (_) {},
         isCurrent: () => true,
         onProgress: null,
@@ -169,7 +172,7 @@ final class PdfDocument {
     try {
       await _document.close();
     } finally {
-      _download?.release();
+      unawaited(_download?.release());
     }
   }
 }
