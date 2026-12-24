@@ -108,6 +108,9 @@ Future<String?> _download(
       throw const HttpException('Download cancelled');
     }
     return file.path;
+  } on _HttpStatusException {
+    client.close(force: true);
+    rethrow;
   } catch (_) {
     client.close(force: true);
     await deleteDownloadedFile(file.path);

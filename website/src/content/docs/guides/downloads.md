@@ -72,7 +72,7 @@ caches with the same `name` share their documents.
 
 - It keeps the 50 documents that were used last. Change that with `maxEntries`.
 - Documents sent with `no-store` are not saved. Those sent with `no-cache` or `must-revalidate` are,
-  and they open without a connection too. If a document must never open without the server's
+  and they open without a connection too (not on the web). If a document must never open without the server's
   approval, send it with `no-store`, or open it without this cache.
 - The files are in the app's cache folder, so the system may delete them when it needs space. For a
   document that must stay, download it yourself to the app's documents folder and pass

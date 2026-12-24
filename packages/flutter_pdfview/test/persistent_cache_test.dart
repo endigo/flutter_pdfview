@@ -315,6 +315,24 @@ void main() {
     expect(savedFiles(), isEmpty);
   });
 
+  test('a download that ends after a refusal is not saved', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    final Object result = await openBehind(
+      early: (HttpResponse response) => response.statusCode = 403,
+      late: (HttpResponse response) => response.write('%PDF-1.4 late'),
+    );
+    expect(result, '%PDF-1.4 late', reason: 'the server allowed this request');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(savedFiles(), isEmpty);
+  });
+
+  test('conditions in the headers of the app are not sent', () async {
+    await open(headers: <String, String>{'If-None-Match': '"mine"', 'X-App': 'yes'});
+    expect(requests.single.value('if-none-match'), isNull);
+    expect(requests.single.value('x-app'), 'yes');
+  });
+
   test('a sign-in page after a replacement opens the new document', () async {
     headers['cache-control'] = 'no-cache';
     await open();
@@ -364,6 +382,8 @@ void main() {
     answer = (HttpRequest request) => request.response.statusCode = 403;
     await Process.run('chmod', <String>['500', folderOf(name).path]);
     await open().then<void>((_) {}, onError: (Object _) {});
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(savedFiles(), hasLength(1), reason: 'it could not be deleted');
     await Process.run('chmod', <String>['700', folderOf(name).path]);
     await PdfDownloadCache.persistent(name: name).clear();
     expect(savedFiles(), isEmpty);
