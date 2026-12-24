@@ -104,8 +104,8 @@ Future<void> deleteDownloadedFile(String path) async => web.URL.revokeObjectURL(
 /// Whether the temporary download is still available.
 Future<bool> downloadedFileExists(String path) async => true;
 
-/// Unused: the web has no saved documents.
-Future<void> deleteFile(String path) async {}
+/// The same: this cannot fail on the web.
+Future<void> deleteFile(String path) => deleteDownloadedFile(path);
 
 /// Null: only saved documents need the status, and the web has none.
 int? httpStatusOf(Object error) => null;

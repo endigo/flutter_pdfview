@@ -71,7 +71,9 @@ caches with the same `name` share their documents.
 | The server refuses, for example with 403 or 404 | `onError` reports it, and the document is not shown |
 
 - It keeps the 50 documents that were used last. Change that with `maxEntries`.
-- Documents sent with `no-store` are not saved.
+- Documents sent with `no-store` are not saved. Those sent with `no-cache` or `must-revalidate` are,
+  and they open without a connection too. If a document must never open without the server's
+  approval, send it with `no-store`, or open it without this cache.
 - The files are in the app's cache folder, so the system may delete them when it needs space. For a
   document that must stay, download it yourself to the app's documents folder and pass
   `PdfSource.file`.
@@ -80,7 +82,7 @@ caches with the same `name` share their documents.
 ### Tokens and signed URLs
 
 A document is found again by its URL and headers. If those change for the same document, give it a
-`cacheKey`:
+`cacheKey`, and never use one key for two documents:
 
 ```dart
 PdfSource.network(

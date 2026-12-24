@@ -82,12 +82,10 @@ Future<String?> _download(
         : answer.timeout(idleTimeout));
     final int status = response.statusCode;
     if (status != HttpStatus.notModified && (status < 200 || status >= 300)) {
-      await response.drain<void>();
       throw _HttpStatusException(status, url);
     }
     onHeaders?.call((String name) => response.headers[name]?.join(','));
     if (status == HttpStatus.notModified) {
-      await response.drain<void>();
       return null;
     }
     final int? total =

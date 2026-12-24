@@ -26,6 +26,7 @@ void main() {
   late void Function(HttpRequest request) answer;
   late String body;
   late bool stall;
+  late bool unfinished;
   late Future<void> Function(int request) before;
   late Map<String, String> headers;
   int runs = 0;
@@ -61,6 +62,7 @@ void main() {
     requests = <HttpHeaders>[];
     body = '%PDF-1.4 first';
     stall = false;
+    unfinished = false;
     before = (int request) => Future<void>.value();
     headers = <String, String>{'cache-control': 'max-age=60'};
     answer = (HttpRequest request) {
@@ -74,6 +76,7 @@ void main() {
       if (stall) return;
       await before(requests.length);
       answer(request);
+      if (unfinished) return request.response.flush();
       await request.response.close();
     });
   });
@@ -269,6 +272,102 @@ void main() {
     await slowFails;
     expect(requests, hasLength(4), reason: 'it asked again without the saved document');
   });
+
+  /// Opens the document twice at once. The server answers the first request with
+  /// [late], after the second got [early] and [between] ran.
+  Future<Object> openBehind({
+    required void Function(HttpResponse response) early,
+    required void Function(HttpResponse response) late,
+    Future<void> Function()? between,
+  }) async {
+    final int first = requests.length + 1;
+    final Completer<void> answered = Completer<void>();
+    before = (int request) => request == first ? answered.future : Future<void>.value();
+    void Function(HttpResponse response) next = early;
+    answer = (HttpRequest request) {
+      final void Function(HttpResponse response) current = next;
+      next = early;
+      current(request.response);
+    };
+    final Future<Object> slow = open().then<Object>(
+      (String text) => text,
+      onError: (Object error) => error,
+    );
+    while (requests.length < first) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await open().then<void>((_) {}, onError: (Object _) {});
+    await between?.call();
+    next = late;
+    answered.complete();
+    return slow;
+  }
+
+  test('clear does not hide a refusal from a waiting request', () async {
+    headers = <String, String>{'cache-control': 'no-cache', 'etag': '"1"'};
+    await open();
+    final Object result = await openBehind(
+      early: (HttpResponse response) => response.statusCode = 403,
+      between: () => PdfDownloadCache.persistent(name: name).clear(),
+      late: (HttpResponse response) => response.statusCode = HttpStatus.notModified,
+    );
+    expect(result, isNot(isA<String>()));
+    expect(savedFiles(), isEmpty);
+  });
+
+  test('a sign-in page after a replacement opens the new document', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    final Object result = await openBehind(
+      early: (HttpResponse response) => response
+        ..headers.set('cache-control', 'no-cache')
+        ..write('%PDF-1.4 second'),
+      late: (HttpResponse response) => response.write('<html>Wi-Fi</html>'),
+    );
+    expect(result, '%PDF-1.4 second');
+  });
+
+  test('a refusal counts even if its page never ends', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    unfinished = true;
+    answer = (HttpRequest request) => request.response
+      ..statusCode = 403
+      ..contentLength = 1000
+      ..write('Sorry');
+    await expectLater(open(), refusedWith('403'));
+    expect(savedFiles(), isEmpty);
+  });
+
+  test('a shorter duration also applies to saved documents', () async {
+    await open();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await open(duration: const Duration(milliseconds: 20));
+    expect(requests, hasLength(2));
+  });
+
+  test('a lower maxEntries also applies offline', () async {
+    headers['cache-control'] = 'no-cache';
+    for (final String path in <String>['a.pdf', 'b.pdf', 'c.pdf']) {
+      await open(path: path);
+    }
+    await restart();
+    await server.close(force: true);
+    expect(await open(path: 'b.pdf', maxEntries: 1), '%PDF-1.4 first');
+    await restart();
+    expect(savedFiles(), hasLength(1));
+  });
+
+  test('clear finds files that could not be deleted earlier', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    answer = (HttpRequest request) => request.response.statusCode = 403;
+    await Process.run('chmod', <String>['500', folderOf(name).path]);
+    await open().then<void>((_) {}, onError: (Object _) {});
+    await Process.run('chmod', <String>['700', folderOf(name).path]);
+    await PdfDownloadCache.persistent(name: name).clear();
+    expect(savedFiles(), isEmpty);
+  }, skip: Platform.isWindows);
 
   test('a lower maxEntries also applies to documents of earlier runs', () async {
     for (final String path in <String>['a.pdf', 'b.pdf', 'c.pdf']) {

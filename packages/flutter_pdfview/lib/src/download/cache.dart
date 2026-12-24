@@ -26,7 +26,9 @@ final class PdfDownloadCache {
   /// server says so. After that the server is asked whether it changed, and the
   /// saved document is used if it did not, or if the server cannot be reached.
   /// It is not shown when the server refuses the request, for example with 403.
-  /// Documents sent with `no-store` are not saved.
+  /// Documents sent with `no-store` are not saved. Those sent with `no-cache` or
+  /// `must-revalidate` are checked every time, or when they expire, but still open
+  /// without a connection.
   ///
   /// Caches with the same [name] share their documents, so it does not matter
   /// where you create one. Give each signed-in user a [name] of their own.
@@ -88,7 +90,6 @@ final class _PdfStore {
   Future<void>? _opening;
   Object? _openError;
   Future<void> _saving = Future<void>.value();
-  final Set<String> _undeleted = <String>{};
 
   /// Null while documents are only kept as long as the app runs.
   PdfFolder? folder;
@@ -155,10 +156,6 @@ final class _PdfStore {
       }
       throw error;
     }
-    _undeleted.addAll(<String>[
-      for (final _DownloadedPdf pdf in removed)
-        if (pdf._isLastReference) pdf.path,
-    ]);
     try {
       // First the list: a file that it does not mention is never opened again.
       await _writeIndex();
@@ -166,9 +163,10 @@ final class _PdfStore {
       for (final _DownloadedPdf pdf in removed) {
         await pdf._expire();
       }
-      for (final String path in _undeleted.toList()) {
+      for (final String path in _DownloadedPdf._undeleted.toList()) {
+        if (!path.startsWith('${folder!.path}/')) continue;
         await deleteFile(path);
-        _undeleted.remove(path);
+        _DownloadedPdf._undeleted.remove(path);
       }
     }
   }
@@ -207,9 +205,9 @@ final class _PdfStore {
   }
 
   /// Forgets the document of [key], also in the next run of the app.
-  void forget(String key) {
+  Future<void> forget(String key) {
     unawaited(evict(key));
-    unawaited(_save());
+    return _save();
   }
 
   Future<void> _save() async {
@@ -264,12 +262,22 @@ final class _DownloadedPdf {
 
   String get fileName => path.substring(path.lastIndexOf('/') + 1);
 
-  bool get _isLastReference => _references == 1;
+  /// Set once the server refuses this document, for every request that still holds it.
+  bool isRefused = false;
+
+  /// Files that could not be deleted. [_PdfStore.clear] tries again.
+  static final Set<String> _undeleted = <String>{};
 
   /// Makes this fresh for [lifetime] from now.
   void renew(Duration lifetime) {
     this.lifetime = lifetime;
     expiresAt = DateTime.now().add(lifetime);
+  }
+
+  /// Whether this still opens without a request in a cache that allows [duration].
+  bool isFreshFor(Duration duration) {
+    final Duration excess = lifetime > duration ? lifetime - duration : Duration.zero;
+    return DateTime.now().isBefore(expiresAt.subtract(excess));
   }
 
   Future<void> _expire() {
@@ -284,7 +292,14 @@ final class _DownloadedPdf {
   }
 
   /// Deletes the file when its last owner is done with it.
-  Future<void> release() => --_references == 0 ? deleteDownloadedFile(path) : Future<void>.value();
+  Future<void> release() async {
+    if (--_references > 0) return;
+    try {
+      await deleteFile(path);
+    } catch (_) {
+      _undeleted.add(path);
+    }
+  }
 }
 
 String _digest(Object value) => sha256.convert(utf8.encode(jsonEncode(value))).toString();
@@ -371,7 +386,7 @@ Future<_DownloadedPdf> _loadPdf(
       throw StateError('Download cancelled');
     }
     final bool kept = identical(store.entries[key], saved);
-    if (kept && exists && DateTime.now().isBefore(saved.expiresAt)) {
+    if (kept && exists && saved.isFreshFor(cache.duration)) {
       store.touch(key, cache);
       return saved;
     }
@@ -413,10 +428,11 @@ Future<_DownloadedPdf> _loadPdf(
     final Duration? lifetime = _cacheLifetime(cache.duration, cacheControl);
     if (path == null) {
       final bool kept = identical(store.entries[key], saved);
-      if (!kept && !isCleared()) {
+      if (!kept && (saved!.isRefused || !isCleared())) {
         // Another request replaced the document meanwhile, or learned that it is refused.
-        unawaited(saved!.release());
+        unawaited(saved.release());
         saved = null;
+        if (isCleared()) throw StateError('The document was refused');
         return await _loadPdf(
           source,
           onStart: onStart,
@@ -425,7 +441,7 @@ Future<_DownloadedPdf> _loadPdf(
         );
       }
       if (lifetime == null) {
-        if (kept) store.forget(key);
+        if (kept) await store.forget(key);
       } else {
         // Without a new policy, the one that came with the document still holds.
         saved!.renew(cacheControl == null && saved.lifetime < lifetime ? saved.lifetime : lifetime);
@@ -440,31 +456,35 @@ Future<_DownloadedPdf> _loadPdf(
       ..lastModified = lastModified;
     final bool isPdf = store.folder == null || await isPdfFile(path);
     if (saved != null) {
-      if (!isPdf && identical(store.entries[key], saved)) {
-        unawaited(pdf.release());
-        return saved;
-      }
       unawaited(saved.release());
       saved = null;
+      final _DownloadedPdf? current = store.entries[key];
+      if (!isPdf && current != null && isCurrent() && !isCleared()) {
+        unawaited(pdf.release());
+        store.touch(key, cache);
+        return current.retain();
+      }
     }
     if (isCleared() || !isCurrent() || !isPdf) return pdf;
     if (lifetime != null && (lifetime > Duration.zero || store.folder != null)) {
       store.put(key, pdf, lifetime, cache);
     } else {
-      store.forget(key);
+      await store.forget(key);
     }
     return pdf;
   } catch (error) {
     if (saved == null) rethrow;
     final int? status = httpStatusOf(error);
     final bool isRefused = status != null && status < 500 && status != 408 && status != 429;
-    if ((status == 403 || status == 404 || status == 410) && identical(store.entries[key], saved)) {
-      store.forget(key);
+    if (status == 403 || status == 404 || status == 410) {
+      saved.isRefused = true;
+      if (identical(store.entries[key], saved)) await store.forget(key);
     }
     unawaited(saved.release());
     // As above: only what the cache holds now may still be shown.
     final _DownloadedPdf? current = store.entries[key];
     if (current == null || isRefused || !isCurrent() || isCleared()) rethrow;
+    store.touch(key, cache);
     return current.retain();
   }
 }
