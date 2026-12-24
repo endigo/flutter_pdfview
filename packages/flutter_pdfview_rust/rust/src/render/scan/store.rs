@@ -1,4 +1,4 @@
-use super::{ImageData, Layer, MAX_BYTES, Scan};
+use super::{Layer, MAX_BYTES, Scan};
 use std::sync::Mutex;
 
 // Only owned pixels cross worker boundaries. Each worker takes its layers
@@ -51,18 +51,7 @@ impl Store {
 }
 
 fn bytes(layers: &Vec<Layer>) -> usize {
-    let mut total = layers.capacity() * size_of::<Layer>();
-    for layer in layers {
-        total += match &layer.samples {
-            Some(ImageData::Rgb(rgb)) => rgb.data.capacity(),
-            Some(ImageData::Luma(gray)) => gray.data.capacity(),
-            None => 0,
-        };
-        if let Some(image) = &layer.image {
-            total += image.data_as_u8_slice().len();
-        }
-    }
-    total
+    layers.capacity() * size_of::<Layer>() + layers.iter().map(Layer::bytes).sum::<usize>()
 }
 
 #[cfg(test)]
@@ -76,13 +65,9 @@ mod tests {
         let store = Store::default();
         let mut scan = Scan::default();
         for (slot, order) in [(0, 2), (1, 1)] {
-            scan.layers.push(Layer {
-                key: 1,
-                image: Some(Arc::new(Pixmap::new(2500, 2000))),
-                samples: None,
-                ink: None,
-                interpolate: false,
-            });
+            let mut layer = Layer::new(1);
+            layer.image = Some(Arc::new(Pixmap::new(2500, 2000)));
+            scan.layers.push(layer);
             store.retain(slot, order, &mut scan);
         }
         let [current, neighbor] = store.sizes();

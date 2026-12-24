@@ -12,7 +12,9 @@ use hayro::hayro_syntax::{
 };
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
+use hayro::vello_cpu::{
+    Pixmap, PixmapMut, RasterizerSettings, RenderContext, Resources, TargetInit,
+};
 use hayro::{RenderCache, RenderSettings, render_into};
 
 use crate::ERR_INTERNAL;
@@ -25,6 +27,14 @@ pub(super) struct Tile {
     pub y: i32,
     pub width: u16,
     pub height: u16,
+}
+
+impl Tile {
+    fn transform(&self, page: &Page<'_>) -> Affine {
+        Affine::translate((-f64::from(self.x), -f64::from(self.y)))
+            * Affine::scale(f64::from(self.scale))
+            * page.initial_transform(true).to_kurbo()
+    }
 }
 
 const MAX_USES: u8 = 64;
@@ -62,25 +72,25 @@ impl<'a> Local<'a> {
         }
         self.page = tile.index;
         self.uses += 1;
-        let transform = Affine::translate((-f64::from(tile.x), -f64::from(tile.y)))
-            * Affine::scale(f64::from(tile.scale))
-            * page.initial_transform(true).to_kurbo();
         if let Some(scan) = &mut self.scan {
-            if let Some(pixels) = scan.draw(page, tile.width, tile.height, transform) {
+            if let Some(pixels) = scan.draw(page, tile.width, tile.height, tile.transform(page)) {
                 return Ok(pixels);
             }
             self.scan = None;
         }
-        let mut context = RenderContext::new(tile.width, tile.height);
-        render_into(
-            page,
-            &self.cache,
-            crate::fonts::settings(),
-            &RenderSettings::default(),
-            &mut context,
-            transform,
-        );
-        Ok(rasterize(context))
+        let mut pixels = Pixmap::new(tile.width, tile.height);
+        draw_whole(page, &self.cache, &tile, pixels.data_as_u8_slice_mut());
+        pixels.set_may_have_transparency(false);
+        Ok(pixels)
+    }
+}
+
+/// Waits for a helper. Its failure fails the draw.
+#[cfg(not(target_arch = "wasm32"))]
+fn finish(helper: std::io::Result<std::thread::ScopedJoinHandle<'_, ()>>) {
+    let result = helper.map_err(|error| Box::new(error) as _);
+    if let Err(panic) = result.and_then(|thread| thread.join()) {
+        std::panic::resume_unwind(panic);
     }
 }
 
@@ -118,16 +128,33 @@ impl Fonts {
     }
 }
 
-fn rasterize(context: RenderContext) -> Pixmap {
-    let height = context.height();
-    rasterize_rows(context, 0, height)
+fn draw_whole<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, tile: &Tile, out: &mut [u8]) {
+    let mut context = RenderContext::new(tile.width, tile.height);
+    render_into(
+        page,
+        cache,
+        crate::fonts::settings(),
+        &RenderSettings::default(),
+        &mut context,
+        tile.transform(page),
+    );
+    rasterize_into(context, 0, out);
 }
 
-fn rasterize_rows(mut context: RenderContext, start: u16, height: u16) -> Pixmap {
+fn rasterize(context: RenderContext) -> Pixmap {
+    let mut pixmap = Pixmap::new(context.width(), context.height());
+    rasterize_into(context, 0, pixmap.data_as_u8_slice_mut());
+    pixmap.set_may_have_transparency(false);
+    pixmap
+}
+
+/// Fills `out` with the rows from `start`.
+fn rasterize_into(mut context: RenderContext, start: u16, out: &mut [u8]) {
     context.flush();
-    let mut pixmap = Pixmap::new(context.width(), height);
+    let (width, height) = (context.width(), context.height() - start);
+    let target = PixmapMut::new(width, height, out).expect("a buffer for these rows");
     context.render_with(
-        &mut pixmap,
+        target,
         &mut Resources::default(),
         RasterizerSettings {
             target_init: TargetInit::Clear(WHITE),
@@ -135,7 +162,6 @@ fn rasterize_rows(mut context: RenderContext, start: u16, height: u16) -> Pixmap
             ..Default::default()
         },
     );
-    pixmap
 }
 
 // Only the worker touches Rc. The last document reference closes its channel,
@@ -153,6 +179,12 @@ mod worker {
         Trim,
     }
 
+    pub(super) fn thread() -> std::thread::Builder {
+        std::thread::Builder::new()
+            .name("fpv-render".into())
+            .stack_size(8 << 20)
+    }
+
     struct Worker {
         sender: SyncSender<Request>,
         thread: std::thread::JoinHandle<()>,
@@ -160,9 +192,7 @@ mod worker {
 
     fn start(pdf: Arc<Pdf>, scans: Arc<scan::Store>, slot: usize) -> Option<Worker> {
         let (sender, rx) = mpsc::sync_channel::<Request>(1);
-        let thread = std::thread::Builder::new()
-            .name("fpv-render".into())
-            .stack_size(8 << 20)
+        let thread = thread()
             .spawn(move || {
                 let mut local = Local::default();
                 while let Ok(request) = rx.recv() {
