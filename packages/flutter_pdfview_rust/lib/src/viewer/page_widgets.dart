@@ -87,6 +87,8 @@ class _PageWidgetsState extends State<PageWidgets> {
                   explicitChildNodes: true,
                   // After the text of the page, which has the page number.
                   sortKey: OrdinalSortKey(page + 0.5),
+                  // Lets them be read from top to bottom, whatever their order.
+                  textDirection: Directionality.of(context),
                   child: _PageWidgetsArea(
                     viewport: _core.viewport,
                     relayout: _core.appearance,

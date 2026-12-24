@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../engine/engine.dart';
@@ -27,6 +29,8 @@ class SelectionControls extends StatefulWidget {
 }
 
 class _SelectionControlsState extends State<SelectionControls> {
+  /// Has the focus while one of the menu's buttons has it.
+  final FocusNode _menuFocus = FocusNode(debugLabel: 'PDF selection menu');
   late final Listenable _changes = Listenable.merge(<Listenable>[
     _core.repaint,
     _core.text.touch,
@@ -51,6 +55,7 @@ class _SelectionControlsState extends State<SelectionControls> {
   @override
   void dispose() {
     _changes.removeListener(_onChange);
+    _menuFocus.dispose();
     super.dispose();
   }
 
@@ -71,13 +76,17 @@ class _SelectionControlsState extends State<SelectionControls> {
   @override
   Widget build(BuildContext context) {
     _shown = _active;
-    if (!_shown) return const SizedBox.shrink();
-    // The menu comes back when a fling ends, which nothing else reports.
-    if (_core.motion.isActive) _rebuildAfterFrame();
     final Offset? rightClick = _input.menu.value;
     final Rect? selected = _hasHandles && !_input.dragging.value && !_core.motion.isActive
         ? _visibleSelection()
         : null;
+    // The keyboard goes back to the viewer when the menu that had it closes.
+    if (rightClick == null && selected == null && _menuFocus.hasFocus) {
+      _input.focusNode.requestFocus();
+    }
+    if (!_shown) return const SizedBox.shrink();
+    // The menu comes back when a fling ends, which nothing else reports.
+    if (_core.motion.isActive) _rebuildAfterFrame();
     return Stack(
       alignment: Alignment.topLeft,
       children: <Widget>[
@@ -144,28 +153,44 @@ class _SelectionControlsState extends State<SelectionControls> {
         Localizations.of<WidgetsLocalizations>(context, WidgetsLocalizations) ??
         const DefaultWidgetsLocalizations();
     void close() => _input.menu.value = null;
+    final bool hasSelection = !_core.text.selection.isEmpty;
+    final List<_MenuItem> items = <_MenuItem>[
+      if (_core.options.enableCopy && hasSelection)
+        (
+          label: labels.copyButtonLabel,
+          onPressed: () {
+            close();
+            _core.text.copySelection(clear: touch);
+          },
+        ),
+      (
+        label: labels.selectAllButtonLabel,
+        onPressed: () {
+          close();
+          _core.text.selectAll(byTouch: touch);
+        },
+      ),
+      if (hasSelection)
+        for (final (int index, String title) in _core.options.selectionActions.indexed)
+          (
+            label: title,
+            onPressed: () {
+              close();
+              unawaited(_core.reportSelectionAction(index, clear: touch));
+            },
+          ),
+    ];
     return Positioned.fill(
       child: CustomSingleChildLayout(
         delegate: _MenuLayout(anchor, touch: touch),
-        child: _Menu(
-          touch: touch,
-          items: <(String, VoidCallback)>[
-            if (_core.options.enableCopy && !_core.text.selection.isEmpty)
-              (
-                labels.copyButtonLabel,
-                () {
-                  close();
-                  _core.text.copySelection(clear: touch);
-                },
-              ),
-            (
-              labels.selectAllButtonLabel,
-              () {
-                close();
-                _core.text.selectAll(byTouch: touch);
-              },
-            ),
-          ],
+        child: Focus(
+          focusNode: _menuFocus,
+          canRequestFocus: false,
+          skipTraversal: true,
+          child: _MenuKeys(
+            onDismiss: touch ? _core.text.clearSelection : close,
+            child: touch ? _TouchMenu(items: items, group: _menuFocus) : _ContextMenu(items: items),
+          ),
         ),
       ),
     );
@@ -295,7 +320,7 @@ class _HandlePainter extends CustomPainter {
 }
 
 /// Puts the menu above the text, or below it where there is no room, and the
-/// one of a right click at the mouse.
+/// one of a right click at the mouse. Keeps it inside the viewer.
 class _MenuLayout extends SingleChildLayoutDelegate {
   const _MenuLayout(this.anchor, {required this.touch});
 
@@ -305,7 +330,8 @@ class _MenuLayout extends SingleChildLayoutDelegate {
   static const double _gap = 8;
 
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen().deflate(const EdgeInsets.all(_gap));
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
@@ -317,8 +343,8 @@ class _MenuLayout extends SingleChildLayoutDelegate {
       if (y < 0) y = anchor.bottom + _Handle._size + _gap;
     }
     return Offset(
-      x.clamp(0, math.max(0, size.width - childSize.width)),
-      y.clamp(0, math.max(0, size.height - childSize.height)),
+      x.clamp(_gap, math.max(_gap, size.width - childSize.width - _gap)),
+      y.clamp(_gap, math.max(_gap, size.height - childSize.height - _gap)),
     );
   }
 
@@ -327,41 +353,241 @@ class _MenuLayout extends SingleChildLayoutDelegate {
       oldDelegate.anchor != anchor || oldDelegate.touch != touch;
 }
 
-/// Plain widgets rather than Material ones, which an app may not use at all.
-class _Menu extends StatelessWidget {
-  const _Menu({required this.items, required this.touch});
+typedef _MenuItem = ({String label, VoidCallback onPressed});
 
-  final List<(String, VoidCallback)> items;
+/// Moves between the buttons of a menu with the arrow keys, and closes it with
+/// escape, also in an app without the shortcuts of a `WidgetsApp`.
+class _MenuKeys extends StatelessWidget {
+  const _MenuKeys({required this.onDismiss, required this.child});
+
+  final VoidCallback onDismiss;
+  final Widget child;
+
+  static const Map<ShortcutActivator, Intent> _keys = <ShortcutActivator, Intent>{
+    SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up),
+    SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down),
+    SingleActivator(LogicalKeyboardKey.arrowLeft): DirectionalFocusIntent(TraversalDirection.left),
+    SingleActivator(LogicalKeyboardKey.arrowRight): DirectionalFocusIntent(
+      TraversalDirection.right,
+    ),
+    SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+  };
+
+  @override
+  Widget build(BuildContext context) => Actions(
+    actions: <Type, Action<Intent>>{
+      DirectionalFocusIntent: DirectionalFocusAction(),
+      DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) => onDismiss()),
+    },
+    child: Shortcuts(
+      shortcuts: _keys,
+      child: FocusTraversalGroup(child: child),
+    ),
+  );
+}
+
+/// The look of a menu, in plain widgets rather than Material ones, which an
+/// app may not use at all.
+class _MenuStyle {
+  _MenuStyle.of(BuildContext context, {required this.touch})
+    : dark = MediaQuery.maybePlatformBrightnessOf(context) == Brightness.dark,
+      textScaler = MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling,
+      textDirection = Directionality.maybeOf(context) ?? TextDirection.ltr,
+      _inherited = DefaultTextStyle.of(context).style;
+
   final bool touch;
+  final bool dark;
+  final TextScaler textScaler;
+  final TextDirection textDirection;
+  final TextStyle _inherited;
+
+  /// Room beside the label of a button.
+  static const double padding = 14;
+
+  double get minHeight => touch ? 44 : 28;
+
+  double get minWidth => touch ? 44 : 140;
+
+  Color get background => dark ? const Color(0xFF303033) : const Color(0xFFFFFFFF);
+
+  Color get highlight => const Color(0x263390FF);
+
+  TextStyle get text => _inherited.merge(
+    TextStyle(
+      color: dark ? const Color(0xFFF2F2F2) : const Color(0xFF1C1C1E),
+      fontSize: touch ? 15 : 13,
+      fontWeight: FontWeight.w400,
+      decoration: TextDecoration.none,
+    ),
+  );
+
+  /// The width of a button that shows [label] on one line.
+  double buttonWidth(String label) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(text: label, style: text),
+      textDirection: textDirection,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    final double width = painter.width.ceilToDouble() + 2 * padding;
+    painter.dispose();
+    return math.max(minWidth, width);
+  }
+
+  Widget frame({required Widget child}) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(touch ? 22 : 6),
+      boxShadow: const <BoxShadow>[
+        BoxShadow(color: Color(0x40000000), blurRadius: 8, offset: Offset(0, 2)),
+      ],
+    ),
+    child: ClipRRect(borderRadius: BorderRadius.circular(touch ? 22 : 6), child: child),
+  );
+}
+
+/// The menu of a selection made by touch: one row, and the buttons that do not
+/// fit behind a button that shows them in a list.
+class _TouchMenu extends StatefulWidget {
+  const _TouchMenu({required this.items, required this.group});
+
+  final List<_MenuItem> items;
+
+  /// Has the focus while a button of the menu has it.
+  final FocusNode group;
+
+  @override
+  State<_TouchMenu> createState() => _TouchMenuState();
+}
+
+class _TouchMenuState extends State<_TouchMenu> {
+  bool _showsList = false;
+
+  /// Whether the first button of what is shown takes the focus, as after the
+  /// keyboard pressed the button that switched.
+  bool _focusFirst = false;
+
+  void _switch() => setState(() {
+    _focusFirst = widget.group.hasFocus;
+    _showsList = !_showsList;
+  });
 
   @override
   Widget build(BuildContext context) {
-    final bool dark = MediaQuery.maybePlatformBrightnessOf(context) == Brightness.dark;
-    final List<Widget> buttons = <Widget>[
-      for (final (String label, VoidCallback onTap) in items)
-        _MenuButton(label: label, onTap: onTap, touch: touch, dark: dark),
-    ];
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: dark ? const Color(0xFF303033) : const Color(0xFFFFFFFF),
-        borderRadius: BorderRadius.circular(touch ? 22 : 6),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(color: Color(0x40000000), blurRadius: 8, offset: Offset(0, 2)),
-        ],
-      ),
-      child: Padding(
-        padding: touch
-            ? const EdgeInsets.symmetric(horizontal: 4)
-            : const EdgeInsets.symmetric(vertical: 4),
-        child: touch
-            ? Row(mainAxisSize: MainAxisSize.min, children: buttons)
-            : IntrinsicWidth(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: buttons,
+    final _MenuStyle style = _MenuStyle.of(context, touch: true);
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        const double edge = 4;
+        final double room = constraints.maxWidth - 2 * edge;
+        final double more = style.minWidth;
+        final List<double> widths = <double>[
+          for (final _MenuItem item in widget.items)
+            math.min(style.buttonWidth(item.label), math.max(style.minWidth, room - more)),
+        ];
+        int fitting = widths.length;
+        if (widths.fold(0.0, (double sum, double width) => sum + width) > room) {
+          double used = more;
+          fitting = 0;
+          while (fitting < widths.length && used + widths[fitting] <= room) {
+            used += widths[fitting++];
+          }
+        }
+        final List<_MenuItem> rest = widget.items.sublist(fitting);
+        final Widget content = _showsList && rest.isNotEmpty
+            ? IntrinsicWidth(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      _MenuButton(
+                        label: '‹',
+                        semanticsLabel: 'Back',
+                        onPressed: _switch,
+                        style: style,
+                        autofocus: _focusFirst,
+                      ),
+                      for (final _MenuItem item in rest)
+                        _MenuButton(
+                          label: item.label,
+                          onPressed: item.onPressed,
+                          style: style,
+                          maxLines: 3,
+                        ),
+                    ],
+                  ),
                 ),
-              ),
+              )
+            : Padding(
+                padding: const EdgeInsets.symmetric(horizontal: edge),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    for (int index = 0; index < fitting; index++)
+                      SizedBox(
+                        width: widths[index],
+                        child: _MenuButton(
+                          label: widget.items[index].label,
+                          onPressed: widget.items[index].onPressed,
+                          style: style,
+                          autofocus: _focusFirst && index == 0,
+                        ),
+                      ),
+                    if (rest.isNotEmpty)
+                      SizedBox(
+                        width: more,
+                        child: _MenuButton(
+                          label: '⋯',
+                          semanticsLabel: 'More',
+                          onPressed: _switch,
+                          style: style,
+                          autofocus: _focusFirst && fitting == 0,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+        return style.frame(child: content);
+      },
+    );
+  }
+}
+
+/// The menu of a right click: a list that scrolls when it is longer than the
+/// viewer.
+class _ContextMenu extends StatelessWidget {
+  const _ContextMenu({required this.items});
+
+  final List<_MenuItem> items;
+
+  static const double _maxWidth = 280;
+
+  @override
+  Widget build(BuildContext context) {
+    final _MenuStyle style = _MenuStyle.of(context, touch: false);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: _maxWidth),
+      child: style.frame(
+        child: IntrinsicWidth(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (final (int index, _MenuItem item) in items.indexed)
+                  _MenuButton(
+                    label: item.label,
+                    onPressed: item.onPressed,
+                    style: style,
+                    maxLines: 2,
+                    // As in the menus of desktops, the arrow keys work at once.
+                    autofocus: index == 0,
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -370,15 +596,21 @@ class _Menu extends StatelessWidget {
 class _MenuButton extends StatefulWidget {
   const _MenuButton({
     required this.label,
-    required this.onTap,
-    required this.touch,
-    required this.dark,
+    required this.onPressed,
+    required this.style,
+    this.semanticsLabel,
+    this.maxLines = 1,
+    this.autofocus = false,
   });
 
   final String label;
-  final VoidCallback onTap;
-  final bool touch;
-  final bool dark;
+
+  /// Read out instead of [label], which is a symbol.
+  final String? semanticsLabel;
+  final VoidCallback onPressed;
+  final _MenuStyle style;
+  final int maxLines;
+  final bool autofocus;
 
   @override
   State<_MenuButton> createState() => _MenuButtonState();
@@ -386,38 +618,52 @@ class _MenuButton extends StatefulWidget {
 
 class _MenuButtonState extends State<_MenuButton> {
   bool _hovered = false;
+  bool _focused = false;
+
+  static const Map<ShortcutActivator, Intent> _keys = <ShortcutActivator, Intent>{
+    SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+    SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+    SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+  };
 
   @override
   Widget build(BuildContext context) {
-    final bool touch = widget.touch;
+    final _MenuStyle style = widget.style;
+    final bool touch = style.touch;
     return Semantics(
       button: true,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.basic,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
+      label: widget.semanticsLabel,
+      excludeSemantics: widget.semanticsLabel != null,
+      child: FocusableActionDetector(
+        autofocus: widget.autofocus,
+        mouseCursor: SystemMouseCursors.basic,
+        shortcuts: _keys,
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => widget.onPressed()),
+        },
+        onShowHoverHighlight: (bool hovered) => setState(() => _hovered = hovered && !touch),
+        onShowFocusHighlight: (bool focused) => setState(() => _focused = focused),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
+          excludeFromSemantics: true,
+          onTap: widget.onPressed,
           child: ColoredBox(
-            color: _hovered && !touch ? const Color(0x263390FF) : const Color(0x00000000),
+            color: _hovered || _focused ? style.highlight : const Color(0x00000000),
             child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: touch ? 44 : 28, minWidth: touch ? 44 : 140),
+              constraints: BoxConstraints(minHeight: style.minHeight, minWidth: style.minWidth),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
+                padding: const EdgeInsets.symmetric(horizontal: _MenuStyle.padding, vertical: 4),
                 child: Align(
-                  alignment: touch ? Alignment.center : AlignmentDirectional.centerStart,
+                  alignment: touch && widget.maxLines == 1
+                      ? Alignment.center
+                      : AlignmentDirectional.centerStart,
                   widthFactor: 1,
                   heightFactor: 1,
                   child: Text(
                     widget.label,
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: widget.dark ? const Color(0xFFF2F2F2) : const Color(0xFF1C1C1E),
-                      fontSize: touch ? 15 : 13,
-                      fontWeight: FontWeight.w400,
-                      decoration: TextDecoration.none,
-                    ),
+                    maxLines: widget.maxLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: style.text,
                   ),
                 ),
               ),

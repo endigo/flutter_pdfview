@@ -17,7 +17,8 @@ import 'fake_engine.dart';
 /// The view is 400 x 600 and so are the default pages, so that at zoom 1 a
 /// point on page 0 is a pixel in the view.
 class ViewerTester {
-  ViewerTester(this.tester, {FakeEngine? engine}) : engine = engine ?? FakeEngine();
+  ViewerTester(this.tester, {FakeEngine? engine, this.pageWidgets})
+    : engine = engine ?? FakeEngine();
 
   final WidgetTester tester;
   final FakeEngine engine;
@@ -29,6 +30,12 @@ class ViewerTester {
   VoidCallback? onPageChanged;
   VoidCallback? onDraw;
   late PdfEngine Function() createEngine = () => engine;
+
+  /// The app's widgets on the pages, if any.
+  final PdfPageWidgetsBuilder? pageWidgets;
+
+  /// The selection actions chosen, by index.
+  final List<(int, PdfSelection)> selectionActions = <(int, PdfSelection)>[];
 
   static const Size viewSize = Size(400, 600);
 
@@ -54,6 +61,9 @@ class ViewerTester {
     onPageTap: (int page, Offset position) => pageTaps.add((page, position)),
     onTextSelectionChanged: (String? text) => events.add('selection $text'),
     onSearchResultChanged: (int index, int total) => events.add('search $index/$total'),
+    onSelectionAction: (int index, PdfSelection selection) =>
+        selectionActions.add((index, selection)),
+    pageWidgetsBuilder: pageWidgets,
   );
 
   final List<(int, Offset)> pageTaps = <(int, Offset)>[];
