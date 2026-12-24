@@ -93,11 +93,11 @@ jobs:
           fi
           # An rlib alongside the cdylib disables release LTO. Limit inlining in
           # the final crate only, so the decoders keep their speed optimizations.
-          cargo rustc --lib --crate-type cdylib --release --locked --target "$target" \
+          cargo rustc --lib --crate-type cdylib --profile native --locked --target "$target" \
             -- -C llvm-args=--inline-threshold=50
           library='${{ matrix.library }}'
           mkdir dist
-          cp "target/${{ matrix.target }}/release/$library" "dist/flutter_pdfview_engine-${{ matrix.target }}.${library##*.}"
+          cp "target/$target/native/$library" "dist/flutter_pdfview_engine-$target.${library##*.}"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}

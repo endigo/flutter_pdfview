@@ -34,4 +34,12 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+[profile.native]
+inherits = "release"
+
+# Smaller color transforms also speed up CMYK scans with native LTO.
+[profile.native.package]
+moxcms.opt-level = "s"
+pxfm.opt-level = "s"
+
 [workspace]
