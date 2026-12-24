@@ -5,7 +5,11 @@ mod scan;
 use std::sync::Arc;
 
 use hayro::hayro_interpret::TransformExt;
-use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::{
+    Pdf,
+    object::{Array, Dict, ObjectIdentifier, Stream},
+    page::Page,
+};
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
@@ -23,10 +27,17 @@ pub(super) struct Tile {
     pub height: u16,
 }
 
+const MAX_USES: u8 = 64;
+/// What a page adds to the uses, as its glyphs join those of earlier pages.
+const PAGE_USES: u8 = 8;
+/// Font programs kept from earlier pages.
+const FONT_BUDGET: usize = 4 << 20;
+
 // Hayro caches borrow the PDF and can accumulate rasterizations at each zoom.
 #[derive(Default)]
 struct Local<'a> {
     cache: RenderCache<'a>,
+    fonts: Fonts,
     page: usize,
     uses: u8,
     scan: Option<scan::Scan<'a>>,
@@ -35,14 +46,21 @@ struct Local<'a> {
 impl<'a> Local<'a> {
     fn draw(&mut self, pdf: &'a Pdf, tile: Tile) -> Result<Pixmap, i32> {
         let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
-        if self.page != tile.index || self.uses == 0 {
+        let turned = self.page != tile.index;
+        if turned || self.uses == 0 {
             self.scan = scan::Scan::new(page);
         }
-        if self.page != tile.index || self.uses >= 64 {
+        if turned {
+            self.uses = self.uses.saturating_add(PAGE_USES);
+            self.fonts.add(page);
+        }
+        if self.uses >= MAX_USES || self.fonts.bytes > FONT_BUDGET {
             self.cache = RenderCache::new();
-            self.page = tile.index;
+            self.fonts = Fonts::default();
+            self.fonts.add(page);
             self.uses = 0;
         }
+        self.page = tile.index;
         self.uses += 1;
         let transform = Affine::translate((-f64::from(tile.x), -f64::from(tile.y)))
             * Affine::scale(f64::from(tile.scale))
@@ -63,6 +81,40 @@ impl<'a> Local<'a> {
             transform,
         );
         Ok(rasterize(context))
+    }
+}
+
+/// The font programs in a [`RenderCache`].
+#[derive(Default)]
+struct Fonts {
+    seen: Vec<ObjectIdentifier>,
+    bytes: usize,
+}
+
+impl Fonts {
+    fn add(&mut self, page: &Page<'_>) {
+        let fonts = &page.resources().fonts;
+        for font in fonts.keys().filter_map(|name| fonts.get::<Dict<'_>>(name)) {
+            let descendant = font
+                .get::<Array<'_>>(b"DescendantFonts")
+                .and_then(|fonts| fonts.iter::<Dict<'_>>().next());
+            let Some(program) = descendant
+                .unwrap_or(font)
+                .get::<Dict<'_>>(b"FontDescriptor")
+                .and_then(|descriptor| {
+                    [b"FontFile".as_slice(), b"FontFile2", b"FontFile3"]
+                        .into_iter()
+                        .find_map(|key| descriptor.get::<Stream<'_>>(key))
+                })
+            else {
+                continue;
+            };
+            if !self.seen.contains(&program.obj_id()) {
+                self.seen.push(program.obj_id());
+                let length = |key: &[u8]| program.dict().get::<u32>(key).unwrap_or_default();
+                self.bytes += length(b"Length1").max(length(b"Length")) as usize;
+            }
+        }
     }
 }
 
@@ -336,6 +388,35 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn fonts_stay_cached_across_pages_within_their_budget() {
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let pdf = Pdf::new(bytes.to_vec()).unwrap();
+        let tile = |index| Tile {
+            index,
+            scale: 1.,
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        let mut local = Local::default();
+        let mut uses = 0;
+        for index in [0, 1, 0, 1] {
+            local.draw(&pdf, tile(index)).unwrap();
+            assert!(local.uses > uses);
+            uses = local.uses;
+        }
+        local.fonts.bytes = FONT_BUDGET + 1;
+        local.draw(&pdf, tile(1)).unwrap();
+        assert_eq!(local.uses, 1);
+        assert!(local.fonts.bytes <= FONT_BUDGET);
+        for index in 0..100 {
+            local.draw(&pdf, tile(index % 2)).unwrap();
+            assert!(local.uses <= MAX_USES);
         }
     }
 
