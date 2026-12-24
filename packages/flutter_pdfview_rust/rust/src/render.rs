@@ -5,6 +5,8 @@ mod scan;
 use std::sync::Arc;
 
 use hayro::hayro_interpret::TransformExt;
+#[cfg(not(target_arch = "wasm32"))]
+use hayro::hayro_syntax::object::Name;
 use hayro::hayro_syntax::{
     Pdf,
     object::{Array, Dict, ObjectIdentifier, Stream},
@@ -30,10 +32,27 @@ pub(super) struct Tile {
 }
 
 impl Tile {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn bytes(&self) -> usize {
+        usize::from(self.width) * usize::from(self.height) * 4
+    }
+
     fn transform(&self, page: &Page<'_>) -> Affine {
         Affine::translate((-f64::from(self.x), -f64::from(self.y)))
             * Affine::scale(f64::from(self.scale))
             * page.initial_transform(true).to_kurbo()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn halves(self) -> (Self, Self) {
+        // Rows of whole Vello tiles keep the pixels of an undivided draw.
+        let height = (self.height / 2).next_multiple_of(4);
+        let lower = Self {
+            y: self.y + i32::from(height),
+            height: self.height - height,
+            ..self
+        };
+        (Self { height, ..self }, lower)
     }
 }
 
@@ -42,6 +61,11 @@ const MAX_USES: u8 = 64;
 const PAGE_USES: u8 = 8;
 /// Font programs kept from earlier pages.
 const FONT_BUDGET: usize = 4 << 20;
+/// A content stream from which two threads draw faster than one.
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_CONTENT: usize = 64 << 10;
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_PIXELS: usize = 256 << 10;
 
 // Hayro caches borrow the PDF and can accumulate rasterizations at each zoom.
 #[derive(Default)]
@@ -79,9 +103,30 @@ impl<'a> Local<'a> {
             self.scan = None;
         }
         let mut pixels = Pixmap::new(tile.width, tile.height);
-        draw_whole(page, &self.cache, &tile, pixels.data_as_u8_slice_mut());
+        self.draw_page(page, tile, pixels.data_as_u8_slice_mut());
         pixels.set_may_have_transparency(false);
         Ok(pixels)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn draw_page(&self, page: &'a Page<'a>, tile: Tile, out: &mut [u8]) {
+        draw_whole(page, &self.cache, &tile, out);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draw_page(&self, page: &'a Page<'a>, tile: Tile, out: &mut [u8]) {
+        if tile.height < 8 || !is_worth_two_threads(page) {
+            return draw_whole(page, &self.cache, &tile, out);
+        }
+        let (upper, lower) = tile.halves();
+        let (upper_out, lower_out) = out.split_at_mut(upper.bytes());
+        std::thread::scope(|scope| {
+            let helper = worker::thread().spawn_scoped(scope, || {
+                draw_whole(page, &RenderCache::new(), &upper, upper_out);
+            });
+            draw_whole(page, &self.cache, &lower, lower_out);
+            finish(helper);
+        });
     }
 }
 
@@ -92,6 +137,32 @@ fn finish(helper: std::io::Result<std::thread::ScopedJoinHandle<'_, ()>>) {
     if let Err(panic) = result.and_then(|thread| thread.join()) {
         std::panic::resume_unwind(panic);
     }
+}
+
+/// Both threads decode an image that crosses the middle, so only small ones may.
+#[cfg(not(target_arch = "wasm32"))]
+fn is_worth_two_threads(page: &Page<'_>) -> bool {
+    let mut content = page.page_stream().unwrap_or_default().len();
+    let mut pixels = 0;
+    let objects = &page.resources().x_objects;
+    for object in objects
+        .keys()
+        .filter_map(|name| objects.get::<Stream<'_>>(name))
+    {
+        let dict = object.dict();
+        let number = |key: &[u8]| dict.get::<u32>(key).unwrap_or_default() as usize;
+        if dict.get::<Name<'_>>(b"Subtype").as_deref() == Some(b"Image") {
+            pixels += number(b"Width").saturating_mul(number(b"Height"));
+        } else if dict
+            .get::<Dict<'_>>(b"Resources")
+            .is_some_and(|resources| resources.contains_key(b"XObject"))
+        {
+            return false;
+        } else {
+            content += number(b"Length");
+        }
+    }
+    content >= PARALLEL_CONTENT && pixels <= PARALLEL_PIXELS
 }
 
 /// The font programs in a [`RenderCache`].
@@ -447,6 +518,42 @@ mod tests {
         for index in 0..100 {
             local.draw(&pdf, tile(index % 2)).unwrap();
             assert!(local.uses <= MAX_USES);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn halves_of_a_long_page_join_like_a_single_draw() {
+        let squares: String = (0..4000)
+            .map(|i| {
+                let (x, y) = (i % 80 * 5, i / 80 * 8);
+                format!("0.{} 0 0.5 rg {x} {y} 4 13 re f\n", i % 10)
+            })
+            .collect();
+        let bytes = format!(
+            "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+             2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+             3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 400]/Contents 4 0 R>>endobj\n\
+             4 0 obj<</Length {}>>stream\n{squares}\nendstream endobj\n\
+             trailer<</Root 1 0 R>>\n%%EOF",
+            squares.len()
+        );
+        let pdf = Pdf::new(bytes.into_bytes()).unwrap();
+        let page = &pdf.pages()[0];
+        assert!(is_worth_two_threads(page));
+        for height in [400, 201, 9] {
+            let tile = Tile {
+                index: 0,
+                scale: 1.,
+                x: 0,
+                y: 3,
+                width: 400,
+                height,
+            };
+            let mut whole = vec![0; tile.bytes()];
+            draw_whole(page, &RenderCache::new(), &tile, &mut whole);
+            let halves = Local::default().draw(&pdf, tile).unwrap();
+            assert!(halves.data_as_u8_slice() == whole);
         }
     }
 
