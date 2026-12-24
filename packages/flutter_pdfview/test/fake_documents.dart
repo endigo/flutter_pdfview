@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
@@ -30,6 +32,16 @@ class FakePlatform extends FlutterPdfViewPlatform {
   final List<FakeDocument> documents = <FakeDocument>[];
 
   List<FakeRender> get renders => documents.last.renders;
+
+  @override
+  Widget buildView({
+    Key? key,
+    required PdfViewCreationParams creationParams,
+    required PdfViewCallbacks callbacks,
+    required void Function(PdfViewPlatformController controller) onPlatformViewCreated,
+    Set<Factory<OneSequenceGestureRecognizer>>? gestureRecognizers,
+    TextDirection layoutDirection = TextDirection.ltr,
+  }) => SizedBox(key: key);
 
   @override
   Future<bool> isDocumentSupported() async => supported;

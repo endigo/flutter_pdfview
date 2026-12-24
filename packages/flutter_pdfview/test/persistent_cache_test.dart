@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -352,6 +353,38 @@ void main() {
       throwsA(isA<PlatformException>()),
       reason: 'files of earlier runs may still be there',
     );
+  });
+
+  testWidgets('a view that closes while the cache opens starts no download', (
+    WidgetTester tester,
+  ) async {
+    Widget view(String cache) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: PDFView(
+        key: ValueKey<String>(cache),
+        source: PdfSource.network(
+          Uri.parse('$origin/a.pdf'),
+          cache: PdfDownloadCache.persistent(name: cache),
+        ),
+      ),
+    );
+    Future<void> settle() async {
+      for (int i = 0; i < 20; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+    }
+
+    await tester.pumpWidget(view('closed early'));
+    await tester.pumpWidget(const SizedBox());
+    await settle();
+    expect(requests, isEmpty);
+
+    await tester.pumpWidget(view('kept open'));
+    await settle();
+    expect(requests, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+    await settle();
   });
 
   test('caches with the same name are equal, so a rebuild keeps the document', () {
