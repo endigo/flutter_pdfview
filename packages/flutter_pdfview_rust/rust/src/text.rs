@@ -15,8 +15,11 @@ use hayro::hayro_syntax::object::{Dict, String as PdfString};
 use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::{Affine, BezPath, Rect};
 
-use self::layout::{Glyphs, MAX_UNITS, Replacement};
+use self::layout::{Glyphs, Replacement};
 use crate::ERR_INTERNAL;
+
+/// Text past this many UTF-16 units on one page is left out.
+const MAX_UNITS: usize = 2_000_000;
 
 /// Decodes UTF-16BE and UTF-8 with a byte order mark, otherwise PDFDocEncoding.
 pub(super) fn decode_string(bytes: &[u8]) -> String {

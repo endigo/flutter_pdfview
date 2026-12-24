@@ -10,10 +10,7 @@ use std::ops::Range;
 
 use hayro::kurbo::{Affine, Point, Rect};
 
-use super::letters::push_folded;
-
-/// Text past this many UTF-16 units on one page is left out.
-pub(super) const MAX_UNITS: usize = 2_000_000;
+use super::{MAX_UNITS, letters::push_folded};
 
 #[derive(Debug, Default)]
 pub(super) struct PageText {
