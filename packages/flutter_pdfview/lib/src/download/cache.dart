@@ -56,7 +56,9 @@ final class PdfDownloadCache {
 
   /// Removes all documents and prevents pending requests from refilling the cache.
   ///
-  /// Completes when the files are deleted, apart from those that are still open.
+  /// Completes when the files are deleted, apart from those of open documents:
+  /// they go when the document closes. Throws if saved files could not be deleted.
+  /// They are not used again, and calling this again retries.
   Future<void> clear() => _store.clear();
 
   @override
@@ -84,7 +86,9 @@ final class _PdfStore {
   final Map<String, _DownloadedPdf> entries = <String, _DownloadedPdf>{};
   int generation = 0;
   Future<void>? _opening;
+  Object? _openError;
   Future<void> _saving = Future<void>.value();
+  final Set<String> _undeleted = <String>{};
 
   /// Null while documents are only kept as long as the app runs.
   PdfFolder? folder;
@@ -104,9 +108,12 @@ final class _PdfStore {
             'key': final String key,
             'file': final String file,
             'expires': final int expires,
+            'lifetime': final int lifetime,
           }) {
             entries[key] = _DownloadedPdf('${opened.path}/$file')
               ..expiresAt = DateTime.fromMillisecondsSinceEpoch(expires)
+              ..lifetime = Duration(milliseconds: lifetime)
+              ..resource = entry['resource'] as String?
               ..etag = entry['etag'] as String?
               ..lastModified = entry['lastModified'] as String?;
           }
@@ -117,24 +124,48 @@ final class _PdfStore {
       });
       folder = opened;
     } catch (error) {
+      _openError = error;
       debugPrint('flutter_pdfview: downloads are not kept after this run: $error');
     }
   }
 
   Future<void> clear() async {
     generation++;
-    final List<Future<void>> deletions = <Future<void>>[..._evictAll()];
-    if (_name != null) {
-      await open();
-      deletions.addAll(_evictAll());
-      await _save();
+    if (_name == null) {
+      await Future.wait(<Future<void>>[for (final String key in entries.keys.toList()) evict(key)]);
+      return;
     }
-    await Future.wait(deletions);
+    await open();
+    if (_openError != null) {
+      _openError = null;
+      _opening = null;
+      await open();
+    }
+    final List<_DownloadedPdf> removed = entries.values.toList();
+    entries.clear();
+    if (_openError case final Object error) {
+      for (final _DownloadedPdf pdf in removed) {
+        unawaited(pdf._expire());
+      }
+      throw error;
+    }
+    _undeleted.addAll(<String>[
+      for (final _DownloadedPdf pdf in removed)
+        if (pdf._isLastReference) pdf.path,
+    ]);
+    try {
+      // First the list: a file that it does not mention is never opened again.
+      await _writeIndex();
+    } finally {
+      for (final _DownloadedPdf pdf in removed) {
+        await pdf._expire();
+      }
+      for (final String path in _undeleted.toList()) {
+        await deleteFile(path);
+        _undeleted.remove(path);
+      }
+    }
   }
-
-  List<Future<void>> _evictAll() => <Future<void>>[
-    for (final String key in entries.keys.toList()) evict(key),
-  ];
 
   Future<void> evict(String key) => entries.remove(key)?._expire() ?? Future<void>.value();
 
@@ -147,7 +178,7 @@ final class _PdfStore {
       unawaited(evict(entries.keys.first));
     }
     entries[key] = pdf.retain();
-    pdf.expiresAt = DateTime.now().add(lifetime);
+    pdf.renew(lifetime);
     if (saved) {
       unawaited(_save());
     } else {
@@ -164,23 +195,39 @@ final class _PdfStore {
     unawaited(_save());
   }
 
-  Future<void> _save() => _saving = _saving.then((_) async {
+  /// Forgets the document of [key], also in the next run of the app.
+  void forget(String key) {
+    unawaited(evict(key));
+    unawaited(_save());
+  }
+
+  Future<void> _save() async {
     try {
-      await folder?.writeIndex(<Object>[
+      await _writeIndex();
+    } catch (error) {
+      debugPrint('flutter_pdfview: could not save the list of downloads: $error');
+    }
+  }
+
+  Future<void> _writeIndex() {
+    final Future<void> written = _saving.then(
+      (_) => folder?.writeIndex(<Object>[
         for (final MapEntry<String, _DownloadedPdf>(:String key, value: _DownloadedPdf pdf)
             in entries.entries)
           <String, Object?>{
             'key': key,
             'file': pdf.fileName,
             'expires': pdf.expiresAt.millisecondsSinceEpoch,
+            'lifetime': pdf.lifetime.inMilliseconds,
+            'resource': pdf.resource,
             'etag': pdf.etag,
             'lastModified': pdf.lastModified,
           },
-      ]);
-    } catch (error) {
-      debugPrint('flutter_pdfview: could not save the list of downloads: $error');
-    }
-  });
+      ]),
+    );
+    _saving = written.catchError((Object _) {});
+    return written;
+  }
 }
 
 /// A downloaded file with one reference per viewer and one while cached.
@@ -194,11 +241,25 @@ final class _DownloadedPdf {
   Timer? _expiry;
   late DateTime expiresAt;
 
+  /// How long the last answer of the server made this fresh.
+  late Duration lifetime;
+
+  /// Which resource [etag] and [lastModified] belong to, see [_resourceOf].
+  String? resource;
+
   /// What the server calls this version of the document.
   String? etag;
   String? lastModified;
 
   String get fileName => path.substring(path.lastIndexOf('/') + 1);
+
+  bool get _isLastReference => _references == 1;
+
+  /// Makes this fresh for [lifetime] from now.
+  void renew(Duration lifetime) {
+    this.lifetime = lifetime;
+    expiresAt = DateTime.now().add(lifetime);
+  }
 
   Future<void> _expire() {
     _expiry?.cancel();
@@ -232,6 +293,12 @@ String _cacheKeyOf(NetworkPdfSource source) {
     for (final String name in headers.keys.toList()..sort()) ...<String>[name, headers[name]!],
   ]);
 }
+
+/// The address without the query, which is where signed URLs differ.
+///
+/// An `ETag` only means something for the resource it came from, and a `cacheKey`
+/// can outlive a move to another one.
+String _resourceOf(Uri url) => _digest(<String>[url.replace(query: '', fragment: '').toString()]);
 
 /// How long a response with [cacheControl] stays fresh, at most [limit].
 ///
@@ -280,7 +347,10 @@ Future<_DownloadedPdf> _loadPdf(
   final String key = _cacheKeyOf(source);
   final int generation = store.generation;
   bool isCleared() => generation != store.generation;
-  if (store._name != null) await store.open();
+  if (store._name != null) {
+    await store.open();
+    if (!isCurrent()) throw StateError('Download cancelled');
+  }
 
   _DownloadedPdf? saved = isCleared() ? null : store.entries[key]?.retain();
   if (saved != null) {
@@ -301,35 +371,49 @@ Future<_DownloadedPdf> _loadPdf(
     }
   }
 
+  final String resource = _resourceOf(source.url);
+  final bool isSameResource = saved?.resource == resource;
   try {
-    Duration? lifetime = cache.duration;
+    String? cacheControl;
     String? etag;
     String? lastModified;
     final PdfDownload download = startDownloadToTemporaryFile(
       source.url,
       headers: <String, String>{
         ...headers,
-        'If-None-Match': ?saved?.etag,
-        'If-Modified-Since': ?saved?.lastModified,
+        if (isSameResource) ...<String, String>{
+          'If-None-Match': ?saved?.etag,
+          'If-Modified-Since': ?saved?.lastModified,
+        },
       },
       onProgress: onProgress,
       onHeaders: (String? Function(String name) header) {
-        lifetime = _cacheLifetime(cache.duration, header('cache-control'));
+        cacheControl = header('cache-control');
         etag = header('etag');
         lastModified = header('last-modified');
       },
       directory: store.folder?.path,
       connectionTimeout: Duration(seconds: saved == null ? 30 : 5),
+      // A server that stops answering must not keep the saved document away.
+      idleTimeout: saved == null ? null : const Duration(seconds: 10),
     );
     onStart(download);
     final String? path = await download.path;
+    final Duration? lifetime = _cacheLifetime(cache.duration, cacheControl);
     if (path == null) {
-      saved!.expiresAt = DateTime.now().add(lifetime ?? Duration.zero);
-      if (identical(store.entries[key], saved)) store.touch(key);
-      return saved;
+      final bool kept = identical(store.entries[key], saved);
+      if (lifetime == null) {
+        if (kept) store.forget(key);
+      } else {
+        // Without a new policy, the one that came with the document still holds.
+        saved!.renew(cacheControl == null && saved.lifetime < lifetime ? saved.lifetime : lifetime);
+        if (kept) store.touch(key);
+      }
+      return saved!;
     }
 
     final _DownloadedPdf pdf = _DownloadedPdf(path)
+      ..resource = resource
       ..etag = etag
       ..lastModified = lastModified;
     final bool isPdf = store.folder == null || await isPdfFile(path);
@@ -342,22 +426,23 @@ Future<_DownloadedPdf> _loadPdf(
       saved = null;
     }
     if (isCleared() || !isCurrent() || !isPdf) return pdf;
-    if (lifetime case final Duration fresh when fresh > Duration.zero || store.folder != null) {
-      store.put(key, pdf, fresh, cache);
+    if (lifetime != null && (lifetime > Duration.zero || store.folder != null)) {
+      store.put(key, pdf, lifetime, cache);
     } else {
-      unawaited(store.evict(key));
+      store.forget(key);
     }
     return pdf;
   } catch (error) {
     if (saved == null) rethrow;
     final int? status = httpStatusOf(error);
     final bool isRefused = status != null && status < 500 && status != 408 && status != 429;
-    if (!isRefused && isCurrent() && !isCleared()) return saved;
     if ((status == 403 || status == 404 || status == 410) && identical(store.entries[key], saved)) {
-      unawaited(store.evict(key));
-      unawaited(store._save());
+      store.forget(key);
     }
     unawaited(saved.release());
-    rethrow;
+    // Another request can have replaced the document meanwhile, or learned that it is refused.
+    final _DownloadedPdf? current = store.entries[key];
+    if (current == null || isRefused || !isCurrent() || isCleared()) rethrow;
+    return current.retain();
   }
 }

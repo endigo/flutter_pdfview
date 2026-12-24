@@ -27,6 +27,7 @@ PdfDownload startDownloadToTemporaryFile(
   void Function(String? Function(String name) header)? onHeaders,
   String? directory,
   Duration? connectionTimeout,
+  Duration? idleTimeout,
 }) {
   final web.AbortController abort = web.AbortController();
   return PdfDownload._(
@@ -102,6 +103,9 @@ Future<void> deleteDownloadedFile(String path) async => web.URL.revokeObjectURL(
 
 /// Whether the temporary download is still available.
 Future<bool> downloadedFileExists(String path) async => true;
+
+/// Unused: the web has no saved documents.
+Future<void> deleteFile(String path) async {}
 
 /// Null: only saved documents need the status, and the web has none.
 int? httpStatusOf(Object error) => null;

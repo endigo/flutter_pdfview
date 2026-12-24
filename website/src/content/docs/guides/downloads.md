@@ -66,7 +66,7 @@ caches with the same `name` share their documents.
 | When you open a saved document | What happens |
 |---|---|
 | Less than `duration` has passed (7 days, or less if the server's `max-age` or `no-cache` says so) | It opens without a request |
-| Later | The server is asked whether it changed, and it is downloaded again only if it did |
+| Later | The server is asked whether it changed. If the server supports that (`ETag` or `Last-Modified`), an unchanged document is not downloaded again |
 | The server cannot be reached, or fails | The saved document opens |
 | The server refuses, for example with 403 or 404 | `onError` reports it, and the document is not shown |
 
@@ -95,6 +95,9 @@ PdfSource.network(
 Give each signed-in user a `name` of their own, and call
 `await PdfDownloadCache.persistent(name: userId).clear()` on sign-out. Otherwise the next user of
 the device could open the documents of the last one. The files are not encrypted.
+
+`clear()` throws if it could not delete everything; call it again to retry. The file of a document
+that is still open is deleted when that document closes, so close it first.
 :::
 
 ### Moving from flutter_cached_pdfview

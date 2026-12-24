@@ -3,12 +3,13 @@
 Downloads that stay on the device.
 
 - **New**: `PdfDownloadCache.persistent` keeps downloads after a restart, so that they open without a
-  request, or offline. An expired document is downloaded again only if the server says that it
-  changed. It works for `PDFView`, `PdfDocument` and `PdfPageThumbnail`. On the web, documents are kept
+  request, or offline. An expired document is checked with the server first, and not downloaded again
+  if an `ETag` or `Last-Modified` shows that it is unchanged. It works for `PDFView`, `PdfDocument` and `PdfPageThumbnail`. On the web, documents are kept
   while the page is open
 - **New**: `PdfSource.network` has a `cacheKey`, for documents whose URL or headers change, such as
   signed URLs and renewed tokens
-- `PdfDownloadCache.clear` returns a `Future` that completes when the files are deleted
+- `PdfDownloadCache.clear` returns a `Future` that completes when the files are deleted, apart from
+  those of open documents, which go when the document closes
 - New dependencies: `path_provider` and `crypto`
 
 ## 2.7.1

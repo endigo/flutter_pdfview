@@ -1,6 +1,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -23,6 +24,8 @@ void main() {
   late FakePlatform platform;
   late void Function(HttpRequest request) answer;
   late String body;
+  late bool stall;
+  late Future<void> Function(int request) before;
   late Map<String, String> headers;
   int runs = 0;
   late String name;
@@ -55,7 +58,9 @@ void main() {
     platform = FakePlatform.install();
     name = 'run ${runs++}';
     requests = <HttpHeaders>[];
-    body = '%PDF first';
+    body = '%PDF-1.4 first';
+    stall = false;
+    before = (int request) => Future<void>.value();
     headers = <String, String>{'cache-control': 'max-age=60'};
     answer = (HttpRequest request) {
       headers.forEach(request.response.headers.set);
@@ -63,10 +68,12 @@ void main() {
     };
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     origin = 'http://127.0.0.1:${server.port}';
-    server.listen((HttpRequest request) {
+    server.listen((HttpRequest request) async {
       requests.add(request.headers);
+      if (stall) return;
+      await before(requests.length);
       answer(request);
-      request.response.close();
+      await request.response.close();
     });
   });
 
@@ -106,9 +113,9 @@ void main() {
   );
 
   test('a document opens after a restart without a request', () async {
-    expect(await open(), '%PDF first');
+    expect(await open(), '%PDF-1.4 first');
     await restart();
-    expect(await open(), '%PDF first');
+    expect(await open(), '%PDF-1.4 first');
     expect(requests, hasLength(1));
   });
 
@@ -117,14 +124,14 @@ void main() {
     await open();
     await restart();
     await server.close(force: true);
-    expect(await open(), '%PDF first');
+    expect(await open(), '%PDF-1.4 first');
   });
 
   test('an expired document opens when the server fails', () async {
     headers['cache-control'] = 'max-age=0';
     await open();
     answer = (HttpRequest request) => request.response.statusCode = 503;
-    expect(await open(), '%PDF first');
+    expect(await open(), '%PDF-1.4 first');
   });
 
   test('an unchanged document is not downloaded again', () async {
@@ -135,21 +142,21 @@ void main() {
       request.response.statusCode = HttpStatus.notModified;
       request.response.headers.set('cache-control', 'max-age=60');
     };
-    expect(await open(), '%PDF first');
+    expect(await open(), '%PDF-1.4 first');
     expect(requests.last.value('if-none-match'), '"1"');
     await restart();
-    expect(await open(), '%PDF first');
+    expect(await open(), '%PDF-1.4 first');
     expect(requests, hasLength(2), reason: 'the answer made it fresh again');
   });
 
   test('a changed document replaces the saved one', () async {
     headers['cache-control'] = 'no-cache';
     await open();
-    body = '%PDF second';
-    expect(await open(), '%PDF second');
+    body = '%PDF-1.4 second';
+    expect(await open(), '%PDF-1.4 second');
     await restart();
     await server.close(force: true);
-    expect(await open(), '%PDF second');
+    expect(await open(), '%PDF-1.4 second');
     expect(savedFiles(), hasLength(1));
   });
 
@@ -170,15 +177,88 @@ void main() {
     answer = (HttpRequest request) => request.response.statusCode = 401;
     await expectLater(open(), refusedWith('401'));
     await server.close(force: true);
-    expect(await open(), '%PDF first');
+    expect(await open(), '%PDF-1.4 first');
   });
 
   test('a sign-in page does not replace the saved document', () async {
     headers['cache-control'] = 'no-cache';
     await open();
     body = '<html>Welcome to our Wi-Fi</html>';
-    expect(await open(), '%PDF first');
+    expect(await open(), '%PDF-1.4 first');
   });
+
+  test('an HTML page that mentions %PDF does not replace the saved document', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    body = '<html>Cannot display %PDF-1.4 files</html>';
+    expect(await open(), '%PDF-1.4 first');
+  });
+
+  test('an unchanged document keeps its policy when the answer has none', () async {
+    headers = <String, String>{'cache-control': 'no-cache', 'etag': '"1"'};
+    await open();
+    answer = (HttpRequest request) => request.response.statusCode = HttpStatus.notModified;
+    await open();
+    await restart();
+    await open();
+    expect(requests, hasLength(3), reason: 'no-cache still means asking every time');
+  });
+
+  test('no-store on an unchanged document removes it', () async {
+    headers = <String, String>{'cache-control': 'no-cache', 'etag': '"1"'};
+    await open();
+    answer = (HttpRequest request) {
+      request.response.statusCode = HttpStatus.notModified;
+      request.response.headers.set('cache-control', 'no-store');
+    };
+    expect(await open(), '%PDF-1.4 first');
+    await restart();
+    expect(savedFiles(), isEmpty);
+  });
+
+  test('a cacheKey that moves to another address downloads the document', () async {
+    headers = <String, String>{'cache-control': 'no-cache', 'etag': '"1"'};
+    await open(cacheKey: 'k');
+    await open(path: 'a.pdf?signature=2', cacheKey: 'k');
+    expect(requests.last.value('if-none-match'), '"1"');
+    await open(path: 'b.pdf', cacheKey: 'k');
+    expect(requests.last.value('if-none-match'), isNull);
+  });
+
+  test('a server that stops answering does not keep the saved document away', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    stall = true;
+    expect(await open(), '%PDF-1.4 first');
+  });
+
+  test('a refusal also counts for a request that fails later', () async {
+    headers['cache-control'] = 'no-cache';
+    await open();
+    final Completer<void> refused = Completer<void>();
+    before = (int request) => request == 2 ? refused.future : Future<void>.value();
+    answer = (HttpRequest request) => request.response.statusCode = refused.isCompleted ? 503 : 403;
+    final Future<String> slow = open();
+    final Future<void> slowFails = expectLater(slow, throwsA(isA<PdfDocumentException>()));
+    while (requests.length < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await expectLater(open(), refusedWith('403'));
+    refused.complete();
+    await slowFails;
+  });
+
+  test('clear reports files that it could not delete, and can be repeated', () async {
+    await open();
+    await restart();
+    final PdfDownloadCache cache = PdfDownloadCache.persistent(name: name);
+    await open();
+    await Process.run('chmod', <String>['500', folderOf(name).path]);
+    await expectLater(cache.clear(), throwsA(isA<FileSystemException>()));
+    await Process.run('chmod', <String>['700', folderOf(name).path]);
+    await cache.clear();
+    expect(savedFiles(), isEmpty);
+  }, skip: Platform.isWindows);
 
   test('no-store is not saved', () async {
     headers['cache-control'] = 'private, no-store';
@@ -255,7 +335,7 @@ void main() {
     await open();
     await restart();
     File('${folderOf(name).path}/index.json').writeAsStringSync('[{"key": 1}, "x"');
-    expect(await open(), '%PDF first');
+    expect(await open(), '%PDF-1.4 first');
     expect(requests, hasLength(2));
   });
 
@@ -267,7 +347,11 @@ void main() {
     await open();
     await open();
     expect(requests, hasLength(1));
-    await PdfDownloadCache.persistent(name: name).clear();
+    await expectLater(
+      PdfDownloadCache.persistent(name: name).clear(),
+      throwsA(isA<PlatformException>()),
+      reason: 'files of earlier runs may still be there',
+    );
   });
 
   test('caches with the same name are equal, so a rebuild keeps the document', () {

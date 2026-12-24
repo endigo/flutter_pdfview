@@ -19,6 +19,7 @@ PdfDownload startDownloadToTemporaryFile(
   void Function(String? Function(String name) header)? onHeaders,
   String? directory,
   Duration? connectionTimeout,
+  Duration? idleTimeout,
 }) {
   return PdfDownload._(
     Future<String>.error(UnsupportedError('PdfSource.network is not supported on this platform.')),
@@ -30,6 +31,9 @@ Future<void> deleteDownloadedFile(String path) async {}
 
 /// Whether the temporary download is still available.
 Future<bool> downloadedFileExists(String path) async => true;
+
+/// Deletes the file at [path] if it exists. Throws if that fails.
+Future<void> deleteFile(String path) async {}
 
 /// The status the server refused a download with, or null if [error] is something else.
 int? httpStatusOf(Object error) => null;

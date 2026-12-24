@@ -38,6 +38,7 @@ PdfDownload startDownloadToTemporaryFile(
   void Function(String? Function(String name) header)? onHeaders,
   String? directory,
   Duration connectionTimeout = const Duration(seconds: 30),
+  Duration? idleTimeout,
 }) {
   final HttpClient client = HttpClient()..connectionTimeout = connectionTimeout;
   bool cancelled = false;
@@ -48,6 +49,7 @@ PdfDownload startDownloadToTemporaryFile(
     onProgress: onProgress,
     onHeaders: onHeaders,
     directory: directory ?? '${Directory.systemTemp.path}/flutter_pdfview',
+    idleTimeout: idleTimeout,
     isCancelled: () => cancelled,
   );
   return PdfDownload._(future, () {
@@ -63,6 +65,7 @@ Future<String?> _download(
   required void Function(int, int?)? onProgress,
   required void Function(String? Function(String name) header)? onHeaders,
   required String directory,
+  required Duration? idleTimeout,
   required bool Function() isCancelled,
 }) async {
   await Directory(directory).create(recursive: true);
@@ -73,7 +76,10 @@ Future<String?> _download(
   try {
     final HttpClientRequest request = await client.getUrl(url);
     headers?.forEach(request.headers.set);
-    final HttpClientResponse response = await request.close();
+    final Future<HttpClientResponse> answer = request.close();
+    final HttpClientResponse response = await (idleTimeout == null
+        ? answer
+        : answer.timeout(idleTimeout));
     final int status = response.statusCode;
     if (status != HttpStatus.notModified && (status < 200 || status >= 300)) {
       await response.drain<void>();
@@ -89,10 +95,10 @@ Future<String?> _download(
             response.compressionState != HttpClientResponseCompressionState.decompressed
         ? response.contentLength
         : null;
-    Stream<List<int>> data = response;
+    Stream<List<int>> data = idleTimeout == null ? response : response.timeout(idleTimeout);
     if (onProgress != null) {
       int received = 0;
-      data = response.map((List<int> chunk) {
+      data = data.map((List<int> chunk) {
         received += chunk.length;
         onProgress(received, total);
         return chunk;
@@ -105,6 +111,7 @@ Future<String?> _download(
     }
     return file.path;
   } catch (_) {
+    client.close(force: true);
     await deleteDownloadedFile(file.path);
     rethrow;
   } finally {
@@ -121,14 +128,27 @@ Future<void> deleteDownloadedFile(String path) async {
   }
 }
 
+/// Deletes the file at [path] if it exists. Throws if that fails.
+Future<void> deleteFile(String path) async {
+  try {
+    await File(path).delete();
+  } on PathNotFoundException {
+    // Already gone.
+  }
+}
+
 /// Whether the temporary download is still available.
 Future<bool> downloadedFileExists(String path) async => File(path).exists();
 
-/// Whether the file starts like a PDF, unlike the sign-in page of a public Wi-Fi.
+/// Whether the file is a PDF, unlike the sign-in page of a public Wi-Fi.
+///
+/// Readers accept other bytes before the header, within the first 1024.
 Future<bool> isPdfFile(String path) async {
   final RandomAccessFile file = await File(path).open();
   try {
-    return String.fromCharCodes(await file.read(1024)).contains('%PDF');
+    final String start = String.fromCharCodes(await file.read(1024));
+    final int header = start.indexOf(RegExp(r'%PDF-\d'));
+    return header >= 0 && !start.substring(0, header).contains('<');
   } finally {
     await file.close();
   }
