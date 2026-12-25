@@ -285,6 +285,78 @@ void main() {
     });
   });
 
+  for (final (String name, PdfViewSettings settings) in <(String, PdfViewSettings)>[
+    ('pages below each other', PdfViewSettings()),
+    ('one page at a time', PdfViewSettings(swipeHorizontal: true, fitPolicy: FitPolicy.WIDTH)),
+    ('two pages', PdfViewSettings(pageMode: PdfPageMode.double)),
+  ]) {
+    for (final double zoom in <double>[1, 2.5]) {
+      testWidgets('a text field stays above the keyboard with $name at zoom $zoom', (
+        WidgetTester tester,
+      ) async {
+        const Rect lowField = Rect.fromLTWH(150, 550, 80, 30);
+        const double keyboard = 300;
+        final TextEditingController text = TextEditingController();
+        final FocusNode focus = FocusNode();
+        addTearDown(text.dispose);
+        addTearDown(focus.dispose);
+        final ViewerTester viewer = ViewerTester(
+          tester,
+          engine: FakeEngine(pageSizes: List<Size>.filled(6, const Size(400, 600))),
+          pageWidgets: (BuildContext context, int page) => <PdfPageWidget>[
+            if (page == 3)
+              PdfPageWidget(
+                rect: lowField,
+                child: EditableText(
+                  controller: text,
+                  focusNode: focus,
+                  style: const TextStyle(fontSize: 12),
+                  cursorColor: const Color(0xFF000000),
+                  backgroundCursorColor: const Color(0xFF808080),
+                ),
+              ),
+          ],
+        );
+        await viewer.pump(
+          settings: settings,
+          wrap: (Widget viewer) => Builder(
+            builder: (BuildContext context) =>
+                Padding(padding: MediaQuery.viewInsetsOf(context), child: viewer),
+          ),
+        );
+        await viewer.controller!.setScale(zoom);
+        await viewer.controller!.setPage(3);
+        final ViewportModel viewport = viewportOf(viewer);
+        // As low in the view as the field gets.
+        viewport.scrollTo(
+          viewport.offset +
+              Offset(
+                viewport.toViewport(3, lowField).center.dx - 200,
+                viewport.toViewport(3, lowField).bottom - 600,
+              ),
+        );
+        await tester.pumpAndSettle();
+        final Finder field = find.byType(EditableText);
+        expect(tester.getRect(field).bottom, greaterThan(600 - keyboard));
+
+        await tester.tap(field);
+        await tester.pump();
+        for (double height = 0; height <= keyboard; height += 50) {
+          tester.view.viewInsets = FakeViewPadding(bottom: height);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.pumpAndSettle();
+        expect(focus.hasFocus, isTrue);
+        final Rect shown = tester.getRect(field);
+        expect(shown.top, greaterThanOrEqualTo(0));
+        expect(shown.bottom, lessThanOrEqualTo(600 - keyboard));
+        expect(shown.left, lessThan(400));
+        expect(shown.right, greaterThan(0));
+        expect(await viewer.scale(), zoom);
+      });
+    }
+  }
+
   testWidgets('a new builder replaces the widgets', (WidgetTester tester) async {
     final ViewerTester viewer = ViewerTester(tester, pageWidgets: boxOnFirstPage);
     await viewer.pump();

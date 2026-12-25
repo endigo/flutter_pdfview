@@ -5,6 +5,7 @@ import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
 
 import 'viewer_core.dart';
 import 'viewport_model.dart';
+import 'viewport_navigator.dart';
 
 /// The app's widgets on the pages on or near the screen.
 ///
@@ -90,7 +91,7 @@ class _PageWidgetsState extends State<PageWidgets> {
                   // Lets them be read from top to bottom, whatever their order.
                   textDirection: Directionality.of(context),
                   child: _PageWidgetsArea(
-                    viewport: _core.viewport,
+                    navigator: _core.navigator,
                     relayout: _core.appearance,
                     page: page,
                     children: <Widget>[
@@ -150,13 +151,13 @@ class _Placed extends ParentDataWidget<_PlacedParentData> {
 /// page is now.
 class _PageWidgetsArea extends MultiChildRenderObjectWidget {
   const _PageWidgetsArea({
-    required this.viewport,
+    required this.navigator,
     required this.relayout,
     required this.page,
     super.children,
   });
 
-  final ViewportModel viewport;
+  final ViewportNavigator navigator;
 
   /// Notifies when the pages may have moved without the viewport noticing.
   final Listenable relayout;
@@ -164,7 +165,7 @@ class _PageWidgetsArea extends MultiChildRenderObjectWidget {
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderPageWidgetsArea(viewport: viewport, relayout: relayout, page: page);
+      _RenderPageWidgetsArea(navigator: navigator, relayout: relayout, page: page);
 
   @override
   void updateRenderObject(BuildContext context, _RenderPageWidgetsArea renderObject) =>
@@ -175,9 +176,9 @@ class _RenderPageWidgetsArea extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _PlacedParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _PlacedParentData> {
-  _RenderPageWidgetsArea({required this.viewport, required this.relayout, required this._page});
+  _RenderPageWidgetsArea({required this.navigator, required this.relayout, required this._page});
 
-  final ViewportModel viewport;
+  final ViewportNavigator navigator;
   final Listenable relayout;
 
   int get page => _page;
@@ -187,6 +188,12 @@ class _RenderPageWidgetsArea extends RenderBox
     _page = value;
     markNeedsLayout();
   }
+
+  ViewportModel get viewport => navigator.viewport;
+
+  /// Where the page was at the last layout, and its logical pixels per point.
+  Offset _origin = Offset.zero;
+  double _scale = 1;
 
   @override
   void setupParentData(RenderBox child) {
@@ -216,8 +223,8 @@ class _RenderPageWidgetsArea extends RenderBox
   @override
   void performLayout() {
     final bool placed = viewport.layout != null && page < viewport.layout!.pageCount;
-    final Offset origin = placed ? viewport.pageRect(page).topLeft : Offset.zero;
-    final double scale = placed ? viewport.pageScale(page) : 1;
+    final Offset origin = _origin = placed ? viewport.pageRect(page).topLeft : Offset.zero;
+    final double scale = _scale = placed ? viewport.pageScale(page) : 1;
     for (RenderBox? child = firstChild; child != null; child = childAfter(child)) {
       final _PlacedParentData data = child.parentData! as _PlacedParentData;
       final Rect rect = data.rect;
@@ -250,6 +257,29 @@ class _RenderPageWidgetsArea extends RenderBox
   @override
   void applyPaintTransform(RenderBox child, Matrix4 transform) {
     transform.multiply((child.parentData! as _PlacedParentData).transform);
+  }
+
+  /// Scrolls the document to a text field that gets the keyboard.
+  @override
+  void showOnScreen({
+    RenderObject? descendant,
+    Rect? rect,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.ease,
+  }) {
+    if (descendant == null || viewport.layout == null || page >= viewport.layout!.pageCount) {
+      super.showOnScreen(descendant: descendant, rect: rect, duration: duration, curve: curve);
+      return;
+    }
+    final Rect shown = MatrixUtils.transformRect(
+      descendant.getTransformTo(this),
+      rect ?? descendant.paintBounds,
+    );
+    final Rect onPage = (shown.topLeft - _origin) / _scale & shown.size / _scale;
+    final Offset target = viewport.revealOffset(page, onPage);
+    final Rect after = viewport.toViewport(page, onPage).shift(viewport.offset - target);
+    navigator.reveal(page, onPage, animate: duration > Duration.zero);
+    super.showOnScreen(rect: after, duration: duration, curve: curve);
   }
 
   @override
