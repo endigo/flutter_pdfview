@@ -57,7 +57,7 @@ final class PdfTextPage {
         line = box;
       } else {
         final bool beside = !downwards && _isBeside(line, box);
-        if (beside || (!lineEnded && _isBeside(_transpose(last), _transpose(box)))) {
+        if (!lineEnded && (beside || _isBeside(_transpose(last), _transpose(box)))) {
           downwards = !beside;
           line = line.expandToInclude(box);
         } else {

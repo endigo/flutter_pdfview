@@ -252,6 +252,9 @@ final class FPVPDFView: PDFView {
 
     var onSelectionAction: ((_ index: Int, _ title: String) -> Void)?
 
+    /// Whether the user selected text. A search match is a selection of PDFKit, too.
+    var hasUserSelection: () -> Bool = { false }
+
     /// Set with the page view controller. PDFKit's own property for it cannot be
     /// read yet when UIKit asks for the safe area in `init`.
     var fillsWidth = false
@@ -272,7 +275,7 @@ final class FPVPDFView: PDFView {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if let index = Self.selectionActionIndex(of: action) {
-            return hasSelectedText && selectionActions.indices.contains(index)
+            return hasUserSelection() && selectionActions.indices.contains(index)
         }
         guard !enableCopy else {
             return super.canPerformAction(action, withSender: sender)
@@ -290,13 +293,9 @@ final class FPVPDFView: PDFView {
                 children.filter { !Self.isBlockedMenuElement($0) }
             }
         }
-        if #available(iOS 16.0, *), builder.system == .context, hasSelectedText, !selectionActions.isEmpty {
+        if #available(iOS 16.0, *), builder.system == .context, hasUserSelection(), !selectionActions.isEmpty {
             builder.insertSibling(selectionActionsMenu(), afterMenu: .standardEdit)
         }
-    }
-
-    private var hasSelectedText: Bool {
-        currentSelection?.string?.isEmpty == false
     }
 
     private func selectionActionsMenu() -> UIMenu {
@@ -469,6 +468,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         pdfView.onSelectionAction = { [weak self] index, title in
             self?.reportSelectionAction(at: index, title: title)
         }
+        pdfView.hasUserSelection = { [weak self] in self?.userSelection?.string?.isEmpty == false }
         // Keep blank until first real-size fit to avoid flash / wrong initial
         // scale when the platform view is still 0×0 or a placeholder (#40, #127).
         pdfView.isHidden = true
@@ -1969,7 +1969,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     }
 
     private func reportSelectionAction(at index: Int, title: String) {
-        guard let selection = pdfView.currentSelection, let text = selection.string else { return }
+        guard let selection = userSelection, let text = selection.string else { return }
         controller?.invokeChannelMethod(
             "onSelectionAction",
             arguments: ["index": index, "title": title, "text": text, "areas": textAreas(of: selection)]
@@ -2754,7 +2754,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     }
 
     func pageToView(_ call: FlutterMethodCall, result: FlutterResult) {
-        guard let document = pdfView.document, let place = Self.point(from: call),
+        guard let document = pdfView.document, !document.isLocked, let place = Self.point(from: call),
               let index = (call.arguments as? [String: Any])?.number("page")?.intValue,
               (0..<document.pageCount).contains(index), let page = document.page(at: index)
         else {
@@ -2776,7 +2776,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     /// The page at `point` in `pdfView` and the place on it as shown, or nil beside
     /// the pages.
     private func pagePlace(at point: CGPoint) -> [String: Any]? {
-        guard let document = pdfView.document, let (page, pagePoint) = pagePoint(at: point) else { return nil }
+        guard let document = pdfView.document, !document.isLocked,
+              let (page, pagePoint) = pagePoint(at: point)
+        else { return nil }
         let place = Self.displayedPoint(pagePoint, of: page, box: pdfView.displayBox)
         return ["page": document.index(for: page), "x": place.x, "y": place.y]
     }

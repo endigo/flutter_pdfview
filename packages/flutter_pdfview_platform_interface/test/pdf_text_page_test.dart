@@ -85,6 +85,14 @@ void main() {
       expect(_layOut('a\nb').rectsOf(0, 3), hasLength(2));
     });
 
+    test('separates lines next to each other, as in text that is turned', () {
+      const PdfTextPage turned = PdfTextPage(
+        text: 'A\nB',
+        boxes: <Rect>[Rect.fromLTWH(20, 20, 12, 8), Rect.zero, Rect.fromLTWH(34, 20, 12, 8)],
+      );
+      expect(turned.rectsOf(0, 3), <Rect>[turned.boxes.first, turned.boxes.last]);
+    });
+
     test('joins lines that run down or up the page', () {
       PdfTextPage sideways(double step) => PdfTextPage(
         text: 'ab cd\nef',

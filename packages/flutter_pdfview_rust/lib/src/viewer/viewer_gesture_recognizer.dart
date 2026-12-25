@@ -17,6 +17,10 @@ abstract interface class ViewerGestureHandler {
   /// A pointer went down; nothing is decided yet.
   void onPointerDown();
 
+  /// Whether the last pointer went down on a widget of the app, which may want
+  /// the tap for itself.
+  bool get isOnPageWidget;
+
   /// Whether a double tap at [position] does anything.
   bool canDoubleTap(Offset position, PointerDeviceKind kind);
 
@@ -81,6 +85,10 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
   bool _dragging = false;
   bool _longPressing = false;
   bool _multiTouch = false;
+
+  /// Whether to take a drag as soon as it is one, before the widgets around the
+  /// viewer can.
+  bool _claimsDrag = false;
   Duration _lastPinch = Duration.zero;
   Offset _focal = Offset.zero;
   double _span = 0;
@@ -107,10 +115,14 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
   @override
   void addAllowedPointer(PointerDownEvent event) {
     super.addAllowedPointer(event);
-    for (final OneSequenceGestureRecognizer teammate in _teammates) {
-      teammate.addPointer(event);
-    }
     _addPointer(event);
+    for (final OneSequenceGestureRecognizer teammate in _teammates) {
+      if (teammate is EagerGestureRecognizer && handler.isOnPageWidget) {
+        _claimsDrag = true;
+      } else {
+        teammate.addPointer(event);
+      }
+    }
   }
 
   @override
@@ -128,6 +140,7 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
       _accepted = false;
       _moved = false;
       _multiTouch = false;
+      _claimsDrag = false;
       _lastPinch = Duration.zero;
     }
     _pointers[event.pointer] = _Pointer(event.localPosition, event.kind);
@@ -191,6 +204,7 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
     if (distance > (trackpad ? 0 : computeHitSlop(pointer.kind, gestureSettings))) {
       _moved = true;
       _stopLongPressTimer();
+      if (_claimsDrag && !_accepted) resolve(GestureDisposition.accepted);
     }
     if (!pinching && (!_moved || !handler.canDrag(pointer.kind))) return;
     if (!_accepted && (pinching || distance > computePanSlop(pointer.kind, gestureSettings))) {

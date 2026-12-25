@@ -286,9 +286,12 @@ class ViewportModel extends ChangeNotifier {
     final int next = layout.neighbor(page, 1);
     if (main > end && layout.rowStart(next) - main < main - end) page = next;
     final (:int first, :int last) = layout.rowOf(page);
-    page = _distance(pageRect(first), position) <= _distance(pageRect(last), position)
-        ? first
-        : last;
+    // Pages without a gap share an edge, which belongs to the later one.
+    page =
+        pageRect(last).contains(position) ||
+            _distance(pageRect(last), position) < _distance(pageRect(first), position)
+        ? last
+        : first;
     final Rect rect = pageRect(page);
     final Offset inside = Offset(
       position.dx.clamp(rect.left, rect.right) - rect.left,

@@ -190,11 +190,10 @@ class ViewerCore {
   /// Reports that the user chose the app's selection action [title], at
   /// [index], with the selected text. With [clear], nothing is selected afterwards.
   Future<void> reportSelectionAction(int index, String title, {required bool clear}) async {
-    final String? selected = await text.selectedText();
-    final List<PdfTextArea> areas = await text.selectedAreas();
-    if (selected == null || _disposed) return;
-    if (clear) text.clearSelection();
-    _callbacks?.onSelectionAction?.call(index, title, PdfSelection(text: selected, areas: areas));
+    final PdfEngineDocument? opened = document;
+    final PdfSelection? selected = await text.takeSelection(clear: clear);
+    if (selected == null || _disposed || document != opened) return;
+    _callbacks?.onSelectionAction?.call(index, title, selected);
   }
 
   /// Tries [password]. A document that is already open only starts over, as on

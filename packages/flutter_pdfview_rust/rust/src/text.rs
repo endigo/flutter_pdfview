@@ -87,9 +87,9 @@ impl<'a> Device<'a> for Collector {
                 // The codes of a font without known names are ASCII more often than not.
                 (None, Glyph::Type3(g)) => match u8::try_from(g.char_code()) {
                     Ok(code @ b' '..=b'~') => char::from(code).encode_utf8(&mut buf),
-                    _ => continue,
+                    _ => "",
                 },
-                (None, Glyph::Outline(_)) => continue,
+                (None, Glyph::Outline(_)) => "",
             };
             let mut matrix = props.transform * glyph.transform();
             let width = if run.writing_mode() == WritingMode::Vertical {

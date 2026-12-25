@@ -168,6 +168,14 @@ void main() {
       );
       expect(reported.didRender, isFalse);
 
+      final PDFViewController controller = reported.controller!;
+      if (await onPlatform(tester, controller.isPagePositionSupported)) {
+        const PdfPagePosition corner = PdfPagePosition(pageIndex: 0, position: Offset.zero);
+        expect(await onPlatform(tester, () => controller.pageToView(corner)), isNull);
+        final Offset middle = tester.getSize(find.byType(PDFView)).center(Offset.zero);
+        expect(await onPlatform(tester, () => controller.viewToPage(middle)), isNull);
+      }
+
       await unmount(tester);
     });
 

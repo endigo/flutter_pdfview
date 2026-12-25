@@ -29,8 +29,6 @@ class SelectionControls extends StatefulWidget {
 }
 
 class _SelectionControlsState extends State<SelectionControls> {
-  /// Has the focus while one of the menu's buttons has it.
-  final FocusNode _menuFocus = FocusNode(debugLabel: 'PDF selection menu');
   late final Listenable _changes = Listenable.merge(<Listenable>[
     _core.repaint,
     _core.text.touch,
@@ -41,6 +39,7 @@ class _SelectionControlsState extends State<SelectionControls> {
 
   ViewerCore get _core => widget.core;
   ViewerInput get _input => widget.input;
+  FocusNode get _menuFocus => _input.menuFocusNode;
 
   bool get _hasHandles => _core.text.touch.value && !_core.text.selection.isEmpty;
 
@@ -55,7 +54,6 @@ class _SelectionControlsState extends State<SelectionControls> {
   @override
   void dispose() {
     _changes.removeListener(_onChange);
-    _menuFocus.dispose();
     super.dispose();
   }
 

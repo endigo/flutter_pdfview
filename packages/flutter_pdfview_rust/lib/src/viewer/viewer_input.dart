@@ -36,6 +36,9 @@ class ViewerInput implements ViewerGestureHandler {
   /// Where the menu of a right click is open, or null.
   final ValueNotifier<Offset?> menu = ValueNotifier<Offset?>(null);
 
+  /// Has the focus while a button of the selection's menu has it.
+  final FocusNode menuFocusNode = FocusNode(debugLabel: 'PDF selection menu');
+
   /// Whether the user is dragging something.
   final ValueNotifier<bool> dragging = ValueNotifier<bool>(false);
 
@@ -78,6 +81,9 @@ class ViewerInput implements ViewerGestureHandler {
     // The viewer only follows the primary button.
     if (event.buttons == kPrimaryButton) _pageWidgetHit = true;
   }
+
+  @override
+  bool get isOnPageWidget => _downOnPageWidget;
 
   @override
   void onPointerDown() {
@@ -407,6 +413,7 @@ class ViewerInput implements ViewerGestureHandler {
     _pageTurnPause?.cancel();
     cursor.dispose();
     menu.dispose();
+    menuFocusNode.dispose();
     dragging.dispose();
   }
 }

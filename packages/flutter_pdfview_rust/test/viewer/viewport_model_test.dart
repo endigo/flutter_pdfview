@@ -15,6 +15,7 @@ ViewportModel model({
   PageAlignment alignment = PageAlignment.center,
   int pagesPerRow = 1,
   bool rtl = false,
+  double gap = 8,
 }) => ViewportModel()
   ..setLayout(
     layoutOf(
@@ -25,6 +26,7 @@ ViewportModel model({
       alignment: alignment,
       pagesPerRow: pagesPerRow,
       rtl: rtl,
+      gap: gap,
     ),
     alignTop: alignment == PageAlignment.top,
   );
@@ -38,6 +40,7 @@ PageLayout layoutOf({
   PageAlignment alignment = PageAlignment.center,
   int pagesPerRow = 1,
   bool rtl = false,
+  double gap = 8,
 }) => PageLayout(
   pageSizes: pageSizes ?? List<Size>.filled(5, const Size(400, 600)),
   viewport: viewport,
@@ -45,7 +48,7 @@ PageLayout layoutOf({
   horizontal: horizontal,
   paged: paged,
   alignment: alignment,
-  gap: 8,
+  gap: gap,
   pagesPerRow: pagesPerRow,
   rtl: rtl,
 );
@@ -148,12 +151,13 @@ void main() {
 
   group('two pages', () {
     // Each page is 400 x 600 here, and each row 808 wide.
-    ViewportModel pairs({bool horizontal = false, bool rtl = false}) => model(
+    ViewportModel pairs({bool horizontal = false, bool rtl = false, double gap = 8}) => model(
       viewport: const Size(808, 600),
       horizontal: horizontal,
       paged: horizontal,
       pagesPerRow: 2,
       rtl: rtl,
+      gap: gap,
     );
 
     test('a hit test finds the page on its side', () {
@@ -166,6 +170,20 @@ void main() {
         page: 1,
         point: const Offset(100, 50),
       ));
+    });
+
+    test('the edge that pages without a gap share belongs to one of them', () {
+      for (final ViewportModel viewport in <ViewportModel>[
+        pairs(gap: 0),
+        pairs(gap: 0, rtl: true),
+        pairs(gap: 0, horizontal: true),
+        model(gap: 0),
+      ]) {
+        for (int page = 0; page < 4; page++) {
+          final PagePoint corner = (page: page, point: Offset.zero);
+          expect(viewport.hitTest(viewport.pointInViewport(corner)), corner);
+        }
+      }
     });
 
     test('the second page stays current until the reader leaves the pair', () {

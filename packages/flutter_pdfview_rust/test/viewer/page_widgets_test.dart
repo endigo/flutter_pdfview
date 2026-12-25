@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -199,6 +200,48 @@ void main() {
       await tester.pumpAndSettle();
       expect((await viewer.position()).dy, lessThan(before - 100));
       expect(taps, 0);
+    });
+
+    testWidgets('work in a list with an eager recognizer, too', (WidgetTester tester) async {
+      int taps = 0;
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        pageWidgets: (BuildContext context, int page) => <PdfPageWidget>[
+          if (page == 0)
+            PdfPageWidget(
+              rect: field,
+              child: GestureDetector(
+                onTap: () => taps++,
+                child: const ColoredBox(key: box, color: Color(0x10000000)),
+              ),
+            ),
+        ],
+      );
+      await viewer.pump(
+        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+          Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+        },
+        wrap: (Widget viewer) => ListView(
+          children: <Widget>[
+            SizedBox(height: 400, child: viewer),
+            const SizedBox(height: 2000),
+          ],
+        ),
+      );
+      await tester.tap(find.byKey(box));
+      await viewer.waitForDoubleTap();
+      expect(taps, 1);
+      expect(viewer.events, isNot(contains('tap')));
+
+      await tester.timedDrag(
+        find.byKey(box),
+        const Offset(0, -150),
+        const Duration(milliseconds: 500),
+      );
+      await tester.pumpAndSettle();
+      expect((await viewer.position()).dy, lessThan(-100));
+      expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels, 0);
+      expect(taps, 1);
     });
 
     testWidgets('a drag the widget handles is its own', (WidgetTester tester) async {

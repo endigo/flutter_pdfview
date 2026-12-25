@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -174,6 +175,28 @@ void main() {
       expect(handles, findsNothing, reason: 'as after Copy');
     });
 
+    testWidgets('get what was selected when chosen, and leave a newer selection', (
+      WidgetTester tester,
+    ) async {
+      final ViewerTester viewer = await pump(tester, settings: withActions(<String>['Mark']));
+      await longPress(tester, charCenter(8));
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+
+      final Completer<void> reading = viewer.engine.textGate = Completer<void>();
+      await tester.tap(find.text('Mark'));
+      await tester.pump();
+      await longPress(tester, charCenter(1));
+      expect(viewer.selectionActions, isEmpty);
+      reading.complete();
+      await tester.pumpAndSettle();
+
+      final PdfSelection selection = viewer.selectionActions.single.$3;
+      expect(selection.text, 'Hello brave world\nsecond line\nNext page\n');
+      expect(selection.areas.map((PdfTextArea area) => area.pageIndex), <int>[0, 1]);
+      expect(await viewer.controller!.getSelectedText(), 'Hello');
+    });
+
     testWidgets('still show when copying is off, without Copy', (WidgetTester tester) async {
       final ViewerTester viewer = await pump(
         tester,
@@ -264,6 +287,18 @@ void main() {
       expect((await viewer.position()).dy, lessThan(0), reason: 'the viewer has the keyboard');
     }, skip: kIsWeb);
 
+    testWidgets('the wheel scrolls a long right-click menu', (WidgetTester tester) async {
+      final ViewerTester viewer = await pump(
+        tester,
+        settings: withActions(<String>[for (int i = 0; i < 30; i++) 'Act $i']),
+      );
+      await rightClick(tester, charCenter(8));
+      final double before = tester.getTopLeft(find.text('Act 5')).dy;
+      await viewer.scroll(const Offset(0, 100), at: tester.getCenter(find.text('Act 5')));
+      expect(tester.getTopLeft(find.text('Act 5')).dy, before - 100);
+      expect(await viewer.position(), Offset.zero);
+    }, skip: kIsWeb);
+
     testWidgets('the keyboard reaches them in the touch menu', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(
         tester,
@@ -314,6 +349,18 @@ void main() {
       expect(copied, <String>['brave']);
       expect(find.text('Copy'), findsNothing);
       expect(await viewer.controller!.getSelectedText(), 'brave', reason: 'as desktops do');
+    }, skip: kIsWeb);
+
+    testWidgets('the shortcut to copy works while the menu is open', (WidgetTester tester) async {
+      final List<String> copied = recordClipboard(tester);
+      await pump(tester);
+      await rightClick(tester, charCenter(8));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(copied, <String>['brave']);
+      expect(find.text('Copy'), findsNothing);
     }, skip: kIsWeb);
 
     testWidgets('keeps a selection it lands on', (WidgetTester tester) async {

@@ -146,7 +146,12 @@ class _RustPdfViewState extends State<RustPdfView>
           _input.menu.value = null;
           return KeyEventResult.handled;
         }
-        // Keys typed into a widget on a page, or in the menu, are theirs.
+        if (_input.menuFocusNode.hasFocus) {
+          final KeyEventResult result = _shortcuts.handle(event, commandsOnly: true);
+          if (result == KeyEventResult.handled) _input.menu.value = null;
+          return result;
+        }
+        // Keys typed into a widget on a page are its own.
         if (!_focusNode.hasPrimaryFocus) return KeyEventResult.ignored;
         return _shortcuts.handle(event);
       },
@@ -158,13 +163,13 @@ class _RustPdfViewState extends State<RustPdfView>
           onExit: _input.onExit,
           child: child,
         ),
-        child: Listener(
-          onPointerSignal: _input.onPointerSignal,
-          child: Stack(
-            fit: StackFit.expand,
-            alignment: Alignment.topLeft,
-            children: <Widget>[
-              RawGestureDetector(
+        child: Stack(
+          fit: StackFit.expand,
+          alignment: Alignment.topLeft,
+          children: <Widget>[
+            Listener(
+              onPointerSignal: _input.onPointerSignal,
+              child: RawGestureDetector(
                 key: ValueKey<int>(_recognizerGeneration),
                 behavior: HitTestBehavior.opaque,
                 gestures: <Type, GestureRecognizerFactory>{
@@ -207,9 +212,9 @@ class _RustPdfViewState extends State<RustPdfView>
                   },
                 ),
               ),
-              SelectionControls(core: _core, input: _input),
-            ],
-          ),
+            ),
+            SelectionControls(core: _core, input: _input),
+          ],
         ),
       ),
     );

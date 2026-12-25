@@ -193,12 +193,41 @@ class TextLayer {
       if (selection.isEmpty || selection.start != start || selection.end != end) {
         return const <PdfTextArea>[];
       }
-      final ({int start, int end})? range = selection.rangeOn(page, text.text.length);
-      if (range == null) continue;
-      final List<Rect> rects = text.rectsOf(range.start, range.end);
-      if (rects.isNotEmpty) areas.add(PdfTextArea(pageIndex: page, rects: rects));
+      _addArea(areas, selection, page, text);
     }
     return areas;
+  }
+
+  static void _addArea(
+    List<PdfTextArea> areas,
+    TextSelectionModel selection,
+    int page,
+    PdfTextPage text,
+  ) {
+    final ({int start, int end})? range = selection.rangeOn(page, text.text.length);
+    if (range == null) return;
+    final List<Rect> rects = text.rectsOf(range.start, range.end);
+    if (rects.isNotEmpty) areas.add(PdfTextArea(pageIndex: page, rects: rects));
+  }
+
+  /// The text that is selected now and where it is, or null without any.
+  ///
+  /// Reading it can take a while. What the user selects meanwhile changes
+  /// nothing about it, and stays selected even with [clear].
+  Future<PdfSelection?> takeSelection({required bool clear}) async {
+    if (selection.isEmpty || !options.enableTextSelection) return null;
+    final TextSelectionModel chosen = selection.copy();
+    final StringBuffer buffer = StringBuffer();
+    final List<PdfTextArea> areas = <PdfTextArea>[];
+    for (int page = chosen.start.page; page <= chosen.end.page; page++) {
+      final PdfTextPage text = content.textOf(page) ?? await content.scanText(page);
+      if (_disposed) return null;
+      chosen.appendText(buffer, page, text);
+      _addArea(areas, chosen, page, text);
+    }
+    if (buffer.isEmpty) return null;
+    if (clear && selection.selectsLike(chosen)) clearSelection();
+    return PdfSelection(text: buffer.toString(), areas: areas);
   }
 
   bool get _mayCopy => options.enableCopy && options.enableTextSelection;

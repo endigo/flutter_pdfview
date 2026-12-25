@@ -78,6 +78,8 @@ struct Glyph {
     invisible: bool,
     /// Has text of its own instead of that of its font.
     replaced: bool,
+    /// Its font does not say which character it is.
+    unknown: bool,
 }
 
 impl Glyph {
@@ -121,11 +123,15 @@ pub(super) struct Glyphs {
     has_rtl: bool,
     run: usize,
     places: Places,
+    replacing: bool,
+    /// Whether `clip` left out a glyph since the replacement began.
+    clipped: bool,
 }
 
 impl Glyphs {
     /// Adds a glyph that `matrix` places on the page, `width` thousandths of an em wide.
-    /// Leaves it out if nothing of its middle is inside `clip`.
+    /// Leaves it out if nothing of its middle is inside `clip`. One without `text` only
+    /// counts for a replacement, as the place of its text.
     pub(super) fn push(
         &mut self,
         matrix: Affine,
@@ -134,7 +140,8 @@ impl Glyphs {
         clip: Rect,
         invisible: bool,
     ) {
-        if text.is_empty() || self.units >= MAX_UNITS {
+        let unknown = text.is_empty();
+        if (unknown && !self.replacing) || self.units >= MAX_UNITS {
             return;
         }
         let start = matrix * Point::ORIGIN;
@@ -170,10 +177,15 @@ impl Glyphs {
             || middle.y1 < clip.y0
             || middle.y0 > clip.y1
         {
+            self.clipped |= unknown || !text.trim().is_empty();
             return;
         }
         let from = self.text.len();
-        text.chars().for_each(|c| push_folded(&mut self.text, c));
+        if unknown {
+            self.text.push(char::REPLACEMENT_CHARACTER);
+        } else {
+            text.chars().for_each(|c| push_folded(&mut self.text, c));
+        }
         self.push_placed(
             Glyph {
                 bounds: [bounds.x0, bounds.y0, bounds.x1, bounds.y1].map(|v| v as f32),
@@ -185,6 +197,7 @@ impl Glyphs {
                 class: Class::Mark,
                 invisible,
                 replaced: false,
+                unknown,
             },
             from,
         );
@@ -253,7 +266,9 @@ impl Glyphs {
         }
     }
 
-    pub(super) fn begin_replacement(&self, text: String) -> Replacement {
+    pub(super) fn begin_replacement(&mut self, text: String) -> Replacement {
+        self.replacing = true;
+        self.clipped = false;
         Replacement {
             first: self.glyphs.len(),
             text,
@@ -261,13 +276,30 @@ impl Glyphs {
     }
 
     /// Replaces what was drawn since the replacement began, unless that takes more than a
-    /// line: there is no telling which part of the text belongs where.
+    /// line or is partly hidden: there is no telling which part of the text belongs where.
     pub(super) fn end_replacement(&mut self, replacement: Replacement) {
+        let first = replacement.first;
+        if self.clipped || !self.replace(replacement) {
+            self.forget_unknown(first);
+        }
+        self.replacing = false;
+    }
+
+    /// Leaves glyphs without a character out of the text, from `first` on.
+    fn forget_unknown(&mut self, first: usize) {
+        for glyph in self.glyphs.iter_mut().skip(first).filter(|g| g.unknown) {
+            glyph.text.end = glyph.text.start;
+            glyph.class = Class::Mark;
+            self.units -= 1;
+        }
+    }
+
+    fn replace(&mut self, replacement: Replacement) -> bool {
         let Some(glyphs) = self.glyphs.get(replacement.first..) else {
-            return;
+            return false;
         };
         let Some(first) = glyphs.iter().find(|g| g.class != Class::Mark) else {
-            return;
+            return false;
         };
         let mut folded = String::new();
         replacement
@@ -276,17 +308,18 @@ impl Glyphs {
             .for_each(|c| push_folded(&mut folded, c));
         // Glyphs that say the same know better where each character is.
         if visible(&folded).eq(visible(&self.text[glyphs[0].text.start as usize..])) {
-            return;
+            return false;
         }
         // This one shows only at the end of a line, and then a glyph draws it.
         folded.retain(|c| c != SOFT_HYPHEN);
         let mut whole = first.clone();
         whole.replaced = true;
+        whole.unknown = false;
         let (mut start, mut end) = (0f32, first.length);
         for glyph in glyphs.iter().filter(|g| g.class != Class::Mark) {
             let (along, below) = first.offset(glyph);
             if below.abs() > first.height * 0.55 || first.cosine(glyph) < 0.7 {
-                return;
+                return false;
             }
             start = start.min(along);
             end = end.max(along + glyph.length);
@@ -306,9 +339,13 @@ impl Glyphs {
             self.push_placed(whole, from);
         }
         self.end_run();
+        true
     }
 
-    pub(super) fn finish(self) -> PageText {
+    pub(super) fn finish(mut self) -> PageText {
+        if self.replacing {
+            self.forget_unknown(0);
+        }
         let mut output = PageText {
             text: String::with_capacity(self.text.len() + self.text.len() / 4),
             boxes: Vec::with_capacity(self.units * 4),
@@ -1196,6 +1233,44 @@ mod tests {
         let lines = [(20., 100., "two"), (10., 112., "lines")];
         assert_eq!(replaced(&lines, "other").text, "a two\nlines\n b");
         assert_eq!(replaced(&[], "nothing").text, "a  b");
+    }
+
+    #[test]
+    fn replacements_stand_for_glyphs_without_a_character() {
+        let drawn = |glyphs: &[(f64, f64)]| {
+            let mut page = Page::default();
+            page.glyph(10., 300., 100., 500., "");
+            let replacement = page.0.begin_replacement("Real".to_owned());
+            for (x, y) in glyphs {
+                page.glyph(10., *x, *y, 500., "");
+            }
+            page.0.end_run();
+            page.0.end_replacement(replacement);
+            page.glyph(10., 300., 100., 500., "");
+            page.draw(&[(10., 300., "end")]).output()
+        };
+        let output = drawn(&[(10., 100.), (15., 100.)]);
+        assert_eq!(output.text, "Real\nend");
+        assert_eq!(lefts(&output)[..4], [10., 12.5, 15., 17.5]);
+        // Two lines cannot share one text, and these have none of their own.
+        assert_eq!(drawn(&[(10., 100.), (10., 200.)]).text, "end");
+    }
+
+    #[test]
+    fn replacements_do_not_bring_back_hidden_text() {
+        let clip = Rect::new(0., 0., 20., 800.);
+        let mut page = Page::default();
+        let replacement = page.0.begin_replacement("Hello".to_owned());
+        for (i, c) in "Hello".chars().enumerate() {
+            let matrix = Affine::new([0.01, 0., 0., -0.01, 10. + 5. * i as f64, 100.]);
+            page.0
+                .push(matrix, 500., c.encode_utf8(&mut [0; 4]), clip, false);
+        }
+        page.0.end_run();
+        page.0.end_replacement(replacement);
+        let output = page.output();
+        assert_eq!(output.text, "He");
+        assert_eq!(lefts(&output), [10., 15.]);
     }
 
     #[test]
