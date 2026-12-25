@@ -157,8 +157,8 @@ impl Forms {
             return Err(ERR_INVALID);
         }
         let id = stream.obj_id();
-        let local = stream.dict().get(b"Resources").map(Resources::new);
-        let owner = if local.is_some() { Some(id) } else { owner };
+        let own = stream.dict().get::<Dict<'_>>(b"Resources");
+        let owner = if own.is_some() { Some(id) } else { owner };
         let key = (id, owner);
         if let Some(known) = self.0.get(&key) {
             return known.ok_or(ERR_INVALID);
@@ -166,7 +166,8 @@ impl Forms {
         self.0.insert(key, None);
         check_size(stream)?;
         let data = stream.decoded_data().unwrap_or_default();
-        let resources = local.as_ref().unwrap_or(resources);
+        let own = own.map(Resources::new);
+        let resources = own.as_ref().unwrap_or(resources);
         let total = self.operations(&data, resources, owner, depth)?;
         self.0.insert(key, Some(total));
         Ok(total)

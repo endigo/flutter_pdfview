@@ -197,6 +197,20 @@ void main() {
       expect(await viewer.controller!.getSelectedText(), 'Hello');
     });
 
+    testWidgets('get nothing once selecting is turned off', (WidgetTester tester) async {
+      final PdfViewSettings settings = withActions(<String>['Mark']);
+      final ViewerTester viewer = await pump(tester, settings: settings);
+      await longPress(tester, charCenter(8));
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+      final Completer<void> reading = viewer.engine.textGate = Completer<void>();
+      await tester.tap(find.text('Mark'));
+      await viewer.controller!.updateSettings(<String, dynamic>{'enableTextSelection': false});
+      reading.complete();
+      await tester.pumpAndSettle();
+      expect(viewer.selectionActions, isEmpty);
+    });
+
     testWidgets('leave a newer selection of the same text', (WidgetTester tester) async {
       final ViewerTester viewer = await pump(tester, settings: withActions(<String>['Mark']));
       Future<void> selectAll() async {

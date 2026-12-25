@@ -244,6 +244,43 @@ void main() {
       expect(taps, 1);
     });
 
+    testWidgets('a list around the viewer takes no finger of a pinch', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        pageWidgets: (BuildContext context, int page) => <PdfPageWidget>[
+          if (page == 0)
+            const PdfPageWidget(
+              rect: Rect.fromLTWH(20, 20, 360, 360),
+              child: ColoredBox(key: box, color: Color(0x10000000)),
+            ),
+        ],
+      );
+      await viewer.pump(
+        wrap: (Widget viewer) => ListView(
+          children: <Widget>[
+            SizedBox(height: 400, child: viewer),
+            const SizedBox(height: 2000),
+          ],
+        ),
+      );
+      final Offset center = tester.getCenter(find.byKey(box));
+      final TestGesture first = await tester.startGesture(center - const Offset(0, 20), pointer: 1);
+      final TestGesture second = await tester.startGesture(
+        center + const Offset(0, 20),
+        pointer: 2,
+      );
+      for (int step = 0; step < 10; step++) {
+        // The list adds up both fingers, so opposite moves would cancel out.
+        await second.moveBy(const Offset(0, 10));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await first.up();
+      await second.up();
+      await tester.pumpAndSettle();
+      expect(await viewer.scale(), greaterThan(2));
+      expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels, 0);
+    });
+
     testWidgets('a pinch the widget handles is its own', (WidgetTester tester) async {
       double scale = 1;
       final ViewerTester viewer = await pumpWith(

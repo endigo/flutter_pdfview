@@ -182,8 +182,9 @@ class _RustPdfViewState extends State<RustPdfView>
                               const <Factory<OneSequenceGestureRecognizer>>{},
                           debugOwner: this,
                         ),
-                        (ViewerGestureRecognizer recognizer) =>
-                            recognizer.gestureSettings = MediaQuery.maybeGestureSettingsOf(context),
+                        (ViewerGestureRecognizer recognizer) => recognizer
+                          ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
+                          ..isInScrollable = Scrollable.maybeOf(context) != null,
                       ),
                   TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
                     TapGestureRecognizer.new,

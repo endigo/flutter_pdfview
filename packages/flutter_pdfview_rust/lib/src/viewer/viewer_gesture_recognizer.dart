@@ -77,6 +77,9 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
   /// Receives the gestures.
   final ViewerGestureHandler handler;
 
+  /// Whether a scrollable around the viewer may want one finger of a pinch.
+  bool isInScrollable = false;
+
   late final List<OneSequenceGestureRecognizer> _teammates;
 
   final Map<int, _Pointer> _pointers = <int, _Pointer>{};
@@ -209,7 +212,9 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
     if (distance > (trackpad ? 0 : computeHitSlop(pointer.kind, gestureSettings))) {
       _moved = true;
       _stopLongPressTimer();
-      if (_claimsDrag && !_accepted) resolve(GestureDisposition.accepted);
+      if (!_accepted && (_claimsDrag || (_multiTouch && isInScrollable))) {
+        resolve(GestureDisposition.accepted);
+      }
     }
     if (!pinching && (!_moved || !handler.canDrag(pointer.kind))) return;
     final bool claims = pinching

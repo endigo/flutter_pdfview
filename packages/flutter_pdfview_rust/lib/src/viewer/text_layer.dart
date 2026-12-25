@@ -222,7 +222,7 @@ class TextLayer {
     final List<PdfTextArea> areas = <PdfTextArea>[];
     for (int page = chosen.start.page; page <= chosen.end.page; page++) {
       final PdfTextPage text = content.textOf(page) ?? await content.scanText(page);
-      if (_disposed) return null;
+      if (_disposed || !options.enableTextSelection) return null;
       chosen.appendText(buffer, page, text);
       _addArea(areas, chosen, page, text);
     }
