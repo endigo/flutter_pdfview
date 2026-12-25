@@ -9,37 +9,9 @@ use hayro::hayro_syntax::object::{Dict, Object, ObjectIdentifier};
 use super::content::{BLACK, Color};
 use crate::fonts::{FaceId, Style};
 
-/// PDFDocEncoding where it differs from Latin-1 (PDF 1.7 Annex D.2).
-const PDF_DOC_ACCENTS: [char; 8] = ['˘', 'ˇ', 'ˆ', '˙', '˝', '˛', '˚', '˜'];
-const PDF_DOC_HIGH: [char; 33] = [
-    '•', '†', '‡', '…', '—', '–', 'ƒ', '⁄', '‹', '›', '−', '‰', '„', '“', '”', '‘', '’', '‚', '™',
-    'ﬁ', 'ﬂ', 'Ł', 'Œ', 'Š', 'Ÿ', 'Ž', 'ı', 'ł', 'œ', 'š', 'ž', '\u{FFFD}', '€',
-];
-
-/// Decodes a text string: UTF-16BE or UTF-8 after a byte order mark, else PDFDocEncoding.
 pub(super) fn decode_text(bytes: &[u8]) -> String {
     let bytes = &bytes[..bytes.len().min(4 * super::typeset::MAX_CHARS + 3)];
-    if let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        let units = utf16
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| u16::from_be_bytes(pair));
-        return char::decode_utf16(units)
-            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect();
-    }
-    if let Some(utf8) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(utf8).into_owned();
-    }
-    bytes
-        .iter()
-        .map(|&byte| match byte {
-            0x18..=0x1F => PDF_DOC_ACCENTS[usize::from(byte - 0x18)],
-            0x80..=0xA0 => PDF_DOC_HIGH[usize::from(byte - 0x80)],
-            _ => char::from(byte),
-        })
-        .collect()
+    crate::text::decode_string(bytes)
 }
 
 /// The default appearance string of variable text.
@@ -59,28 +31,24 @@ impl DefaultAppearance {
         };
         let mut ops = UntypedIter::new(da.get(..65536).unwrap_or(da));
         while let Some(op) = ops.next() {
-            let operands: Vec<Object<'_>> = op.operands().take(5).cloned().collect();
-            let numbers: Vec<f32> = operands
-                .iter()
-                .filter_map(|o| match o {
-                    Object::Number(n) => Some(n.as_f32()),
-                    _ => None,
-                })
-                .collect();
+            let operands = || op.operands().take(5);
+            let numbers = operands().filter_map(|o| match o {
+                Object::Number(n) => Some(n.as_f32()),
+                _ => None,
+            });
             match &**op.operator {
                 b"Tf" => {
-                    appearance.font = operands.iter().find_map(|o| match o {
+                    appearance.font = operands().find_map(|o| match o {
                         Object::Name(n) => Some(n.to_vec()),
                         _ => None,
                     });
                     appearance.size = numbers
                         .last()
-                        .copied()
                         .filter(|s| s.is_finite())
                         .map_or(0., |s| s.abs().min(1000.));
                 }
                 b"g" | b"rg" | b"k" => {
-                    if let Some(color) = Color::from_components(&numbers) {
+                    if let Some(color) = Color::from_components(&numbers.collect::<Vec<_>>()) {
                         appearance.color = color;
                     }
                 }

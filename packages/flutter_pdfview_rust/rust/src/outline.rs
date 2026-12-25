@@ -56,7 +56,9 @@ impl<'a> Reader<'a> {
                 self.text = 0;
                 break;
             }
-            let title = title.map(|title| text_string(&title)).unwrap_or_default();
+            let title = title
+                .map(|title| crate::text::decode_string(&title))
+                .unwrap_or_default();
             let (page, target, uri) = match self.destinations.target(&item) {
                 Some(Target::GoTo { page, point }) => (Some(page), point, None),
                 Some(Target::Uri(uri)) => (None, None, Some(uri)),
@@ -87,34 +89,6 @@ impl<'a> Reader<'a> {
             _ => None,
         }
     }
-}
-
-/// Decodes a PDF text string: UTF-16 or UTF-8 with a byte order mark, or else
-/// PDFDocEncoding.
-fn text_string(bytes: &[u8]) -> String {
-    if let Some(bytes) = bytes.strip_prefix(&[0xfe, 0xff]) {
-        let units = bytes.as_chunks::<2>().0.iter();
-        return char::decode_utf16(units.map(|b| u16::from_be_bytes(*b)))
-            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect();
-    }
-    if let Some(bytes) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
-        return String::from_utf8_lossy(bytes).into_owned();
-    }
-    // Where PDFDocEncoding differs from Latin-1.
-    const ACCENTS: [char; 8] = ['˘', 'ˇ', 'ˆ', '˙', '˝', '˛', '˚', '˜'];
-    const SPECIAL: [char; 33] = [
-        '•', '†', '‡', '…', '—', '–', 'ƒ', '⁄', '‹', '›', '−', '‰', '„', '“', '”', '‘', '’', '‚',
-        '™', 'ﬁ', 'ﬂ', 'Ł', 'Œ', 'Š', 'Ÿ', 'Ž', 'ı', 'ł', 'œ', 'š', 'ž', '\u{fffd}', '€',
-    ];
-    bytes
-        .iter()
-        .map(|&b| match b {
-            0x18..=0x1f => ACCENTS[b as usize - 0x18],
-            0x80..=0xa0 => SPECIAL[b as usize - 0x80],
-            _ => char::from(b),
-        })
-        .collect()
 }
 
 pub(super) fn extract(pdf: &Pdf) -> Result<Vec<u8>, i32> {

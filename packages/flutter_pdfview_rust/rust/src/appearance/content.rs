@@ -15,14 +15,11 @@ pub(super) enum Color {
 impl Color {
     /// Reads a colour array. An empty or malformed array means no colour.
     pub(super) fn from_components(components: &[f32]) -> Option<Self> {
-        let clamped: Vec<f32> = components
-            .iter()
-            .map(|c| if c.is_finite() { c.clamp(0., 1.) } else { 0. })
-            .collect();
-        match *clamped.as_slice() {
-            [g] => Some(Self::Gray(g)),
-            [r, g, b] => Some(Self::Rgb([r, g, b])),
-            [c, m, y, k] => Some(Self::Cmyk([c, m, y, k])),
+        let clamp = |c: f32| if c.is_finite() { c.clamp(0., 1.) } else { 0. };
+        match *components {
+            [g] => Some(Self::Gray(clamp(g))),
+            [r, g, b] => Some(Self::Rgb([r, g, b].map(clamp))),
+            [c, m, y, k] => Some(Self::Cmyk([c, m, y, k].map(clamp))),
             _ => None,
         }
     }
@@ -46,6 +43,8 @@ const KAPPA: f64 = 0.552_284_75;
 pub(super) struct Content(pub(super) Vec<u8>);
 
 impl Content {
+    // Keep one copy of the formatter across all drawing operators.
+    #[inline(never)]
     pub(super) fn number(&mut self, value: f64) -> &mut Self {
         let value = if value.is_finite() { value } else { 0. };
         let rounded = (value * 1000.).round() / 1000.;
@@ -53,6 +52,7 @@ impl Content {
         self
     }
 
+    #[inline(never)]
     pub(super) fn op(&mut self, operator: &str) -> &mut Self {
         self.0.extend_from_slice(operator.as_bytes());
         self.0.push(b'\n');
@@ -206,5 +206,9 @@ mod tests {
             Some(Color::Rgb([0., 0.5, 1.]))
         );
         assert_eq!(Color::from_components(&[0., 0.]), None);
+        assert_eq!(
+            Color::from_components(&[-1., 0.5, f32::NAN, 2.]),
+            Some(Color::Cmyk([0., 0.5, 0., 1.]))
+        );
     }
 }
