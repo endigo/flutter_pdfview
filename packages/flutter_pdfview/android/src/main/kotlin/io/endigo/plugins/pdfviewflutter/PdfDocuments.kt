@@ -45,6 +45,10 @@ internal class PdfDocuments(
                         val document = requireNotNull(documents[args.int("id")]) { "Document closed." }
                         document.render(args)
                     }
+                    "pageText" -> {
+                        val document = requireNotNull(documents[args.int("id")]) { "Document closed." }
+                        document.pageText(args.int("pageIndex"))
+                    }
                     "cancel" -> {
                         documents[args.int("id")]?.cancel(args.int("renderId"))
                         null
@@ -58,10 +62,14 @@ internal class PdfDocuments(
                 if (scope.isActive) result.success(reply)
             } catch (e: Exception) {
                 if (!scope.isActive) return@launch
-                if (!isActive) return@launch result.success(null)
+                if (!isActive) {
+                    if (call.method != "pageText") return@launch result.success(null)
+                    return@launch result.error("invalidArgument", "Document closed.", null)
+                }
                 val code = when (e) {
                     is OpenFailure -> e.code
                     is IllegalArgumentException -> "invalidArgument"
+                    is UnsupportedOperationException -> "unsupported"
                     else -> "internal"
                 }
                 result.error(code, e.message, null)
@@ -97,7 +105,11 @@ internal class PdfDocuments(
             if (sizes.any { it <= 0 }) throw OpenFailure("invalid")
             coroutineContext.ensureActive()
             documents[id] = OpenDocument(pdf, source, sizes)
-            return mapOf("id" to id, "pageSizes" to sizes)
+            return buildMap {
+                put("id", id)
+                put("pageSizes", sizes)
+                if (supportsTextAndPasswords()) put("hasText", true)
+            }
         } catch (e: PdfPasswordException) {
             val code = when {
                 password == null -> "passwordMissing"
@@ -145,7 +157,9 @@ internal class PdfDocuments(
         private val pageSizes: DoubleArray,
     ) {
         private val renders = mutableMapOf<Int, Job>()
+        private val textReads = mutableSetOf<Job>()
         private val mutex = Mutex()
+        private val textMutex = Mutex()
 
         suspend fun render(args: Map<*, *>): ByteArray {
             val renderId = args.int("renderId")
@@ -161,12 +175,30 @@ internal class PdfDocuments(
             }
         }
 
+        /** Reads one page at a time, and lets renders in between its requests. */
+        suspend fun pageText(pageIndex: Int): Map<String, Any> {
+            require(pageIndex in 0 until pageSizes.size / 2) { "There is no page $pageIndex." }
+            if (!supportsTextAndPasswords()) {
+                throw UnsupportedOperationException("This device cannot read the text of a PDF.")
+            }
+            val read = coroutineContext.job
+            textReads += read
+            try {
+                val page = textMutex.withLock {
+                    withContext(Dispatchers.Default) { readPageText(pdf, pageIndex) }
+                }
+                return mapOf("text" to page.text, "boxes" to page.boxes)
+            } finally {
+                textReads -= read
+            }
+        }
+
         fun cancel(renderId: Int) {
             renders[renderId]?.cancel()
         }
 
         suspend fun close() = withContext(NonCancellable) {
-            val pending = renders.values.toList()
+            val pending = renders.values + textReads
             pending.forEach { it.cancel() }
             pending.joinAll()
             source.use { pdf.close() }

@@ -60,6 +60,50 @@ object ViewportMath {
     }
 
     /**
+     * The top of [page] in the content coordinates of `PdfView`, once that has
+     * measured the pages before it. There is a [gap] between two rows.
+     */
+    @JvmStatic
+    fun pageTop(page: Int, pageHeights: FloatArray, pagesPerRow: Int, gap: Float): Float {
+        var top = 0f
+        for (first in 0 until page - page % pagesPerRow step pagesPerRow) {
+            val row = first until first + pagesPerRow
+            top += row.maxOf { pageHeights[it] } + gap
+        }
+        return top
+    }
+
+    /**
+     * The left of [page] in the content coordinates of `PdfView`, which shows
+     * [viewportWidth] of them from [viewportLeft] on. It moves a page that is
+     * narrower than its row along with the view.
+     */
+    @JvmStatic
+    fun pageLeft(
+        page: Int,
+        pageWidths: FloatArray,
+        pagesPerRow: Int,
+        gap: Float,
+        viewportLeft: Float,
+        viewportWidth: Float,
+    ): Float {
+        val width = pageWidths[page]
+        val rowWidth = rowWidth(pageWidths, pagesPerRow, gap)
+        if (pagesPerRow == 2) {
+            val middle = pageWidths.filterIndexed { index, _ -> index % 2 == 0 }.max()
+            val margin = maxOf(0f, (viewportWidth - rowWidth) / 2)
+            return margin + middle + if (page % 2 == 0) -width else gap
+        }
+        return when {
+            width < viewportWidth -> maxOf(0f, viewportLeft + (viewportWidth - width) / 2)
+            viewportLeft + viewportWidth > rowWidth -> rowWidth - width
+            viewportLeft > 0f && rowWidth > viewportWidth ->
+                viewportLeft * (rowWidth - width) / (rowWidth - viewportWidth)
+            else -> 0f
+        }
+    }
+
+    /**
      * The absolute `PdfView.zoom` at which the widest row (or tallest page)
      * fits the view, or 0 when the view or the document has not been measured
      * yet.
