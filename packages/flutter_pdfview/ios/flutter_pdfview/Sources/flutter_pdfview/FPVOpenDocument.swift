@@ -66,7 +66,9 @@ final class FPVOpenDocument {
     private let queue: DispatchQueue
     /// Only touched on `queue`.
     private var document: PDFDocument?
-    private var renders: [Int: FPVRenderTicket] = [:]
+    private var renders: [Int: FPVTicket] = [:]
+    /// Cancelled by `close`, which then need not wait for a long text.
+    private let closing = FPVTicket()
 
     private init(document: PDFDocument, pageSizes: [CGSize], queue: DispatchQueue) {
         self.document = document
@@ -108,7 +110,7 @@ final class FPVOpenDocument {
         renderId: Int,
         completion: @escaping (Result<Data?, FPVDocumentFailure>) -> Void
     ) {
-        let ticket = FPVRenderTicket()
+        let ticket = FPVTicket()
         renders[renderId] = ticket
         queue.async { [self] in
             let drawn: Result<Data?, FPVDocumentFailure> = ticket.isCancelled ? .success(nil) : draw(request)
@@ -123,9 +125,20 @@ final class FPVOpenDocument {
         renders[renderId]?.cancel()
     }
 
+    func readText(
+        ofPage pageIndex: Int,
+        completion: @escaping (Result<FPVPageText, FPVDocumentFailure>) -> Void
+    ) {
+        queue.async { [self] in
+            let read = pageText(pageIndex)
+            DispatchQueue.main.async { completion(read) }
+        }
+    }
+
     /// Cancels the renders, waits for the one being drawn, and releases the document.
     func close(completion: @escaping () -> Void) {
         renders.values.forEach { $0.cancel() }
+        closing.cancel()
         queue.async { [self] in
             document = nil
             DispatchQueue.main.async(execute: completion)
@@ -133,16 +146,30 @@ final class FPVOpenDocument {
     }
 
     private func draw(_ request: FPVRenderRequest) -> Result<Data?, FPVDocumentFailure> {
-        guard let document else {
-            return .failure(FPVDocumentFailure(error: .invalidArgument, message: "The document is closed."))
+        withPage(request.pageIndex) { page in
+            FPVPageRenderer.pixels(of: page, request).map(Optional.some)
         }
+    }
+
+    private func pageText(_ pageIndex: Int) -> Result<FPVPageText, FPVDocumentFailure> {
+        withPage(pageIndex) { page in
+            let text = FPVPageText.read(page) { closing.isCancelled }
+            return text.map(Result.success) ?? .failure(.closed)
+        }
+    }
+
+    private func withPage<Success>(
+        _ pageIndex: Int,
+        _ body: (PDFPage) -> Result<Success, FPVDocumentFailure>
+    ) -> Result<Success, FPVDocumentFailure> {
+        guard let document, !closing.isCancelled else { return .failure(.closed) }
         return catchingPDFKitExceptions {
-            guard let page = document.page(at: request.pageIndex) else {
+            guard let page = document.page(at: pageIndex) else {
                 return .failure(FPVDocumentFailure(
-                    error: .internal, message: "PDFKit has no page \(request.pageIndex)."
+                    error: .internal, message: "PDFKit has no page \(pageIndex)."
                 ))
             }
-            return FPVPageRenderer.pixels(of: page, request).map(Optional.some)
+            return body(page)
         }
     }
 
@@ -176,7 +203,7 @@ final class FPVOpenDocument {
     }
 }
 
-private final class FPVRenderTicket {
+private final class FPVTicket {
     private let lock = NSLock()
     private var cancelled = false
 

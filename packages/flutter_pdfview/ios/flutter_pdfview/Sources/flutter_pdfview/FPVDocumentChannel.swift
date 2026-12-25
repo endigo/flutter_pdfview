@@ -1,7 +1,7 @@
 import Flutter
 
 /// Serves `plugins.endigo.io/pdf_documents`: documents opened without a viewer,
-/// to draw regions of their pages. Called on the main thread.
+/// to draw regions of their pages and read their text. Called on the main thread.
 final class FPVDocumentChannel {
     private let channel: FlutterMethodChannel
     private let bundlePath: (String) -> String?
@@ -39,6 +39,8 @@ final class FPVDocumentChannel {
             open(args, reply: reply)
         case "render":
             render(args, reply: reply)
+        case "pageText":
+            pageText(args, reply: reply)
         case "cancel":
             if let renderId = Self.integer(args["renderId"]) {
                 document(args)?.cancel(renderId: renderId)
@@ -70,7 +72,7 @@ final class FPVDocumentChannel {
                 let id = self.nextDocumentId
                 self.nextDocumentId += 1
                 self.documents[id] = document
-                reply(["id": id, "pageSizes": document.pageSizesData])
+                reply(["id": id, "pageSizes": document.pageSizesData, "hasText": true])
             case let .failure(failure):
                 reply(failure.flutterError)
             }
@@ -79,7 +81,7 @@ final class FPVDocumentChannel {
 
     private func render(_ args: [String: Any], reply: @escaping FlutterResult) {
         guard let document = document(args), let renderId = Self.integer(args["renderId"]) else {
-            reply(Self.closedError)
+            reply(FPVDocumentFailure.closed.flutterError)
             return
         }
         switch FPVRenderRequest.from(args, pageCount: document.pageSizes.count) {
@@ -94,6 +96,28 @@ final class FPVDocumentChannel {
             }
         case let .failure(failure):
             reply(failure.flutterError)
+        }
+    }
+
+    private func pageText(_ args: [String: Any], reply: @escaping FlutterResult) {
+        guard let document = document(args) else {
+            reply(FPVDocumentFailure.closed.flutterError)
+            return
+        }
+        guard let pageIndex = Self.integer(args["pageIndex"]), document.pageSizes.indices.contains(pageIndex) else {
+            reply(FPVDocumentFailure(
+                error: .invalidArgument,
+                message: "pageIndex must be in 0..<\(document.pageSizes.count)."
+            ).flutterError)
+            return
+        }
+        document.readText(ofPage: pageIndex) { read in
+            switch read {
+            case let .success(text):
+                reply(text.map)
+            case let .failure(failure):
+                reply(failure.flutterError)
+            }
         }
     }
 
@@ -112,8 +136,4 @@ final class FPVDocumentChannel {
     private static func integer(_ value: Any?) -> Int? {
         (value as? NSNumber)?.intValue
     }
-
-    private static let closedError = FPVDocumentFailure(
-        error: .invalidArgument, message: "The document is closed."
-    ).flutterError
 }
