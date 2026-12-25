@@ -88,7 +88,7 @@ jobs:
           if [[ "$target" == *android* ]]; then
             linker="CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<< "$target")_LINKER"
             export "$linker=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
-            # API 24 supports Android packed relocations. RELR requires API 28.
+            # As in lib/src/hook/engine_library.dart. RELR needs API 28.
             export RUSTFLAGS="-C link-arg=--target=${target/#armv7-/armv7a-}24 -C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android"
           fi
           # An rlib alongside the cdylib disables release LTO. Limit inlining in
