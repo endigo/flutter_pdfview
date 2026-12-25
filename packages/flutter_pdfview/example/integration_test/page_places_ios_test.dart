@@ -236,7 +236,7 @@ void main() {
       final PdfDocument document = await open();
       expect(document.isTextSupported, isTrue);
       for (int page = 0; page < pages.length; page++) {
-        final PdfPageText text = await document.pageText(page);
+        final PdfTextPage text = await document.pageText(page);
         expect(text.text, pages[page].$2);
         expect(text.boxes, hasLength(text.text.length));
 
@@ -262,10 +262,10 @@ void main() {
     ) async {
       final PdfDocument document = await open();
       final PdfPageRender render = document.render(0, width: 1000);
-      final List<PdfPageText> texts = await Future.wait(<Future<PdfPageText>>[
+      final List<PdfTextPage> texts = await Future.wait(<Future<PdfTextPage>>[
         for (int page = 0; page < pages.length; page++) document.pageText(page),
       ]);
-      expect(texts.map((PdfPageText text) => text.text), pages.map((page) => page.$2));
+      expect(texts.map((PdfTextPage text) => text.text), pages.map((page) => page.$2));
       (await render.image)!.dispose();
 
       final Matcher failsAsClosed = throwsA(
@@ -330,7 +330,7 @@ void main() {
               expect((back.position - square).distance, lessThan(0.01), reason: 'page $page');
             }
 
-            final PdfPageText pageText = await document.pageText(page);
+            final PdfTextPage pageText = await document.pageText(page);
             final int wordEnd = text.contains('\n') ? text.indexOf('\n') : text.length;
             final Rect word = await viewer.rectOnScreen(page, pageText.rectsOf(0, wordEnd).single);
             if (visible.contains(word.topLeft) && visible.contains(word.bottomRight)) {
@@ -395,7 +395,7 @@ void main() {
 
   group('selection actions', () {
     testOnIos('are in the menu and arrive with the selection', (WidgetTester tester) async {
-      final PdfPageText text = await (await open()).pageText(1);
+      final PdfTextPage text = await (await open()).pageText(1);
       final Viewer viewer = Viewer(tester);
       final List<(String, PdfSelection)> chosen = <(String, PdfSelection)>[];
       List<PdfSelectionAction> actions(List<String> titles) => <PdfSelectionAction>[
