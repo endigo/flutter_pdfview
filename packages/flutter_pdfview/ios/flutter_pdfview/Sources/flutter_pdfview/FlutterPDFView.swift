@@ -202,6 +202,10 @@ final class PDFViewController: NSObject, FlutterPlatformView {
             pdfView.getSelectedTextAreas(result: result)
         case "clearSelection":
             pdfView.clearSelection(call, result: result)
+        case "viewToPage":
+            pdfView.viewToPage(call, result: result)
+        case "pageToView":
+            pdfView.pageToView(call, result: result)
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -2693,40 +2697,126 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             return
         }
         controller?.invokeChannelMethod("onTap", arguments: nil)
-        guard let document = pdfView.document,
-              let (page, point) = pagePoint(at: recognizer.location(in: pdfView))
+        if let place = pagePlace(at: recognizer.location(in: pdfView)) {
+            controller?.invokeChannelMethod("onPageTap", arguments: place)
+        }
+    }
+
+    func viewToPage(_ call: FlutterMethodCall, result: FlutterResult) {
+        result(Self.point(from: call).flatMap(pagePlace(at:)))
+    }
+
+    func pageToView(_ call: FlutterMethodCall, result: FlutterResult) {
+        guard let document = pdfView.document, let place = Self.point(from: call),
+              let index = (call.arguments as? [String: Any])?.number("page")?.intValue,
+              (0..<document.pageCount).contains(index), let page = document.page(at: index)
         else {
+            result(nil)
             return
         }
-        let place = Self.displayedPoint(point, of: page, box: pdfView.displayBox)
-        controller?.invokeChannelMethod(
-            "onPageTap", arguments: ["page": document.index(for: page), "x": place.x, "y": place.y]
-        )
+        let point = viewPoint(of: place, on: page)
+        result(["x": point.x, "y": point.y])
+    }
+
+    private static func point(from call: FlutterMethodCall) -> CGPoint? {
+        guard let arguments = call.arguments as? [String: Any],
+              let x = arguments.number("x")?.doubleValue, let y = arguments.number("y")?.doubleValue,
+              x.isFinite, y.isFinite
+        else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+
+    /// The page at `point` in `pdfView` and the place on it as shown, or nil beside
+    /// the pages.
+    private func pagePlace(at point: CGPoint) -> [String: Any]? {
+        guard let document = pdfView.document, let (page, pagePoint) = pagePoint(at: point) else { return nil }
+        let place = Self.displayedPoint(pagePoint, of: page, box: pdfView.displayBox)
+        return ["page": document.index(for: page), "x": place.x, "y": place.y]
     }
 
     /// The page at `point` in `pdfView` and the place on it in the coordinates of
     /// the PDF, or nil beside the pages.
     private func pagePoint(at point: CGPoint) -> (page: PDFPage, point: CGPoint)? {
-        guard useHorizontalPaging, showsTwoPages, let first = pdfView.currentPage.flatMap(firstOfPair) else {
+        guard useHorizontalPaging, showsTwoPages, let current = pdfView.currentPage else {
             return pdfView.page(for: point, nearest: false).map { ($0, pdfView.convert(point, to: $0)) }
         }
-        // The page view controller draws the shorter page of a pair at the top,
-        // but PDFView looks for it at the bottom.
-        let pages = [first, first + 1].compactMap { pdfView.document?.page(at: $0) }
-        let frames = pages.map { pdfView.convert($0.bounds(for: pdfView.displayBox), from: $0) }
-        let height = frames.map(\.height).max() ?? 0
-        for (page, frame) in zip(pages, frames) {
-            let shifted = CGPoint(x: point.x, y: point.y + height - frame.height)
-            if frame.contains(shifted) {
-                return (page, pdfView.convert(shifted, to: page))
-            }
+        return pair(with: current).first { frameOnScreen(of: $0).contains(point) }.map { page in
+            let shifted = CGPoint(x: point.x, y: point.y + liftInPair(of: page))
+            return (page, pdfView.convert(shifted, to: page))
         }
-        return nil
     }
 
-    private func firstOfPair(_ page: PDFPage) -> Int? {
-        guard let index = pdfView.document?.index(for: page), index != NSNotFound else { return nil }
-        return index - index % 2
+    /// Where `place`, counted from the top left corner of `page` as it is shown, is
+    /// in `pdfView`.
+    private func viewPoint(of place: CGPoint, on page: PDFPage) -> CGPoint {
+        let frame = frameBesideScreen(of: page) ?? frameOnScreen(of: page)
+        return CGPoint(
+            x: frame.minX + place.x * pdfView.scaleFactor,
+            y: frame.minY + place.y * pdfView.scaleFactor
+        )
+    }
+
+    private func frameOnScreen(of page: PDFPage) -> CGRect {
+        pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
+            .offsetBy(dx: 0, dy: -liftInPair(of: page))
+    }
+
+    /// How much higher `page` is drawn than PDFView believes: the page view
+    /// controller puts the shorter page of a pair at the top, and PDFView looks for
+    /// it at the bottom.
+    private func liftInPair(of page: PDFPage) -> CGFloat {
+        guard useHorizontalPaging, showsTwoPages else { return 0 }
+        let height = page.shownSize(for: pdfView.displayBox).height
+        let rowHeight = pair(with: page).map { $0.shownSize(for: pdfView.displayBox).height }.max() ?? height
+        return (rowHeight - height) * pdfView.scaleFactor
+    }
+
+    /// Where `page` would be if the pages the reader turns to one by one were next to
+    /// each other, or nil if it can be scrolled to. PDFKit has no place for a page it
+    /// does not show.
+    private func frameBesideScreen(of page: PDFPage) -> CGRect? {
+        guard let document = pdfView.document, let current = pdfView.currentPage ?? defaultPage,
+              pdfView.displayMode == .singlePage || pdfView.displayMode == .twoUp
+        else { return nil }
+        let index = document.index(for: page)
+        let pagesPerTurn = showsTwoPages ? 2 : 1
+        let turns = index / pagesPerTurn - document.index(for: current) / pagesPerTurn
+        guard turns != 0 else { return nil }
+
+        let view = pdfView.bounds
+        let toScreen = CGAffineTransform(scaleX: pdfView.scaleFactor, y: pdfView.scaleFactor)
+        let size = page.shownSize(for: pdfView.displayBox).applying(toScreen)
+        let slot = CGSize(
+            width: max(view.width, size.width * CGFloat(pagesPerTurn)),
+            height: max(view.height, size.height)
+        )
+        let taken = (showsTwoPages ? pair(with: current) : [current])
+            .map(frameOnScreen(of:)).reduce(view) { $0.union($1) }
+        let between = CGFloat(abs(turns) - 1)
+        var center = CGPoint(x: view.midX, y: view.midY)
+        if swipeHorizontal {
+            let distance = slot.width / 2 + between * view.width
+            center.x = (turns > 0) != rtl ? taken.maxX + distance : taken.minX - distance
+        } else {
+            let distance = slot.height / 2 + between * view.height
+            center.y = turns > 0 ? taken.maxY + distance : taken.minY - distance
+        }
+        if showsTwoPages {
+            center.x += (index % 2 == 0) != rtl ? -size.width / 2 : size.width / 2
+        }
+        return CGRect(
+            x: center.x - size.width / 2, y: center.y - size.height / 2,
+            width: size.width, height: size.height
+        )
+    }
+
+    /// `page` and the one shown beside it, in the order of the document.
+    private func pair(with page: PDFPage) -> [PDFPage] {
+        guard let document = pdfView.document else { return [] }
+        let index = document.index(for: page)
+        guard index != NSNotFound else { return [] }
+        let first = index - index % 2
+        return [first, first + 1].filter { $0 < document.pageCount }.compactMap(document.page(at:))
     }
 
     @objc private func onDoubleTap(_ recognizer: UITapGestureRecognizer) {
