@@ -28,7 +28,8 @@ iOS ignore the builder. Check `PDFView.arePageWidgetsSupported()` first.
 
 - The builder is called only for pages on or near the screen, and again when the `PDFView` rebuilds.
 - A drag or pinch that starts on a widget still scrolls or zooms the document, unless the widget
-  uses that gesture itself.
+  uses that gesture itself. If the `PDFView` is inside a list, a pinch along the direction of the list
+  always zooms the document.
 - A widget keeps its state while its page is near the screen. Keep what the reader enters in your
   app, for example in a `TextEditingController`.
 - With `scalesWithPage: false`, a widget still fills its `rect`, but its text keeps the same size at

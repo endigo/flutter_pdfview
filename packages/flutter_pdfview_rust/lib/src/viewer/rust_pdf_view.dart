@@ -184,7 +184,7 @@ class _RustPdfViewState extends State<RustPdfView>
                         ),
                         (ViewerGestureRecognizer recognizer) => recognizer
                           ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
-                          ..isInScrollable = Scrollable.maybeOf(context) != null,
+                          ..surroundingScrollAxis = Scrollable.maybeOf(context)?.position.axis,
                       ),
                   TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
                     TapGestureRecognizer.new,

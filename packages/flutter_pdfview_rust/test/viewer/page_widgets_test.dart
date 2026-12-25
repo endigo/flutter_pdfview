@@ -281,6 +281,48 @@ void main() {
       expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels, 0);
     });
 
+    testWidgets('a pinch across the list belongs to the widget that handles it', (
+      WidgetTester tester,
+    ) async {
+      double scale = 1;
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        pageWidgets: (BuildContext context, int page) => <PdfPageWidget>[
+          if (page == 0)
+            PdfPageWidget(
+              rect: const Rect.fromLTWH(20, 20, 360, 360),
+              child: GestureDetector(
+                onScaleUpdate: (ScaleUpdateDetails details) => scale = details.scale,
+                child: const ColoredBox(key: box, color: Color(0x10000000)),
+              ),
+            ),
+        ],
+      );
+      await viewer.pump(
+        wrap: (Widget viewer) => ListView(
+          children: <Widget>[
+            SizedBox(height: 400, child: viewer),
+            const SizedBox(height: 2000),
+          ],
+        ),
+      );
+      final Offset center = tester.getCenter(find.byKey(box));
+      final TestGesture first = await tester.startGesture(center - const Offset(20, 0), pointer: 1);
+      final TestGesture second = await tester.startGesture(
+        center + const Offset(20, 0),
+        pointer: 2,
+      );
+      for (int step = 0; step < 10; step++) {
+        await second.moveBy(const Offset(10, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await first.up();
+      await second.up();
+      await tester.pumpAndSettle();
+      expect(scale, greaterThan(1.5));
+      expect(await viewer.scale(), 1);
+    });
+
     testWidgets('a pinch the widget handles is its own', (WidgetTester tester) async {
       double scale = 1;
       final ViewerTester viewer = await pumpWith(

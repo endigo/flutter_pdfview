@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/painting.dart' show Axis;
 
 /// Receives what a [ViewerGestureRecognizer] recognizes. Positions are in the
 /// viewer's coordinates.
@@ -77,8 +78,9 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
   /// Receives the gestures.
   final ViewerGestureHandler handler;
 
-  /// Whether a scrollable around the viewer may want one finger of a pinch.
-  bool isInScrollable = false;
+  /// Where the scrollable around the viewer scrolls, if there is one. It may take
+  /// one finger of a pinch.
+  Axis? surroundingScrollAxis;
 
   late final List<OneSequenceGestureRecognizer> _teammates;
 
@@ -212,7 +214,7 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
     if (distance > (trackpad ? 0 : computeHitSlop(pointer.kind, gestureSettings))) {
       _moved = true;
       _stopLongPressTimer();
-      if (!_accepted && (_claimsDrag || (_multiTouch && isInScrollable))) {
+      if (!_accepted && (_claimsDrag || (_multiTouch && _wouldScrollAround(pointer)))) {
         resolve(GestureDisposition.accepted);
       }
     }
@@ -224,6 +226,16 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
         : distance > computePanSlop(pointer.kind, gestureSettings);
     if (!_accepted && claims) resolve(GestureDisposition.accepted);
     if (_accepted) _startDrag(pointer, event.timeStamp);
+  }
+
+  bool _wouldScrollAround(_Pointer pointer) {
+    final Offset moved = pointer.position - pointer.origin;
+    final double along = switch (surroundingScrollAxis) {
+      Axis.vertical => moved.dy,
+      Axis.horizontal => moved.dx,
+      null => 0,
+    };
+    return along.abs() > computeHitSlop(pointer.kind, gestureSettings);
   }
 
   /// Whether a [ScaleGestureRecognizer] would take the pinch by now. One on a
