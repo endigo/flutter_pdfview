@@ -267,6 +267,9 @@ class ViewportModel extends ChangeNotifier {
     ).shift(pageRect(page).topLeft);
   }
 
+  /// Where [at] is in the viewport's coordinates, in view or not.
+  Offset pointInViewport(PagePoint at) => pageRect(at.page).topLeft + at.point * pageScale(at.page);
+
   /// The page under [position], or null between pages.
   PagePoint? hitTest(Offset position) {
     final PagePoint? nearest = nearestPage(position);

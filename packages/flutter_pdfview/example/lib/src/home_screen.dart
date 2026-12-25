@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'annotate_screen.dart';
 import 'demo_documents.dart';
+import 'page_text_screen.dart';
 import 'pages_screen.dart';
 import 'playground_screen.dart';
 import 'reader_screen.dart';
@@ -114,6 +115,12 @@ class HomeScreen extends StatelessWidget {
             title: 'Highlights and markers',
             subtitle: 'Highlight selected text, mark a place, and tap a mark to remove it',
             onTap: () => _push(context, const AnnotateScreen()),
+          ),
+          FeatureTile(
+            icon: Icons.text_snippet_outlined,
+            title: 'Text of a page',
+            subtitle: 'Read what a page says, and tap a word to mark it',
+            onTap: () => _push(context, const PageTextScreen(document: DemoDocuments.searchable)),
           ),
           FeatureTile(
             icon: Icons.grid_view_outlined,

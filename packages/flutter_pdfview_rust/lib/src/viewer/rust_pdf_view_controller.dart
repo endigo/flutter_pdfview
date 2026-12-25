@@ -10,6 +10,7 @@ import 'platform/platform_files.dart';
 import 'scene_painter.dart';
 import 'screenshot.dart';
 import 'viewer_core.dart';
+import 'viewport_model.dart';
 
 /// Controls one viewer on behalf of the app.
 class RustPdfViewController
@@ -17,6 +18,7 @@ class RustPdfViewController
         PdfViewPlatformController,
         PdfOutlinePlatformController,
         PdfSelectionPlatformController,
+        PdfCoordinatesPlatformController,
         PdfLayoutPlatformController {
   /// Creates the controller of [core].
   ///
@@ -108,6 +110,24 @@ class RustPdfViewController
     _scales = result.then((_) {}, onError: (Object _) {});
     return result;
   }
+
+  @override
+  Future<PdfPagePosition?> viewToPage(Offset offset) async {
+    await _movesAskedFor();
+    if (core.isDisposed) return null;
+    final PagePoint? at = core.viewport.hitTest(offset);
+    return at == null ? null : PdfPagePosition(pageIndex: at.page, position: at.point);
+  }
+
+  @override
+  Future<Offset?> pageToView(PdfPagePosition position) async {
+    await _movesAskedFor();
+    final int pageCount = core.viewport.layout?.pageCount ?? 0;
+    if (core.isDisposed || position.pageIndex < 0 || position.pageIndex >= pageCount) return null;
+    return core.viewport.pointInViewport((page: position.pageIndex, point: position.position));
+  }
+
+  Future<void> _movesAskedFor() => Future.wait(<Future<void>>[_positions, _scales]);
 
   @override
   Future<bool> setZoomLimits(double minZoom, double midZoom, double maxZoom) async {

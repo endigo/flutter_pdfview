@@ -17,7 +17,7 @@ class PageContent extends ChangeNotifier {
   PdfEngineDocument? _document;
   late final _PageMap<PdfPageText> _text = _PageMap<PdfPageText>(
     this,
-    const PdfPageText('', <Rect>[]),
+    const PdfPageText(text: '', boxes: <Rect>[]),
     (PdfEngineDocument document, int page) => document.pageText(page),
     (PdfPageText text) => text.boxes.length * 48,
   );

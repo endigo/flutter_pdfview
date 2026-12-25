@@ -22,7 +22,7 @@
 /// )
 /// ```
 ///
-/// To draw pages without a viewer, open a [PdfDocument], or show page previews
+/// To draw pages or read their text without a viewer, open a [PdfDocument], or show page previews
 /// with [PdfPageThumbnail].
 ///
 /// Importing `package:flutter_pdfview/flutter_pdfview.dart` exposes the entire
@@ -74,6 +74,8 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         PdfMarker,
         PdfOutlineEntry,
         PdfPageMode,
+        PdfPagePosition,
+        PdfPageText,
         PdfTextArea,
         PdfTextMatch,
         RenderCallback,

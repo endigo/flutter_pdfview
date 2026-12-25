@@ -130,7 +130,7 @@ class _SelectionControlsState extends State<SelectionControls> {
       if (text == null) continue;
       final ({int start, int end})? range = _core.text.selection.rangeOn(page, text.text.length);
       if (range == null) continue;
-      for (final Rect line in text.lineRects(range.start, range.end)) {
+      for (final Rect line in text.rectsOf(range.start, range.end)) {
         final Rect shown = _core.viewport.toViewport(page, line);
         if (!shown.overlaps(view)) continue;
         bounds = bounds?.expandToInclude(shown.intersect(view)) ?? shown.intersect(view);

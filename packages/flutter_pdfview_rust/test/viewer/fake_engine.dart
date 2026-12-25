@@ -30,7 +30,7 @@ PdfPageText layOutText(String text) {
     );
     column++;
   }
-  return PdfPageText(text, boxes);
+  return PdfPageText(text: text, boxes: boxes);
 }
 
 /// The center of character [column] of [line], as laid out by [layOutText].

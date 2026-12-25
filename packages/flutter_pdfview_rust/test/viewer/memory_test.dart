@@ -1,7 +1,6 @@
 import 'dart:ui';
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
-import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/viewer/document_search.dart';
 import 'package:flutter_pdfview_rust/src/viewer/page_content.dart';
 import 'package:flutter_pdfview_rust/src/viewer/rust_pdf_view_controller.dart';

@@ -2,7 +2,10 @@ import 'dart:typed_data';
 import 'dart:ui' show Color, Offset, Rect, Size;
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfOutlineEntry;
+    show PdfOutlineEntry, PdfPageText;
+
+export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfPageText;
 
 /// Opens PDF documents. The viewer only talks to the engine through this file.
 ///
@@ -106,21 +109,6 @@ abstract interface class PdfRenderTask {
 
   /// Drops the render if it has not started yet. Safe to call at any time.
   void cancel();
-}
-
-/// The text of one page, in reading order as stored in the document.
-final class PdfPageText {
-  /// Creates a page's text.
-  const PdfPageText(this.text, this.boxes);
-
-  /// The page's text. Lines end in `\n`.
-  final String text;
-
-  /// One box per UTF-16 code unit of [text], so `boxes.length == text.length`.
-  ///
-  /// Code units that draw nothing (inserted spaces, newlines) have an empty
-  /// box, and each half of a surrogate pair has the box of the whole glyph.
-  final List<Rect> boxes;
 }
 
 /// A link on a page: exactly one of [uri] and [pageIndex] is set.
