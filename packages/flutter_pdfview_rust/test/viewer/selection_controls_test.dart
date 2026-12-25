@@ -166,8 +166,8 @@ void main() {
       await tester.tap(find.text('Mark'));
       await tester.pumpAndSettle();
       expect(viewer.selectionActions, hasLength(1));
-      final (int index, PdfSelection selection) = viewer.selectionActions.single;
-      expect(index, 0);
+      final (int index, String title, PdfSelection selection) = viewer.selectionActions.single;
+      expect((index, title), (0, 'Mark'));
       expect(selection.text, 'brave');
       expect(selection.areas.single.pageIndex, 0);
       expect(selection.areas.single.rects.single.left, closeTo(20 + 6 * charWidth, 0.01));
@@ -184,7 +184,7 @@ void main() {
       await tester.tap(find.text('Def'));
       await tester.pumpAndSettle();
       expect(viewer.selectionActions.single.$1, 1);
-      expect(viewer.selectionActions.single.$2.text, 'brave');
+      expect(viewer.selectionActions.single.$3.text, 'brave');
     });
 
     testWidgets('change while the document is open', (WidgetTester tester) async {
@@ -298,7 +298,7 @@ void main() {
       );
       tester.semantics.tap(find.semantics.byLabel('Mark'));
       await tester.pumpAndSettle();
-      expect(viewer.selectionActions.single.$2.text, 'brave');
+      expect(viewer.selectionActions.single.$3.text, 'brave');
       semantics.dispose();
     });
   });

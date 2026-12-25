@@ -37,6 +37,7 @@ class PdfSelection {
 }
 
 /// Signature for the callback that is invoked when the user chooses one of the
-/// app's actions in the selection menu: the action at [index] of
-/// `PdfViewSettings.selectionActions`.
-typedef SelectionActionCallback = void Function(int index, PdfSelection selection);
+/// app's actions in the selection menu: the one the menu showed as [title], at
+/// [index] of `PdfViewSettings.selectionActions`. Those may have changed since
+/// the menu opened, so compare the title.
+typedef SelectionActionCallback = void Function(int index, String title, PdfSelection selection);

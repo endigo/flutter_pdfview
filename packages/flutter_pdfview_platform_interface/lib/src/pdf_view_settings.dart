@@ -158,7 +158,7 @@ class PdfViewSettings {
   /// The titles of the app's own actions, which the selection menu shows after
   /// Copy and Select all, also when [enableCopy] is `false`.
   ///
-  /// Choosing one reports its index through `PdfViewCallbacks.onSelectionAction`.
+  /// Choosing one reports its index and title through `PdfViewCallbacks.onSelectionAction`.
   /// An implementation without a selection menu ignores them.
   final List<String> selectionActions;
 

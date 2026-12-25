@@ -114,6 +114,7 @@ class MethodChannelPdfViewController
       case 'onSelectionAction':
         callbacks.onSelectionAction?.call(
           call.arguments['index'] as int,
+          call.arguments['title'] as String,
           PdfSelection.fromMap(call.arguments),
         );
         return null;

@@ -176,7 +176,7 @@ class _SelectionControlsState extends State<SelectionControls> {
             label: title,
             onPressed: () {
               close();
-              unawaited(_core.reportSelectionAction(index, clear: touch));
+              unawaited(_core.reportSelectionAction(index, title, clear: touch));
             },
           ),
     ];

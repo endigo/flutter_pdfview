@@ -75,9 +75,11 @@ void main() {
       await tester.pump();
       const PdfSelection selection = PdfSelection(text: 'brave', areas: <PdfTextArea>[]);
       final SelectionActionCallback report = platform.controller.callbacks.last.onSelectionAction!;
-      report(1, selection);
-      report(2, selection);
-      expect(pressed, <String>['Define brave'], reason: 'an index it no longer has is ignored');
+      report(1, 'Define', selection);
+      expect(pressed, <String>['Define brave']);
+      report(2, 'Define', selection);
+      report(0, 'Define', selection);
+      expect(pressed, hasLength(1), reason: 'the actions changed while the menu was open');
     });
   });
 }

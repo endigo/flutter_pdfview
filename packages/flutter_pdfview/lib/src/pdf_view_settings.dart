@@ -93,9 +93,10 @@ PdfViewCallbacks _callbacksFromWidget(PDFView widget) {
           },
     onTextSelectionChanged: widget.onTextSelectionChanged,
     onSearchResultChanged: widget.onSearchResultChanged,
-    onSelectionAction: (int index, PdfSelection selection) {
+    onSelectionAction: (int index, String title, PdfSelection selection) {
       final List<PdfSelectionAction> actions = widget.selectionActions;
-      if (index >= 0 && index < actions.length) actions[index].onPressed(selection);
+      if (index < 0 || index >= actions.length || actions[index].title != title) return;
+      actions[index].onPressed(selection);
     },
     pageWidgetsBuilder: widget.pageWidgetsBuilder,
   );

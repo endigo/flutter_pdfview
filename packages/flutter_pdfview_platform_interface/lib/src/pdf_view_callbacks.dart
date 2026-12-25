@@ -65,7 +65,7 @@ class PdfViewCallbacks {
   final SearchResultChangedCallback? onSearchResultChanged;
 
   /// Invoked when the user chooses one of `PdfViewSettings.selectionActions` in
-  /// the selection menu, with its index and the selected text.
+  /// the selection menu, with its index, its title and the selected text.
   final SelectionActionCallback? onSelectionAction;
 
   /// Builds the widgets shown on a page. Not an event: a viewer calls it for

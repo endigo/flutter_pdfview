@@ -34,8 +34,8 @@ class ViewerTester {
   /// The app's widgets on the pages, if any.
   final PdfPageWidgetsBuilder? pageWidgets;
 
-  /// The selection actions chosen, by index.
-  final List<(int, PdfSelection)> selectionActions = <(int, PdfSelection)>[];
+  /// The selection actions chosen.
+  final List<(int, String, PdfSelection)> selectionActions = <(int, String, PdfSelection)>[];
 
   static const Size viewSize = Size(400, 600);
 
@@ -61,8 +61,8 @@ class ViewerTester {
     onPageTap: (int page, Offset position) => pageTaps.add((page, position)),
     onTextSelectionChanged: (String? text) => events.add('selection $text'),
     onSearchResultChanged: (int index, int total) => events.add('search $index/$total'),
-    onSelectionAction: (int index, PdfSelection selection) =>
-        selectionActions.add((index, selection)),
+    onSelectionAction: (int index, String title, PdfSelection selection) =>
+        selectionActions.add((index, title, selection)),
     pageWidgetsBuilder: pageWidgets,
   );
 

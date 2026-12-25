@@ -35,12 +35,13 @@ void main() {
       });
     });
 
-    test('come back as an index and a selection', () async {
-      final List<(int, PdfSelection)> chosen = <(int, PdfSelection)>[];
+    test('come back as an index, a title and a selection', () async {
+      final List<(int, String, PdfSelection)> chosen = <(int, String, PdfSelection)>[];
       final MethodChannelPdfViewController controller = MethodChannelPdfViewController(
         _viewId,
         PdfViewCallbacks(
-          onSelectionAction: (int index, PdfSelection selection) => chosen.add((index, selection)),
+          onSelectionAction: (int index, String title, PdfSelection selection) =>
+              chosen.add((index, title, selection)),
         ),
       );
       addTearDown(controller.dispose);
@@ -49,6 +50,7 @@ void main() {
         const StandardMethodCodec().encodeMethodCall(
           const MethodCall('onSelectionAction', <String, Object?>{
             'index': 1,
+            'title': 'Define',
             'text': 'brave',
             'areas': <Object?>[
               <String, Object?>{
@@ -62,9 +64,10 @@ void main() {
         ),
         (_) {},
       );
-      expect(chosen, <(int, PdfSelection)>[
+      expect(chosen, <(int, String, PdfSelection)>[
         (
           1,
+          'Define',
           const PdfSelection(
             text: 'brave',
             areas: <PdfTextArea>[

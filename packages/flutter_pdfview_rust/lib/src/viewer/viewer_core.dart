@@ -187,14 +187,14 @@ class ViewerCore {
     if (at != null) _callbacks?.onPageTap?.call(at.page, at.point);
   }
 
-  /// Reports that the user chose the app's selection action at [index], with
-  /// the selected text. With [clear], nothing is selected afterwards.
-  Future<void> reportSelectionAction(int index, {required bool clear}) async {
+  /// Reports that the user chose the app's selection action [title], at
+  /// [index], with the selected text. With [clear], nothing is selected afterwards.
+  Future<void> reportSelectionAction(int index, String title, {required bool clear}) async {
     final String? selected = await text.selectedText();
     final List<PdfTextArea> areas = await text.selectedAreas();
     if (selected == null || _disposed) return;
     if (clear) text.clearSelection();
-    _callbacks?.onSelectionAction?.call(index, PdfSelection(text: selected, areas: areas));
+    _callbacks?.onSelectionAction?.call(index, title, PdfSelection(text: selected, areas: areas));
   }
 
   /// Tries [password]. A document that is already open only starts over, as on

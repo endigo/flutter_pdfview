@@ -201,6 +201,7 @@ void main() {
     final int view = viewIds.single;
     await _nativeCallback(tester, view, 'onSelectionAction', <String, Object?>{
       'index': 0,
+      'title': 'Highlight',
       'text': 'searchable',
       'areas': <Object?>[
         <String, Object?>{
