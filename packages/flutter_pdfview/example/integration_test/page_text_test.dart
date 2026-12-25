@@ -183,8 +183,9 @@ void main() {
     final List<Offset> beforeScrolling = <Offset>[
       for (int page = 0; page < squares.length; page++) await fromFirstPage(page),
     ];
+    final double fitted = await controller.getFitScale();
     for (final double scale in <double>[1, 2]) {
-      await controller.setScale(scale);
+      await controller.setScale(fitted * scale);
       for (int page = 0; page < squares.length; page++) {
         await controller.setPage(page);
         await settle(tester);
