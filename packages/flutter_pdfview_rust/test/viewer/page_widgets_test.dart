@@ -244,6 +244,30 @@ void main() {
       expect(taps, 1);
     });
 
+    testWidgets('a pinch the widget handles is its own', (WidgetTester tester) async {
+      double scale = 1;
+      final ViewerTester viewer = await pumpWith(
+        tester,
+        GestureDetector(
+          onScaleUpdate: (ScaleUpdateDetails details) => scale = details.scale,
+          child: const ColoredBox(key: box, color: Color(0x10000000)),
+        ),
+      );
+      final Offset center = tester.getCenter(find.byKey(box));
+      final TestGesture first = await tester.startGesture(center - const Offset(5, 0), pointer: 1);
+      final TestGesture second = await tester.startGesture(center + const Offset(5, 0), pointer: 2);
+      for (int step = 0; step < 10; step++) {
+        await first.moveBy(const Offset(-6, 0));
+        await second.moveBy(const Offset(6, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await first.up();
+      await second.up();
+      await tester.pumpAndSettle();
+      expect(scale, greaterThan(2));
+      expect(await viewer.scale(), 1);
+    });
+
     testWidgets('a drag the widget handles is its own', (WidgetTester tester) async {
       double dragged = 0;
       final ViewerTester viewer = await pumpWith(

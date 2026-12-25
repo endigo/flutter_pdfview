@@ -109,11 +109,11 @@ impl<'a> Device<'a> for Collector {
 
     fn begin_marked_content(&mut self, _: &[u8], properties: Option<&Dict<'_>>) {
         if self.replacement.is_none()
-            && self.replaced_bytes <= MAX_UNITS
             && let Some(text) = properties.and_then(|p| p.get::<PdfString<'_>>(b"ActualText"))
+            && text.as_bytes().len() <= MAX_UNITS - self.replaced_bytes
         {
             // The same text may stand for any number of sequences.
-            self.replaced_bytes = self.replaced_bytes.saturating_add(text.as_bytes().len());
+            self.replaced_bytes += text.as_bytes().len();
             let text = decode_string(text.as_bytes());
             self.replacement = Some((self.marked, self.glyphs.begin_replacement(text)));
         }

@@ -275,7 +275,7 @@ final class FPVPDFView: PDFView {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if let index = Self.selectionActionIndex(of: action) {
-            return hasUserSelection() && selectionActions.indices.contains(index)
+            return hasUserSelection() && menuShowsOwnAction(at: index)
         }
         guard !enableCopy else {
             return super.canPerformAction(action, withSender: sender)

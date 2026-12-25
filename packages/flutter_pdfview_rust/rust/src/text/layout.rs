@@ -64,6 +64,17 @@ enum Class {
     Other,
 }
 
+impl Class {
+    /// 1 for a letter that runs from right to left, -1 for one from left to right.
+    fn direction(self) -> i64 {
+        match self {
+            Class::Rtl => 1,
+            Class::Ltr => -1,
+            _ => 0,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Glyph {
     /// Left, top, right and bottom.
@@ -211,14 +222,8 @@ impl Glyphs {
         if glyph.length >= 0.0001 {
             glyph.class = classify(text);
         }
-        match glyph.class {
-            Class::Rtl => {
-                self.rtl_letters += 1;
-                self.has_rtl = true;
-            }
-            Class::Ltr => self.rtl_letters -= 1,
-            _ => {}
-        }
+        self.rtl_letters += glyph.class.direction();
+        self.has_rtl |= glyph.class == Class::Rtl;
         self.glyphs.push(glyph);
     }
 
@@ -262,7 +267,8 @@ impl Glyphs {
             let from = first.text.start as usize;
             self.units -= utf16_len(&self.text[from..]);
             self.text.truncate(from);
-            self.glyphs.truncate(len);
+            let removed = self.glyphs.drain(len..);
+            self.rtl_letters -= removed.map(|g| g.class.direction()).sum::<i64>();
         }
     }
 
@@ -290,6 +296,7 @@ impl Glyphs {
         for glyph in self.glyphs.iter_mut().skip(first).filter(|g| g.unknown) {
             glyph.text.end = glyph.text.start;
             glyph.class = Class::Mark;
+            glyph.unknown = false;
             self.units -= 1;
         }
     }
@@ -831,7 +838,7 @@ fn is_stored_visually(glyphs: &[Glyph]) -> bool {
 fn reverse(page: &Glyphs, order: &mut [u32]) {
     let class = |i: u32| class_at(page, i);
     let char_at = |i: u32| {
-        let glyph = page.glyphs.get(i as usize);
+        let glyph = page.glyphs.get((i & !MIRRORED) as usize);
         glyph.and_then(|g| page.text_of(g).chars().next())
     };
     // Next to Arabic, a percent or currency sign does not belong to the number.
@@ -1085,6 +1092,7 @@ mod tests {
             ("(ןשי) 123 רפסמ", "מספר 123 (ישן)"),
             ("ףוס PDF 1.7, 12.50% לש", "של PDF 1.7, 12.50% סוף"),
             ("ב 12:30 34 א", "א 34 12:30 ב"),
+            ("ב $12 א", "א $12 ב"),
             // Both ends decide which way the line runs.
             ("see םלוע םולש (page 2)", "see שלום עולם (page 2)"),
             // Presentation forms, with lam-alef as one glyph.
@@ -1254,6 +1262,27 @@ mod tests {
         assert_eq!(lefts(&output)[..4], [10., 12.5, 15., 17.5]);
         // Two lines cannot share one text, and these have none of their own.
         assert_eq!(drawn(&[(10., 100.), (10., 200.)]).text, "end");
+    }
+
+    #[test]
+    fn a_replacement_that_never_ends_forgets_each_glyph_once() {
+        let mut page = Page::default();
+        for y in [100., 200.] {
+            let replacement = page.0.begin_replacement("Real".to_owned());
+            page.glyph(10., 10., y, 500., "");
+            page.glyph(10., 10., y + 50., 500., "");
+            page.0.end_run();
+            if y == 100. {
+                page.0.end_replacement(replacement);
+            }
+        }
+        assert_eq!(page.text(), "");
+    }
+
+    #[test]
+    fn letters_drawn_twice_do_not_change_the_direction() {
+        let page = Page::default().draw(&[(10., 100., "abc בא"), (30., 100., "בא")]);
+        assert_eq!(page.text(), "abc אב");
     }
 
     #[test]

@@ -431,7 +431,11 @@ pub unsafe extern "C" fn fpv_render(
             width: width as u16,
             height: height as u16,
         };
-        let pixels = unsafe { std::slice::from_raw_parts_mut(out, out_len) };
+        let pixels = unsafe {
+            // The caller's memory may be uninitialized, which a slice must not be.
+            out.write_bytes(0, out_len);
+            std::slice::from_raw_parts_mut(out, out_len)
+        };
         doc.cache.render(&doc.pdf, tile, order, pixels)?;
         if flags == 1 {
             render::dark(pixels);

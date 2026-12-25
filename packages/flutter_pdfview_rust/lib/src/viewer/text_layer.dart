@@ -216,6 +216,7 @@ class TextLayer {
   /// nothing about it, and stays selected even with [clear].
   Future<PdfSelection?> takeSelection({required bool clear}) async {
     if (selection.isEmpty || !options.enableTextSelection) return null;
+    final int drag = _drag;
     final TextSelectionModel chosen = selection.copy();
     final StringBuffer buffer = StringBuffer();
     final List<PdfTextArea> areas = <PdfTextArea>[];
@@ -226,7 +227,7 @@ class TextLayer {
       _addArea(areas, chosen, page, text);
     }
     if (buffer.isEmpty) return null;
-    if (clear && selection.selectsLike(chosen)) clearSelection();
+    if (clear && drag == _drag && selection.selectsLike(chosen)) clearSelection();
     return PdfSelection(text: buffer.toString(), areas: areas);
   }
 

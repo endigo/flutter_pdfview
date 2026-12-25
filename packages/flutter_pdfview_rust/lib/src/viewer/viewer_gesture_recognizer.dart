@@ -89,6 +89,9 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
   /// Whether to take a drag as soon as it is one, before the widgets around the
   /// viewer can.
   bool _claimsDrag = false;
+
+  /// Whether every pointer is on a widget of the app, which may want the pinch.
+  bool _allOnPageWidgets = false;
   Duration _lastPinch = Duration.zero;
   Offset _focal = Offset.zero;
   double _span = 0;
@@ -143,15 +146,17 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
       _claimsDrag = false;
       _lastPinch = Duration.zero;
     }
+    final bool first = _pointers.isEmpty;
     _pointers[event.pointer] = _Pointer(event.localPosition, event.kind);
     handler.onPointerDown();
+    _allOnPageWidgets = handler.isOnPageWidget && (first || _allOnPageWidgets);
     if (_pointers.length > 1) {
       _stopLongPressTimer();
       _multiTouch = true;
       _moved = true;
       _resetReference();
       // Nothing around the viewer handles two fingers.
-      resolve(GestureDisposition.accepted);
+      if (!_allOnPageWidgets) resolve(GestureDisposition.accepted);
     } else if (event.kind != PointerDeviceKind.mouse && event.kind != PointerDeviceKind.trackpad) {
       _longPressTimer = Timer(kLongPressTimeout, _onLongPressTimeout);
     }
@@ -207,12 +212,22 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
       if (_claimsDrag && !_accepted) resolve(GestureDisposition.accepted);
     }
     if (!pinching && (!_moved || !handler.canDrag(pointer.kind))) return;
-    if (!_accepted && (pinching || distance > computePanSlop(pointer.kind, gestureSettings))) {
-      // Farther than a scrollable waits: without help from `factories`, the
-      // widgets around the viewer come first, as with a platform view.
-      resolve(GestureDisposition.accepted);
-    }
+    final bool claims = pinching
+        ? !_allOnPageWidgets || _isLargePinch(pointer)
+        // Farther than a scrollable waits: without help from `factories`, the
+        // widgets around the viewer come first, as with a platform view.
+        : distance > computePanSlop(pointer.kind, gestureSettings);
+    if (!_accepted && claims) resolve(GestureDisposition.accepted);
     if (_accepted) _startDrag(pointer, event.timeStamp);
+  }
+
+  /// Whether a [ScaleGestureRecognizer] would take the pinch by now. One on a
+  /// page is asked first, so it wins.
+  bool _isLargePinch(_Pointer pointer) {
+    if (pointer.kind == PointerDeviceKind.trackpad) return (pointer.scale - 1).abs() > 0.05;
+    final Offset center = _center();
+    return (_spread(center) - _span).abs() > computeScaleSlop(pointer.kind) ||
+        (center - _focal).distance > computePanSlop(pointer.kind, gestureSettings);
   }
 
   void _startDrag(_Pointer pointer, Duration time) {

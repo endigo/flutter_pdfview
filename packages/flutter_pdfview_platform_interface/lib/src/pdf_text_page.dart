@@ -33,8 +33,9 @@ final class PdfTextPage {
 
   /// One box per UTF-16 code unit of [text], so `boxes.length == text.length`.
   ///
-  /// Characters that draw nothing, such as line ends, have an empty box. Each half
-  /// of a surrogate pair has the box of the whole character.
+  /// Characters that draw nothing, such as line ends, have an empty box, and so
+  /// have those the engine cannot place. Each half of a surrogate pair has the box
+  /// of the whole character.
   final List<Rect> boxes;
 
   /// Where the characters from [start] up to [end] are, one rectangle per line.

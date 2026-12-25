@@ -24,6 +24,14 @@ extension FPVPDFView {
         }
     }
 
+    /// Whether the item for the action at `index` is the one of this viewer.
+    func menuShowsOwnAction(at index: Int) -> Bool {
+        guard selectionActions.indices.contains(index) else { return false }
+        return UIMenuController.shared.menuItems?.contains {
+            $0.title == selectionActions[index] && Self.selectionActionIndex(of: $0.action) == index
+        } == true
+    }
+
     /// The position in `selectionActions` of the action `selector` stands for.
     static func selectionActionIndex(of selector: Selector) -> Int? {
         let name = selector.description

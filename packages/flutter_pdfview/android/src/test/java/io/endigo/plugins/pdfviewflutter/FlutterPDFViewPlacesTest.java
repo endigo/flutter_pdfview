@@ -2,6 +2,7 @@ package io.endigo.plugins.pdfviewflutter;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 import static org.mockito.Mockito.mock;
 
@@ -135,6 +136,21 @@ public class FlutterPDFViewPlacesTest {
                 }
             }
             opened.view.dispose();
+        }
+    }
+
+    @Test
+    public void aWiderPageThatIsNotMeasured_doesNotMoveThoseBefore() throws Exception {
+        List<int[]> sizes = new ArrayList<>();
+        for (int page = 0; page < 8; page++) sizes.add(new int[] {700 + 100 * (page % 2), 500});
+        sizes.add(new int[] {1600, 500});
+        OpenPdfView opened = new OpenPdfView(NO_PARAMS, 600, sizes, 8);
+        opened.invoke("setScale", Collections.singletonMap("scale", 2.5));
+        opened.pdfView.scrollTo(40, 1500);
+        assertTrue(opened.pdfView.getFirstVisiblePage() > 1);
+        for (int page = 0; page < opened.pdfView.getFirstVisiblePage(); page++) {
+            PointF expected = opened.pdfView.pdfToViewPoint(new PdfPoint(page, 7f, 9f));
+            assertPlace("page " + page, expected.x, expected.y, toView(opened, page, 7, 9));
         }
     }
 

@@ -1250,7 +1250,7 @@ class FlutterPDFView(
     private fun cornerOf(view: PdfView, page: Int): PointF {
         val firstVisible = view.firstVisiblePage
         val shown = view.pdfToViewPoint(PdfPoint(firstVisible, 0f, 0f))
-        if (firstContentLoaded && page in firstVisible until firstVisible + view.visiblePagesCount) {
+        if (firstContentLoaded && page < firstVisible + view.visiblePagesCount) {
             view.pdfToViewPoint(PdfPoint(page, 0f, 0f))?.let { return it }
         }
         fun topOf(page: Int) = ViewportMath.pageTop(

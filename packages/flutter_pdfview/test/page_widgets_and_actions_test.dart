@@ -77,9 +77,32 @@ void main() {
       final SelectionActionCallback report = platform.controller.callbacks.last.onSelectionAction!;
       report(1, 'Define', selection);
       expect(pressed, <String>['Define brave']);
-      report(2, 'Define', selection);
-      report(0, 'Define', selection);
-      expect(pressed, hasLength(1), reason: 'the actions changed while the menu was open');
+    });
+
+    testWidgets('the one on the menu runs, also after the actions changed', (
+      WidgetTester tester,
+    ) async {
+      final List<String> pressed = <String>[];
+      PdfSelectionAction action(String title, String name) =>
+          PdfSelectionAction(title: title, onPressed: (_) => pressed.add(name));
+      await tester.pumpWidget(
+        PDFView(
+          filePath: 'test.pdf',
+          selectionActions: <PdfSelectionAction>[
+            action('Define', 'define'),
+            action('Mark', 'first mark'),
+            action('Mark', 'second mark'),
+          ],
+        ),
+      );
+      await tester.pump();
+      const PdfSelection selection = PdfSelection(text: 'brave', areas: <PdfTextArea>[]);
+      final SelectionActionCallback report = platform.controller.callbacks.last.onSelectionAction!;
+      report(1, 'Define', selection);
+      report(7, 'Define', selection);
+      report(2, 'Mark', selection);
+      report(0, 'Removed', selection);
+      expect(pressed, <String>['define', 'define', 'second mark']);
     });
   });
 }

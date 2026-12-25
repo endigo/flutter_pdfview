@@ -85,12 +85,14 @@ changes when the reader scrolls or zooms, which `onDraw` reports.
 | Android, default (`androidx.pdf`) | ✅ on Android 15+, or Android 11+ with the PDF system update | ✅ |
 | `flutter_pdfview_android_pdfium` | ❌ | ❌ |
 
-Without support, the methods throw `UnsupportedError`: check `isTextSupported` and
-`isPagePositionSupported()` first.
+Without support, the methods throw: check `PdfDocument.isSupported()` before you open the document,
+then `isTextSupported`, and `isPagePositionSupported()` for the view.
 
 :::note[Android's default engine]
 Android does not say where characters are, so the plugin searches the page for each different one.
-That takes longer than with the Rust engine, and boxes are rounded to whole points.
+That takes longer than with the Rust engine, and boxes are rounded to whole points. It stops after 10
+seconds on a page: rarer characters then have an empty box, although they draw something, and
+`rectsOf` leaves them out.
 :::
 
 A PDF stores drawing commands, not paragraphs. The order of the text is therefore a guess in some

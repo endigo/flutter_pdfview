@@ -197,6 +197,24 @@ void main() {
       expect(await viewer.controller!.getSelectedText(), 'Hello');
     });
 
+    testWidgets('leave a newer selection of the same text', (WidgetTester tester) async {
+      final ViewerTester viewer = await pump(tester, settings: withActions(<String>['Mark']));
+      Future<void> selectAll() async {
+        await longPress(tester, charCenter(8));
+        await tester.tap(find.text('Select all'));
+        await tester.pumpAndSettle();
+      }
+
+      await selectAll();
+      final Completer<void> reading = viewer.engine.textGate = Completer<void>();
+      await tester.tap(find.text('Mark'));
+      await selectAll();
+      reading.complete();
+      await tester.pumpAndSettle();
+      expect(viewer.selectionActions, hasLength(1));
+      expect(await viewer.controller!.getSelectedText(), isNotNull);
+    });
+
     testWidgets('still show when copying is off, without Copy', (WidgetTester tester) async {
       final ViewerTester viewer = await pump(
         tester,

@@ -877,12 +877,14 @@ extracting text from a copy of the file obtained elsewhere.
 `PdfDocument.pageText` reads the text of a page without a viewer, with the place of every character:
 
 ```dart
-final PdfDocument document = await PdfDocument.open(source);
-if (document.isTextSupported) {
-  final PdfTextPage page = await document.pageText(0);
-  final int start = page.text.indexOf('Total');
-  if (start >= 0) {
-    final List<Rect> rects = page.rectsOf(start, start + 5); // e.g. for a PdfHighlight
+if (await PdfDocument.isSupported()) {
+  final PdfDocument document = await PdfDocument.open(source);
+  if (document.isTextSupported) {
+    final PdfTextPage page = await document.pageText(0);
+    final int start = page.text.indexOf('Total');
+    if (start >= 0) {
+      final List<Rect> rects = page.rectsOf(start, start + 5); // e.g. for a PdfHighlight
+    }
   }
 }
 ```
@@ -892,7 +894,7 @@ if (document.isTextSupported) {
 
 This works on iOS, the web and desktop, with both Rust engine packages, and with Android's default
 engine, where `pageText` needs a [text layer](#text-layer). It does not work with the PDFium engine:
-check `isTextSupported` and `isPagePositionSupported()` first.
+check `PdfDocument.isSupported()`, `isTextSupported` and `isPagePositionSupported()` first.
 
 ## Widgets on pages
 

@@ -95,8 +95,11 @@ PdfViewCallbacks _callbacksFromWidget(PDFView widget) {
     onSearchResultChanged: widget.onSearchResultChanged,
     onSelectionAction: (int index, String title, PdfSelection selection) {
       final List<PdfSelectionAction> actions = widget.selectionActions;
-      if (index < 0 || index >= actions.length || actions[index].title != title) return;
-      actions[index].onPressed(selection);
+      // The menu may be open since before the actions changed places.
+      final PdfSelectionAction? chosen = actions.elementAtOrNull(index)?.title == title
+          ? actions[index]
+          : actions.where((PdfSelectionAction action) => action.title == title).firstOrNull;
+      chosen?.onPressed(selection);
     },
     pageWidgetsBuilder: widget.pageWidgetsBuilder,
   );
