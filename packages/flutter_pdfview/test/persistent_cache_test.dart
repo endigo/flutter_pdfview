@@ -24,10 +24,54 @@ final class _SlowlyDeletedFile extends Fake implements File {
   Future<FileSystemEntity> delete({bool recursive = false}) => _deletion;
 }
 
+/// Counts the writes of a cache's list that are still running.
+final class _ListWrites extends IOOverrides {
+  int running = 0;
+
+  @override
+  File createFile(String path) {
+    final File file = super.createFile(path);
+    return path.endsWith('index.next') ? _WatchedList(file, this) : file;
+  }
+
+  /// Runs [write] outside the fake clock of a widget test, where it might never end.
+  Future<T> watch<T>(Future<T> Function() write) {
+    final Completer<T> result = Completer<T>();
+    running++;
+    Zone.root.run(
+      () => write()
+          .then(result.complete, onError: result.completeError)
+          .whenComplete(() => running--),
+    );
+    return result.future;
+  }
+}
+
+final class _WatchedList extends Fake implements File {
+  _WatchedList(this._file, this._writes);
+
+  final File _file;
+  final _ListWrites _writes;
+
+  @override
+  Future<File> writeAsString(
+    String contents, {
+    FileMode mode = FileMode.write,
+    Encoding encoding = utf8,
+    bool flush = false,
+  }) => _writes.watch(
+    () => _file.writeAsString(contents, mode: mode, encoding: encoding, flush: flush),
+  );
+
+  @override
+  Future<File> rename(String newPath) => _writes.watch(() => _file.rename(newPath));
+}
+
 void main() {
   final TestWidgetsFlutterBinding binding = TestWidgetsFlutterBinding.ensureInitialized();
 
   late Directory caches;
+  late _ListWrites writes;
   late HttpServer server;
   late String origin;
   late List<HttpHeaders> requests;
@@ -50,10 +94,17 @@ void main() {
         if (file.path.endsWith('.pdf')) file.path,
   ];
 
+  /// Waits until the cache has written its list, which takes long on a slow disk.
+  Future<void> saved() async {
+    do {
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    } while (writes.running > 0);
+  }
+
   /// Continues with the files of [name] under a name this process has not used,
   /// so that they are read from the disk as in a new run of the app.
   Future<void> restart() async {
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
     final String next = 'run ${runs++}';
     folderOf(name).renameSync(folderOf(next).path);
     name = next;
@@ -61,6 +112,7 @@ void main() {
 
   setUp(() async {
     HttpOverrides.global = null;
+    IOOverrides.global = writes = _ListWrites();
     caches = Directory.systemTemp.createTempSync('pdf_cache_test');
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       _paths,
@@ -92,7 +144,8 @@ void main() {
 
   tearDown(() async {
     await server.close(force: true);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
+    IOOverrides.global = null;
     caches.deleteSync(recursive: true);
   });
 
@@ -353,7 +406,7 @@ void main() {
       late: (HttpResponse response) => response.write('%PDF-1.4 late'),
     );
     expect(result, '%PDF-1.4 late', reason: 'the server allowed this request');
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
     expect(savedFiles(), isEmpty);
   });
 
@@ -371,7 +424,7 @@ void main() {
       then: (HttpResponse response) => response.statusCode = 403,
     );
     expect(result, '%PDF-1.4 late', reason: 'the server allowed this request');
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
     expect(savedFiles(), isEmpty);
   });
 
@@ -388,7 +441,7 @@ void main() {
       then: (HttpResponse response) => response.write('%PDF-1.4 new'),
       late: (HttpResponse response) => response.statusCode = 403,
     );
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
     expect(savedFiles(), hasLength(1));
   });
 
@@ -413,7 +466,7 @@ void main() {
       late: (HttpResponse response) => response.statusCode = 403,
     );
     expect(result, isNot(isA<String>()));
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
     expect(savedFiles(), isEmpty);
   });
 
@@ -457,7 +510,7 @@ void main() {
         ..headers.set('cache-control', 'max-age=60')
         ..write('%PDF-1.4 late'),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
     expect(savedFiles(), isEmpty);
   });
 
@@ -577,7 +630,7 @@ void main() {
     answer = (HttpRequest request) => request.response.statusCode = 403;
     await Process.run('chmod', <String>['500', folderOf(name).path]);
     await open().then<void>((_) {}, onError: (Object _) {});
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
     expect(savedFiles(), hasLength(1), reason: 'it could not be deleted');
     await Process.run('chmod', <String>['700', folderOf(name).path]);
     await PdfDownloadCache.persistent(name: name).clear();
@@ -721,7 +774,7 @@ void main() {
 
   test('nothing secret is written next to the documents', () async {
     await open(path: 'a.pdf?signature=s3cret', headers: <String, String>{'Authorization': 't0ken'});
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
     final String index = File('${folderOf(name).path}/index.json').readAsStringSync();
     expect(index, isNot(anyOf(contains('s3cret'), contains('t0ken'), contains('a.pdf'))));
   });
@@ -760,7 +813,7 @@ void main() {
     final Future<PdfDocument> late = PdfDocument.open(source);
     await cache.clear();
     await (await late).close();
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await saved();
     expect(savedFiles(), isEmpty);
   });
 
