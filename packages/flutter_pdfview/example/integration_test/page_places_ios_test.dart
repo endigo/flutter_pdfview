@@ -6,9 +6,9 @@
 // Only the selection actions depend on PDFKit; the rest holds for every engine.
 
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -135,6 +135,10 @@ class Viewer {
     bool enableCopy = true,
     List<PdfSelectionAction> actions = const <PdfSelectionAction>[],
   }) async {
+    // Another suite may have turned the phone.
+    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[DeviceOrientation.portraitUp]);
+    addTearDown(() => SystemChrome.setPreferredOrientations(<DeviceOrientation>[]));
+    await waitFor(() => tester.view.physicalSize.aspectRatio < 1);
     bool isRendered = false;
     await tester.pumpWidget(
       Directionality(
@@ -169,7 +173,7 @@ class Viewer {
   }
 
   Future<void> settle() async {
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
   }
