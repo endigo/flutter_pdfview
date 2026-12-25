@@ -27,7 +27,8 @@ class ViewerCore {
     required this._callbacks,
     required ViewerServices services,
     required TickerProvider vsync,
-  }) : options = ViewerOptions(params.settings) {
+  }) : options = ViewerOptions(params.settings),
+       pageWidgetsBuilder = ValueNotifier<PdfPageWidgetsBuilder?>(_callbacks?.pageWidgetsBuilder) {
     motion = ViewportMotion(vsync, viewport);
     navigator = ViewportNavigator(viewport: viewport, motion: motion, options: options);
     renderer = PageRenderer(decodePixels: services.decodePixels, onPageError: _onPageError);
@@ -93,6 +94,10 @@ class ViewerCore {
   /// Notifies when the viewer looks different.
   late final Listenable repaint;
 
+  /// Builds the app's widgets on a page. The app gives a new one whenever it
+  /// rebuilds, as its widgets may have changed.
+  final ValueNotifier<PdfPageWidgetsBuilder?> pageWidgetsBuilder;
+
   /// Notifies when settings or the layout changed.
   Listenable get appearance => _appearance;
 
@@ -136,7 +141,10 @@ class ViewerCore {
 
   /// Replaces the callbacks; null stops reporting for good.
   set callbacks(PdfViewCallbacks? value) {
-    if (_callbacks != null) _callbacks = value;
+    if (_callbacks == null) return;
+    _callbacks = value;
+    // Without callbacks the viewer is on its way out: its widgets stay until then.
+    if (value != null) pageWidgetsBuilder.value = value.pageWidgetsBuilder;
   }
 
   // -------------------------------------------------------------- document
@@ -177,6 +185,16 @@ class ViewerCore {
   void reportTap(PagePoint? at) {
     _callbacks?.onTap?.call();
     if (at != null) _callbacks?.onPageTap?.call(at.page, at.point);
+  }
+
+  /// Reports that the user chose the app's selection action at [index], with
+  /// the selected text. With [clear], nothing is selected afterwards.
+  Future<void> reportSelectionAction(int index, {required bool clear}) async {
+    final String? selected = await text.selectedText();
+    final List<PdfTextArea> areas = await text.selectedAreas();
+    if (selected == null || _disposed) return;
+    if (clear) text.clearSelection();
+    _callbacks?.onSelectionAction?.call(index, PdfSelection(text: selected, areas: areas));
   }
 
   /// Tries [password]. A document that is already open only starts over, as on
@@ -423,6 +441,7 @@ class ViewerCore {
     content.dispose();
     viewport.dispose();
     _appearance.dispose();
+    pageWidgetsBuilder.dispose();
     _session.close();
   }
 }

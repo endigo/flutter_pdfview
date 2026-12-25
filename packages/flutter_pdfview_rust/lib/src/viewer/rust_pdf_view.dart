@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
 import 'page_semantics.dart';
+import 'page_widgets.dart';
 import 'rust_pdf_view_controller.dart';
 import 'scene_painter.dart';
 import 'selection_controls.dart';
@@ -145,6 +146,8 @@ class _RustPdfViewState extends State<RustPdfView>
           _input.menu.value = null;
           return KeyEventResult.handled;
         }
+        // Keys typed into a widget on a page, or in the menu, are theirs.
+        if (!_focusNode.hasPrimaryFocus) return KeyEventResult.ignored;
         return _shortcuts.handle(event);
       },
       child: ValueListenableBuilder<MouseCursor>(
@@ -191,7 +194,14 @@ class _RustPdfViewState extends State<RustPdfView>
                       child: CustomPaint(
                         size: Size.infinite,
                         painter: _createPainter(),
-                        child: PageSemantics(core: _core, textDirection: widget.layoutDirection),
+                        child: PageSemantics(
+                          core: _core,
+                          textDirection: widget.layoutDirection,
+                          child: PageWidgets(
+                            core: _core,
+                            onPointerDown: _input.onPageWidgetPointerDown,
+                          ),
+                        ),
                       ),
                     );
                   },

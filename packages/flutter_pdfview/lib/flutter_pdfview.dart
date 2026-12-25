@@ -76,6 +76,9 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         PdfPageMode,
         PdfPagePosition,
         PdfPageText,
+        PdfPageWidget,
+        PdfPageWidgetsBuilder,
+        PdfSelection,
         PdfTextArea,
         PdfTextMatch,
         RenderCallback,
@@ -86,6 +89,7 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
 part 'src/download/cache.dart';
 part 'src/pdf_document.dart';
 part 'src/pdf_page_thumbnail.dart';
+part 'src/pdf_selection_action.dart';
 part 'src/pdf_source.dart';
 part 'src/pdf_view.dart';
 part 'src/pdf_view_controller.dart';

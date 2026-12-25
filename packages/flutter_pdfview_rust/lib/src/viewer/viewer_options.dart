@@ -28,6 +28,7 @@ class ViewerOptions {
       enableTextSelection = settings.enableTextSelection ?? true,
       enableCopy = settings.enableCopy ?? true,
       annotations = settings.annotations,
+      selectionActions = settings.selectionActions,
       minZoom = _validZoom(settings.minZoom) ?? 1,
       maxZoom = _validZoom(settings.maxZoom) ?? 4 {
     if (maxZoom < minZoom) maxZoom = minZoom;
@@ -89,6 +90,9 @@ class ViewerOptions {
 
   /// The marks drawn on top of the pages, the last one uppermost.
   List<PdfAnnotation> annotations;
+
+  /// The titles of the app's actions in the selection menu.
+  List<String> selectionActions;
 
   /// The smallest zoom, relative to the fitted page.
   double minZoom;
@@ -157,6 +161,9 @@ class ViewerOptions {
       annotations = <PdfAnnotation>[
         for (final Object? map in maps) PdfAnnotation.fromMap(map! as Map<Object?, Object?>),
       ];
+    }
+    if (updates['selectionActions'] case final List<Object?> titles) {
+      selectionActions = List<String>.unmodifiable(titles.cast<String>());
     }
     if (updates['backgroundColor'] case final int argb) {
       backgroundColor = Color(argb);

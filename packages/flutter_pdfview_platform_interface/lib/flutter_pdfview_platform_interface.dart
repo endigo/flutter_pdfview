@@ -14,6 +14,8 @@ export 'src/pdf_annotation.dart';
 export 'src/pdf_document_platform.dart';
 export 'src/pdf_outline.dart';
 export 'src/pdf_page_text.dart';
+export 'src/pdf_page_widget.dart';
+export 'src/pdf_selection.dart';
 export 'src/pdf_view_callbacks.dart';
 export 'src/pdf_view_creation_params.dart';
 export 'src/pdf_view_platform_controller.dart';

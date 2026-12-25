@@ -65,6 +65,7 @@ void main() {
         'enableTextSelection': false,
         'enableCopy': false,
         'annotations': <Object?>[],
+        'selectionActions': <String>[],
       });
     });
 

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'annotate_screen.dart';
 import 'demo_documents.dart';
+import 'form_screen.dart';
 import 'page_text_screen.dart';
 import 'pages_screen.dart';
 import 'playground_screen.dart';
@@ -121,6 +122,13 @@ class HomeScreen extends StatelessWidget {
             title: 'Text of a page',
             subtitle: 'Read what a page says, and tap a word to mark it',
             onTap: () => _push(context, const PageTextScreen(document: DemoDocuments.searchable)),
+          ),
+          FeatureTile(
+            icon: Icons.edit_note_outlined,
+            title: 'Form on a page',
+            subtitle:
+                'A text field and a button on the page, and your own action for selected text',
+            onTap: () => _push(context, const FormScreen()),
           ),
           FeatureTile(
             icon: Icons.grid_view_outlined,
