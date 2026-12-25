@@ -375,8 +375,8 @@ jobs:
       fail-fast: false
       matrix:
         engine: [pdfkit, rust]
-    # Three attempts and two reboots can take 65 minutes.
-    timeout-minutes: 75
+    # Three attempts and two reboots can take 85 minutes.
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
       - name: Test the CI scripts

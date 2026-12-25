@@ -15,7 +15,7 @@ PASSED = STARTED + "00:26 +32 ~4: (tearDownAll)\n"
 FAILED = STARTED + "00:02 +1 -1: password opens [E]\n"
 # What the supervisor and flutter print when the time is up. The supervisor then
 # exits with 124, as the fake flutter does here, so no test has to wait.
-STOPPED = "--- command exceeded 900s; stopping process group 1 (SIGKILL after 30s)\n"
+STOPPED = "--- command exceeded 1200s; stopping process group 1 (SIGKILL after 30s)\n"
 NO_CONNECTION = "Connecting to the VM Service timed out\n"
 CUT_OFF = STOPPED + "00:12 +9: password reloads - did not complete [E]\n"
 
@@ -74,12 +74,12 @@ class RetryTest(unittest.TestCase):
         path.chmod(0o755)
 
     def assert_runs_once(self, output, code):
-        self.assertEqual(self.run_attempts((output, code)), (code, ["900 flutter"]))
+        self.assertEqual(self.run_attempts((output, code)), (code, ["1200 flutter"]))
 
     def assert_retried(self, output, code):
         self.assertEqual(
             self.run_attempts((output, code), (PASSED, 0)),
-            (0, ["900 flutter", *REBOOT, "480 flutter"]),
+            (0, ["1200 flutter", *REBOOT, "780 flutter"]),
         )
 
     def test_success_runs_once(self):
@@ -94,7 +94,7 @@ class RetryTest(unittest.TestCase):
         self.assert_retried(STARTED + CUT_OFF, 124)
 
     def test_app_that_never_starts_is_retried_twice(self):
-        commands = ["900 flutter", *REBOOT, "480 flutter", *REBOOT, "480 flutter"]
+        commands = ["1200 flutter", *REBOOT, "780 flutter", *REBOOT, "780 flutter"]
         hang = (BUILT + STOPPED, 124)
         self.assertEqual(self.run_attempts(hang, hang, (PASSED, 0)), (0, commands))
         self.assertEqual(self.run_attempts(hang, hang, hang), (124, commands))
@@ -116,7 +116,7 @@ class RetryTest(unittest.TestCase):
             with self.subTest(code):
                 self.assertEqual(
                     self.run_attempts((output, code), (PASSED, 0)),
-                    (0, ["900 flutter", *REBOOT, "900 flutter"]),
+                    (0, ["1200 flutter", *REBOOT, "1200 flutter"]),
                 )
 
     def test_failed_tests_are_not_retried(self):
@@ -142,12 +142,12 @@ class RetryTest(unittest.TestCase):
             with self.subTest(broken):
                 self.assertEqual(
                     self.run_attempts((STOPPED, 124), broken=broken),
-                    (124, ["900 flutter", *REBOOT[:count]]),
+                    (124, ["1200 flutter", *REBOOT[:count]]),
                 )
         # It may have shut down by itself, so only booting has to work.
         self.assertEqual(
             self.run_attempts((BUILT + STOPPED, 124), (PASSED, 0), broken="shutdown"),
-            (0, ["900 flutter", *REBOOT, "480 flutter"]),
+            (0, ["1200 flutter", *REBOOT, "780 flutter"]),
         )
 
 

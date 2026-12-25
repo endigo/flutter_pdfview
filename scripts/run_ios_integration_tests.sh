@@ -9,9 +9,9 @@ limited() { python3 "$supervisor" --timeout "$1" --kill-after 30 -- "${@:2}"; }
 
 test_log="$(mktemp)" || exit 1
 trap 'rm -f "$test_log"' EXIT
-# Compiling the whole app takes up to 8 minutes on a slow runner. Attempts after
-# that reuse the build.
-limit=900
+# Compiling the whole app takes up to 8 minutes on a slow runner, and the tests take 7.
+# Attempts after that reuse the build.
+limit=1200
 for attempt in 1 2 3; do
   echo "=== iOS integration tests (attempt $attempt)"
   rc=0
@@ -45,6 +45,6 @@ for attempt in 1 2 3; do
   limited 60 xcrun simctl boot "$SIMULATOR" || exit "$rc"
   limited 300 xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null || exit "$rc"
   if grep -qF 'Xcode build done' "$test_log"; then
-    limit=480
+    limit=780
   fi
 done
