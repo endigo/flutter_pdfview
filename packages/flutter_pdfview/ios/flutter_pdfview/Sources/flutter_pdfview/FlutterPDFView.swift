@@ -243,6 +243,15 @@ final class FPVPDFView: PDFView {
 
     var enableCopy = true
 
+    /// The titles of the app's own actions for selected text.
+    var selectionActions: [String] = [] {
+        didSet {
+            if selectionActions != oldValue { resetMenuController() }
+        }
+    }
+
+    var onSelectionAction: ((_ index: Int, _ title: String) -> Void)?
+
     /// Set with the page view controller. PDFKit's own property for it cannot be
     /// read yet when UIKit asks for the safe area in `init`.
     var fillsWidth = false
@@ -262,6 +271,9 @@ final class FPVPDFView: PDFView {
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if let index = Self.selectionActionIndex(of: action) {
+            return hasSelectedText && selectionActions.indices.contains(index)
+        }
         guard !enableCopy else {
             return super.canPerformAction(action, withSender: sender)
         }
@@ -270,13 +282,27 @@ final class FPVPDFView: PDFView {
 
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)
-        guard !enableCopy else { return }
-        builder.remove(menu: .lookup)
-        builder.remove(menu: .share)
-        builder.remove(menu: .services)
-        builder.replaceChildren(ofMenu: .standardEdit) { children in
-            children.filter { !Self.isBlockedMenuElement($0) }
+        if !enableCopy {
+            builder.remove(menu: .lookup)
+            builder.remove(menu: .share)
+            builder.remove(menu: .services)
+            builder.replaceChildren(ofMenu: .standardEdit) { children in
+                children.filter { !Self.isBlockedMenuElement($0) }
+            }
         }
+        if #available(iOS 16.0, *), builder.system == .context, hasSelectedText, !selectionActions.isEmpty {
+            builder.insertSibling(selectionActionsMenu(), afterMenu: .standardEdit)
+        }
+    }
+
+    private var hasSelectedText: Bool {
+        currentSelection?.string?.isEmpty == false
+    }
+
+    private func selectionActionsMenu() -> UIMenu {
+        UIMenu(title: "", options: .displayInline, children: selectionActions.enumerated().map { index, title in
+            UIAction(title: title) { [weak self] _ in self?.onSelectionAction?(index, title) }
+        })
     }
 
     private static func isBlockedAction(_ action: Selector) -> Bool {
@@ -440,6 +466,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         isIPad = UIDevice.current.userInterfaceIdiom == .pad
 
         pdfView.delegate = self
+        pdfView.onSelectionAction = { [weak self] index, title in
+            self?.reportSelectionAction(at: index, title: title)
+        }
         // Keep blank until first real-size fit to avoid flash / wrong initial
         // scale when the platform view is still 0×0 or a placeholder (#40, #127).
         pdfView.isHidden = true
@@ -516,6 +545,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
         enableTextSelection = args?.number("enableTextSelection")?.boolValue ?? true
         enableCopy = args?.number("enableCopy")?.boolValue ?? true
         applyTextInteractionSettings()
+        pdfView.selectionActions = args?["selectionActions"] as? [String] ?? []
         setColorMode(Self.colorMode(fromSettings: args) ?? .light)
         showAnnotations(args?["annotations"])
 
@@ -1677,6 +1707,10 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             setNeedsLayout()
         }
 
+        if let titles = settings["selectionActions"] as? [String] {
+            pdfView.selectionActions = titles
+        }
+
         var textInteractionChanged = false
         if let value = settings.number("enableTextSelection")?.boolValue {
             enableTextSelection = value
@@ -1745,6 +1779,9 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
 
     @objc private func handleSelectionChanged(_: Notification) {
         if isRerendering { return }
+        if pdfView.currentSelection != nil {
+            pdfView.addActionsToMenuController()
+        }
         if let current = pdfView.currentSelection,
            let owned = searchOwnedSelection,
            isSameSelection(current, owned)
@@ -1928,13 +1965,23 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
     }
 
     func getSelectedTextAreas(result: FlutterResult) {
-        guard let document = pdfView.document, let selection = userSelection else {
-            result([])
-            return
-        }
+        result(userSelection.map(textAreas(of:)) ?? [])
+    }
+
+    private func reportSelectionAction(at index: Int, title: String) {
+        guard let selection = pdfView.currentSelection, let text = selection.string else { return }
+        controller?.invokeChannelMethod(
+            "onSelectionAction",
+            arguments: ["index": index, "title": title, "text": text, "areas": textAreas(of: selection)]
+        )
+        clearActiveSelection(notify: true)
+    }
+
+    private func textAreas(of selection: PDFSelection) -> [[String: Any]] {
+        guard let document = pdfView.document else { return [] }
         let box = pdfView.displayBox
         let lines = selection.selectionsByLine()
-        result(selection.pages.map { page -> [String: Any] in
+        return selection.pages.map { page in
             let toDisplay = page.displayTransform(for: box).inverted()
             let rects = lines.filter { $0.pages.contains(page) }
                 .map { $0.bounds(for: page).applying(toDisplay) }
@@ -1943,7 +1990,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
                 "page": document.index(for: page),
                 "rects": rects.map { [$0.minX, $0.minY, $0.maxX, $0.maxY].map(Double.init) },
             ]
-        })
+        }
     }
 
     func clearSelection(_: FlutterMethodCall, result: FlutterResult) {
@@ -2415,7 +2462,7 @@ final class FlutterPDFView: UIView, PDFViewDelegate,
             let selectionColor = pdfView.tintColor.withAlphaComponent(0.35)
             var drewVisiblePage = false
             for page in pdfView.visiblePages {
-                let viewRect = pdfView.convert(page.bounds(for: box), from: page)
+                let viewRect = frameOnScreen(of: page)
                 guard viewRect.width > 0, viewRect.height > 0,
                       viewRect.intersects(CGRect(origin: .zero, size: size))
                 else { continue }
