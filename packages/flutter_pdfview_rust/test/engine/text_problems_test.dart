@@ -14,9 +14,6 @@ import 'package:flutter_test/flutter_test.dart';
 const Map<String, String> stillWrong = <String, String>{
   // Drawn row by row, columns look the same as the cells of a table.
   'columns_by_row': 'left line 0 right line 0\nleft line 1 right line 1\nleft line 2 right line 2',
-  // rust/src/appearance/substitution.rs keeps one character per glyph of a font that is
-  // not embedded.
-  'ligature_name': 'ofce',
 };
 
 void main() {

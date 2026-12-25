@@ -430,6 +430,19 @@ fn draws_non_embedded_cyrillic_with_a_system_font() {
 }
 
 #[test]
+fn keeps_every_letter_of_a_glyph_name() {
+    let pdf = prepared(page_with_arial("f_f_i"));
+    let text = crate::text::extract(&pdf.pages()[0]).unwrap();
+    assert!(text.starts_with(br#"{"text":"ffi""#));
+    if system_font_for('f') {
+        assert!(
+            has_dark_pixel(&pdf, 10..50, 30..75),
+            "draws the first letter"
+        );
+    }
+}
+
+#[test]
 fn leaves_fonts_that_the_standard_fonts_can_draw() {
     let data = page_with_arial("Aacute");
     let length = data.len();
