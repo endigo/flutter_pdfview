@@ -131,7 +131,7 @@ class ScenePainter extends CustomPainter {
           canvas.drawRect(viewport.toViewport(page, rect), paint);
         }
       }
-      final PdfPageText? text = content.textOf(page);
+      final PdfTextPage? text = content.textOf(page);
       if (text == null) continue;
       final ({int start, int end})? range = selection.rangeOn(page, text.text.length);
       if (range == null) continue;

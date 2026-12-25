@@ -206,7 +206,7 @@ void main() {
 
   test('reads text with a box for each code unit, and links', () async {
     final PdfEngineDocument text = await engine.open(fixture('demo-text.pdf'));
-    final PdfPageText page = await text.pageText(0);
+    final PdfTextPage page = await text.pageText(0);
     expect(page.text.trim(), isNotEmpty);
     expect(page.boxes, hasLength(page.text.length));
     final Rect bounds = Offset.zero & text.pageSizes.first;
@@ -229,7 +229,7 @@ void main() {
   test('text boxes cover the ink of rotated and cropped pages', () async {
     final PdfEngineDocument document = await engine.open(fixture('demo-outline.pdf'));
     for (int index = 1; index < document.pageSizes.length; index++) {
-      final PdfPageText text = await document.pageText(index);
+      final PdfTextPage text = await document.pageText(index);
       final List<Rect> lines = text.rectsOf(0, text.text.length);
       expect(lines, hasLength(1), reason: 'page $index is upright');
       final Size size = document.pageSizes[index];

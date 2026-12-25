@@ -103,7 +103,7 @@ class _PageSemanticsState extends State<PageSemantics> {
   }
 
   Widget _buildPage(ViewerCore core, int page) {
-    final PdfPageText? text = core.content.textOf(page);
+    final PdfTextPage? text = core.content.textOf(page);
     if (text == null) unawaited(core.content.loadText(page));
     final double scale = core.viewport.pageScale(page);
     return Positioned.fromRect(

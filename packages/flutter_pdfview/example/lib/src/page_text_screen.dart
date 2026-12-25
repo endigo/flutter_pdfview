@@ -21,7 +21,7 @@ class _PageTextScreenState extends State<PageTextScreen> {
   static const String _unsupported = 'This engine cannot read the text of a page.';
 
   int _page = 0;
-  PdfPageText? _text;
+  PdfTextPage? _text;
   String? _failure;
   ({int start, int end})? _word;
 
@@ -52,7 +52,7 @@ class _PageTextScreenState extends State<PageTextScreen> {
       _failure = null;
       _word = null;
     });
-    PdfPageText? text;
+    PdfTextPage? text;
     String? failure;
     try {
       final PdfDocument document = await _opening;
@@ -79,7 +79,7 @@ class _PageTextScreenState extends State<PageTextScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final PdfPageText? text = _text;
+    final PdfTextPage? text = _text;
     final ({int start, int end})? word = _word;
     return Scaffold(
       appBar: AppBar(title: const Text('Text of a page')),
@@ -112,7 +112,7 @@ class _PageTextScreenState extends State<PageTextScreen> {
               child: switch ((text, _failure)) {
                 (_, final String failure) => Center(child: Text(failure)),
                 (null, _) => const Center(child: CircularProgressIndicator()),
-                (final PdfPageText text, _) => _MarkedText(
+                (final PdfTextPage text, _) => _MarkedText(
                   page: _page,
                   text: text.text,
                   word: word,

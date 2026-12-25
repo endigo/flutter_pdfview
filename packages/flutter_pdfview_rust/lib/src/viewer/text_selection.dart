@@ -53,11 +53,11 @@ class TextSelectionModel extends ChangeNotifier {
   }
 
   /// The selected text if [textOf] has every page of it, else null.
-  String? textIfLoaded(PdfPageText? Function(int page) textOf) {
+  String? textIfLoaded(PdfTextPage? Function(int page) textOf) {
     if (isEmpty) return '';
     final StringBuffer buffer = StringBuffer();
     for (int page = start.page; page <= end.page; page++) {
-      final PdfPageText? text = textOf(page);
+      final PdfTextPage? text = textOf(page);
       if (text == null) return null;
       _append(buffer, page, text);
     }
@@ -67,20 +67,20 @@ class TextSelectionModel extends ChangeNotifier {
   /// The selected text, loading the pages it spans with [load].
   ///
   /// Returns null when the selection changed meanwhile.
-  Future<String?> readText(Future<PdfPageText> Function(int page) load) async {
+  Future<String?> readText(Future<PdfTextPage> Function(int page) load) async {
     if (isEmpty) return '';
     final PagePosition from = start;
     final PagePosition to = end;
     final StringBuffer buffer = StringBuffer();
     for (int page = from.page; page <= to.page; page++) {
-      final PdfPageText text = await load(page);
+      final PdfTextPage text = await load(page);
       if (isEmpty || start != from || end != to) return null;
       _append(buffer, page, text);
     }
     return buffer.toString();
   }
 
-  void _append(StringBuffer buffer, int page, PdfPageText text) {
+  void _append(StringBuffer buffer, int page, PdfTextPage text) {
     final ({int start, int end})? range = rangeOn(page, text.text.length);
     if (range == null) return;
     final String part = text.text.substring(range.start, range.end);

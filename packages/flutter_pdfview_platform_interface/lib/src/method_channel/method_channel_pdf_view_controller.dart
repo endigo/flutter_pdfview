@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../pdf_annotation.dart';
 import '../pdf_outline.dart';
-import '../pdf_page_text.dart';
+import '../pdf_text_page.dart';
 import '../pdf_selection.dart';
 import '../pdf_view_callbacks.dart';
 import '../pdf_view_platform_controller.dart';

@@ -7,7 +7,7 @@ import '../engine/engine.dart';
 const double wordSlop = 3;
 
 /// Where a caret goes in the text of one page.
-extension PageTextCaret on PdfPageText {
+extension PageTextCaret on PdfTextPage {
   /// The position between two characters nearest to [point].
   int caretAt(Offset point) {
     int? nearest;

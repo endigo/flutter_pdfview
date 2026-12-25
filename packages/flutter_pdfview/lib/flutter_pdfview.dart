@@ -75,7 +75,7 @@ export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         PdfOutlineEntry,
         PdfPageMode,
         PdfPagePosition,
-        PdfPageText,
+        PdfTextPage,
         PdfPageWidget,
         PdfPageWidgetsBuilder,
         PdfSelection,

@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fake_engine.dart';
 
 void main() {
-  final PdfPageText text = layOutText("Hello world\nit's fine");
+  final PdfTextPage text = layOutText("Hello world\nit's fine");
 
   test('caretAt picks the nearer side of a character', () {
     expect(text.caretAt(charCenter(1) - const Offset(3, 0)), 1);
@@ -21,7 +21,7 @@ void main() {
   });
 
   test('caretAt follows right-to-left text', () {
-    final PdfPageText rtl = PdfPageText(
+    final PdfTextPage rtl = PdfTextPage(
       text: 'abc',
       boxes: <Rect>[for (int i = 0; i < 3; i++) Rect.fromLTWH(100 - i * 10, 0, 10, 10)],
     );
@@ -33,7 +33,7 @@ void main() {
 
   test('surrogate pairs are never split', () {
     const Rect box = Rect.fromLTWH(10, 0, 10, 10);
-    const PdfPageText emoji = PdfPageText(
+    const PdfTextPage emoji = PdfTextPage(
       text: 'a\u{1F600}b',
       boxes: <Rect>[Rect.fromLTWH(0, 0, 10, 10), box, box, Rect.fromLTWH(20, 0, 10, 10)],
     );

@@ -2,10 +2,10 @@ import 'dart:typed_data';
 import 'dart:ui' show Color, Offset, Rect, Size;
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfOutlineEntry, PdfPageText;
+    show PdfOutlineEntry, PdfTextPage;
 
 export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfPageText;
+    show PdfTextPage;
 
 /// Opens PDF documents. The viewer only talks to the engine through this file.
 ///
@@ -47,7 +47,7 @@ abstract interface class PdfEngineDocument {
   PdfRenderTask render(PdfRenderRequest request);
 
   /// The text of the page at [pageIndex], with one box per character.
-  Future<PdfPageText> pageText(int pageIndex);
+  Future<PdfTextPage> pageText(int pageIndex);
 
   /// The links on the page at [pageIndex].
   Future<List<PdfPageLink>> pageLinks(int pageIndex);

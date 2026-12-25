@@ -614,7 +614,7 @@ final class _WebPdfDocument implements PdfEngineDocument {
   }
 
   @override
-  Future<PdfPageText> pageText(int pageIndex) async {
+  Future<PdfTextPage> pageText(int pageIndex) async {
     final unusable = _checkUsable();
     if (unusable != null) {
       throw unusable;
@@ -626,7 +626,7 @@ final class _WebPdfDocument implements PdfEngineDocument {
           _WorkerRequest.pageQuery(id: id, type: 'pageText', doc: _handle, page: pageIndex),
     );
     if ((reply.text, reply.edges) case (final String text, final JSArrayBuffer edges)) {
-      return PdfPageText.packed(text: text, edges: edges.toDart.asFloat32List());
+      return PdfTextPage.packed(text: text, edges: edges.toDart.asFloat32List());
     }
     // A worker script that the browser kept from an earlier version sends JSON.
     final json = reply.json;

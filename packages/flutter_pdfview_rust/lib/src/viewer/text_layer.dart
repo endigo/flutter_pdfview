@@ -73,7 +73,7 @@ class TextLayer {
     _byHandle = false;
     touch.value = false;
     selection.clear();
-    final PdfPageText text = await content.loadText(at.page);
+    final PdfTextPage text = await content.loadText(at.page);
     if (drag != _drag || _disposed || !options.enableTextSelection) return;
     final PagePosition position = (page: at.page, offset: text.caretAt(at.point));
     _anchor = (start: position, end: position);
@@ -88,7 +88,7 @@ class TextLayer {
     _anchor = null;
     _extendTo = null;
     _byHandle = false;
-    final PdfPageText text = await content.loadText(at.page);
+    final PdfTextPage text = await content.loadText(at.page);
     if (drag != _drag || _disposed || !options.enableTextSelection) return;
     final ({int start, int end})? word = text.wordAt(at.point, slop: wordSlop);
     if (word == null) {
@@ -119,11 +119,11 @@ class TextLayer {
     _extendTo = to;
     final ({PagePosition start, PagePosition end})? anchor = _anchor;
     if (anchor == null) return;
-    final PdfPageText? text = content.textOf(to.page);
+    final PdfTextPage? text = content.textOf(to.page);
     if (text == null) {
       final int drag = _drag;
       unawaited(
-        content.loadText(to.page).then((PdfPageText loaded) {
+        content.loadText(to.page).then((PdfTextPage loaded) {
           if (drag == _drag && !_disposed && _extendTo == to) {
             _extend(anchor, to, loaded);
           }
@@ -134,7 +134,7 @@ class TextLayer {
     _extend(anchor, to, text);
   }
 
-  void _extend(({PagePosition start, PagePosition end}) anchor, PagePoint to, PdfPageText text) {
+  void _extend(({PagePosition start, PagePosition end}) anchor, PagePoint to, PdfTextPage text) {
     final PagePosition focus = (page: to.page, offset: text.caretAt(to.point));
     final bool before =
         focus.page < anchor.start.page ||
@@ -148,7 +148,7 @@ class TextLayer {
 
   /// Whether the selection covers the text at [at].
   bool isSelected(PagePoint at) {
-    final PdfPageText? text = content.textOf(at.page);
+    final PdfTextPage? text = content.textOf(at.page);
     if (text == null) return false;
     final ({int start, int end})? range = selection.rangeOn(at.page, text.text.length);
     return range != null &&
@@ -189,7 +189,7 @@ class TextLayer {
     final PagePosition end = selection.end;
     final List<PdfTextArea> areas = <PdfTextArea>[];
     for (int page = start.page; page <= end.page; page++) {
-      final PdfPageText text = content.textOf(page) ?? await content.scanText(page);
+      final PdfTextPage text = content.textOf(page) ?? await content.scanText(page);
       if (selection.isEmpty || selection.start != start || selection.end != end) {
         return const <PdfTextArea>[];
       }

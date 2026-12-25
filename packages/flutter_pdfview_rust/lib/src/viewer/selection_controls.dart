@@ -135,7 +135,7 @@ class _SelectionControlsState extends State<SelectionControls> {
     final ({int first, int last}) pages = _core.viewport.visiblePages();
     Rect? bounds;
     for (int page = pages.first; page <= pages.last; page++) {
-      final PdfPageText? text = _core.content.textOf(page);
+      final PdfTextPage? text = _core.content.textOf(page);
       if (text == null) continue;
       final ({int start, int end})? range = _core.text.selection.rangeOn(page, text.text.length);
       if (range == null) continue;

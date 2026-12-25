@@ -62,7 +62,7 @@ void main() {
   test('a broad search stops at the limit and keeps the first results in order', () async {
     final DocumentSearch search = DocumentSearch();
     addTearDown(search.dispose);
-    final PdfPageText text = layOutText('x' * 1001);
+    final PdfTextPage text = layOutText('x' * 1001);
     int loaded = 0;
     final results = await search.find(
       'x',

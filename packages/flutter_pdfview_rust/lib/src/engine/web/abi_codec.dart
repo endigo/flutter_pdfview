@@ -17,7 +17,7 @@ PdfEngineException abiErrorToException(int code, [String? message]) {
 }
 
 /// Decodes the UTF-8 JSON returned by `fpv_page_text`.
-PdfPageText decodePageTextJson(String jsonSource) {
+PdfTextPage decodePageTextJson(String jsonSource) {
   try {
     final decoded = jsonDecode(jsonSource);
     if (decoded is! Map<String, Object?>) {
@@ -43,7 +43,7 @@ PdfPageText decodePageTextJson(String jsonSource) {
         (rawBoxes[base + 3]! as num).toDouble(),
       );
     }, growable: false);
-    return PdfPageText(text: text, boxes: boxes);
+    return PdfTextPage(text: text, boxes: boxes);
   } on Object catch (e) {
     throw PdfEngineException(PdfEngineError.internal, 'Invalid page text payload: $e');
   }

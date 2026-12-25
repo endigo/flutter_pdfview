@@ -27,7 +27,7 @@ void main() {
 
   group('text', () {
     test('reads a page that exists while the document is open', () async {
-      const PdfPageText text = PdfPageText(text: 'a', boxes: <Rect>[Rect.fromLTRB(1, 2, 3, 4)]);
+      const PdfTextPage text = PdfTextPage(text: 'a', boxes: <Rect>[Rect.fromLTRB(1, 2, 3, 4)]);
       final FakePlatform platform = FakePlatform.install()..text = text;
       final PdfDocument document = await PdfDocument.open(source);
       expect(document.isTextSupported, isTrue);

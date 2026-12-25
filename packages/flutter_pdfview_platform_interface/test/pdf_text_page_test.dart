@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Lays [text] out from (20, 20) with characters of 10 x 12 points, one line every
 /// 20 points. Spaces and line ends draw nothing.
-PdfPageText _layOut(String text) {
+PdfTextPage _layOut(String text) {
   final List<Rect> boxes = <Rect>[];
   int column = 0;
   int line = 0;
@@ -19,7 +19,7 @@ PdfPageText _layOut(String text) {
     column = character == '\n' ? 0 : column + 1;
     line += character == '\n' ? 1 : 0;
   }
-  return PdfPageText(text: text, boxes: boxes);
+  return PdfTextPage(text: text, boxes: boxes);
 }
 
 Offset _center(int column, {int line = 0}) => Offset(25 + column * 10, 26 + line * 20);
@@ -27,7 +27,7 @@ Offset _center(int column, {int line = 0}) => Offset(25 + column * 10, 26 + line
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  final PdfPageText text = _layOut("Hello world\nit's fine");
+  final PdfTextPage text = _layOut("Hello world\nit's fine");
 
   group('characterAt', () {
     test('finds the character under or just beside a place', () {
@@ -63,7 +63,7 @@ void main() {
 
     test('never splits a surrogate pair', () {
       const Rect box = Rect.fromLTWH(10, 0, 10, 10);
-      const PdfPageText emoji = PdfPageText(
+      const PdfTextPage emoji = PdfTextPage(
         text: 'a\u{1F600}b',
         boxes: <Rect>[Rect.fromLTWH(0, 0, 10, 10), box, box, Rect.fromLTWH(20, 0, 10, 10)],
       );
@@ -86,7 +86,7 @@ void main() {
     });
 
     test('joins lines that run down or up the page', () {
-      PdfPageText sideways(double step) => PdfPageText(
+      PdfTextPage sideways(double step) => PdfTextPage(
         text: 'ab cd\nef',
         boxes: <Rect>[
           for (final (double column, int row) in <(double, int)>[(0, 0), (0, 1)])
@@ -110,7 +110,7 @@ void main() {
 
   group('packed text', () {
     test('has the boxes of its edges', () {
-      final PdfPageText packed = PdfPageText.packed(
+      final PdfTextPage packed = PdfTextPage.packed(
         text: 'ab',
         edges: Float32List.fromList(<double>[1, 2, 3, 4, 5, 6, 7, 8]),
       );
@@ -120,7 +120,7 @@ void main() {
     });
 
     test('needs four edges for each code unit', () {
-      expect(() => PdfPageText.packed(text: 'ab', edges: Float32List(4)), throwsFormatException);
+      expect(() => PdfTextPage.packed(text: 'ab', edges: Float32List(4)), throwsFormatException);
     });
   });
 
@@ -167,7 +167,7 @@ void main() {
           'boxes': Float32List.fromList(<double>[1, 2, 3, 4]),
         },
       );
-      final PdfPageText page = await (document as PdfTextPlatformDocument).pageText(3);
+      final PdfTextPage page = await (document as PdfTextPlatformDocument).pageText(3);
       expect(page.text, 'a');
       expect(page.boxes, const <Rect>[Rect.fromLTRB(1, 2, 3, 4)]);
       expect(calls.last.arguments, <String, Object?>{'id': 7, 'pageIndex': 3});

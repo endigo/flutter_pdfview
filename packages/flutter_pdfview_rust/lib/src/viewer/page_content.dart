@@ -15,11 +15,11 @@ class PageContent extends ChangeNotifier {
   final void Function(int page, Object error) onPageError;
 
   PdfEngineDocument? _document;
-  late final _PageMap<PdfPageText> _text = _PageMap<PdfPageText>(
+  late final _PageMap<PdfTextPage> _text = _PageMap<PdfTextPage>(
     this,
-    const PdfPageText(text: '', boxes: <Rect>[]),
+    const PdfTextPage(text: '', boxes: <Rect>[]),
     (PdfEngineDocument document, int page) => document.pageText(page),
-    (PdfPageText text) => text.boxes.length * 48,
+    (PdfTextPage text) => text.boxes.length * 48,
   );
   late final _PageMap<List<PdfPageLink>> _links = _PageMap<List<PdfPageLink>>(
     this,
@@ -40,13 +40,13 @@ class PageContent extends ChangeNotifier {
   }
 
   /// The text of [page] if it is loaded.
-  PdfPageText? textOf(int page) => _text.cached(page);
+  PdfTextPage? textOf(int page) => _text.cached(page);
 
   /// Loads the text of [page]. A page that cannot be read has no text.
-  Future<PdfPageText> loadText(int page) => _text.load(page);
+  Future<PdfTextPage> loadText(int page) => _text.load(page);
 
   /// Like [loadText] without keeping the result, for passes over every page.
-  Future<PdfPageText> scanText(int page) => _text.load(page, keep: false);
+  Future<PdfTextPage> scanText(int page) => _text.load(page, keep: false);
 
   /// The links of [page] if they are loaded.
   List<PdfPageLink>? linksOf(int page) => _links.cached(page);

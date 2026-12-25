@@ -64,11 +64,11 @@ void main() {
   final Uint8List bytes = File(
     '../flutter_pdfview/example/assets/demo-outline.pdf',
   ).readAsBytesSync();
-  late List<PdfPageText> texts;
+  late List<PdfTextPage> texts;
 
   setUpAll(() async {
     final PdfEngineDocument document = await createPdfEngine().open(bytes);
-    texts = <PdfPageText>[
+    texts = <PdfTextPage>[
       for (int page = 0; page < squares.length; page++) await document.pageText(page),
     ];
     await document.close();
@@ -170,7 +170,7 @@ void main() {
             reason: reason,
           );
 
-          final PdfPageText text = texts[page];
+          final PdfTextPage text = texts[page];
           final int wordStart = text.text.lastIndexOf(' ') + 1;
           final List<Rect> boxes = text.rectsOf(wordStart, text.text.length);
           await bringToCenter(boxes.single.center);

@@ -235,7 +235,7 @@ Rect _rect(List<Object?> values) => Rect.fromLTRB(
 );
 
 /// Reads a page's text.
-final class TextJob extends WorkerJob<PdfPageText> {
+final class TextJob extends WorkerJob<PdfTextPage> {
   /// Reads page [page] of the document [handle].
   const TextJob(this.handle, this.page);
 
@@ -246,7 +246,7 @@ final class TextJob extends WorkerJob<PdfPageText> {
   final int page;
 
   @override
-  PdfPageText run() {
+  PdfTextPage run() {
     final Map<String, Object?> json =
         _json((Pointer<Pointer<Uint8>> out, Pointer<ffi.Size> length) {
               return fpvPageText(handle, page, out, length);
@@ -257,7 +257,7 @@ final class TextJob extends WorkerJob<PdfPageText> {
     if (edges.length != text.length * 4) {
       throw const PdfEngineException(PdfEngineError.internal, 'text and boxes differ in length');
     }
-    return PdfPageText.packed(
+    return PdfTextPage.packed(
       text: text,
       edges: Float32List.fromList(<double>[
         for (final Object? edge in edges) (edge! as num).toDouble(),

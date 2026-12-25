@@ -38,7 +38,7 @@ Future<List<Offset>> inkOf(PdfDocument document, int page) async {
 }
 
 /// The boxes of the characters of [text] that draw something, empty ones included.
-List<Rect> drawnBoxes(PdfPageText text) => <Rect>[
+List<Rect> drawnBoxes(PdfTextPage text) => <Rect>[
   for (int i = 0; i < text.text.length; i++)
     if (text.text[i].trim().isNotEmpty) text.boxes[i],
 ];
@@ -103,7 +103,7 @@ void main() {
     if (document == null) return;
     final List<String> texts = <String>[];
     for (int page = 0; page < document.pageCount; page++) {
-      final PdfPageText text = await document.pageText(page);
+      final PdfTextPage text = await document.pageText(page);
       texts.add(text.text.trim());
       final List<Offset> ink = await inkOf(document, page);
       expect(drawnBoxes(text).where((Rect box) => box.isEmpty), isEmpty);
@@ -131,7 +131,7 @@ void main() {
     if (document == null) return;
     for (int page = 0; page < math.min(4, document.pageCount); page++) {
       final Stopwatch watch = Stopwatch()..start();
-      final PdfPageText text = await document.pageText(page);
+      final PdfTextPage text = await document.pageText(page);
       watch.stop();
       final List<Rect> drawn = drawnBoxes(text);
       final int boxes = drawn.where((Rect box) => !box.isEmpty).length;
@@ -151,7 +151,7 @@ void main() {
     if (!await controller.isPagePositionSupported()) {
       return markTestSkipped('This engine cannot convert places.');
     }
-    final PdfPageText text = await document.pageText(0);
+    final PdfTextPage text = await document.pageText(0);
     for (int i = 0; i < text.text.length; i++) {
       if (text.boxes[i].isEmpty) continue;
       final Offset inView = (await controller.pageToView(

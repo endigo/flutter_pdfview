@@ -28,7 +28,7 @@ class RustPdfDocument extends PdfPlatformDocument implements PdfTextPlatformDocu
   }
 
   @override
-  Future<PdfPageText> pageText(int pageIndex) async {
+  Future<PdfTextPage> pageText(int pageIndex) async {
     try {
       return await _document.pageText(pageIndex);
     } catch (error, stack) {

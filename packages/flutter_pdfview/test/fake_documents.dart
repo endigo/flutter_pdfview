@@ -47,7 +47,7 @@ class FakePlatform extends FlutterPdfViewPlatform {
   Future<bool> isDocumentSupported() async => supported;
 
   /// The text of every page, or null for an engine that cannot read text.
-  PdfPageText? text;
+  PdfTextPage? text;
 
   @override
   Future<PdfPlatformDocument> openDocument(PdfDocumentParams params) async {
@@ -55,7 +55,7 @@ class FakePlatform extends FlutterPdfViewPlatform {
     if (openError case final PdfDocumentException error) throw error;
     final FakeDocument document = switch (text) {
       null => FakeDocument(pageSizes),
-      final PdfPageText text => FakeTextDocument(pageSizes, text),
+      final PdfTextPage text => FakeTextDocument(pageSizes, text),
     };
     documents.add(document);
     return document;
@@ -86,11 +86,11 @@ class FakeDocument extends PdfPlatformDocument {
 class FakeTextDocument extends FakeDocument implements PdfTextPlatformDocument {
   FakeTextDocument(super.pageSizes, this.text);
 
-  final PdfPageText text;
+  final PdfTextPage text;
   final List<int> textRequests = <int>[];
 
   @override
-  Future<PdfPageText> pageText(int pageIndex) async {
+  Future<PdfTextPage> pageText(int pageIndex) async {
     textRequests.add(pageIndex);
     return text;
   }

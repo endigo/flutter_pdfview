@@ -69,7 +69,7 @@ int32_t fpv_render(int32_t doc, int32_t page, float scale, int32_t x, int32_t y,
 /* These write a UTF-8 JSON buffer to free with fpv_free(*out, *out_len).
  *
  * text:  {"text": "...", "boxes": [l, t, r, b, ...]}
- *        four numbers per UTF-16 code unit of text; see PdfPageText in Dart.
+ *        four numbers per UTF-16 code unit of text; see PdfTextPage in Dart.
  * links: [{"rect": [l, t, r, b], "uri": "..."},
  *         {"rect": [l, t, r, b], "page": 3, "target": [x, y]}]  target optional
  * outline: [{"title": "...", "page": 3, "target": [x, y], "uri": "...",

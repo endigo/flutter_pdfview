@@ -174,7 +174,7 @@ final class PdfDocument {
   /// every character. The text is empty on a page without any.
   ///
   /// ```dart
-  /// final PdfPageText page = await document.pageText(0);
+  /// final PdfTextPage page = await document.pageText(0);
   /// for (final RegExpMatch match in RegExp(r'\d+').allMatches(page.text)) {
   ///   final List<Rect> rects = page.rectsOf(match.start, match.end);
   ///   // ... highlight the number with PdfHighlight(rects: rects, ...)
@@ -184,7 +184,7 @@ final class PdfDocument {
   /// Throws an [UnsupportedError] where [isTextSupported] is false, and a
   /// [PdfDocumentException] with [PdfDocumentError.invalidArgument] when the
   /// document is closed or the page does not exist.
-  Future<PdfPageText> pageText(int pageIndex) async {
+  Future<PdfTextPage> pageText(int pageIndex) async {
     final PdfPlatformDocument document = _document;
     if (document is! PdfTextPlatformDocument) {
       throw UnsupportedError('This PDF engine cannot read the text of a page.');

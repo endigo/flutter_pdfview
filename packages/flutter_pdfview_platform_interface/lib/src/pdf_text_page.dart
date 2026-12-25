@@ -11,9 +11,9 @@ final RegExp _wordCharacter = RegExp(r'[\p{L}\p{N}\p{M}_]', unicode: true);
 /// Places are in PDF points from the top left corner of the page as it is shown,
 /// with y growing downwards, like those `onPageTap` reports.
 @immutable
-final class PdfPageText {
+final class PdfTextPage {
   /// Creates a page's text.
-  const PdfPageText({required this.text, required this.boxes});
+  const PdfTextPage({required this.text, required this.boxes});
 
   /// Creates a page's text from the [edges] of its boxes: left, top, right and
   /// bottom of each in turn.
@@ -21,11 +21,11 @@ final class PdfPageText {
   /// This is the compact form to send between isolates and over a method channel.
   /// Throws a [FormatException] unless there are four edges for every UTF-16 code
   /// unit of [text].
-  factory PdfPageText.packed({required String text, required Float32List edges}) {
+  factory PdfTextPage.packed({required String text, required Float32List edges}) {
     if (edges.length != text.length * 4) {
       throw FormatException('${edges.length} edges for ${text.length} code units');
     }
-    return PdfPageText(text: text, boxes: _PackedBoxes(edges));
+    return PdfTextPage(text: text, boxes: _PackedBoxes(edges));
   }
 
   /// The text, in the order the document stores it. Lines end in `\n`.
@@ -178,7 +178,7 @@ abstract interface class PdfTextPlatformDocument {
   /// Fails with a `PdfDocumentException` when the document is closed or the page
   /// does not exist, and with an [UnsupportedError] when the engine turns out not
   /// to read text.
-  Future<PdfPageText> pageText(int pageIndex);
+  Future<PdfTextPage> pageText(int pageIndex);
 }
 
 /// A place on a page.

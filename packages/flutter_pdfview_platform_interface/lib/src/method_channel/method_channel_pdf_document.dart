@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 
 import '../pdf_document_platform.dart';
-import '../pdf_page_text.dart';
+import '../pdf_text_page.dart';
 
 /// Opens documents without a viewer, on Android and iOS.
 ///
@@ -17,7 +17,7 @@ import '../pdf_page_text.dart';
 /// - `cancel` takes `id` and `renderId`.
 /// - `pageText` takes `id` and `pageIndex`, and returns `{text: String, boxes:
 ///   Float32List}`, with left, top, right and bottom of the box of every UTF-16
-///   code unit in turn. See [PdfPageText].
+///   code unit in turn. See [PdfTextPage].
 /// - `close` takes `id`.
 ///
 /// Errors have the name of a [PdfDocumentError] as their code.
@@ -122,7 +122,7 @@ class _MethodChannelPdfTextDocument extends MethodChannelPdfDocument
   _MethodChannelPdfTextDocument(super.id, super.pageSizes) : super._();
 
   @override
-  Future<PdfPageText> pageText(int pageIndex) async {
+  Future<PdfTextPage> pageText(int pageIndex) async {
     if (_closing != null) throw MethodChannelPdfDocument._closed;
     try {
       return await MethodChannelPdfDocument._guard(() async {
@@ -131,7 +131,7 @@ class _MethodChannelPdfTextDocument extends MethodChannelPdfDocument
               'id': _id,
               'pageIndex': pageIndex,
             }))!;
-        return PdfPageText.packed(
+        return PdfTextPage.packed(
           text: reply['text']! as String,
           edges: reply['boxes']! as Float32List,
         );
