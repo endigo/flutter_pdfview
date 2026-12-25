@@ -17,12 +17,13 @@ import 'fake_engine.dart';
 /// The view is 400 x 600 and so are the default pages, so that at zoom 1 a
 /// point on page 0 is a pixel in the view.
 class ViewerTester {
-  ViewerTester(this.tester, {FakeEngine? engine, this.pageWidgets})
-    : engine = engine ?? FakeEngine();
+  ViewerTester(this.tester, {FakeEngine? engine, FakeDecoder? decoder, this.pageWidgets})
+    : engine = engine ?? FakeEngine(),
+      decoder = decoder ?? FakeDecoder();
 
   final WidgetTester tester;
   final FakeEngine engine;
-  final FakeDecoder decoder = FakeDecoder();
+  final FakeDecoder decoder;
   final List<String> events = <String>[];
   final List<Uri> opened = <Uri>[];
   PdfViewPlatformController? controller;
