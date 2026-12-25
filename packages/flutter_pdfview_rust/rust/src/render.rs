@@ -86,13 +86,14 @@ impl<'a> Local<'a> {
         }
         if turned {
             self.uses = self.uses.saturating_add(PAGE_USES);
-            self.fonts.add(page);
         }
-        if self.uses >= MAX_USES || self.fonts.bytes > FONT_BUDGET {
+        if self.uses >= MAX_USES || turned && self.fonts.bytes > FONT_BUDGET {
             self.cache = RenderCache::new();
             self.fonts = Fonts::default();
-            self.fonts.add(page);
             self.uses = 0;
+        }
+        if turned || self.uses == 0 {
+            self.fonts.add(page);
         }
         self.page = tile.index;
         self.uses += 1;
@@ -541,6 +542,8 @@ mod tests {
         }
         local.fonts.bytes = FONT_BUDGET + 1;
         local.pixels(&pdf, tile(1));
+        assert!(local.uses > uses, "a page with large fonts keeps its own");
+        local.pixels(&pdf, tile(0));
         assert_eq!(local.uses, 1);
         assert!(local.fonts.bytes <= FONT_BUDGET);
         for index in 0..100 {
