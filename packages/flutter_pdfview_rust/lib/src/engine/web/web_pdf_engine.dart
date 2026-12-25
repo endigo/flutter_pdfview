@@ -622,8 +622,13 @@ final class _WebPdfDocument implements PdfEngineDocument {
     final reply = await _engine._enqueue(
       generation: _generation,
       docHandle: _handle,
-      buildMessage: (id) =>
-          _WorkerRequest.pageQuery(id: id, type: 'pageText', doc: _handle, page: pageIndex),
+      buildMessage: (id) => _WorkerRequest.pageText(
+        id: id,
+        type: 'pageText',
+        doc: _handle,
+        page: pageIndex,
+        packed: true,
+      ),
     );
     if ((reply.text, reply.edges) case (final String text, final JSArrayBuffer edges)) {
       return PdfTextPage.packed(text: text, edges: edges.toDart.asFloat32List());
@@ -827,6 +832,14 @@ extension type _WorkerRequest._(JSObject _) implements JSObject {
     required int height,
     required int flags,
     int? tint,
+  });
+
+  external factory _WorkerRequest.pageText({
+    required int id,
+    required String type,
+    required int doc,
+    required int page,
+    required bool packed,
   });
 
   external factory _WorkerRequest.pageQuery({
