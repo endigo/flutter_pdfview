@@ -1,6 +1,7 @@
 """Run after make_pdfs.py and cargo build --release. Isolate each seed in a child."""
 
 import ctypes as ffi
+import json
 import random
 import re
 import subprocess
@@ -26,6 +27,20 @@ def mutations(data):
         yield f"bit-{i}", bytes(altered)
 
 
+def read_text(lib, doc, page):
+    out, length = ffi.POINTER(ffi.c_uint8)(), ffi.c_size_t()
+    result = lib.fpv_page_text(doc, page, ffi.byref(out), ffi.byref(length))
+    if result == -100:
+        raise RuntimeError("text: panicked")
+    if result < 0:
+        return
+    page_text = json.loads(ffi.string_at(out, length.value))
+    lib.fpv_free(out, length)
+    units = len(page_text["text"].encode("utf-16-le", "surrogatepass")) // 2
+    if len(page_text["boxes"]) != 4 * units:
+        raise RuntimeError(f"text: {units} units, {len(page_text['boxes'])} edges")
+
+
 def check(path):
     lib = RustEngine(default_lib_path()).lib
     pixels = (ffi.c_uint8 * (96 * 96 * 4))()
@@ -41,6 +56,7 @@ def check(path):
                 result = lib.fpv_render(doc, page, 0.25, 0, 0, 96, 96, 0, 0, pixels, len(pixels))
                 if result == -100 or (case == "original" and result):
                     raise RuntimeError(f"render: {result}")
+                read_text(lib, doc, page)
         finally:
             lib.fpv_close(doc)
 
