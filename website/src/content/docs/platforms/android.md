@@ -36,6 +36,8 @@ Nothing else changes in your code, and other platforms are unaffected.
 | Minimum Android | 9 (API 28) | 7.0 (API 24) | 5.0 (API 21) |
 | Bundled native PDF libraries | None | 4–7 MB per CPU architecture | PDFium, several MB per CPU architecture |
 | Text layer (search, selection, copy control) | ✅ on Android 15+, or Android 11+ with the PDF system update; ❌ on Android 9–10 | ✅ | ❌ (`UnsupportedError`) |
+| [Text of a page](/guides/page-text/) (`pageText`) | ✅ on Android 15+, or Android 11+ with the PDF system update | ✅ | ❌ |
+| [Widgets on pages](/guides/page-widgets/) | ❌ | ✅ | ❌ |
 | Password-protected PDFs | ✅ on Android 15+, or Android 11+ with the PDF system update; on Android 9–10 `onError` explains why it cannot open them | ✅ | ✅ |
 | Horizontal paging (`swipeHorizontal`, `pageFling`, `pageSnap`) | ❌ vertical only | ✅ | ✅ |
 | Two pages side by side (`pageMode`) | ✅ | ✅ | ❌ |

@@ -25,6 +25,7 @@ need Rust: the first build downloads the engine and checks its SHA-256 sum.
 |---|---|---|
 | Minimum iOS | 13 | 13 |
 | Drawn as | Platform view | Flutter widget, so `ColorFiltered`, `ShaderMask` and `Opacity` apply to the pages |
+| [Widgets on pages](/guides/page-widgets/) | ❌ | ✅ |
 | `getScale` and `setScale` | `1.0` is one logical pixel per PDF point | `1.0` is the fitted page, as on every other platform |
 | `setPage(withAnimation:)` | Ignored | ✅ |
 | Right-to-left pairs of pages with different sizes | Drawn in the wrong places in some modes | ✅ |

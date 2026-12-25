@@ -49,7 +49,7 @@ class FlutterPdfViewMyPlatform extends FlutterPdfViewPlatform {
 | --- | --- |
 | `FlutterPdfViewPlatform` | What an implementation extends; `buildView` returns the widget hosting the viewer. |
 | `PdfViewPlatformController` | Drives one view: paging, zoom, scrolling, screenshots, unlocking and text search. |
-| `PdfOutlinePlatformController`, `PdfSelectionPlatformController`, `PdfLayoutPlatformController`, `PdfZoomPlatformController` | Optional: a controller implements them as well when it can read outlines, report selection areas, report layout features or tell its fit scale. A controller without one counts as unsupported. |
+| `PdfOutlinePlatformController`, `PdfSelectionPlatformController`, `PdfLayoutPlatformController`, `PdfZoomPlatformController`, `PdfCoordinatesPlatformController` | Optional: a controller implements them as well when it can read outlines, report selection areas, report layout features, tell its fit scale or convert places. A controller without one counts as unsupported. |
 | `PdfViewCreationParams`, `PdfViewSettings` | The document source and settings, and the changes pushed on rebuild. |
 | `PdfViewCallbacks` | The viewer events an implementation reports back. |
 

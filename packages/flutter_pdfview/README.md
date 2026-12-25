@@ -31,7 +31,7 @@ The [documentation site](https://endigo.github.io/flutter_pdfview/) has search a
 | Section | Pages |
 |:--------|:------|
 | **Start** | [Installation](https://endigo.github.io/flutter_pdfview/start/installation/) · [Quick start](https://endigo.github.io/flutter_pdfview/start/quick-start/) · [Migrating from 1.x](https://endigo.github.io/flutter_pdfview/start/migrating/) · [Compared with other packages](https://endigo.github.io/flutter_pdfview/start/comparison/) |
-| **Guides** | [Loading documents](https://endigo.github.io/flutter_pdfview/guides/loading-documents/) · [Downloads and caching](https://endigo.github.io/flutter_pdfview/guides/downloads/) · [Navigation and zoom](https://endigo.github.io/flutter_pdfview/guides/navigation/) · [Page layout](https://endigo.github.io/flutter_pdfview/guides/page-layout/) · [Reader controls](https://endigo.github.io/flutter_pdfview/guides/reader-controls/) · [Text layer](https://endigo.github.io/flutter_pdfview/guides/text-layer/) · [Highlights](https://endigo.github.io/flutter_pdfview/guides/annotations/) · [Passwords](https://endigo.github.io/flutter_pdfview/guides/passwords/) · [Pages as images](https://endigo.github.io/flutter_pdfview/guides/pages-as-images/) |
+| **Guides** | [Loading documents](https://endigo.github.io/flutter_pdfview/guides/loading-documents/) · [Downloads and caching](https://endigo.github.io/flutter_pdfview/guides/downloads/) · [Navigation and zoom](https://endigo.github.io/flutter_pdfview/guides/navigation/) · [Page layout](https://endigo.github.io/flutter_pdfview/guides/page-layout/) · [Reader controls](https://endigo.github.io/flutter_pdfview/guides/reader-controls/) · [Text layer](https://endigo.github.io/flutter_pdfview/guides/text-layer/) · [Text of a page](https://endigo.github.io/flutter_pdfview/guides/page-text/) · [Highlights](https://endigo.github.io/flutter_pdfview/guides/annotations/) · [Widgets on pages](https://endigo.github.io/flutter_pdfview/guides/page-widgets/) · [Passwords](https://endigo.github.io/flutter_pdfview/guides/passwords/) · [Pages as images](https://endigo.github.io/flutter_pdfview/guides/pages-as-images/) |
 | **Platforms** | [Android](https://endigo.github.io/flutter_pdfview/platforms/android/) · [iOS](https://endigo.github.io/flutter_pdfview/platforms/ios/) · [Web and desktop](https://endigo.github.io/flutter_pdfview/platforms/web-desktop/) |
 | **Reference** | [Options](https://endigo.github.io/flutter_pdfview/reference/options/) · [Controller](https://endigo.github.io/flutter_pdfview/reference/controller/) · [Troubleshooting](https://endigo.github.io/flutter_pdfview/help/troubleshooting/) · [Limitations](https://endigo.github.io/flutter_pdfview/help/limitations/) |
 
@@ -76,7 +76,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 - [Navigating and zooming](#navigating-and-zooming) · [Page layout](#page-layout) · [Contents](#contents-outline)
 - [Android engines](#android-engines) · [iOS engines](#ios-engines) · [Web and desktop](#web-and-desktop)
 - [All options](#all-options) · [Controller methods](#controller-methods)
-- [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer) · [Highlights and markers](#highlights-and-markers) · [Pages as images](#pages-as-images)
+- [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer) · [Text of a page](#text-of-a-page) · [Widgets on pages](#widgets-on-pages) · [Highlights and markers](#highlights-and-markers) · [Pages as images](#pages-as-images)
 - [Migrating from 1.x](#migrating-from-1x)
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
@@ -85,7 +85,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.8.0
+  flutter_pdfview: ^2.9.0
   material_ui: ^1.0.0 # if your app imports package:material_ui/material_ui.dart
 ```
 
@@ -487,6 +487,8 @@ Nothing else changes in your code, and other platforms are unaffected.
 | Minimum Android | 9 (API 28) | 7.0 (API 24) | 5.0 (API 21) |
 | Bundled native PDF libraries | None | 4–7 MB per CPU architecture | PDFium, several MB per CPU architecture |
 | Text layer (search, selection, copy control) | ✅ on Android 15+, or Android 11+ with the PDF system update; ❌ on Android 9–10 | ✅ | ❌ (`UnsupportedError`) |
+| [Text of a page](#text-of-a-page) (`pageText`) | ✅ on Android 15+, or Android 11+ with the PDF system update | ✅ | ❌ |
+| [Widgets on pages](#widgets-on-pages) | ❌ | ✅ | ❌ |
 | Password-protected PDFs | ✅ on Android 15+, or Android 11+ with the PDF system update; on Android 9–10 `onError` explains why it cannot open them | ✅ | ✅ |
 | Horizontal paging (`swipeHorizontal`, `pageFling`, `pageSnap`) | ❌ vertical only | ✅ | ✅ |
 | Two pages side by side (`pageMode`) | ✅ | ✅ | ❌ |
@@ -539,6 +541,7 @@ unaffected.
 |---|---|---|
 | Minimum iOS | 13 | 13 |
 | Drawn as | Platform view | Flutter widget, so `ColorFiltered`, `ShaderMask` and `Opacity` apply to the pages |
+| [Widgets on pages](#widgets-on-pages) | ❌ | ✅ |
 | `getScale` and `setScale` | `1.0` is one logical pixel per PDF point | `1.0` is the fitted page, as on every other platform |
 | `setPage(withAnimation:)` | Ignored | ✅ |
 | Right-to-left pairs of pages with different sizes | Drawn in the wrong places in some modes | ✅ |
@@ -625,6 +628,8 @@ With `flutter_pdfview_android_rust`, Android matches the *Web and desktop* colum
 | onSearchResultChanged | ✅¹ | ❌ | ✅ | ✅ | `null` |
 | enableTextSelection | ✅¹ | ❌ | ✅ | ✅ | `true` |
 | enableCopy | ✅¹ | ❌ | ✅ | ✅ | `true` |
+| selectionActions | ✅¹ | ❌ | ✅ | ✅ | none |
+| pageWidgetsBuilder | ❌ | ❌ | ❌ | ✅ | `null` |
 | onError | ✅ | ✅ | ✅ | ✅ | `null` |
 | onPageError | ✅ | ✅ | ❌ | ✅ | `null` |
 | onPasswordRequired | ✅¹ | ✅ | ✅ | ✅ | `null` |
@@ -707,6 +712,9 @@ PDFView(
 | getCapabilities | Available text, outline and page layout features | - | `Future<PdfCapabilities>` |
 | isOutlineSupported | Whether this platform can read the contents of a document — see [Contents](#contents-outline) | - | `Future<bool>` |
 | getOutline         | The contents of the document, empty if it has none | - | `Future<List<PdfOutlineEntry>>` |
+| isPagePositionSupported | Whether `viewToPage` and `pageToView` work here — see [Text of a page](#text-of-a-page) | - | `Future<bool>` |
+| viewToPage | The place on a page that is shown at a point of the view, null outside the pages | `Offset offset` | `Future<PdfPagePosition?>` |
+| pageToView | Where in the view a place on a page is | `PdfPagePosition position` | `Future<Offset?>` |
 | isTextLayerSupported | Whether this platform can search/select text — see [Text layer](#text-layer) | - | `Future<bool>` |
 | searchText         | Find every occurrence of a string; activates the first match | `String query, {bool caseSensitive}` | `Future<List<PdfTextMatch>>` |
 | nextMatch          | Activate the next match, wrapping at the end | - | `Future<PdfTextMatch?>` |
@@ -803,6 +811,29 @@ PDFView(
 )
 ```
 
+### Your own actions for selected text
+
+Add your own actions to the menu of selected text. They come after Copy and Select all:
+
+```dart
+PDFView(
+  source: source,
+  selectionActions: [
+    PdfSelectionAction(
+      title: 'Highlight',
+      onPressed: (PdfSelection selection) => addHighlights(selection.areas),
+    ),
+    PdfSelectionAction(
+      title: 'Define',
+      onPressed: (PdfSelection selection) => define(selection.text),
+    ),
+  ],
+)
+```
+
+An action gets the selected text and [where it is](#highlights-and-markers). The actions
+also show with `enableCopy: false`, so your app decides what they do with the text.
+
 ### Stopping text from leaving the document (#108)
 
 ```dart
@@ -819,6 +850,54 @@ On Android's default engine, `enableCopy: false` removes Copy, Copy link and the
 smart actions from the selection menu. With `flutter_pdfview_android_pdfium`
 both settings have no effect. Note that neither prevents screenshots, nor a user
 extracting text from a copy of the file obtained elsewhere.
+
+## Text of a page
+
+*On the docs site: [Text of a page](https://endigo.github.io/flutter_pdfview/guides/page-text/)*
+
+`PdfDocument.pageText` reads the text of a page without a viewer, with the place of every character:
+
+```dart
+final PdfDocument document = await PdfDocument.open(source);
+if (document.isTextSupported) {
+  final PdfTextPage page = await document.pageText(0);
+  final int start = page.text.indexOf('Total');
+  if (start >= 0) {
+    final List<Rect> rects = page.rectsOf(start, start + 5); // e.g. for a PdfHighlight
+  }
+}
+```
+
+`page.wordAt(position)` finds the word at a place, such as the one from `onPageTap`. The controller's
+`viewToPage` and `pageToView` convert between points of the view and places on a page.
+
+This works on iOS, the web and desktop, with both Rust engine packages, and with Android's default
+engine, where `pageText` needs a [text layer](#text-layer). It does not work with the PDFium engine:
+check `isTextSupported` and `isPagePositionSupported()` first.
+
+## Widgets on pages
+
+*On the docs site: [Widgets on pages](https://endigo.github.io/flutter_pdfview/guides/page-widgets/)*
+
+Place your own Flutter widgets on a page, such as form fields. They move and zoom with it:
+
+```dart
+PDFView(
+  source: source,
+  pageWidgetsBuilder: (BuildContext context, int pageIndex) => [
+    if (pageIndex == 0)
+      PdfPageWidget(
+        // In PDF points from the top left corner of the page as shown.
+        rect: const Rect.fromLTWH(72, 140, 300, 56),
+        child: TextField(controller: _name),
+      ),
+  ],
+)
+```
+
+This works on the web and desktop, and on phones with `flutter_pdfview_android_rust` or
+`flutter_pdfview_ios_rust`. The system's viewers on Android and iOS ignore the builder: check
+`PDFView.arePageWidgetsSupported()`. Nothing is written into the PDF.
 
 ## Highlights and markers
 

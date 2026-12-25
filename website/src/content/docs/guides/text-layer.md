@@ -56,6 +56,33 @@ PDFView(
 `getSelectedText()` returns the selection, and `getSelectedTextAreas()` where it is on the
 page, for [a highlight](/guides/annotations/#highlight-the-selection).
 
+## Your own actions for selected text
+
+Add your own actions to the menu of selected text. They come after Copy and Select all:
+
+```dart
+PDFView(
+  source: source,
+  selectionActions: [
+    PdfSelectionAction(
+      title: 'Highlight',
+      onPressed: (PdfSelection selection) => addHighlights(selection.areas),
+    ),
+    PdfSelectionAction(
+      title: 'Define',
+      onPressed: (PdfSelection selection) => define(selection.text),
+    ),
+  ],
+)
+```
+
+An action gets the selected text and [where it is](/guides/annotations/#highlight-the-selection). The actions
+also show with `enableCopy: false`, so your app decides what they do with the text. They need a text
+layer. In a browser, a right click opens the browser's own menu unless your app
+[turns that off](/platforms/web-desktop/).
+
+To read the text of a whole page, see [Text of a page](/guides/page-text/).
+
 ## Stopping text from leaving the document
 
 ```dart
