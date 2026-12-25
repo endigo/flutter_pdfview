@@ -19,7 +19,8 @@ impl Layer {
         ctx: &mut RenderContext,
         placement: Placement,
         clipped: bool,
-    ) -> Option<Pixmap> {
+        out: &mut [u8],
+    ) -> Option<()> {
         let [sx, b, c, sy, _, _] = placement.transform.as_coeffs();
         if !placement.transform.is_finite()
             || b != 0.
@@ -36,8 +37,10 @@ impl Layer {
             .flatten()
             .find(|samples| fits(samples, placement))?;
         match samples {
-            ImageData::Rgb(rgb) => self.copy_samples::<3>(&rgb.data, ctx, placement, clipped),
-            ImageData::Luma(gray) => self.copy_samples::<1>(&gray.data, ctx, placement, clipped),
+            ImageData::Rgb(rgb) => self.copy_samples::<3>(&rgb.data, ctx, placement, clipped, out),
+            ImageData::Luma(gray) => {
+                self.copy_samples::<1>(&gray.data, ctx, placement, clipped, out)
+            }
         }
     }
 
@@ -47,7 +50,8 @@ impl Layer {
         ctx: &mut RenderContext,
         placement: Placement,
         clipped: bool,
-    ) -> Option<Pixmap> {
+        out: &mut [u8],
+    ) -> Option<()> {
         let Placement {
             transform,
             width: w,
@@ -71,12 +75,7 @@ impl Layer {
         let first = columns[0];
         let adjacent = columns.iter().zip(first..).all(|(&x, next)| x == next);
         let samples = data.as_chunks::<N>().0;
-        let mut output = Pixmap::new(width, height);
-        for (line, y) in output
-            .data_as_u8_slice_mut()
-            .chunks_exact_mut(usize::from(width) * 4)
-            .zip(rows)
-        {
+        for (line, y) in out.chunks_exact_mut(usize::from(width) * 4).zip(rows) {
             let source = &samples[y * usize::from(w)..][..usize::from(w)];
             let line = line.as_chunks_mut::<4>().0;
             if adjacent {
@@ -89,12 +88,11 @@ impl Layer {
                 }
             }
         }
-        output.set_may_have_transparency(false);
         if clipped {
             let last = bottom_rows(samples, w, h);
             self.paint_in_group(ctx, Arc::new(last), transform, bounds, Extend::Repeat);
         }
-        Some(output)
+        Some(())
     }
 
     // Vello advances sample positions in f32 within a span. Rounding the inverse

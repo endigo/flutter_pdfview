@@ -88,7 +88,8 @@ impl<'a> Scan<'a> {
         width: u16,
         height: u16,
         transform: Affine,
-    ) -> Option<Pixmap> {
+        out: &mut [u8],
+    ) -> Option<()> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.has_images_for_two_threads(page) {
             self.prepare_on_two_threads(page, width, height, transform);
@@ -127,22 +128,21 @@ impl<'a> Scan<'a> {
             only_prepare: None,
         };
         device.interpret(page, transform, &self.fonts_and_colors);
-        let copied = device.copy_alone(clip);
+        let copied = device.copy_alone(clip, out);
         if !device.supported || device.next == 0 {
             return None;
         }
         if clip {
             device.ctx.pop_clip();
         }
-        if let Some(mut pixels) = copied {
-            if clip {
-                let first = copy::last_band(height);
-                let start = usize::from(width) * 4 * usize::from(first);
-                super::rasterize_into(ctx, first, &mut pixels.data_as_u8_slice_mut()[start..]);
-            }
-            return Some(pixels);
+        if copied.is_none() {
+            super::rasterize_into(ctx, 0, out);
+        } else if clip {
+            let first = copy::last_band(height);
+            let start = usize::from(width) * 4 * usize::from(first);
+            super::rasterize_into(ctx, first, &mut out[start..]);
         }
-        Some(super::rasterize(ctx))
+        Some(())
     }
 }
 
@@ -730,9 +730,9 @@ impl ImageDevice<'_> {
         Some(())
     }
 
-    fn copy_alone(&mut self, clipped: bool) -> Option<Pixmap> {
+    fn copy_alone(&mut self, clipped: bool, out: &mut [u8]) -> Option<()> {
         let placement = self.alone.filter(|_| self.supported)?;
-        let copied = self.layers[0].copy(self.ctx, placement, clipped);
+        let copied = self.layers[0].copy(self.ctx, placement, clipped, out);
         if copied.is_none() {
             self.supported = self.paint_alone().is_some();
         }

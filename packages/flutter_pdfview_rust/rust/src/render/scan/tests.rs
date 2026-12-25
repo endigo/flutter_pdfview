@@ -83,10 +83,10 @@ fn scan_reuses_samples_and_scaled_image_across_tiles() {
                 height: 19,
             };
             let previous = cached.scan.as_ref().and_then(|s| s.layers[0].image.clone());
-            let actual = cached.draw(&scan, tile()).unwrap();
-            let expected = normal.draw(&reference, tile()).unwrap();
+            let actual = cached.pixels(&scan, tile());
+            let expected = normal.pixels(&reference, tile());
             assert!(normal.scan.is_none());
-            assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+            assert_eq!(actual, expected);
             let cache = &cached.scan.as_ref().unwrap().layers[0];
             assert_eq!(
                 cache.samples.is_some(),
@@ -106,11 +106,11 @@ fn scan_reuses_samples_and_scaled_image_across_tiles() {
 fn a_fitted_scan_keeps_only_the_source_for_zoom() {
     let doc = pdf("", "RGB");
     let mut local = Local::default();
-    local.draw(&doc, tile(0.5, 0)).unwrap();
+    local.pixels(&doc, tile(0.5, 0));
     let layer = &local.scan.as_ref().unwrap().layers[0];
     assert!(layer.samples.is_some());
     assert!(layer.image.is_none());
-    local.draw(&doc, tile(0.5, 4)).unwrap();
+    local.pixels(&doc, tile(0.5, 4));
     assert!(local.scan.as_ref().unwrap().layers[0].image.is_some());
 }
 
@@ -186,7 +186,7 @@ fn hidden_text_loads_its_font_once() {
     let mut local = Local::default();
     let mut draw = || {
         let start = Instant::now();
-        local.draw(&doc, tile(1., 0)).unwrap();
+        local.pixels(&doc, tile(1., 0));
         start.elapsed()
     };
     let first = draw();
@@ -213,9 +213,9 @@ fn compare(doc: &Pdf, layers: usize) {
         ..Default::default()
     };
     for (scale, x) in [(0.5, 0), (1., 16), (1., 0), (2.5, 24), (2.5, 35)] {
-        let actual = cached.draw(doc, tile(scale, x)).unwrap();
-        let expected = normal.draw(doc, tile(scale, x)).unwrap();
-        assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+        let actual = cached.pixels(doc, tile(scale, x));
+        let expected = normal.pixels(doc, tile(scale, x));
+        assert_eq!(actual, expected);
         assert_eq!(cached.scan.as_ref().unwrap().layers.len(), layers);
     }
 }
@@ -257,11 +257,11 @@ fn unsupported_paint_discards_partial_draw_and_stays_on_hayro() {
         uses: 1,
         ..Default::default()
     };
-    let expected = normal.draw(&doc, tile(1., 0)).unwrap();
+    let expected = normal.pixels(&doc, tile(1., 0));
     for _ in 0..66 {
-        let actual = cached.draw(&doc, tile(1., 0)).unwrap();
+        let actual = cached.pixels(&doc, tile(1., 0));
         assert!(cached.scan.is_none());
-        assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+        assert_eq!(actual, expected);
     }
 }
 
@@ -322,9 +322,9 @@ fn jpeg_2000_samples_are_decoded_again_only_for_another_resolution() {
             height: 12,
             ..tile(scale, x)
         };
-        let actual = cached.draw(&doc, tile()).unwrap();
-        let expected = normal.draw(&doc, tile()).unwrap();
-        assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+        let actual = cached.pixels(&doc, tile());
+        let expected = normal.pixels(&doc, tile());
+        assert_eq!(actual, expected);
         let source = &cached.scan.as_ref().unwrap().layers[0].source;
         assert_eq!((source.halvings, source.width), (halvings, width));
     }
@@ -332,9 +332,9 @@ fn jpeg_2000_samples_are_decoded_again_only_for_another_resolution() {
         Some(ImageData::Rgb(rgb)) => rgb.data.as_ptr(),
         _ => panic!("no samples"),
     };
-    cached.draw(&doc, tile(1.5, 0)).unwrap();
+    cached.pixels(&doc, tile(1.5, 0));
     let first = samples(&cached);
-    cached.draw(&doc, tile(1.5, 40)).unwrap();
+    cached.pixels(&doc, tile(1.5, 40));
     assert_eq!(samples(&cached), first);
 }
 
@@ -351,7 +351,7 @@ fn images_beyond_the_budget_keep_no_samples() {
     );
     let mut local = Local::default();
     for scale in [1., 4., 1.] {
-        local.draw(&doc, tile(scale, 0)).unwrap();
+        local.pixels(&doc, tile(scale, 0));
         let layers = &local.scan.as_ref().unwrap().layers;
         assert_eq!(layers.len(), 2);
         assert!(layers.iter().all(|layer| layer.samples.is_none()));
@@ -404,9 +404,9 @@ fn magnified_samples_match_vello_without_expanding_the_source() {
                 width,
                 height,
             };
-            let actual = cached.draw(&doc, request()).unwrap();
-            let expected = normal.draw(&doc, request()).unwrap();
-            assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+            let actual = cached.pixels(&doc, request());
+            let expected = normal.pixels(&doc, request());
+            assert_eq!(actual, expected);
             let layer = &cached.scan.as_ref().unwrap().layers[0];
             assert!(layer.samples.is_some());
             assert!(layer.image.is_none());

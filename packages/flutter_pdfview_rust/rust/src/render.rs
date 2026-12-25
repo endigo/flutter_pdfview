@@ -78,7 +78,7 @@ struct Local<'a> {
 }
 
 impl<'a> Local<'a> {
-    fn draw(&mut self, pdf: &'a Pdf, tile: Tile) -> Result<Pixmap, i32> {
+    fn draw(&mut self, pdf: &'a Pdf, tile: Tile, out: &mut [u8]) -> Result<(), i32> {
         let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
         let turned = self.page != tile.index;
         if turned || self.uses == 0 {
@@ -97,15 +97,24 @@ impl<'a> Local<'a> {
         self.page = tile.index;
         self.uses += 1;
         if let Some(scan) = &mut self.scan {
-            if let Some(pixels) = scan.draw(page, tile.width, tile.height, tile.transform(page)) {
-                return Ok(pixels);
+            let transform = tile.transform(page);
+            if scan
+                .draw(page, tile.width, tile.height, transform, out)
+                .is_some()
+            {
+                return Ok(());
             }
             self.scan = None;
         }
-        let mut pixels = Pixmap::new(tile.width, tile.height);
-        self.draw_page(page, tile, pixels.data_as_u8_slice_mut());
-        pixels.set_may_have_transparency(false);
-        Ok(pixels)
+        self.draw_page(page, tile, out);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn pixels(&mut self, pdf: &'a Pdf, tile: Tile) -> Vec<u8> {
+        let mut out = vec![0x5a; usize::from(tile.width) * usize::from(tile.height) * 4];
+        self.draw(pdf, tile, &mut out).unwrap();
+        out
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -246,9 +255,15 @@ mod worker {
     };
 
     enum Request {
-        Draw(Tile, u32, SyncSender<Result<Pixmap, i32>>),
+        Draw(Tile, u32, Output, SyncSender<Result<(), i32>>),
         Trim,
     }
+
+    /// The pixels of a caller that waits for the reply.
+    struct Output(*mut [u8]);
+
+    // SAFETY: the caller lends them to the worker until it replies.
+    unsafe impl Send for Output {}
 
     pub(super) fn thread() -> std::thread::Builder {
         std::thread::Builder::new()
@@ -267,16 +282,18 @@ mod worker {
             .spawn(move || {
                 let mut local = Local::default();
                 while let Ok(request) = rx.recv() {
-                    let Request::Draw(tile, order, reply) = request else {
+                    let Request::Draw(tile, order, out, reply) = request else {
                         scans.clear(slot);
                         local = Local::default();
                         continue;
                     };
+                    // SAFETY: `Cache::render` borrows them until the reply below.
+                    let out = unsafe { &mut *out.0 };
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         if let Some(scan) = &mut local.scan {
                             scans.restore(slot, scan);
                         }
-                        let result = local.draw(&pdf, tile);
+                        let result = local.draw(&pdf, tile, out);
                         if let Some(scan) = &mut local.scan {
                             scans.retain(slot, order, scan);
                         }
@@ -305,7 +322,13 @@ mod worker {
             self.scans.sizes()
         }
 
-        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile, order: u32) -> Result<Pixmap, i32> {
+        pub(crate) fn render(
+            &self,
+            pdf: &Arc<Pdf>,
+            tile: Tile,
+            order: u32,
+            out: &mut [u8],
+        ) -> Result<(), i32> {
             // Match PageRenderer's alternating 1024 px bands on phones.
             // Keep pages with image resources on the worker that decoded them.
             let band = if cfg!(any(target_os = "android", target_os = "ios"))
@@ -334,7 +357,7 @@ mod worker {
             let (tx, rx) = mpsc::sync_channel(1);
             worker
                 .sender
-                .send(Request::Draw(tile, order, tx))
+                .send(Request::Draw(tile, order, Output(out), tx))
                 .map_err(|_| ERR_INTERNAL)?;
             rx.recv().map_err(|_| ERR_INTERNAL)?
         }
@@ -379,7 +402,13 @@ mod worker {
     pub(crate) struct Cache(OnceLock<Weak<Pdf>>);
 
     impl Cache {
-        pub(crate) fn render(&self, pdf: &Arc<Pdf>, tile: Tile, _: u32) -> Result<Pixmap, i32> {
+        pub(crate) fn render(
+            &self,
+            pdf: &Arc<Pdf>,
+            tile: Tile,
+            _: u32,
+            out: &mut [u8],
+        ) -> Result<(), i32> {
             self.0.get_or_init(|| Arc::downgrade(pdf));
             LAST.with_borrow_mut(|slot| {
                 if slot
@@ -390,7 +419,7 @@ mod worker {
                 }
                 let entry =
                     slot.get_or_insert_with(|| Entry::new(pdf.clone(), |_| Local::default()));
-                entry.with_dependent_mut(|pdf, local| local.draw(pdf, tile))
+                entry.with_dependent_mut(|pdf, local| local.draw(pdf, tile, out))
             })
         }
     }
@@ -446,6 +475,7 @@ mod tests {
                         height: 10,
                     },
                     0,
+                    &mut [0; 400],
                 )
                 .unwrap();
         }
@@ -462,29 +492,27 @@ mod tests {
         let pdf = Pdf::new(bytes.to_vec()).unwrap();
         let mut local = Local::default();
         let mut draw = |x, y, width, height| {
-            local
-                .draw(
-                    &pdf,
-                    Tile {
-                        index: 0,
-                        scale: 2700. / 612.,
-                        x,
-                        y,
-                        width,
-                        height,
-                    },
-                )
-                .unwrap()
+            local.pixels(
+                &pdf,
+                Tile {
+                    index: 0,
+                    scale: 2700. / 612.,
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+            )
         };
         let whole = draw(512, 256, 1536, 128);
         for (x, width) in [(0, 256), (256, 1280)] {
             for (y, height) in [(0, 32), (32, 96)] {
                 let tile = draw(512 + x, 256 + y, width, height);
                 let stride = usize::from(width) * 4;
-                for (row, pixels) in tile.data_as_u8_slice().chunks_exact(stride).enumerate() {
+                for (row, pixels) in tile.chunks_exact(stride).enumerate() {
                     let start = ((y as usize + row) * 1536 + x as usize) * 4;
                     assert!(
-                        pixels == &whole.data_as_u8_slice()[start..start + stride],
+                        pixels == &whole[start..start + stride],
                         "tile ({x}, {y}), row {row}"
                     );
                 }
@@ -507,16 +535,16 @@ mod tests {
         let mut local = Local::default();
         let mut uses = 0;
         for index in [0, 1, 0, 1] {
-            local.draw(&pdf, tile(index)).unwrap();
+            local.pixels(&pdf, tile(index));
             assert!(local.uses > uses);
             uses = local.uses;
         }
         local.fonts.bytes = FONT_BUDGET + 1;
-        local.draw(&pdf, tile(1)).unwrap();
+        local.pixels(&pdf, tile(1));
         assert_eq!(local.uses, 1);
         assert!(local.fonts.bytes <= FONT_BUDGET);
         for index in 0..100 {
-            local.draw(&pdf, tile(index % 2)).unwrap();
+            local.pixels(&pdf, tile(index % 2));
             assert!(local.uses <= MAX_USES);
         }
     }
@@ -552,8 +580,7 @@ mod tests {
             };
             let mut whole = vec![0; tile.bytes()];
             draw_whole(page, &RenderCache::new(), &tile, &mut whole);
-            let halves = Local::default().draw(&pdf, tile).unwrap();
-            assert!(halves.data_as_u8_slice() == whole);
+            assert!(Local::default().pixels(&pdf, tile) == whole);
         }
     }
 

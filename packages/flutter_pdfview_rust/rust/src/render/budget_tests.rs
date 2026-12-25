@@ -45,6 +45,7 @@ fn adjacent_scans_share_one_budget_and_keep_the_last_page() {
                     height: 750,
                 },
                 order,
+                &mut vec![0; 750 * 750 * 4],
             )
             .unwrap();
     };
