@@ -9,14 +9,15 @@ not ship PDFium. It also brings the [text layer](/guides/text-layer/) to Android
 Android 9 (API 28) and `compileSdkExtension 19`; see
 [Platform setup](/start/installation/#platform-setup).
 
-Two other engines are opt-in. Choose one if your app needs **horizontal paging**
+Two other engines are opt-in. Choose the Rust engine if your app needs **horizontal paging**
 (`swipeHorizontal`, `pageFling`, `pageSnap`), **right-to-left** reading, or must run on
-**older Android versions**:
+**Android 7 or 8**:
 
 - **`flutter_pdfview_android_rust`**: the same engine and viewer as on the
   [web and desktop](/platforms/web-desktop/). It has the text layer on every Android version it
   supports, so your app behaves the same everywhere.
 - **`flutter_pdfview_android_pdfium`**: the engine `flutter_pdfview` 1.x used.
+  [Deprecated](#moving-from-the-pdfium-package), and only needed for Android 5 and 6.
 
 Add **one** of them next to `flutter_pdfview`:
 
@@ -24,7 +25,6 @@ Add **one** of them next to `flutter_pdfview`:
 dependencies:
   flutter_pdfview: ^2.7.0
   flutter_pdfview_android_rust: ^0.1.3
-  # or: flutter_pdfview_android_pdfium: ^1.2.0
 ```
 
 Nothing else changes in your code, and other platforms are unaffected.
@@ -70,6 +70,25 @@ Measured with 2.6.0 in release mode on one phone, a Redmi Note 10 with Android 1
 three runs, from the request until the page is sharp on screen. Memory is that of the whole app.
 The default engine uses the PDF renderer of the phone's Android version, so it can be faster or
 slower on other phones. All three scrolled smoothly, with 2–6% of the frames late.
+
+## Moving from the PDFium package
+
+`flutter_pdfview_android_pdfium` is **deprecated** since 2.9. It keeps working with `flutter_pdfview` 2.x,
+but gets no new features. In our [measurements](#speed-memory-and-size) the Rust engine is faster and needs less
+memory, and it has a text layer, two pages side by side and right-to-left reading.
+
+```yaml
+dependencies:
+  # flutter_pdfview_android_pdfium: ^1.2.0  # remove
+  flutter_pdfview_android_rust: ^0.1.3
+```
+
+Your Dart code stays the same. What differs:
+
+- It needs Android 7.0 (API 24). Apps for Android 5 and 6 can stay on the PDFium package.
+- `thumbnailRatio`, `useBestQuality`, `enableAntialiasing` and `enableRenderDuringScale` have no effect.
+- `setScale` stays within `minZoom` and `maxZoom`.
+- If you added JitPack to your Gradle files only for the PDFium package, you can remove it.
 
 ## Render quality
 

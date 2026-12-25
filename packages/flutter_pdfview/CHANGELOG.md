@@ -17,6 +17,10 @@ More ways to work with a page, and a smaller and faster Rust engine.
   stored from left to right, bold text that is drawn twice, and text with wide or narrow spacing
 - **Rust engine**: vector drawings, long pages of text, pages with many pictures and scans in strips are
   drawn faster, and use less memory. The library is about 13% smaller on 64-bit Android
+- **Deprecated**: the `flutter_pdfview_android_pdfium` package. Use `flutter_pdfview_android_rust`, which is
+  faster and has a text layer. The PDFium package keeps working with 2.x, but gets no new features. Apps
+  for Android 5 and 6 can stay on it. See
+  [Moving from the PDFium package](README.md#moving-from-the-pdfium-package)
 
 ## 2.8.0
 

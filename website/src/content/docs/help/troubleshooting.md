@@ -47,7 +47,7 @@ UI. See [Text layer](/guides/text-layer/).
 ### `swipeHorizontal` does nothing on Android
 
 The default engine scrolls vertically only. Add the
-[Rust or PDFium engine](/platforms/android/).
+[Rust engine](/platforms/android/).
 
 ### Changing `fitPolicy` or `spacing` has no effect
 

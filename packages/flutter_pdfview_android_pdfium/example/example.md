@@ -1,5 +1,8 @@
 # Page sideways and ask for a password on Android
 
+> This package is deprecated. The same code works with
+> [`flutter_pdfview_android_rust`](https://pub.dev/packages/flutter_pdfview_android_rust).
+
 Adding this package replaces the default Android engine; your Dart code stays the same. This app
 shows one page at a time, and asks for a password if the document needs one.
 

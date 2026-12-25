@@ -1,3 +1,10 @@
+## 1.2.2
+
+- **Deprecated**: use [`flutter_pdfview_android_rust`](https://pub.dev/packages/flutter_pdfview_android_rust)
+  instead. This package keeps working with `flutter_pdfview` 2.x, but gets no new features. Apps for
+  Android 5 and 6 can stay on it. The README says how to move
+- No code changes
+
 ## 1.2.1
 
 - Add an example with horizontal paging and a password, and a link to the

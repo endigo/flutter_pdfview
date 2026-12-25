@@ -2,20 +2,40 @@
 
 **[Documentation](https://endigo.github.io/flutter_pdfview/platforms/android/)** · **[Live demo](https://endigo.github.io/flutter_pdfview/demo/)**
 
+> **Deprecated.** Use [`flutter_pdfview_android_rust`](https://pub.dev/packages/flutter_pdfview_android_rust)
+> instead, unless your app supports Android 5 or 6. This package keeps working with
+> `flutter_pdfview` 2.x, but gets no new features. See [Moving to the Rust engine](#moving-to-the-rust-engine).
+
 The opt-in **PDFium** Android engine for [`flutter_pdfview`](https://pub.dev/packages/flutter_pdfview).
 
 Since `flutter_pdfview` 2.0, Android renders PDFs with Android's own PDF
 engine through Jetpack [`androidx.pdf`](https://developer.android.com/jetpack/androidx/releases/pdf),
 so apps no longer ship PDFium. That engine scrolls vertically only, needs
 Android 9 (API 28), and requires the app to compile against SDK extension 19.
-Add this package if your app needs any of:
-
-- **Horizontal paging**: `swipeHorizontal`, `pageFling`, `pageSnap`
-- **Android 5.0–8.1** (API 21–27)
-- **Password-protected PDFs on Android 9–10** (API 28–29)
+This package was the way to get horizontal paging, older Android versions and
+password-protected PDFs on Android 9–10. The Rust engine has all of these from
+Android 7.0 on, so only **Android 5 and 6** (API 21–23) still need PDFium.
 
 It is the engine `flutter_pdfview` 1.x used (AndroidPdfViewer on PDFium), with
 the same behaviour.
+
+## Moving to the Rust engine
+
+In our [measurements](https://endigo.github.io/flutter_pdfview/platforms/android/#speed-memory-and-size) the Rust engine is faster and needs less
+memory, and it has a text layer, two pages side by side and right-to-left reading.
+
+```yaml
+dependencies:
+  # flutter_pdfview_android_pdfium: ^1.2.0  # remove
+  flutter_pdfview_android_rust: ^0.1.3
+```
+
+Your Dart code stays the same. What differs:
+
+- It needs Android 7.0 (API 24). Apps for Android 5 and 6 can stay on the PDFium package.
+- `thumbnailRatio`, `useBestQuality`, `enableAntialiasing` and `enableRenderDuringScale` have no effect.
+- `setScale` stays within `minZoom` and `maxZoom`.
+- If you added JitPack to your Gradle files only for the PDFium package, you can remove it.
 
 ## Usage
 
