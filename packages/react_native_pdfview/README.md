@@ -30,7 +30,7 @@ function Reader({source}: {source: string}) {
 ```
 
 - Page indices are zero-based. Changing `page` jumps once. Reading by touch does not require mirroring the current index back into props. A jump outside the document clamps to the nearest end.
-- `pdf.current?.setPage(2)` goes to the third page. `pdf.current?.setZoom(3)` zooms around the center. Zoom 1 fits each page to the width. Spacing uses layout units at zoom 1 and scales with the document.
+- `pdf.current?.setPage(2)` goes to the third page. `pdf.current?.setZoom(3)` zooms around the center. Double tap zooms around the tap. Both animate for 200 ms and stop on touch. Zoom 1 fits each page to the width. Spacing uses layout units at zoom 1 and scales with the document.
 - A tap reports PDF points from the top left of the rotated crop box. Gaps and double taps do not emit a single tap.
 - Use an app-readable path, a local `file:` URI, or an HTTP(S) URL. Plain HTTP requires the host's transport policy to allow it. The example also accepts `asset:///demo.pdf` for a packaged asset. Remote documents finish downloading before open.
 - Pass `password` as a string. To retry, change it without changing the source. A missing password differs from an empty one. Remount the view to reopen a changed file or retry a failed download at the same URL.
@@ -52,13 +52,33 @@ export CARGO_HOME="$tools/cargo" CARGO_TARGET_DIR="$tools/target" CARGO_BUILD_JO
 export npm_config_cache="$tools/npm" TMPDIR="$tools/tmp" CMAKE_BUILD_PARALLEL_LEVEL=4
 export PATH="$JAVA_HOME/bin:$PATH"
 (cd example && npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck)
-(cd example/android && ./gradlew --max-workers=4 :react-native-pdfview:testDebugUnitTest :app:assembleRelease)
+(cd example/android && ./gradlew --max-workers=4 :react-native-pdfview:testDebugUnitTest \
+  :app:assembleRelease :app:assembleReleaseAndroidTest)
 bash tests/apk.sh
 bash tests/abi.sh
 cargo test --locked -j4 --manifest-path ../flutter_pdfview_rust/rust/Cargo.toml -- --test-threads=4
 ```
 
-The APK is at `example/android/app/build/outputs/apk/release/app-release.apk`. Both local documents come from the existing Flutter example assets at build time. The Online tab uses a public revision of the same repository.
+Both local documents come from the existing Flutter example assets at build time. The Online tab uses a public revision of the same repository.
+
+### Instrumented phone test
+
+Use one unlocked arm64 phone with Android 8 or later, a portrait screen tall enough to show the first page gap, and network access for Online. The runner dispatches touch events directly to the example activity. It captures only that window with PixelCopy. Both APKs use the same test key and the app runs bundled release JavaScript.
+
+```sh
+out=example/android/app/build/outputs/apk
+adb install -r "$out/release/app-release.apk"
+adb install -r -t "$out/androidTest/release/app-release-androidTest.apk"
+adb shell am instrument -w dev.fpvtest.rnpdf.test/.ReaderInstrumentation
+adb logcat -d -s FPVRN:I '*:S'
+for shot in 3x pinch flings; do
+  adb pull "/sdcard/Android/data/dev.fpvtest.rnpdf/files/fpvrn-$shot.png" .
+done
+```
+
+Expect `FPVRN PASS`. The test checks taps, gaps, page buttons, zoom, 14 flings each way, rapid tab changes and Online. It logs total frame durations, the share over 16.7 ms, p50/p90/p99 and dropped metric reports. Each zoom trace records the scale at each window draw and the time from release or the final animation frame to the first draw with all visible tiles ready. The two PSS samples bracket the flings. They include the app and instrumentation in the same process.
+
+Both readers reuse earlier sharp tiles above the fitted preview while zoom changes. They request a fresh scale after a 120 ms pause, a factor of 1.5 in either direction, or the end of motion. The 512 px detail tiles and previews share a 48 MiB image cache per reader. Two in-flight renders can each use up to 8 MiB of additional pixels.
 
 ## iOS
 
@@ -73,7 +93,7 @@ cd example/ios
 pod install
 xcodebuild -workspace PdfExample.xcworkspace -scheme PdfExample -configuration Release \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$tools/derived-data" \
-  -jobs 4 ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+  -jobs 4 ARCHS=arm64 CODE_SIGNING_ALLOWED=NO EXTRA_PACKAGER_ARGS='--max-workers 4' build
 ```
 
-The iOS app build and simulator interaction remain unverified. The Mac host test does not exercise UIKit, CocoaPods linkage or the Objective-C++ bridge.
+The release app is under `$tools/derived-data/Build/Products/Release-iphonesimulator/PdfExample.app`. Its bundle identifier is `dev.fpvtest.rnpdf`. The simulator run covered all three documents, coordinate and gap taps, text extraction, navigation, pinch, double tap, zoom buttons and scrolling.
