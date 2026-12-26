@@ -47,9 +47,14 @@ struct Tile: Hashable {
     var bytes: Int { width * height * 4 }
     static let budget = 48 * 1024 * 1024
 
+    var region: CGRect {
+        CGRect(x: CGFloat(x) / scale, y: CGFloat(y) / scale,
+               width: CGFloat(width) / scale, height: CGFloat(height) / scale)
+    }
+
     static func plan(layout: PageLayout, pages: [CGSize], visible: [Int], viewport: CGRect,
-                     density: CGFloat, zoom: CGFloat, settled: Bool) -> [Tile] {
-        let edge = 1024
+                     density: CGFloat, zoom: CGFloat) -> [Tile] {
+        let edge = 512
         var remaining = budget
         var tiles = [Tile]()
         var details = [Int]()
@@ -64,11 +69,11 @@ struct Tile: Hashable {
             let fit = layout.size.width * density / size.width
             let width = ceil(size.width * fit)
             let height = ceil(size.height * fit)
-            let whole = max(width, height) <= 4096 && width * height <= CGFloat(2 * edge * edge)
+            let whole = max(width, height) <= 4096 && width * height <= 2 * 1024 * 1024
             let scale = whole ? fit : min(fit, 768 / max(size.width, size.height))
             add(Tile(page: index, scale: scale, x: 0, y: 0,
                      width: pixels(size.width * scale), height: pixels(size.height * scale), preview: true))
-            if settled && fit * zoom > scale { details.append(index) }
+            if fit * zoom > scale { details.append(index) }
         }
         for index in details {
             let frame = layout.frames[index]

@@ -30,13 +30,15 @@ final class PageRenderer {
     var onImage: (() -> Void)?
     var onFailure: ((PdfFailure) -> Void)?
     private(set) var document: Document?
-    private(set) var wanted = [Tile]()
+    private(set) var layers = [Tile]()
+    private var wanted = [Tile]()
+    private var zooming = false
     private var pinned = Set<Tile>()
     private var jobs = [Tile: Task<Void, Never>]()
     private var failed = Set<Tile>()
     private var reported = Set<Int>()
     private var cache = [Tile: Entry]()
-    private var bytes = 0
+    private(set) var bytes = 0
     private var clock: UInt64 = 0
     private var order: UInt32 = 0
 
@@ -49,14 +51,27 @@ final class PageRenderer {
         order = 0
     }
 
-    func update(_ tiles: [Tile]) {
+    func update(_ tiles: [Tile], zooming: Bool = false) {
+        self.zooming = zooming
         wanted = tiles
         pinned = Set(tiles)
         failed.formIntersection(pinned)
         for (tile, work) in jobs where !pinned.contains(tile) { work.cancel() }
         clock &+= 1
-        for tile in tiles { cache[tile]?.used = clock }
+        selectLayers()
+        for tile in layers { cache[tile]?.used = clock }
         pump()
+    }
+
+    private func selectLayers() {
+        let pending = wanted.filter { cache[$0] == nil || zooming }
+        layers = cache.keys.filter { tile in
+            pinned.contains(tile) || pending.contains { $0.page == tile.page && tile.region.intersects($0.region) }
+        }.sorted { a, b in
+            if a.preview != b.preview { return a.preview }
+            if !zooming && pinned.contains(a) != pinned.contains(b) { return pinned.contains(b) }
+            return a.scale < b.scale
+        }
     }
 
     func image(for tile: Tile) -> CGImage? { cache[tile]?.image }
@@ -87,15 +102,17 @@ final class PageRenderer {
             failed.insert(tile)
             if reported.insert(tile.page).inserted { onFailure?(.from(error)) }
         case .success(let image):
-            while bytes + tile.bytes > Tile.budget {
-                let victim = cache.keys.filter { !pinned.contains($0) }
-                    .min { cache[$0]!.used < cache[$1]!.used }
-                guard let victim else { return }
-                cache[victim] = nil
-                bytes -= victim.bytes
-            }
             cache[tile] = Entry(image: image, used: clock)
             bytes += tile.bytes
+            selectLayers()
+            while bytes > Tile.budget {
+                let victim = cache.keys.filter { !pinned.contains($0) && !layers.contains($0) }
+                    .min { cache[$0]!.used < cache[$1]!.used } ?? layers.first { !pinned.contains($0) }
+                guard let victim else { return }
+                cache[victim] = nil
+                layers.removeAll { $0 == victim }
+                bytes -= victim.bytes
+            }
             onImage?()
         }
     }

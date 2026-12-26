@@ -35,9 +35,9 @@ struct EngineTests {
         let visible = layout.visible(in: rect)
         precondition(visible == [0])
         let tiles = Tile.plan(layout: layout, pages: doc.pages, visible: visible, viewport: rect,
-                              density: 2, zoom: 3, settled: true)
-        precondition(tiles.count == 3 && tiles.first!.preview)
-        precondition(tiles[1].width == 1024 && tiles[2].y == 1024)
+                              density: 2, zoom: 3)
+        precondition(tiles.count == 7 && tiles.first!.preview)
+        precondition(tiles[1].width == 512 && tiles[3].y == 512)
         precondition(tiles.reduce(0) { $0 + $1.bytes } <= Tile.budget)
         let renderer = PageRenderer()
         renderer.reset(doc)
@@ -52,6 +52,18 @@ struct EngineTests {
             let image = renderer.image(for: tile)!
             precondition(image.width == tile.width && image.height == tile.height)
         }
+        let next = Tile.plan(layout: layout, pages: doc.pages, visible: visible, viewport: rect,
+                             density: 2, zoom: 3.2)
+        renderer.update(next, zooming: true)
+        precondition(tiles.allSatisfy { renderer.layers.contains($0) })
+        renderer.update(next)
+        precondition(tiles.allSatisfy { renderer.layers.contains($0) })
+        for _ in 0..<500 {
+            if next.allSatisfy({ renderer.image(for: $0) != nil }) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        precondition(Set(renderer.layers) == Set(next))
+        precondition(renderer.bytes <= Tile.budget)
         renderer.reset(nil)
         precondition(renderer.image(for: tiles[0]) == nil)
         if CommandLine.arguments.count > 1 {

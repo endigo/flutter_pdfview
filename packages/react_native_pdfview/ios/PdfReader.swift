@@ -5,6 +5,15 @@ private final class PageCanvas: UIView {
     override func draw(_ rect: CGRect) { paint?() }
 }
 
+private final class TouchObserver: UIGestureRecognizer {
+    var onDown: (() -> Void)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onDown?()
+        state = .failed
+    }
+}
+
 @objc(FPVReader)
 public final class PdfReader: UIView, UIScrollViewDelegate {
     @objc public var onLoad: ((Int) -> Void)?
@@ -31,13 +40,28 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     private var pinnedPage: Int?
     private var changing = false
     private var pinching = false
+    private var animation: CADisplayLink?
+    private var startTime: CFTimeInterval = 0
+    private var startZoom: CGFloat = 1
+    private var anchor = CGPoint.zero
+    private var focus = CGPoint.zero
+    private var renderZoom: CGFloat = 1
+    private var previousZoom: CGFloat = 1
+    private var settle: DispatchWorkItem?
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = true
         scroll.delegate = self
         scroll.contentInsetAdjustmentBehavior = .never
-        scroll.bouncesZoom = false
+        scroll.bouncesZoom = true
+        let observer = TouchObserver(target: nil, action: nil)
+        observer.onDown = { [weak self] in
+            guard let self, self.animation != nil else { return }
+            self.stopZoom()
+            self.refresh()
+        }
+        scroll.addGestureRecognizer(observer)
         scroll.addSubview(surface)
         addSubview(scroll)
         canvas.isUserInteractionEnabled = false
@@ -112,6 +136,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     }
 
     private func clear() {
+        stopZoom()
         opening?.cancel()
         opening = nil
         renderer.reset(nil)
@@ -131,13 +156,19 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { renderer.update([]) } else { refresh() }
+        if window == nil {
+            stopZoom()
+            renderer.update([])
+        } else {
+            refresh()
+        }
     }
 
     private var viewport: CGRect { surface.convert(scroll.bounds, from: scroll) }
 
     private func rebuild() {
         guard let document = renderer.document, !bounds.isEmpty else { return }
+        stopZoom()
         changing = true
         let old = layout
         let previous = viewport
@@ -195,6 +226,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
 
     @objc(goToPage:)
     public func go(to page: Int) {
+        stopZoom()
         pendingPage = page
         position(page: page)
         refresh()
@@ -205,17 +237,38 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         zoom(to: value, at: CGPoint(x: bounds.midX, y: bounds.midY))
     }
 
+    private func stopZoom() {
+        animation?.invalidate()
+        animation = nil
+        settle?.cancel()
+        settle = nil
+    }
+
     private func zoom(to value: CGFloat, at focus: CGPoint) {
         guard value.isFinite else { return }
+        stopZoom()
         targetZoom = max(minimum, min(maximum, value))
-        guard layout != nil else { return }
-        let anchor = surface.convert(focus, from: self)
-        changing = true
+        guard layout != nil, window != nil, scroll.zoomScale != targetZoom else { return refresh() }
+        scroll.setContentOffset(scroll.contentOffset, animated: false)
         pinnedPage = nil
-        scroll.zoomScale = targetZoom
+        self.focus = focus
+        anchor = surface.convert(focus, from: self)
+        startZoom = scroll.zoomScale
+        startTime = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(advanceZoom(_:)))
+        animation = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func advanceZoom(_ link: CADisplayLink) {
+        let t = CGFloat(min(1, max(0, (link.targetTimestamp - startTime) / 0.2)))
+        let eased = t * t * (3 - 2 * t)
+        changing = true
+        scroll.zoomScale = t == 1 ? targetZoom : startZoom * pow(targetZoom / startZoom, eased)
         centerContent()
         place(anchor, at: focus)
         changing = false
+        if t == 1 { stopZoom() }
         refresh()
     }
 
@@ -232,6 +285,10 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     public func viewForZooming(in scrollView: UIScrollView) -> UIView? { surface }
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { pinnedPage = nil }
     public func scrollViewDidScroll(_ scrollView: UIScrollView) { refresh() }
+    public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { canvas.setNeedsDisplay() }
+    public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { canvas.setNeedsDisplay() }
+    }
 
     public func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
         if !changing {
@@ -249,6 +306,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     }
 
     public func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        guard !changing else { return }
         pinching = false
         refresh()
     }
@@ -265,27 +323,52 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
             onPageChanged?(current)
         }
         let priority = visible.sorted { $0 == current && $1 != current }
-        renderer.update(Tile.plan(layout: layout, pages: document.pages, visible: priority, viewport: area,
-                                  density: canvas.contentScaleFactor, zoom: scroll.zoomScale, settled: !pinching))
+        let zoom = scroll.zoomScale
+        if !pinching && animation == nil {
+            settle?.cancel()
+            settle = nil
+            renderZoom = zoom
+        } else if previousZoom != zoom {
+            if zoom >= renderZoom * 1.5 || zoom * 1.5 <= renderZoom { renderZoom = zoom }
+            if pinching {
+                settle?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    self?.renderZoom = zoom
+                    self?.refresh()
+                }
+                settle = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+            }
+        }
+        previousZoom = zoom
+        let tiles = Tile.plan(layout: layout, pages: document.pages, visible: priority, viewport: area,
+                              density: canvas.contentScaleFactor, zoom: renderZoom)
+        renderer.update(tiles, zooming: renderZoom != zoom)
         canvas.setNeedsDisplay()
     }
 
     private func paint() {
-        guard let layout, let context = UIGraphicsGetCurrentContext() else { return }
+        guard let layout, let document = renderer.document, let context = UIGraphicsGetCurrentContext() else { return }
         let density = canvas.contentScaleFactor
+        let moving = pinching || animation != nil || scroll.isDragging || scroll.isDecelerating
+        context.setShouldAntialias(false)
         for page in visible {
             var rect = surface.convert(layout.frames[page], to: canvas)
-            rect.origin.x = (rect.minX * density).rounded() / density
-            rect.origin.y = (rect.minY * density).rounded() / density
+            if !moving {
+                rect.origin.x = (rect.minX * density).rounded() / density
+                rect.origin.y = (rect.minY * density).rounded() / density
+            }
             context.saveGState()
             context.clip(to: rect)
             context.setFillColor(UIColor.white.cgColor)
             context.fill(rect)
-            for tile in renderer.wanted where tile.page == page {
+            let scale = rect.width / document.pages[page].width
+            for tile in renderer.layers where tile.page == page {
                 guard let image = renderer.image(for: tile) else { continue }
+                let ratio = scale / tile.scale
                 let dest = tile.preview ? rect : CGRect(
-                    x: rect.minX + CGFloat(tile.x) / density, y: rect.minY + CGFloat(tile.y) / density,
-                    width: CGFloat(tile.width) / density, height: CGFloat(tile.height) / density)
+                    x: rect.minX + CGFloat(tile.x) * ratio, y: rect.minY + CGFloat(tile.y) * ratio,
+                    width: CGFloat(tile.width) * ratio, height: CGFloat(tile.height) * ratio)
                 UIImage(cgImage: image).draw(in: dest)
             }
             context.restoreGState()
