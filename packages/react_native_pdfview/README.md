@@ -1,0 +1,79 @@
+# react-native-pdfview
+
+Private React Native 0.89.1 prototype for the New Architecture. Both native views call the adjacent [Rust engine](../flutter_pdfview_rust/rust) through ABI v4. Keep the monorepo layout. The example consumes this directory through a local npm dependency.
+
+## API
+
+```tsx
+import {useRef} from 'react';
+import {PdfView, getPageText, type PdfViewRef} from 'react-native-pdfview';
+
+function Reader({source}: {source: string}) {
+  const pdf = useRef<PdfViewRef>(null);
+  return (
+    <PdfView
+      ref={pdf}
+      style={{flex: 1}}
+      source={source}
+      page={0}
+      spacing={8}
+      minZoom={1}
+      maxZoom={4}
+      backgroundColor="#d8deda"
+      onLoad={({pageCount}) => console.log(pageCount)}
+      onPageChanged={({page}) => console.log(page)}
+      onTap={({page, x, y}) => console.log(page, x, y)}
+      onError={({code, message}) => console.warn(code, message)}
+    />
+  );
+}
+```
+
+- Page indices are zero-based. Changing `page` jumps once. Reading by touch does not require mirroring the current index back into props. A jump outside the document clamps to the nearest end.
+- `pdf.current?.setPage(2)` goes to the third page. `pdf.current?.setZoom(3)` zooms around the center. Zoom 1 fits each page to the width. Spacing uses layout units at zoom 1 and scales with the document.
+- A tap reports PDF points from the top left of the rotated crop box. Gaps and double taps do not emit a single tap.
+- Use an app-readable path, a local `file:` URI, or an HTTP(S) URL. Plain HTTP requires the host's transport policy to allow it. The example also accepts `asset:///demo.pdf` for a packaged asset. Remote documents finish downloading before open.
+- Pass `password` as a string. To retry, change it without changing the source. A missing password differs from an empty one. Remount the view to reopen a changed file or retry a failed download at the same URL.
+- `await getPageText(source, 0)` returns a string. Each call opens a separate snapshot, downloads again for URLs, and supports documents that open without a password. It does no OCR.
+- Errors use `invalid`, `passwordMissing`, `passwordIncorrect`, `unsupportedEncryption`, `argument`, `tooLarge`, `file`, `network`, `memory` or `internal`. Text errors reject the promise with a `code`.
+
+## Build and check Android
+
+Use Node 22.13+ on the 22 line, Java 17, Rust 1.92+ with the `aarch64-linux-android` target, Android SDK platform 37.0, build tools 37.0.0, CMake 3.22.1 and NDK 28.2.13676358. The build targets arm64-v8a. The Gradle task builds the engine with Cargo and the JNI bridge with the NDK compiler. The APK bundles Hermes bytecode and uses the local debug signing key for testing.
+
+From this package on the prepared Mac, run the following in one shell.
+
+```sh
+tools="$(cd ../../.. && pwd)/tools"
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+export ANDROID_HOME="$tools/android-sdk" ANDROID_USER_HOME="$tools/android-user"
+export ANDROID_SDK_ROOT="$ANDROID_HOME" GRADLE_USER_HOME="$tools/gradle"
+export CARGO_HOME="$tools/cargo" CARGO_TARGET_DIR="$tools/target" CARGO_BUILD_JOBS=4
+export npm_config_cache="$tools/npm" TMPDIR="$tools/tmp" CMAKE_BUILD_PARALLEL_LEVEL=4
+export PATH="$JAVA_HOME/bin:$PATH"
+(cd example && npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck)
+(cd example/android && ./gradlew --max-workers=4 :react-native-pdfview:testDebugUnitTest :app:assembleRelease)
+bash tests/apk.sh
+bash tests/abi.sh
+cargo test --locked -j4 --manifest-path ../flutter_pdfview_rust/rust/Cargo.toml -- --test-threads=4
+```
+
+The APK is at `example/android/app/build/outputs/apk/release/app-release.apk`. Both local documents come from the existing Flutter example assets at build time. The Online tab uses a public revision of the same repository.
+
+## iOS
+
+The Swift engine, tiling and scheduling tests can run on macOS with the standalone Command Line Tools via `bash tests/swift.sh`. An optional first argument supplies a URL to the six-page outline fixture.
+
+The following simulator build needs a licensed Xcode, an installed simulator runtime, CocoaPods and the matching Rust target in a local toolchain. Use `aarch64-apple-ios-sim` on Apple silicon. The pod's build phase compiles the Rust archive for each requested architecture. Use `aarch64-apple-ios` for a physical device.
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export CP_HOME_DIR="$tools/cocoapods" CP_CACHE_DIR="$tools/pod-cache" COCOAPODS_DISABLE_STATS=true
+cd example/ios
+pod install
+xcodebuild -workspace PdfExample.xcworkspace -scheme PdfExample -configuration Release \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$tools/derived-data" \
+  -jobs 4 ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+```
+
+The iOS app build and simulator interaction remain unverified. The Mac host test does not exercise UIKit, CocoaPods linkage or the Objective-C++ bridge.
