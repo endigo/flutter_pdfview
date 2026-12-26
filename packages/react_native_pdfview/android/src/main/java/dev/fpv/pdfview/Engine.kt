@@ -1,7 +1,7 @@
 package dev.fpv.pdfview
 
 import android.graphics.Bitmap
-import org.json.JSONObject
+import android.util.JsonReader
 import java.io.Closeable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -53,8 +53,15 @@ internal class Document(val handle: Int, val pages: List<PageSize>) : Closeable 
     fun text(page: Int): String {
         val status = intArrayOf(-100)
         val bytes = Engine.text(handle, page, status)
-        checked(if (bytes == null) status[0] else 0)
-        return JSONObject(checkNotNull(bytes).decodeToString()).getString("text")
+        if (bytes == null) checked(status[0])
+        JsonReader(checkNotNull(bytes).inputStream().reader()).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() == "text") return reader.nextString()
+                reader.skipValue()
+            }
+        }
+        throw PdfFailure("internal", "Missing text result")
     }
 
     companion object {

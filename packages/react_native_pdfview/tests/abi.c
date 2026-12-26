@@ -26,8 +26,20 @@ static void *read_text(void *handle) {
 
 int main(int argc, char **argv) {
     assert(argc == 3 && fpv_abi_version() == 4);
-    int id = snapshot(argv[1]);
-    assert(unlink(argv[1]) == 0);
+    char copy[] = "sample.XXXXXX";
+    int fd = mkstemp(copy);
+    assert(fd >= 0);
+    FILE *source = fopen(argv[1], "rb");
+    assert(source);
+    uint8_t buffer[4096];
+    size_t size;
+    while ((size = fread(buffer, 1, sizeof buffer, source)) > 0)
+        assert(write(fd, buffer, size) == (ssize_t)size);
+    assert(feof(source));
+    fclose(source);
+    close(fd);
+    int id = snapshot(copy);
+    assert(unlink(copy) == 0);
     int doc = fpv_open_snapshot(id, NULL, 0);
     fpv_close(id);
     assert(fpv_page_count(doc) == 3);
