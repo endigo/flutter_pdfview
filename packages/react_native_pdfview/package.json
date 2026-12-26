@@ -18,8 +18,11 @@
       "javaPackageName": "dev.fpv.pdfview"
     },
     "ios": {
-      "componentProvider": {
-        "RNEnginePdfView": "RNEnginePdfView"
+      "components": {
+        "RNEnginePdfView": {"className": "RNEnginePdfView"}
+      },
+      "modules": {
+        "NativePdfText": {"className": "RNPdfText"}
       }
     }
   }
