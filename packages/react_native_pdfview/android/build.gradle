@@ -1,0 +1,28 @@
+apply plugin: "com.android.library"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+android {
+    namespace "dev.fpv.pdfview"
+    compileSdk rootProject.ext.compileSdkVersion
+    ndkVersion rootProject.ext.ndkVersion
+    defaultConfig {
+        minSdk 24
+        consumerProguardFiles "consumer-rules.pro"
+    }
+    sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir("engine").get().asFile
+}
+
+def engine = file("../../flutter_pdfview_rust/rust")
+def buildEngine = tasks.register("buildEngine", Exec) {
+    inputs.files(fileTree(engine) { include "src/**", "include/**", "Cargo.*" },
+                 fileTree("src/main/cpp"), "build-engine.sh")
+    outputs.dir(layout.buildDirectory.dir("engine"))
+    commandLine "bash", "build-engine.sh", android.ndkVersion
+}
+preBuild.dependsOn buildEngine
+
+dependencies {
+    implementation "com.facebook.react:react-android"
+    testImplementation "junit:junit:4.13.2"
+}
