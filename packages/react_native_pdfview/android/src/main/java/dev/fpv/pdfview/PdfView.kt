@@ -3,16 +3,18 @@ package dev.fpv.pdfview
 import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
+import android.view.Choreographer
 import android.view.GestureDetector
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.OverScroller
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.events.Event
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -46,13 +48,30 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     private var lastRequested = 0
     private var targetPage = 0
     private var targetZoom = 1.0
-    private var pinching = false
-    private var multitouch = false
     private var flingX = 0.0
     private var flingY = 0.0
+    private var pinching = false
+    private var touching = false
+    private var lastPinch = 0L
+    private val touch = TouchTransform(ViewConfiguration.get(context).scaledTouchSlop.toDouble())
+    private var motion: ZoomMotion? = null
+    private var startNanos = 0L
+    private var renderZoom = 1.0
+    private var previousZoom = 1.0
+    private val settle = Runnable {
+        renderZoom = zoomLevel
+        refresh()
+    }
+
+    val zoomLevel get() = viewport?.zoom ?: 1.0
+    val scrollPosition get() = viewport?.y ?: 0.0
+    val isMoving get() = touching || motion != null || !scroller.isFinished
+    val isSharp get() = !isMoving && renderer.sharp
+
     private val gap get() = max(0f, spacing) * resources.displayMetrics.density.toDouble()
     private val minimum get() = max(0.1, minZoom)
-    private fun clamp(value: Double) = value.coerceIn(minimum, max(minimum, maxZoom))
+    private val maximum get() = max(minimum, maxZoom)
+    private fun clamp(value: Double) = value.coerceIn(minimum, maximum)
 
     private fun emit(name: String, fill: WritableMap.() -> Unit) {
         UIManagerHelper.getEventDispatcher(react)?.dispatchEvent(
@@ -80,7 +99,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             open(checkNotNull(input), secret)
         } else {
             if (viewport?.spacing != gap) layoutPages()
-            viewport?.let { if (it.zoom != clamp(it.zoom)) zoom(it.zoom) }
+            if (!touching && motion == null && zoomLevel != clamp(zoomLevel)) zoom(zoomLevel)
             if (lastRequested != requestedPage) {
                 lastRequested = requestedPage
                 jump(requestedPage)
@@ -112,7 +131,9 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
 
     private fun clear() {
         generation++
-        scroller.forceFinished(true)
+        touching = false
+        pinching = false
+        stopMotion()
         renderer.reset(null)
         pages = emptyList()
         viewport = null
@@ -131,7 +152,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
 
     private fun layoutPages() {
         if (pages.isEmpty() || width == 0 || height == 0) return
-        scroller.forceFinished(true)
+        stopMotion()
         val previous = viewport
         val view = Viewport(pages, width.toDouble(), height.toDouble(), gap)
         if (previous == null) {
@@ -145,18 +166,45 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     }
 
     fun jump(page: Int) {
-        scroller.forceFinished(true)
+        stopMotion()
         targetPage = page
         viewport?.jump(page)
         refresh()
     }
 
     fun zoom(value: Double) {
-        if (!value.isFinite()) return
+        if (value.isFinite()) animateZoom(clamp(value), width / 2.0, height / 2.0)
+    }
+
+    private fun stopMotion() {
         scroller.forceFinished(true)
-        targetZoom = clamp(value)
-        viewport?.zoomAt(targetZoom, width / 2.0, height / 2.0)
-        refresh()
+        if (motion != null) Choreographer.getInstance().removeFrameCallback(tick)
+        motion = null
+        main.removeCallbacks(settle)
+    }
+
+    private fun animateZoom(to: Double, x: Double, y: Double, spring: Boolean = false) {
+        stopMotion()
+        targetZoom = to
+        val view = viewport ?: return
+        if (view.zoom == to) {
+            refresh()
+            return
+        }
+        motion = ZoomMotion(view.zoom, to, x, y, spring)
+        startNanos = 0
+        Choreographer.getInstance().postFrameCallback(tick)
+    }
+
+    private val tick = object : Choreographer.FrameCallback {
+        override fun doFrame(time: Long) {
+            val view = viewport ?: return
+            val animation = motion ?: return
+            if (startNanos == 0L) startNanos = time
+            if (animation.step(view, (time - startNanos) / 1e6)) motion = null
+            else Choreographer.getInstance().postFrameCallback(this)
+            refresh()
+        }
     }
 
     private fun refresh() {
@@ -167,7 +215,16 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             lastPage = page
             emit("PageChanged") { putInt("page", page) }
         }
-        if (isAttachedToWindow) renderer.update(view, frames, !pinching)
+        if (!pinching && motion == null) {
+            main.removeCallbacks(settle)
+            renderZoom = view.zoom
+        } else if (view.zoom != previousZoom) {
+            if (view.zoom >= renderZoom * 1.5 || view.zoom * 1.5 <= renderZoom) renderZoom = view.zoom
+            main.removeCallbacks(settle)
+            if (pinching) main.postDelayed(settle, 120)
+        }
+        previousZoom = view.zoom
+        if (isAttachedToWindow) renderer.update(view, frames, renderZoom)
         invalidate()
     }
 
@@ -177,7 +234,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     }
 
     override fun onDetachedFromWindow() {
-        scroller.forceFinished(true)
+        stopMotion()
         renderer.stop()
         super.onDetachedFromWindow()
     }
@@ -185,54 +242,16 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     override fun onDraw(canvas: Canvas) {
         canvas.save()
         canvas.clipRect(0, 0, width, height)
-        renderer.draw(canvas, frames)
+        renderer.draw(canvas, frames, isMoving)
         canvas.restore()
     }
-
-    private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        private var focusX = 0.0
-        private var focusY = 0.0
-
-        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-            focusX = detector.focusX.toDouble()
-            focusY = detector.focusY.toDouble()
-            pinching = true
-            refresh()
-            return true
-        }
-
-        override fun onScale(detector: ScaleGestureDetector): Boolean {
-            val view = viewport ?: return false
-            val x = detector.focusX.toDouble()
-            val y = detector.focusY.toDouble()
-            view.zoomAt(clamp(view.zoom * detector.scaleFactor), focusX, focusY, x, y)
-            focusX = x
-            focusY = y
-            refresh()
-            return true
-        }
-
-        override fun onScaleEnd(detector: ScaleGestureDetector) {
-            pinching = false
-            refresh()
-        }
-    }).apply { isQuickScaleEnabled = false }
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
 
-        override fun onScroll(start: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
-            val view = viewport ?: return false
-            if (!pinching && e.pointerCount == 1) {
-                view.move(view.x + dx, view.y + dy)
-                refresh()
-            }
-            return true
-        }
-
         override fun onFling(start: MotionEvent?, e: MotionEvent, vx: Float, vy: Float): Boolean {
             val view = viewport ?: return false
-            if (multitouch) return false
+            if (e.eventTime - lastPinch < 100 || view.zoom != clamp(view.zoom)) return false
             flingX = view.x
             flingY = view.y
             scroller.fling(0, 0, -vx.roundToInt(), -vy.roundToInt(),
@@ -242,11 +261,11 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             return true
         }
 
-        override fun onDoubleTap(e: MotionEvent): Boolean {
+        override fun onDoubleTapEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked != MotionEvent.ACTION_UP || lastPinch >= e.downTime) return true
             val view = viewport ?: return false
             val next = if (view.zoom > minimum + 0.01) minimum else clamp(minimum * 2.5)
-            view.zoomAt(next, e.x.toDouble(), e.y.toDouble())
-            refresh()
+            animateZoom(next, e.x.toDouble(), e.y.toDouble())
             return true
         }
 
@@ -262,14 +281,50 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         }
     }).apply { setIsLongpressEnabled(false) }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            scroller.forceFinished(true)
-            parent?.requestDisallowInterceptTouchEvent(true)
-            multitouch = false
+    private fun track(event: MotionEvent) {
+        val view = viewport ?: return
+        val skip = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
+        val first = if (skip == 0) 1 else 0
+        val second = if (skip == first + 1) first + 2 else first + 1
+        var x = event.getX(first).toDouble()
+        var y = event.getY(first).toDouble()
+        var span = 0.0
+        pinching = second < event.pointerCount
+        if (pinching) {
+            val dx = event.getX(second) - x
+            val dy = event.getY(second) - y
+            span = max(1.0, hypot(dx, dy))
+            x += dx / 2
+            y += dy / 2
         }
-        if (event.pointerCount > 1) multitouch = true
-        pinch.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+            if (touch.move(view, minimum, maximum, x, y, span)) refresh()
+        } else {
+            lastPinch = event.eventTime
+            touch.rebase(x, y, span)
+            refresh()
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                stopMotion()
+                parent?.requestDisallowInterceptTouchEvent(true)
+                touching = true
+                lastPinch = 0
+                touch.begin(zoomLevel, minimum, maximum, event.x.toDouble(), event.y.toDouble())
+                refresh()
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_MOVE -> track(event)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                touching = false
+                pinching = false
+                if (zoomLevel != clamp(zoomLevel)) {
+                    animateZoom(clamp(zoomLevel), touch.focusX, touch.focusY, spring = true)
+                } else refresh()
+            }
+        }
         gestures.onTouchEvent(event)
         return true
     }

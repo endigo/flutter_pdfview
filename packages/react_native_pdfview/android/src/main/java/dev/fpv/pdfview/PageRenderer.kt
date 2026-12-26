@@ -18,20 +18,19 @@ internal class PageRenderer(
         @Volatile var cancelled = false
     }
 
-    private val cache = LinkedHashMap<Tile, Bitmap>(16, 0.75f, true)
+    private val cache = TileCache<Bitmap>()
     private val active = mutableMapOf<Tile, Job>()
     private val failed = mutableSetOf<Tile>()
     private val reported = mutableSetOf<Int>()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var bytes = 0
     private var order = 0
-    private var wanted = emptySet<Tile>()
+    private val wanted get() = cache.wanted
+    val sharp get() = cache.sharp
     private var document: Document? = null
 
     fun reset(next: Document?) {
         stop()
         cache.clear()
-        bytes = 0
         order = 0
         reported.clear()
         document?.close()
@@ -40,12 +39,12 @@ internal class PageRenderer(
 
     fun stop() {
         active.values.forEach { it.cancelled = true }
-        wanted = emptySet()
+        cache.stop()
         failed.clear()
     }
 
-    fun update(view: Viewport, frames: List<Frame>, settled: Boolean) {
-        wanted = Tiles.plan(view, frames, settled)
+    fun update(view: Viewport, frames: List<Frame>, renderZoom: Double) {
+        cache.update(view, frames, renderZoom)
         active.values.filter { it.tile !in wanted }.forEach { it.cancelled = true }
         failed.retainAll(wanted)
         pump()
@@ -85,16 +84,7 @@ internal class PageRenderer(
         val tile = job.tile
         active.remove(tile)
         if (!job.cancelled && error == null && image != null) {
-            cache[tile] = image
-            bytes += image.allocationByteCount
-            val entries = cache.entries.iterator()
-            while (bytes > Tiles.CACHE_BYTES && entries.hasNext()) {
-                val entry = entries.next()
-                if (entry.key !in wanted) {
-                    bytes -= entry.value.allocationByteCount
-                    entries.remove()
-                }
-            }
+            cache.put(tile, image)
             invalidate()
         } else {
             // Only unpublished bitmaps are safe to recycle on a hardware canvas.
@@ -107,22 +97,24 @@ internal class PageRenderer(
         pump()
     }
 
-    fun draw(canvas: Canvas, frames: List<Frame>) {
+    fun draw(canvas: Canvas, frames: List<Frame>, moving: Boolean) {
         for (frame in frames) {
-            val left = round(frame.left).toFloat()
-            val top = round(frame.top).toFloat()
-            val bounds = RectF(left, top, left + frame.width.toFloat(), top + frame.height.toFloat())
+            val left = if (moving) frame.left else round(frame.left)
+            val top = if (moving) frame.top else round(frame.top)
+            val bounds = RectF(left.toFloat(), top.toFloat(),
+                (left + frame.width).toFloat(), (top + frame.height).toFloat())
             canvas.save()
             canvas.clipRect(bounds)
             canvas.drawColor(Color.WHITE)
-            for (tile in wanted) {
+            for (tile in cache.layers) {
                 if (tile.page != frame.page) continue
                 val bitmap = cache[tile] ?: continue
-                if (tile.preview) {
-                    canvas.drawBitmap(bitmap, null, bounds, paint)
-                } else {
-                    canvas.drawBitmap(bitmap, left + tile.x, top + tile.y, null)
-                }
+                val ratio = frame.scale / tile.scale
+                val dest = if (tile.preview) bounds else RectF(
+                    (left + tile.x * ratio).toFloat(), (top + tile.y * ratio).toFloat(),
+                    (left + (tile.x + tile.width) * ratio).toFloat(),
+                    (top + (tile.y + tile.height) * ratio).toFloat())
+                canvas.drawBitmap(bitmap, null, dest, paint)
             }
             canvas.restore()
         }

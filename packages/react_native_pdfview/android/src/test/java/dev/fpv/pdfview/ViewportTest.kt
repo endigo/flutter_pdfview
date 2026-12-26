@@ -77,16 +77,16 @@ class ViewportTest {
     }
 
     @Test fun fittedPageIsKeptThroughoutPinchAndPan() {
-        val fitted = Tiles.plan(view, view.visible(), true).single()
+        val fitted = Tiles.plan(view, view.visible()).tiles.single()
         view.zoomAt(4.0, 450.0, 500.0)
-        assertEquals(setOf(fitted), Tiles.plan(view, view.visible(), false))
-        val sharp = Tiles.plan(view, view.visible(), true)
+        assertEquals(setOf(fitted), Tiles.plan(view, view.visible(), 1.0).tiles)
+        val sharp = Tiles.plan(view, view.visible()).tiles
         assertTrue(fitted in sharp)
         assertTrue(sharp.any { !it.preview && it.x == 1024 && it.y == 1024 })
         view.move(view.x + 10, view.y + 10)
-        assertEquals(sharp, Tiles.plan(view, view.visible(), true))
+        assertEquals(sharp, Tiles.plan(view, view.visible()).tiles)
         view.jump(2)
-        assertTrue(Tiles.plan(view, view.visible(), true).none { it in sharp })
+        assertTrue(Tiles.plan(view, view.visible()).tiles.none { it in sharp })
     }
 
     @Test fun randomVisibleCropsHaveNoHolesOverlapsOrInvisibleTiles() {
@@ -95,11 +95,11 @@ class ViewportTest {
             view.zoomAt(1.01 + random.nextDouble() * 8, 400.0, 400.0)
             view.move(random.nextDouble() * view.maxX, random.nextDouble() * view.maxY)
             val frames = view.visible()
-            val plan = Tiles.plan(view, frames, true)
+            val plan = Tiles.plan(view, frames).tiles
             for (frame in frames) {
                 val sharp = plan.filter { it.page == frame.page && !it.preview }
                 assertTrue(sharp.all {
-                    it.width in 1..1024 && it.height in 1..1024 &&
+                    it.width in 1..512 && it.height in 1..512 &&
                         frame.left + it.x < view.width && frame.left + it.x + it.width > 0 &&
                         frame.top + it.y < view.height && frame.top + it.y + it.height > 0
                 })
@@ -117,7 +117,11 @@ class ViewportTest {
 
     @Test fun hugePagesRespectBothBudgets() {
         val huge = Viewport(listOf(PageSize(2000.0, 4000.0)), 5000.0, 12000.0, 1.0)
-        val plan = Tiles.plan(huge, huge.visible(), true)
+        val plan = Tiles.plan(huge, huge.visible()).tiles
+        val cache = TileCache<Unit>()
+        cache.update(huge, huge.visible(), huge.zoom)
+        for (tile in plan) cache.put(tile, Unit)
+        assertFalse(cache.sharp)
         assertTrue(plan.first().preview)
         assertTrue(plan.first().height <= 768)
         assertTrue(plan.sumOf { it.bytes } <= Tiles.CACHE_BYTES)
@@ -125,9 +129,9 @@ class ViewportTest {
     }
 
     @Test fun edgeAlignedTilesDoNotSpillIntoTheNextBand() {
-        val square = Viewport(listOf(PageSize(256.0, 256.0)), 1024.0, 1024.0, 0.0)
-        square.zoomAt(3.0, 512.0, 512.0)
-        val tile = Tiles.plan(square, square.visible(), true).single { !it.preview }
-        assertEquals(Tile(0, 12.0, 1024, 1024, 1024, 1024, false), tile)
+        val square = Viewport(listOf(PageSize(256.0, 256.0)), 512.0, 512.0, 0.0)
+        square.zoomAt(3.0, 256.0, 256.0)
+        val tile = Tiles.plan(square, square.visible()).tiles.single { !it.preview }
+        assertEquals(Tile(0, 6.0, 512, 512, 512, 512, false), tile)
     }
 }
