@@ -1,0 +1,26 @@
+{
+  "name": "react-native-pdfview",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "main": "./src/index.tsx",
+  "react-native": "./src/index.tsx",
+  "types": "./src/index.tsx",
+  "peerDependencies": {
+    "react": ">=19.3.0",
+    "react-native": ">=0.89.0"
+  },
+  "codegenConfig": {
+    "name": "PdfViewSpec",
+    "type": "all",
+    "jsSrcsDir": "src",
+    "android": {
+      "javaPackageName": "dev.fpv.pdfview"
+    },
+    "ios": {
+      "componentProvider": {
+        "RNEnginePdfView": "RNEnginePdfView"
+      }
+    }
+  }
+}
