@@ -16,6 +16,8 @@ struct FPVDocumentFailure: Error {
     let error: FPVDocumentError
     let message: String
 
+    static let closed = FPVDocumentFailure(error: .invalidArgument, message: "The document is closed.")
+
     var flutterError: FlutterError {
         FlutterError(code: error.rawValue, message: message, details: nil)
     }

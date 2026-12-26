@@ -46,7 +46,9 @@ class PdfViewSettings {
     this.enableTextSelection,
     this.enableCopy,
     List<PdfAnnotation> annotations = const <PdfAnnotation>[],
+    List<String> selectionActions = const <String>[],
   }) : annotations = List<PdfAnnotation>.unmodifiable(annotations.map(_snapshot)),
+       selectionActions = List<String>.unmodifiable(selectionActions),
        assert(
          colorMode != PdfColorMode.system,
          'system must be resolved to light or dark before building settings',
@@ -153,6 +155,13 @@ class PdfViewSettings {
   /// seen as a difference.
   final List<PdfAnnotation> annotations;
 
+  /// The titles of the app's own actions, which the selection menu shows after
+  /// Copy and Select all, also when [enableCopy] is `false`.
+  ///
+  /// Choosing one reports its index and title through `PdfViewCallbacks.onSelectionAction`.
+  /// An implementation without a selection menu ignores them.
+  final List<String> selectionActions;
+
   /// Serializes settings into the creation-parameter wire format.
   Map<String, dynamic> toMap() {
     return <String, dynamic>{
@@ -185,6 +194,7 @@ class PdfViewSettings {
       'enableTextSelection': enableTextSelection,
       'enableCopy': enableCopy,
       'annotations': _annotationMaps,
+      'selectionActions': selectionActions,
     };
   }
 
@@ -267,6 +277,9 @@ class PdfViewSettings {
     }
     if (!listEquals(annotations, newSettings.annotations)) {
       updates['annotations'] = newSettings._annotationMaps;
+    }
+    if (!listEquals(selectionActions, newSettings.selectionActions)) {
+      updates['selectionActions'] = newSettings.selectionActions;
     }
     return updates;
   }

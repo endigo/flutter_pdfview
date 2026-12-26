@@ -125,6 +125,26 @@ public class ViewportMathTest {
         assertEquals(0f, ViewportMath.rowWidth(new float[0], 1, 8f), EPS);
     }
 
+    @Test
+    public void pageTop_isBelowTheTallestPageOfEachRowBefore() {
+        float[] heights = {500f, 600f, 700f, 400f, 300f};
+        assertEquals(0f, ViewportMath.pageTop(0, heights, 1, 8f), EPS);
+        assertEquals(500f + 8f + 600f + 8f, ViewportMath.pageTop(2, heights, 1, 8f), EPS);
+        assertEquals(0f, ViewportMath.pageTop(1, heights, 2, 8f), EPS);
+        assertEquals(600f + 8f, ViewportMath.pageTop(3, heights, 2, 8f), EPS);
+        assertEquals(600f + 8f + 700f + 8f, ViewportMath.pageTop(4, heights, 2, 8f), EPS);
+    }
+
+    @Test
+    public void pageLeft_centersPagesAndMovesNarrowOnesWithTheView() {
+        float[] widths = {400f, 200f};
+        assertEquals(50f, ViewportMath.pageLeft(0, widths, 1, 8f, 0f, 500f), EPS);
+        assertEquals(150f, ViewportMath.pageLeft(1, widths, 1, 8f, 100f, 300f), EPS);
+        assertEquals(100f, ViewportMath.pageLeft(1, widths, 1, 8f, 150f, 100f), EPS);
+        assertEquals(6f, ViewportMath.pageLeft(0, widths, 2, 8f, 0f, 620f), EPS);
+        assertEquals(6f + 408f, ViewportMath.pageLeft(1, widths, 2, 8f, 0f, 620f), EPS);
+    }
+
     /** Rows of 400 px with gaps of 8 px, scrolled by `offset` in a 1000 px view. */
     private static int currentPageOfPairs(float offset, Integer pinned) {
         int[] pages = {0, 1, 2, 3, 4, 5, 6};

@@ -65,11 +65,14 @@ class Rig {
 }
 
 void main() {
-  test('opening draws a fitted page only once', () async {
+  test('opening draws a fitted page once, on the web after a preview', () async {
     final Rig rig = Rig()..update(opening: true);
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request);
-    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [(0, 800, 1200)]);
+    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [
+      if (kIsWeb) (0, 512, 768),
+      (0, 800, 1200),
+    ]);
     rig.renderer.dispose();
   });
 
@@ -248,20 +251,22 @@ void main() {
     rig.renderer.dispose();
   });
 
-  test('adjacent pages start together and a jump replaces both queues', () async {
+  test('adjacent pages start on every free worker and a jump replaces the queues', () async {
     final Rig rig = Rig()..update();
     await rig.finish();
     final gate = rig.engine.renderGate = Completer<void>();
     rig.viewport.scrollTo(const ui.Offset(0, 2 * 608 + 450));
     rig.update();
     final tasks = rig.document.tasks;
-    expect(tasks.map((task) => task.request.pageIndex), [0, 2, 3]);
+    // The web has one worker.
+    const started = [0, 2, if (!kIsWeb) 3];
+    expect(tasks.map((task) => task.request.pageIndex), started);
     rig.viewport.scrollTo(const ui.Offset(0, 30));
     rig.update();
     expect(tasks.skip(1).every((task) => task.cancelled), isTrue);
     gate.complete();
     await rig.finish();
-    expect(tasks.map((task) => task.request.pageIndex), [0, 2, 3, 1]);
+    expect(tasks.map((task) => task.request.pageIndex), [...started, 1]);
     rig.renderer.dispose();
   });
 

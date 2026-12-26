@@ -1,8 +1,8 @@
 name: flutter_pdfview_android_pdfium
 description: >-
-  Opt-in Android implementation of flutter_pdfview built on AndroidPdfViewer
-  (PDFium), for horizontal paging and Android 5.0-8.1 support.
-version: 1.2.1
+  Deprecated, use flutter_pdfview_android_rust instead. The PDFium engine of
+  flutter_pdfview 1.x for Android, still useful for Android 5 and 6.
+version: 1.2.2
 homepage: https://github.com/endigo/flutter_pdfview
 repository: https://github.com/endigo/flutter_pdfview
 issue_tracker: https://github.com/endigo/flutter_pdfview/issues

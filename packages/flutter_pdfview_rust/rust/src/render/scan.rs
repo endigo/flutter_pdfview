@@ -1,6 +1,6 @@
 //! Cache the images of one page by paint order. The same XObject can be
 //! painted with different colors, transfer functions and transforms.
-mod crop;
+mod copy;
 #[cfg(not(target_arch = "wasm32"))]
 mod store;
 #[cfg(not(target_arch = "wasm32"))]
@@ -10,10 +10,15 @@ use std::sync::Arc;
 
 use hayro::hayro_interpret::{
     BlendMode, CacheKey, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageData,
-    ImageDrawProps, InterpreterCache, Paint, RectExt, SoftMask, font::GlyphRun, interpret_page,
-    util::x_y_advances,
+    ImageDrawProps, InterpreterCache, LumaData, Paint, RectExt, RgbData, SoftMask, font::GlyphRun,
+    interpret_page, util::x_y_advances,
 };
-use hayro::hayro_syntax::{Filter, content::ops::TypedInstruction, object::Name, page::Page};
+use hayro::hayro_syntax::{
+    Filter,
+    content::ops::TypedInstruction,
+    object::{Name, Stream},
+    page::Page,
+};
 use hayro::kurbo::{Affine, BezPath, Rect};
 use hayro::vello_cpu::{
     ImageSource, PixelMetadata, Pixmap, RenderContext,
@@ -24,11 +29,16 @@ use pic_scale::{ImageSize, ImageStore, ImageStoreMut, Resampling, ResamplingFunc
 // A 300 dpi A4 page fits as RGBA, or as RGB plus a phone-width resample.
 const MAX_BYTES: usize = 36 << 20;
 const MAX_LAYERS: usize = 256;
+/// An image as RGBA from which its decoding outweighs a thread.
+#[cfg(not(target_arch = "wasm32"))]
+const LARGE_IMAGE: usize = 1 << 20;
 const PIXEL_BUDGET: usize = MAX_BYTES - MAX_LAYERS * size_of::<Layer>();
 
 #[derive(Default)]
 pub(super) struct Scan<'a> {
     layers: Vec<Layer>,
+    /// Whether the samples of all images fit in the cache.
+    keeps_samples: bool,
     fonts_and_colors: InterpreterCache<'a>,
 }
 
@@ -64,7 +74,12 @@ impl<'a> Scan<'a> {
                 _ => {}
             }
         }
-        Some(Self::default())
+        Some(Self {
+            keeps_samples: images(page).fold(0, |total: usize, image| {
+                total.saturating_add(native_bytes(&image))
+            }) <= PIXEL_BUDGET,
+            ..Self::default()
+        })
     }
 
     pub(super) fn draw(
@@ -73,16 +88,14 @@ impl<'a> Scan<'a> {
         width: u16,
         height: u16,
         transform: Affine,
-    ) -> Option<Pixmap> {
+        out: &mut [u8],
+    ) -> Option<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.has_images_for_two_threads(page) {
+            self.prepare_on_two_threads(page, width, height, transform);
+        }
         let mut ctx = RenderContext::new(width, height);
         let target = Rect::new(0., 0., width.into(), height.into());
-        let mut state = Context::new(
-            transform,
-            target,
-            &self.fonts_and_colors,
-            page.xref(),
-            crate::fonts::settings().clone(),
-        );
         // Match the crop tolerance in hayro::render_into.
         let crop = page.intersected_crop_box().to_kurbo();
         let page_bounds = transform.transform_rect_bbox(crop);
@@ -102,42 +115,146 @@ impl<'a> Scan<'a> {
             target
         };
         let mut device = ImageDevice {
-            can_crop: self.layers.len() == 1 && (!clip || page_bounds.contains_rect(interior)),
+            can_copy: self.layers.len() < 2
+                && (!clip || inflate(page_bounds).contains_rect(interior)),
             interior,
-            crop: None,
+            alone: None,
             layers: &mut self.layers,
             ctx: &mut ctx,
             target,
             next: 0,
-            remaining: PIXEL_BUDGET,
+            keeps_samples: self.keeps_samples,
             supported: true,
+            only_prepare: None,
         };
-        interpret_page(page, &mut state, &mut device);
+        device.interpret(page, transform, &self.fonts_and_colors);
+        let copied = device.copy_alone(clip, out);
         if !device.supported || device.next == 0 {
             return None;
         }
         if clip {
             device.ctx.pop_clip();
         }
-        if let Some(mut pixels) = device.crop {
-            if clip {
-                let first = crop::last_band(height);
-                let last = super::rasterize_rows(ctx, first, height - first);
-                let start = usize::from(width) * 4 * usize::from(first);
-                pixels.data_as_u8_slice_mut()[start..].copy_from_slice(last.data_as_u8_slice());
-            }
-            return Some(pixels);
+        if copied.is_none() {
+            super::rasterize_into(ctx, 0, out);
+        } else if clip {
+            let first = copy::last_band(height);
+            let start = usize::from(width) * 4 * usize::from(first);
+            super::rasterize_into(ctx, first, &mut out[start..]);
         }
-        Some(super::rasterize(ctx))
+        Some(())
     }
+}
+
+fn images<'a>(page: &'a Page<'_>) -> impl Iterator<Item = Stream<'a>> {
+    let objects = &page.resources().x_objects;
+    objects.keys().filter_map(|name| objects.get(name))
+}
+
+/// The size of an image as RGBA.
+fn native_bytes(image: &Stream<'_>) -> usize {
+    let number = |key: &[u8]| image.dict().get::<u32>(key).unwrap_or_default() as usize;
+    let pixels = number(b"Width").saturating_mul(number(b"Height"));
+    pixels.saturating_mul(4)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> Scan<'a> {
+    fn has_images_for_two_threads(&self, page: &Page<'_>) -> bool {
+        let is_ready = |layer: &Layer| layer.bytes() > 0;
+        if !self.layers.is_empty() && self.layers.iter().all(is_ready) {
+            return false;
+        }
+        // A JPEG 2000 decoder needs many times the memory of its samples.
+        let is_jpx = |image: Stream<'_>| image.filters().contains(&Filter::JpxDecode);
+        let sizes = || images(page).map(|image| native_bytes(&image));
+        sizes().filter(|&size| size >= LARGE_IMAGE).count() > 1
+            && (self.keeps_samples || sizes().all(|size| size <= PIXEL_BUDGET / 4))
+            && !images(page).any(is_jpx)
+    }
+
+    fn prepare_on_two_threads(
+        &mut self,
+        page: &Page<'a>,
+        width: u16,
+        height: u16,
+        transform: Affine,
+    ) {
+        let prepare = |layers: &mut Vec<Layer>, cache: &InterpreterCache<'a>, turn| {
+            let target = Rect::new(0., 0., width.into(), height.into());
+            let mut device = ImageDevice {
+                layers,
+                ctx: &mut RenderContext::new(width, height),
+                target,
+                next: 0,
+                keeps_samples: self.keeps_samples,
+                supported: true,
+                can_copy: false,
+                interior: target,
+                alone: None,
+                only_prepare: Some(turn),
+            };
+            device.interpret(page, transform, cache);
+        };
+        let mut others: Vec<Layer> = Vec::with_capacity(self.layers.len());
+        for (index, layer) in self.layers.iter_mut().enumerate() {
+            let empty = Layer::new(layer.key);
+            others.push(if index % 2 == 1 {
+                std::mem::replace(layer, empty)
+            } else {
+                empty
+            });
+        }
+        std::thread::scope(|scope| {
+            let helper = super::worker::thread().spawn_scoped(scope, || {
+                prepare(&mut others, &InterpreterCache::new(), 1);
+            });
+            prepare(&mut self.layers, &self.fonts_and_colors, 0);
+            super::finish(helper);
+        });
+        for (layer, other) in self.layers.iter_mut().zip(others).skip(1).step_by(2) {
+            *layer = other;
+        }
+    }
+}
+
+/// Allows for the rounding of a page that was scaled to fit whole pixels.
+fn inflate(rect: Rect) -> Rect {
+    rect.inflate(1. / 1024., 1. / 1024.)
 }
 
 struct Layer {
     key: u128,
+    source: Source,
     samples: Option<ImageData>,
+    /// The samples at the size of the last draw, until Vello needs a pixmap.
+    scaled: Option<ImageData>,
     image: Option<Arc<Pixmap>>,
     interpolate: bool,
     ink: Option<[u8; 3]>,
+}
+
+/// The size of the decoded samples, which JPEG 2000 can halve repeatedly.
+#[derive(Clone, Copy, Default)]
+struct Source {
+    halvings: u32,
+    width: u32,
+    height: u32,
+    scale: (f32, f32),
+}
+
+/// Where the scaled samples go.
+#[derive(Clone, Copy)]
+struct Placement {
+    transform: Affine,
+    width: u16,
+    height: u16,
+}
+
+impl Placement {
+    fn bounds(&self) -> Rect {
+        Rect::new(0., 0., self.width.into(), self.height.into())
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -163,25 +280,68 @@ fn discard_samples(bytes: &mut [u8]) {
 #[cfg(target_os = "android")]
 impl Drop for Layer {
     fn drop(&mut self) {
-        match &mut self.samples {
-            Some(ImageData::Rgb(rgb)) => discard_samples(&mut rgb.data),
-            Some(ImageData::Luma(gray)) => discard_samples(&mut gray.data),
-            None => {}
+        for samples in [&mut self.samples, &mut self.scaled].into_iter().flatten() {
+            match samples {
+                ImageData::Rgb(rgb) => discard_samples(&mut rgb.data),
+                ImageData::Luma(gray) => discard_samples(&mut gray.data),
+            }
         }
     }
 }
 
+fn size(samples: &ImageData) -> usize {
+    match samples {
+        ImageData::Rgb(rgb) => rgb.data.capacity(),
+        ImageData::Luma(gray) => gray.data.capacity(),
+    }
+}
+
 impl Layer {
-    fn draw(
-        &mut self,
-        ctx: &mut RenderContext,
-        image: Image<'_, '_>,
-        transform: Affine,
-    ) -> Option<()> {
-        let (placement, image) = self.prepare(image, transform)?;
-        let bounds = Rect::new(0., 0., image.width().into(), image.height().into());
-        self.paint(ctx, image, placement, bounds, Extend::Pad);
+    fn new(key: u128) -> Self {
+        Self {
+            key,
+            source: Source::default(),
+            samples: None,
+            scaled: None,
+            image: None,
+            interpolate: false,
+            ink: None,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        let samples = [&self.samples, &self.scaled].into_iter().flatten();
+        let image = self
+            .image
+            .iter()
+            .map(|image| image.data_as_u8_slice().len());
+        samples.map(size).chain(image).sum()
+    }
+
+    fn draw(&mut self, ctx: &mut RenderContext, placement: Placement) -> Option<()> {
+        let image = self.pixmap(placement)?;
+        self.paint(
+            ctx,
+            image,
+            placement.transform,
+            placement.bounds(),
+            Extend::Pad,
+        );
         Some(())
+    }
+
+    /// Paints in a group, as hayro does, because that rounds a clipped edge differently.
+    fn paint_in_group(
+        &self,
+        ctx: &mut RenderContext,
+        image: Arc<Pixmap>,
+        placement: Affine,
+        bounds: Rect,
+        y_extend: Extend,
+    ) {
+        ctx.push_layer(None, Some(Default::default()), Some(1.), None, None);
+        self.paint(ctx, image, placement, bounds, y_extend);
+        ctx.pop_layer();
     }
 
     fn paint(
@@ -211,18 +371,8 @@ impl Layer {
         ctx.set_aliasing_threshold(None);
     }
 
-    fn decode(&mut self, image: Image<'_, '_>) -> Option<()> {
+    fn decode(&mut self, image: Image<'_, '_>, target: (u32, u32)) -> Option<()> {
         let (w, h) = (image.width(), image.height());
-        let stream = match &image {
-            Image::Raster(r) => r.stream(),
-            Image::Stencil(s) => s.stream(),
-        };
-        if stream.filters().contains(&Filter::JpxDecode)
-            || stream.dict().contains_key(b"Mask")
-            || stream.dict().contains_key(b"SMask")
-        {
-            return None;
-        }
         match image {
             Image::Raster(r) => r.with_rgba(
                 |data, alpha| {
@@ -230,7 +380,7 @@ impl Layer {
                         self.samples = Some(data);
                     }
                 },
-                None,
+                Some(target),
             ),
             Image::Stencil(s) => s.with_stencil(
                 |mask, paint| {
@@ -241,23 +391,79 @@ impl Layer {
                         self.samples = Some(ImageData::Luma(mask));
                     }
                 },
-                None,
+                Some(target),
             ),
         }
         let data = self.samples.as_ref()?;
-        if (data.width(), data.height()) != (w, h) || data.scale_factors() != (1., 1.) {
+        if data.width() > w || data.height() > h {
             return None;
         }
+        self.source = Source {
+            width: data.width(),
+            height: data.height(),
+            scale: data.scale_factors(),
+            ..self.source
+        };
         self.interpolate = data.interpolate();
         Some(())
     }
 
-    fn prepare(
-        &mut self,
-        image: Image<'_, '_>,
-        transform: Affine,
-    ) -> Option<(Affine, Arc<Pixmap>)> {
+    /// Makes the samples ready for `transform` and says where they go.
+    fn prepare(&mut self, image: Image<'_, '_>, transform: Affine) -> Option<Placement> {
         let (w, h) = (image.width(), image.height());
+        let stream = match &image {
+            Image::Raster(r) => r.stream(),
+            Image::Stencil(s) => s.stream(),
+        };
+        if [b"Mask".as_slice(), b"SMask", b"SMaskInData"]
+            .iter()
+            .any(|key| stream.dict().contains_key(key))
+        {
+            return None;
+        }
+        let (x, y) = x_y_advances(&transform);
+        let shown = |n: u32, scale: f64| ((scale * f64::from(n)).ceil() as u32).max(1);
+        let target = (shown(w, x.length()), shown(h, y.length()));
+        // The decoder skips resolutions that the target does not need.
+        let halvings = if stream.filters().contains(&Filter::JpxDecode) {
+            let halvings = |n: u32, target: u32| (n / target).checked_ilog2().unwrap_or(0);
+            halvings(w, target.0).min(halvings(h, target.1))
+        } else {
+            0
+        };
+        if self.source.halvings != halvings {
+            (self.samples, self.scaled, self.image) = (None, None, None);
+            self.source = Source {
+                halvings,
+                ..Source::default()
+            };
+        }
+        if self.source.width == 0 {
+            self.decode(image, target)?;
+            return self.scale(transform, w as usize * h as usize * 4);
+        }
+        let placement = self.place(transform);
+        let size = (placement.width, placement.height);
+        if self.image.as_ref().map(|i| (i.width(), i.height())) == Some(size)
+            || self.scaled.as_ref().is_some_and(|s| fits(s, placement))
+        {
+            return Some(placement);
+        }
+        if self.samples.is_none() {
+            (self.scaled, self.image) = (None, None);
+            self.decode(image, target)?;
+        }
+        self.scale(transform, w as usize * h as usize * 4)
+    }
+
+    fn place(&self, transform: Affine) -> Placement {
+        let Source {
+            width: w,
+            height: h,
+            scale: (scale_x, scale_y),
+            ..
+        } = self.source;
+        let transform = transform * Affine::scale_non_uniform(scale_x.into(), scale_y.into());
         // Match hayro 0.10's f32 rounding before Hermite resampling.
         let (x, y) = x_y_advances(&transform);
         let (sx, sy) = (x.length() as f32, y.length() as f32);
@@ -268,76 +474,83 @@ impl Layer {
         } else {
             (w as u16, h as u16)
         };
-        let placement = transform
-            * Affine::scale_non_uniform(w as f64 / width as f64, h as f64 / height as f64);
-        if let Some(pixmap) = &self.image
-            && (pixmap.width(), pixmap.height()) == (width, height)
-        {
-            return Some((placement, pixmap.clone()));
-        }
-        self.image = None;
-        let budget = w as usize * h as usize * 4;
-        if width as usize * height as usize * 4 > budget {
-            return None;
-        }
-        if self.samples.is_none() {
-            self.decode(image)?;
-        }
-        let dest = ImageSize::new(width.into(), height.into());
-        let pixels = self.pixels(dest, budget)?;
-        let pixmap = Arc::new(Pixmap::from_parts(
-            pixels,
+        Placement {
+            transform: transform
+                * Affine::scale_non_uniform(w as f64 / width as f64, h as f64 / height as f64),
             width,
             height,
-            PixelMetadata {
-                may_have_transparency: self.ink.is_some(),
-                ..Default::default()
-            },
-        ));
-        self.image = Some(pixmap.clone());
-        Some((placement, pixmap))
+        }
     }
 
-    fn pixels(&mut self, dest: ImageSize, budget: usize) -> Option<Vec<u8>> {
+    fn scale(&mut self, transform: Affine, budget: usize) -> Option<Placement> {
+        let placement = self.place(transform);
+        (self.scaled, self.image) = (None, None);
         let samples = self.samples.take()?;
-        let source = ImageSize::new(samples.width() as usize, samples.height() as usize);
-        let rgb = |&[r, g, b]: &[u8; 3]| [r, g, b, 255];
-        let luma = |&[value]: &[u8; 1]| match self.ink {
-            None => [value, value, value, 255],
-            Some(ink) => {
-                // Stencil samples are coverage. Match hayro's premultiplication rounding.
-                let [r, g, b] = ink.map(|c| ((u16::from(c) * u16::from(value) + 255) >> 8) as u8);
-                [r, g, b, value]
-            }
-        };
-        if source == dest {
-            return match samples {
-                ImageData::Rgb(color) => expand_in_place(color.data, rgb),
-                ImageData::Luma(gray) => expand_in_place(gray.data, luma),
-            };
+        let bytes = usize::from(placement.width) * usize::from(placement.height) * 4;
+        if bytes > budget {
+            return None;
         }
-        let scaler = Scaler::new(ResamplingFunction::Hermite);
-        let (pixels, capacity) = match &samples {
-            ImageData::Rgb(color) => {
-                let plan = scaler.plan_rgb_resampling(source, dest).ok()?;
-                (
-                    resize(&color.data, source, dest, plan.as_ref(), rgb)?,
-                    color.data.capacity(),
-                )
-            }
-            ImageData::Luma(gray) => {
-                let plan = scaler.plan_planar_resampling(source, dest).ok()?;
-                (
-                    resize(&gray.data, source, dest, plan.as_ref(), luma)?,
-                    gray.data.capacity(),
-                )
-            }
-        };
-        if pixels.capacity() + capacity <= budget {
+        if fits(&samples, placement) {
+            self.samples = Some(samples);
+            return Some(placement);
+        }
+        self.scaled = Some(resample(&samples, placement)?);
+        if bytes + size(&samples) <= budget {
             self.samples = Some(samples);
         }
-        Some(pixels)
+        Some(placement)
     }
+
+    fn pixmap(&mut self, placement: Placement) -> Option<Arc<Pixmap>> {
+        if self.image.is_none() {
+            let samples = self.scaled.take().or_else(|| self.samples.take())?;
+            let pixels = match samples {
+                ImageData::Rgb(color) => expand_in_place(color.data, opaque::<3>),
+                ImageData::Luma(gray) => match self.ink {
+                    None => expand_in_place(gray.data, opaque::<1>),
+                    // Stencil samples are coverage. Match hayro's premultiplication rounding.
+                    Some(ink) => expand_in_place(gray.data, |&[value]| {
+                        let [r, g, b] =
+                            ink.map(|c| ((u16::from(c) * u16::from(value) + 255) >> 8) as u8);
+                        [r, g, b, value]
+                    }),
+                },
+            }?;
+            self.image = Some(Arc::new(Pixmap::from_parts(
+                pixels,
+                placement.width,
+                placement.height,
+                PixelMetadata {
+                    may_have_transparency: self.ink.is_some(),
+                    ..Default::default()
+                },
+            )));
+        }
+        self.image.clone()
+    }
+
+    /// Drops what only another draw at the same size could use.
+    fn keep_source(&mut self, has_room: bool) {
+        if self.source.halvings > 0 || !has_room {
+            (self.samples, self.scaled, self.image) = (None, None, None);
+        }
+        if self.samples.is_some() {
+            (self.scaled, self.image) = (None, None);
+        }
+    }
+}
+
+fn fits(samples: &ImageData, placement: Placement) -> bool {
+    (samples.width(), samples.height()) == (placement.width.into(), placement.height.into())
+}
+
+fn opaque<const N: usize>(sample: &[u8; N]) -> [u8; 4] {
+    let [r, g, b] = if N == 1 {
+        [sample[0]; 3]
+    } else {
+        [sample[0], sample[1], sample[2]]
+    };
+    [r, g, b, 255]
 }
 
 // Grow backwards so the full decoded scan and its RGBA copy need not coexist.
@@ -363,27 +576,50 @@ fn expand_in_place<const N: usize>(
     Some(data.into_boxed_slice().into_vec())
 }
 
+fn resample(samples: &ImageData, placement: Placement) -> Option<ImageData> {
+    let source = ImageSize::new(samples.width() as usize, samples.height() as usize);
+    let dest = ImageSize::new(placement.width.into(), placement.height.into());
+    let scaler = Scaler::new(ResamplingFunction::Hermite);
+    let (width, height) = (placement.width.into(), placement.height.into());
+    let scale_factors = samples.scale_factors();
+    let interpolate = samples.interpolate();
+    Some(match samples {
+        ImageData::Rgb(color) => {
+            let plan = scaler.plan_rgb_resampling(source, dest).ok()?;
+            let data = resize(&color.data, source, dest, plan.as_ref())?;
+            ImageData::Rgb(RgbData {
+                data,
+                width,
+                height,
+                interpolate,
+                scale_factors,
+            })
+        }
+        ImageData::Luma(gray) => {
+            let plan = scaler.plan_planar_resampling(source, dest).ok()?;
+            let data = resize(&gray.data, source, dest, plan.as_ref())?;
+            ImageData::Luma(LumaData {
+                data,
+                width,
+                height,
+                interpolate,
+                scale_factors,
+            })
+        }
+    })
+}
+
 fn resize<const N: usize>(
     data: &[u8],
     source: ImageSize,
     dest: ImageSize,
     plan: &Resampling<u8, N>,
-    rgba: impl Fn(&[u8; N]) -> [u8; 4],
 ) -> Option<Vec<u8>> {
     let mut scaled = vec![0; dest.width * dest.height * N];
     let src = ImageStore::from_slice(data, source.width, source.height).ok()?;
     let mut dst = ImageStoreMut::from_slice(&mut scaled, dest.width, dest.height).ok()?;
     plan.resample(&src, &mut dst).ok()?;
-    let mut pixels = vec![0; dest.width * dest.height * 4];
-    for (dst, src) in pixels
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(scaled.as_chunks::<N>().0)
-    {
-        *dst = rgba(src);
-    }
-    Some(pixels)
+    Some(scaled)
 }
 
 struct ImageDevice<'a> {
@@ -391,69 +627,121 @@ struct ImageDevice<'a> {
     ctx: &'a mut RenderContext,
     target: Rect,
     next: usize,
-    remaining: usize,
+    keeps_samples: bool,
     supported: bool,
-    can_crop: bool,
+    can_copy: bool,
     interior: Rect,
-    crop: Option<Pixmap>,
+    /// The first image while nothing else was painted. It covers the target.
+    alone: Option<Placement>,
+    /// Whether to skip drawing, and to prepare only the even or the odd images.
+    only_prepare: Option<usize>,
 }
 
 impl ImageDevice<'_> {
+    fn interpret<'a>(&mut self, page: &Page<'a>, transform: Affine, cache: &InterpreterCache<'a>) {
+        let settings = crate::fonts::settings().clone();
+        let mut state = Context::new(transform, self.target, cache, page.xref(), settings);
+        interpret_page(page, &mut state, self);
+    }
+
     fn paint(&mut self, image: Image<'_, '_>, transform: Affine) -> Option<()> {
+        self.paint_alone()?;
         let (w, h) = (
             u16::try_from(image.width()).ok()?,
             u16::try_from(image.height()).ok()?,
         );
-        // Reserve each layer's native RGBA size even if this tile misses it.
-        let pixels = w as usize * h as usize;
-        self.remaining = self.remaining.checked_sub(pixels.checked_mul(4)?)?;
         let key = image.cache_key();
         if self.next == self.layers.len() {
             if self.next >= MAX_LAYERS {
                 return None;
             }
-            self.layers.push(Layer {
-                key,
-                samples: None,
-                image: None,
-                interpolate: false,
-                ink: None,
-            });
+            self.layers.push(Layer::new(key));
         }
-        let layer = &mut self.layers[self.next];
+        let index = self.next;
+        let layer = &mut self.layers[index];
         self.next += 1;
         if layer.key != key {
             return None;
         }
-        let bounds = Rect::new(0., 0., w.into(), h.into());
-        let placed = transform.transform_rect_bbox(bounds);
-        if placed.overlaps(self.target) {
-            if self.crop.is_some() {
-                return None;
-            }
-            let clipped = self.interior != self.target;
-            if self.can_crop
-                && self.next == 1
-                && placed.contains_rect(self.interior)
-                && (!clipped || placed.y1 <= self.target.y1)
+        let placed = transform.transform_rect_bbox(Rect::new(0., 0., w.into(), h.into()));
+        if !placed.overlaps(self.target) {
+            return Some(());
+        }
+        if self.only_prepare.is_some_and(|turn| index % 2 != turn) {
+            return Some(());
+        }
+        let placement = layer.prepare(image, transform)?;
+        self.trim(index);
+        if self.only_prepare.is_some() {
+            return Some(());
+        }
+        if self.can_copy
+            && self.next == 1
+            && inflate(placed).contains_rect(self.interior)
+            && (self.interior == self.target || placed.y1 <= self.target.y1)
+        {
+            self.alone = Some(placement);
+            return Some(());
+        }
+        self.layers[index].draw(self.ctx, placement)?;
+        self.release(index, placed);
+        self.trim(self.next);
+        Some(())
+    }
+
+    /// Drops samples and then whole images, but none from the layer `keep` on.
+    fn trim(&mut self, keep: usize) {
+        let budget = match self.only_prepare {
+            Some(_) => PIXEL_BUDGET / 2,
+            None => PIXEL_BUDGET,
+        };
+        let mut held: usize = self.layers.iter().map(Layer::bytes).sum();
+        for layer in self.layers.iter_mut() {
+            if (held > budget || !self.keeps_samples)
+                && (layer.scaled.is_some() || layer.image.is_some())
             {
-                self.crop = layer.crop(self.ctx, transform, bounds, clipped);
-                if self.crop.is_some() {
-                    return Some(());
-                }
-            }
-            layer.draw(self.ctx, image, transform)?;
-            // A whole image has no adjacent tiles that need the same resample.
-            if layer.samples.is_some()
-                && self
-                    .target
-                    .inflate(1. / 256., 1. / 256.)
-                    .contains_rect(placed)
-            {
-                layer.image = None;
+                held -= layer.samples.take().as_ref().map_or(0, size);
             }
         }
+        for layer in &mut self.layers[..keep] {
+            if held > budget {
+                held -= layer.bytes();
+                (layer.samples, layer.scaled, layer.image) = (None, None, None);
+            }
+        }
+    }
+
+    /// A whole image has no adjacent tiles that need the same resample.
+    fn release(&mut self, index: usize, placed: Rect) {
+        let target = self.target.inflate(1. / 256., 1. / 256.);
+        if target.contains_rect(placed) {
+            self.layers[index].keep_source(self.keeps_samples);
+        }
+    }
+
+    fn paint_alone(&mut self) -> Option<()> {
+        let Some(placement) = self.alone.take() else {
+            return Some(());
+        };
+        let layer = &mut self.layers[0];
+        let image = layer.pixmap(placement)?;
+        let (transform, bounds) = (placement.transform, placement.bounds());
+        layer.paint_in_group(self.ctx, image, transform, bounds, Extend::Pad);
         Some(())
+    }
+
+    fn copy_alone(&mut self, clipped: bool, out: &mut [u8]) -> Option<()> {
+        let placement = self.alone.filter(|_| self.supported)?;
+        let copied = self.layers[0].copy(self.ctx, placement, clipped, out);
+        if copied.is_none() {
+            self.supported = self.paint_alone().is_some();
+        }
+        self.release(
+            0,
+            placement.transform.transform_rect_bbox(placement.bounds()),
+        );
+        self.trim(self.next);
+        copied
     }
 }
 
@@ -474,7 +762,8 @@ impl<'a> Device<'a> for ImageDevice<'_> {
     }
 
     fn push_clip_rect(&mut self, rect: &Rect) {
-        self.can_crop = false;
+        self.can_copy = false;
+        self.supported = self.supported && self.paint_alone().is_some();
         if self.supported {
             self.ctx.set_transform(Affine::IDENTITY);
             self.ctx.set_fill_rule(Fill::NonZero);
@@ -500,8 +789,11 @@ impl<'a> Device<'a> for ImageDevice<'_> {
         _: bool,
         _: bool,
     ) {
-        self.can_crop &= opacity == 1.;
-        self.supported &= mask.is_none() && blend == BlendMode::Normal;
+        self.can_copy &= opacity == 1.;
+        self.supported = self.supported
+            && mask.is_none()
+            && blend == BlendMode::Normal
+            && self.paint_alone().is_some();
         if self.supported {
             self.ctx
                 .push_layer(None, Some(Default::default()), Some(opacity), None, None);

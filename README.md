@@ -13,7 +13,7 @@ describes the repository layout.
 | Package | Published as | Purpose |
 | --- | --- | --- |
 | [`packages/flutter_pdfview`](packages/flutter_pdfview) | [`flutter_pdfview`][pub] | The app-facing plugin, plus the default Android (`androidx.pdf`, Kotlin) and iOS (PDFKit, Swift) implementations. |
-| [`packages/flutter_pdfview_android_pdfium`](packages/flutter_pdfview_android_pdfium) | [`flutter_pdfview_android_pdfium`][pub-pdfium] | Opt-in PDFium Android engine for Android 5.0–8.1, horizontal paging, or password-protected PDFs on Android 9–10. |
+| [`packages/flutter_pdfview_android_pdfium`](packages/flutter_pdfview_android_pdfium) | [`flutter_pdfview_android_pdfium`][pub-pdfium] | Deprecated PDFium engine, for apps that support Android 5 and 6. |
 | [`packages/flutter_pdfview_rust`](packages/flutter_pdfview_rust) | [`flutter_pdfview_rust`][pub-rust] | The web, macOS, Windows and Linux implementation: a Rust engine with a viewer in Flutter. Included automatically. |
 | [`packages/flutter_pdfview_android_rust`](packages/flutter_pdfview_android_rust) | [`flutter_pdfview_android_rust`][pub-android-rust] | Opt-in: that engine on Android 7.0 and later. |
 | [`packages/flutter_pdfview_ios_rust`](packages/flutter_pdfview_ios_rust) | [`flutter_pdfview_ios_rust`][pub-ios-rust] | Opt-in: that engine on iOS 13 and later. |

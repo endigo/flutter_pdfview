@@ -1,3 +1,5 @@
+import 'pdf_page_widget.dart';
+import 'pdf_selection.dart';
 import 'types.dart';
 
 /// The callbacks a platform implementation invokes as the native viewer reports
@@ -21,6 +23,8 @@ class PdfViewCallbacks {
     this.onPageTap,
     this.onTextSelectionChanged,
     this.onSearchResultChanged,
+    this.onSelectionAction,
+    this.pageWidgetsBuilder,
   });
 
   /// Invoked when the document has been rendered, with its page count.
@@ -59,4 +63,14 @@ class PdfViewCallbacks {
 
   /// Invoked when the active search match changes.
   final SearchResultChangedCallback? onSearchResultChanged;
+
+  /// Invoked when the user chooses one of `PdfViewSettings.selectionActions` in
+  /// the selection menu, with its index, its title and the selected text.
+  final SelectionActionCallback? onSelectionAction;
+
+  /// Builds the widgets shown on a page. Not an event: a viewer calls it for
+  /// the pages on or near the screen, and again when it gets new callbacks.
+  ///
+  /// Only an implementation that is a [PdfPageWidgetsPlatform] reads it.
+  final PdfPageWidgetsBuilder? pageWidgetsBuilder;
 }

@@ -1,3 +1,14 @@
+## 1.6.0
+
+For `flutter_pdfview` 2.9.0. Existing implementations need no changes: they report the new features as
+unsupported, or ignore them.
+
+- Add `PdfTextPage` and the optional `PdfTextPlatformDocument`, to read the text of a page
+- Add `PdfPagePosition` and the optional `PdfCoordinatesPlatformController`, to convert between the view
+  and its pages
+- Add `PdfViewSettings.selectionActions`, `PdfViewCallbacks.onSelectionAction` and `PdfSelection`
+- Add `PdfPageWidget`, `PdfViewCallbacks.pageWidgetsBuilder` and the marker `PdfPageWidgetsPlatform`
+
 ## 1.5.1
 
 - Add an example of an implementation, and a link to the [documentation](https://endigo.github.io/flutter_pdfview/project/architecture/)

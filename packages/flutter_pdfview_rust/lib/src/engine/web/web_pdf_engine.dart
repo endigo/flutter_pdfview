@@ -614,7 +614,7 @@ final class _WebPdfDocument implements PdfEngineDocument {
   }
 
   @override
-  Future<PdfPageText> pageText(int pageIndex) async {
+  Future<PdfTextPage> pageText(int pageIndex) async {
     final unusable = _checkUsable();
     if (unusable != null) {
       throw unusable;
@@ -622,9 +622,18 @@ final class _WebPdfDocument implements PdfEngineDocument {
     final reply = await _engine._enqueue(
       generation: _generation,
       docHandle: _handle,
-      buildMessage: (id) =>
-          _WorkerRequest.pageQuery(id: id, type: 'pageText', doc: _handle, page: pageIndex),
+      buildMessage: (id) => _WorkerRequest.pageText(
+        id: id,
+        type: 'pageText',
+        doc: _handle,
+        page: pageIndex,
+        packed: true,
+      ),
     );
+    if ((reply.text, reply.edges) case (final String text, final JSArrayBuffer edges)) {
+      return PdfTextPage.packed(text: text, edges: edges.toDart.asFloat32List());
+    }
+    // A worker script that the browser kept from an earlier version sends JSON.
     final json = reply.json;
     if (json == null) {
       throw const PdfEngineException(PdfEngineError.internal, 'Missing page text payload.');
@@ -825,6 +834,14 @@ extension type _WorkerRequest._(JSObject _) implements JSObject {
     int? tint,
   });
 
+  external factory _WorkerRequest.pageText({
+    required int id,
+    required String type,
+    required int doc,
+    required int page,
+    required bool packed,
+  });
+
   external factory _WorkerRequest.pageQuery({
     required int id,
     required String type,
@@ -874,6 +891,13 @@ extension type _WorkerReply._(JSObject _) implements JSObject {
 
   @JS('pixels')
   external JSArrayBuffer? get pixels;
+
+  @JS('text')
+  external JSString? get _text;
+  String? get text => _text?.toDart;
+
+  @JS('edges')
+  external JSArrayBuffer? get edges;
 
   @JS('json')
   external JSString? get _json;

@@ -9,7 +9,7 @@ import 'viewer/rust_pdf_view.dart';
 import 'viewer/viewer_services.dart';
 
 /// The Rust-engine implementation of [FlutterPdfViewPlatform].
-class FlutterPdfViewRust extends FlutterPdfViewPlatform {
+class FlutterPdfViewRust extends FlutterPdfViewPlatform implements PdfPageWidgetsPlatform {
   /// Creates the implementation; [services] replaces the engine in tests.
   FlutterPdfViewRust({@visibleForTesting this.services = const ViewerServices()});
 

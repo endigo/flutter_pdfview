@@ -3,11 +3,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
-import '../engine/engine.dart';
 import 'document_search.dart';
 import 'page_content.dart';
 import 'page_renderer.dart';
-import 'page_text.dart';
 import 'scroll_indicators.dart';
 import 'text_selection.dart';
 import 'tile_cache.dart';
@@ -133,12 +131,12 @@ class ScenePainter extends CustomPainter {
           canvas.drawRect(viewport.toViewport(page, rect), paint);
         }
       }
-      final PdfPageText? text = content.textOf(page);
+      final PdfTextPage? text = content.textOf(page);
       if (text == null) continue;
       final ({int start, int end})? range = selection.rangeOn(page, text.text.length);
       if (range == null) continue;
       paint.color = _selectionColor;
-      for (final Rect rect in text.lineRects(range.start, range.end)) {
+      for (final Rect rect in text.rectsOf(range.start, range.end)) {
         canvas.drawRect(viewport.toViewport(page, rect), paint);
       }
     }

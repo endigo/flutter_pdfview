@@ -83,10 +83,10 @@ fn scan_reuses_samples_and_scaled_image_across_tiles() {
                 height: 19,
             };
             let previous = cached.scan.as_ref().and_then(|s| s.layers[0].image.clone());
-            let actual = cached.draw(&scan, tile()).unwrap();
-            let expected = normal.draw(&reference, tile()).unwrap();
+            let actual = cached.pixels(&scan, tile());
+            let expected = normal.pixels(&reference, tile());
             assert!(normal.scan.is_none());
-            assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+            assert_eq!(actual, expected);
             let cache = &cached.scan.as_ref().unwrap().layers[0];
             assert_eq!(
                 cache.samples.is_some(),
@@ -106,11 +106,11 @@ fn scan_reuses_samples_and_scaled_image_across_tiles() {
 fn a_fitted_scan_keeps_only_the_source_for_zoom() {
     let doc = pdf("", "RGB");
     let mut local = Local::default();
-    local.draw(&doc, tile(0.5, 0)).unwrap();
+    local.pixels(&doc, tile(0.5, 0));
     let layer = &local.scan.as_ref().unwrap().layers[0];
     assert!(layer.samples.is_some());
     assert!(layer.image.is_none());
-    local.draw(&doc, tile(0.5, 4)).unwrap();
+    local.pixels(&doc, tile(0.5, 4));
     assert!(local.scan.as_ref().unwrap().layers[0].image.is_some());
 }
 
@@ -186,7 +186,7 @@ fn hidden_text_loads_its_font_once() {
     let mut local = Local::default();
     let mut draw = || {
         let start = Instant::now();
-        local.draw(&doc, tile(1., 0)).unwrap();
+        local.pixels(&doc, tile(1., 0));
         start.elapsed()
     };
     let first = draw();
@@ -213,9 +213,9 @@ fn compare(doc: &Pdf, layers: usize) {
         ..Default::default()
     };
     for (scale, x) in [(0.5, 0), (1., 16), (1., 0), (2.5, 24), (2.5, 35)] {
-        let actual = cached.draw(doc, tile(scale, x)).unwrap();
-        let expected = normal.draw(doc, tile(scale, x)).unwrap();
-        assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+        let actual = cached.pixels(doc, tile(scale, x));
+        let expected = normal.pixels(doc, tile(scale, x));
+        assert_eq!(actual, expected);
         assert_eq!(cached.scan.as_ref().unwrap().layers.len(), layers);
     }
 }
@@ -257,57 +257,160 @@ fn unsupported_paint_discards_partial_draw_and_stays_on_hayro() {
         uses: 1,
         ..Default::default()
     };
-    let expected = normal.draw(&doc, tile(1., 0)).unwrap();
+    let expected = normal.pixels(&doc, tile(1., 0));
     for _ in 0..66 {
-        let actual = cached.draw(&doc, tile(1., 0)).unwrap();
+        let actual = cached.pixels(&doc, tile(1., 0));
         assert!(cached.scan.is_none());
-        assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
+        assert_eq!(actual, expected);
+    }
+}
+
+fn document(objects: &[(String, Vec<u8>)]) -> Pdf {
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    for (i, (dict, data)) in objects.iter().enumerate() {
+        bytes.extend(format!("{} 0 obj << {dict}", i + 1).bytes());
+        if data.is_empty() {
+            bytes.extend(b" >> endobj\n");
+        } else {
+            bytes.extend(format!(" /Length {} >> stream\n", data.len()).bytes());
+            bytes.extend(data);
+            bytes.extend(b"\nendstream endobj\n");
+        }
+    }
+    bytes.extend(b"trailer << /Root 1 0 R >>\n%%EOF");
+    Pdf::new(bytes).unwrap()
+}
+
+fn images(content: &str, images: Vec<(String, Vec<u8>)>) -> Pdf {
+    let names: String = (0..images.len())
+        .map(|i| format!("/I{i} {} 0 R ", i + 5))
+        .collect();
+    let page = format!(
+        "/Type /Page /Parent 2 0 R /MediaBox [0 0 64 48] /Contents 4 0 R \
+         /Resources << /XObject << {names} >> >>"
+    );
+    let mut objects = vec![
+        ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+        ("/Type /Pages /Kids [3 0 R] /Count 1".into(), vec![]),
+        (page, vec![]),
+        (String::new(), content.into()),
+    ];
+    objects.extend(images);
+    document(&objects)
+}
+
+#[test]
+fn jpeg_2000_samples_are_decoded_again_only_for_another_resolution() {
+    let image = (
+        "/Type /XObject /Subtype /Image /Width 64 /Height 48 /Filter /JPXDecode".into(),
+        include_bytes!("colors.jp2").to_vec(),
+    );
+    let doc = images("q 64 0 0 48 0 0 cm /I0 Do Q", vec![image]);
+    let mut cached = Local::default();
+    for (scale, x, halvings, width) in [
+        (0.25, 0, 2, 16),
+        (1.5, 0, 0, 64),
+        (1.5, 40, 0, 64),
+        (0.5, 3, 1, 32),
+        (0.25, 2, 2, 16),
+    ] {
+        let mut normal = Local {
+            uses: 1,
+            ..Default::default()
+        };
+        let tile = || Tile {
+            height: 12,
+            ..tile(scale, x)
+        };
+        let actual = cached.pixels(&doc, tile());
+        let expected = normal.pixels(&doc, tile());
+        assert_eq!(actual, expected);
+        let source = &cached.scan.as_ref().unwrap().layers[0].source;
+        assert_eq!((source.halvings, source.width), (halvings, width));
+    }
+    let samples = |local: &Local| match &local.scan.as_ref().unwrap().layers[0].samples {
+        Some(ImageData::Rgb(rgb)) => rgb.data.as_ptr(),
+        _ => panic!("no samples"),
+    };
+    cached.pixels(&doc, tile(1.5, 0));
+    let first = samples(&cached);
+    cached.pixels(&doc, tile(1.5, 40));
+    assert_eq!(samples(&cached), first);
+}
+
+#[test]
+fn images_beyond_the_budget_keep_no_samples() {
+    let huge = || {
+        let dict = "/Type /XObject /Subtype /Image /Width 2500 /Height 2000 \
+                    /ColorSpace /DeviceGray /BitsPerComponent 8";
+        (dict.into(), vec![127; 2500 * 2000])
+    };
+    let doc = images(
+        "q 8 0 0 8 0 0 cm /I0 Do Q q 8 0 0 8 8 0 cm /I1 Do Q",
+        vec![huge(), huge()],
+    );
+    let mut local = Local::default();
+    for scale in [1., 4., 1.] {
+        local.pixels(&doc, tile(scale, 0));
+        let layers = &local.scan.as_ref().unwrap().layers;
+        assert_eq!(layers.len(), 2);
+        assert!(layers.iter().all(|layer| layer.samples.is_none()));
     }
 }
 
 #[test]
-fn combined_source_budget_counts_even_off_tile_images() {
-    let doc = pdf("q 1 0 0 1 100 100 cm /Huge Do /Huge Do Q", "Gray");
-    let mut local = Local::default();
-    assert!(Scan::new(&doc.pages()[0]).is_some());
-    local.draw(&doc, tile(1., 0)).unwrap();
-    assert!(local.scan.is_none());
+fn strips_decoded_on_two_threads_match_hayro() {
+    let strip = |seed: usize| {
+        let data: Vec<_> = (0..600 * 500).map(|i| (i * seed % 251) as u8).collect();
+        let dict = "/Type /XObject /Subtype /Image /Width 600 /Height 500 \
+                    /ColorSpace /DeviceGray /BitsPerComponent 8";
+        (dict.into(), data)
+    };
+    let content: String = (0..3)
+        .map(|i| format!("q 64 0 0 16 0 {} cm /I{i} Do Q ", 32 - 16 * i))
+        .collect();
+    let doc = images(&content, vec![strip(7), strip(11), strip(13)]);
+    let page = &doc.pages()[0];
+    assert!(Scan::new(page).unwrap().has_images_for_two_threads(page));
+    compare(&doc, 3);
 }
 
 #[test]
-fn magnified_rgb_samples_match_vello_without_expanding_the_source() {
-    let doc = image_page("q 32 0 0 24 0 0 cm /I Do Q", "RGB", false);
-    let mut cached = Local::default();
-    let mut normal = Local {
-        uses: 1,
-        ..Default::default()
-    };
-    for (scale, x, y, width, height) in [
-        (0.5, 0, 0, 16, 12),
-        (1.25, 3, 7, 35, 18),
-        (1.09, 1, 6, 32, 21),
-        (1.09, 1, 7, 32, 20),
-        (1.09, 1, 8, 32, 19),
-        (1.09, 1, 9, 32, 18),
-        (9.7, 9, 1, 264, 177),
-        (12.25, 14, 71, 377, 221),
-        (1., 1, 1, 31, 23),
-        (0.5, 0, 0, 16, 12),
-    ] {
-        let request = || Tile {
-            index: 0,
-            scale,
-            x,
-            y,
-            width,
-            height,
+fn magnified_samples_match_vello_without_expanding_the_source() {
+    for color in ["RGB", "Gray"] {
+        let doc = image_page("q 32 0 0 24 0 0 cm /I Do Q", color, false);
+        let mut cached = Local::default();
+        let mut normal = Local {
+            uses: 1,
+            ..Default::default()
         };
-        let actual = cached.draw(&doc, request()).unwrap();
-        let expected = normal.draw(&doc, request()).unwrap();
-        assert_eq!(actual.data_as_u8_slice(), expected.data_as_u8_slice());
-        let layer = &cached.scan.as_ref().unwrap().layers[0];
-        assert!(layer.samples.is_some());
-        assert!(layer.image.is_none());
+        for (scale, x, y, width, height) in [
+            (0.5, 0, 0, 16, 12),
+            (1.25, 3, 7, 35, 18),
+            (1.09, 1, 6, 32, 21),
+            (1.09, 1, 7, 32, 20),
+            (1.09, 1, 8, 32, 19),
+            (1.09, 1, 9, 32, 18),
+            (9.7, 9, 1, 264, 177),
+            (12.25, 14, 71, 377, 221),
+            (1., 1, 1, 31, 23),
+            (0.5, 0, 0, 16, 12),
+        ] {
+            let request = || Tile {
+                index: 0,
+                scale,
+                x,
+                y,
+                width,
+                height,
+            };
+            let actual = cached.pixels(&doc, request());
+            let expected = normal.pixels(&doc, request());
+            assert_eq!(actual, expected);
+            let layer = &cached.scan.as_ref().unwrap().layers[0];
+            assert!(layer.samples.is_some());
+            assert!(layer.image.is_none());
+        }
     }
 }
 

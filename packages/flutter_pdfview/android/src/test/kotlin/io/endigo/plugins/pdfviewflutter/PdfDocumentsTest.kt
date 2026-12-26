@@ -39,6 +39,7 @@ class PdfDocumentsTest {
         PdfDocument.PageInfo(1, 400, 600, emptyList()),
         PdfDocument.PageInfo(0, 600, 400, emptyList()),
     )
+    private val text = FakePdfText.of("On and on")
     private var draw: (Rect) -> Bitmap = { tile ->
         Bitmap.createBitmap(tile.width(), tile.height(), Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.RED)
@@ -61,6 +62,8 @@ class PdfDocumentsTest {
                     released++
                 }
             }
+            "getPageContent" -> text.content()
+            "searchDocument" -> text.search(call.getArgument(0), call.getArgument(1))
             "close" -> {
                 closed++
                 null
@@ -332,6 +335,85 @@ class PdfDocumentsTest {
         assertEquals(1, released)
     }
 
+    @Test
+    fun readsTheTextOfAPageAwayFromTheMainThread() {
+        var onMainThread = false
+        text.beforeSearch = { onMainThread = onMainThread || Looper.getMainLooper().isCurrentThread }
+        val read = call("pageText", open()).awaitMap()
+        assertEquals("On and on", read["text"])
+        val boxes = read["boxes"] as FloatArray
+        assertEquals(36, boxes.size)
+        assertArrayEquals(floatArrayOf(5f, 0f, 10f, 10f), boxes.copyOfRange(4, 8), 0f)
+        assertFalse(onMainThread)
+    }
+
+    @Test
+    fun saysWhetherTextCanBeRead() {
+        assertEquals(true, call("open", file).awaitMap()["hasText"])
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun olderRenderersHaveNoText() {
+        assertFalse(call("open", file).awaitMap().containsKey("hasText"))
+        assertEquals("unsupported", call("pageText", open()).code)
+    }
+
+    @Test
+    fun rejectsTextOfUnknownPagesAndClosedDocuments() {
+        val args = open()
+        for (page in listOf(-1, 2, null)) {
+            assertEquals("invalidArgument", call("pageText", args + ("pageIndex" to page)).code)
+        }
+        call("close", args)
+        assertEquals("invalidArgument", call("pageText", args).code)
+    }
+
+    @Test
+    fun rendersWhileTextIsRead() {
+        val args = open()
+        val reading = whileSearching(args) {
+            assertEquals(16, (call("render", args).value as ByteArray).size)
+        }
+        assertEquals("On and on", reading.awaitMap()["text"])
+    }
+
+    @Test
+    fun closeEndsReadingAndWaitsForTheRunningSearch() {
+        val args = open()
+        lateinit var closing: Reply
+        lateinit var queued: Reply
+        val reading = whileSearching(args) {
+            queued = start("pageText", args)
+            closing = start("close", args)
+            assertFalse(closing.done)
+            assertEquals(0, closed)
+        }
+        assertNull(closing.awaitSuccess())
+        assertEquals(1, closed)
+        await { reading.done && queued.done }
+        assertEquals("invalidArgument", reading.code)
+        assertEquals("invalidArgument", queued.code)
+        assertEquals(1, text.searches.size)
+    }
+
+    private fun whileSearching(args: Map<String, Any>, action: () -> Unit): Reply {
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        text.beforeSearch = {
+            entered.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+        }
+        val reading = start("pageText", args)
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            action()
+        } finally {
+            resume.countDown()
+        }
+        return reading
+    }
+
     private fun whileDrawing(args: Map<String, Any>, action: () -> Unit): Reply {
         val entered = CountDownLatch(1)
         val resume = CountDownLatch(1)
@@ -381,6 +463,8 @@ class PdfDocumentsTest {
             assertNull(code)
             return value
         }
+
+        fun awaitMap() = awaitSuccess() as Map<*, *>
 
         override fun success(result: Any?) {
             check(!done)

@@ -206,7 +206,7 @@ void main() {
 
   test('reads text with a box for each code unit, and links', () async {
     final PdfEngineDocument text = await engine.open(fixture('demo-text.pdf'));
-    final PdfPageText page = await text.pageText(0);
+    final PdfTextPage page = await text.pageText(0);
     expect(page.text.trim(), isNotEmpty);
     expect(page.boxes, hasLength(page.text.length));
     final Rect bounds = Offset.zero & text.pageSizes.first;
@@ -224,6 +224,32 @@ void main() {
     expect(links.where((PdfPageLink link) => link.uri != null), isNotEmpty);
     expect(links.where((PdfPageLink link) => link.pageIndex != null), isNotEmpty);
     await linked.close();
+  });
+
+  test('text boxes cover the ink of rotated and cropped pages', () async {
+    final PdfEngineDocument document = await engine.open(fixture('demo-outline.pdf'));
+    for (int index = 1; index < document.pageSizes.length; index++) {
+      final PdfTextPage text = await document.pageText(index);
+      final List<Rect> lines = text.rectsOf(0, text.text.length);
+      expect(lines, hasLength(1), reason: 'page $index is upright');
+      final Size size = document.pageSizes[index];
+      final int width = size.width.round();
+      final int height = size.height.round();
+      final Uint8List pixels = (await document
+          .render(PdfRenderRequest(pageIndex: index, scale: 1, width: width, height: height))
+          .pixels)!;
+      int covered = 0;
+      for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+          if (pixels[(y * width + x) * 4] > 100) continue;
+          covered++;
+          final bool inside = lines.single.inflate(1).contains(Offset(x + 0.5, y + 0.5));
+          expect(inside, isTrue, reason: 'ink at $x, $y on page $index');
+        }
+      }
+      expect(covered, greaterThan(100));
+    }
+    await document.close();
   });
 
   test('reads the outline', () async {

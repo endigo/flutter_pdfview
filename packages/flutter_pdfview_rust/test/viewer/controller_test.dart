@@ -124,6 +124,147 @@ void main() {
     expect(await viewer.controller!.searchText('x'), isEmpty);
   });
 
+  group('places on screen and page', () {
+    Future<PdfCoordinatesPlatformController> pump(
+      ViewerTester viewer, {
+      PdfViewSettings? settings,
+    }) async {
+      await viewer.pump(settings: settings);
+      return viewer.controller! as PdfCoordinatesPlatformController;
+    }
+
+    PdfPagePosition at(int page, double x, double y) =>
+        PdfPagePosition(pageIndex: page, position: Offset(x, y));
+
+    testWidgets('follow scrolling and zoom', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      final PdfCoordinatesPlatformController controller = await pump(viewer);
+      expect(await controller.viewToPage(const Offset(30, 40)), at(0, 30, 40));
+      expect(await controller.pageToView(at(0, 30, 40)), const Offset(30, 40));
+
+      final Future<bool> moved = viewer.controller!.setPosition(const Offset(0, -500));
+      expect(await controller.viewToPage(const Offset(30, 40)), at(0, 30, 540));
+      expect(await moved, isTrue);
+      expect(await controller.viewToPage(const Offset(30, 104)), isNull, reason: 'between pages');
+      expect(await controller.viewToPage(const Offset(30, 118)), at(1, 30, 10));
+
+      await viewer.controller!.setScale(2);
+      await viewer.controller!.setPosition(const Offset(-100, -1216));
+      expect(await controller.viewToPage(const Offset(20, 40)), at(1, 60, 20));
+      expect(await controller.pageToView(at(1, 60, 20)), const Offset(20, 40));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('are known out of view, but not for a page that does not exist', (
+      WidgetTester tester,
+    ) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      final PdfCoordinatesPlatformController controller = await pump(viewer);
+      expect(await controller.pageToView(at(4, 1, 2)), const Offset(1, 4 * 608 + 2));
+      await viewer.controller!.setPage(4);
+      expect(await controller.pageToView(at(0, 1, 2)), const Offset(1, 2 - 4 * 608));
+      expect(await controller.pageToView(at(5, 0, 0)), isNull);
+      expect(await controller.pageToView(at(-1, 0, 0)), isNull);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('leave out what is around a fitted page', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(
+        tester,
+        engine: FakeEngine(pageSizes: const <Size>[Size(400, 200)]),
+      );
+      final PdfCoordinatesPlatformController controller = await pump(viewer);
+      expect(await controller.viewToPage(const Offset(10, 199)), isNull);
+      expect(await controller.viewToPage(const Offset(10, 205)), at(0, 10, 5));
+      expect(await controller.viewToPage(const Offset(10, 401)), isNull);
+      expect(await controller.viewToPage(const Offset(-1, 205)), isNull);
+    });
+
+    testWidgets('tell the two pages of a spread apart', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      final PdfCoordinatesPlatformController controller = await pump(
+        viewer,
+        settings: PdfViewSettings(pageMode: PdfPageMode.double),
+      );
+      expect(await controller.pageToView(at(0, 100, 200)), const Offset(49, 98));
+      expect(await controller.pageToView(at(3, 100, 200)), const Offset(204 + 49, 302 + 98));
+      expect(await controller.viewToPage(const Offset(204 + 49, 98)), at(1, 100, 200));
+      expect(await controller.viewToPage(const Offset(200, 98)), isNull, reason: 'the gap');
+    });
+
+    testWidgets('mirror a spread from right to left', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      final PdfCoordinatesPlatformController controller = await pump(
+        viewer,
+        settings: PdfViewSettings(pageMode: PdfPageMode.double, swipeHorizontal: true, rtl: true),
+      );
+      const double top = (600 - 294) / 2;
+      expect(await controller.pageToView(at(0, 100, 200)), const Offset(204 + 49, top + 98));
+      expect(await controller.viewToPage(const Offset(49, top + 98)), at(1, 100, 200));
+      expect((await controller.pageToView(at(2, 0, 0)))!.dx, lessThan(0));
+    });
+
+    testWidgets('come back unchanged in every layout', (WidgetTester tester) async {
+      const List<Size> sizes = <Size>[
+        Size(400, 600),
+        Size(600, 400),
+        Size(300, 400),
+        Size(460, 360),
+        Size(1000, 200),
+      ];
+      for (final PdfPageMode mode in <PdfPageMode>[PdfPageMode.single, PdfPageMode.double]) {
+        for (final (bool horizontal, bool fling) in <(bool, bool)>[
+          (false, false),
+          (true, false),
+          (true, true),
+        ]) {
+          for (final bool rtl in <bool>[false, true]) {
+            for (final FitPolicy fit in FitPolicy.values) {
+              final ViewerTester viewer = ViewerTester(
+                tester,
+                engine: FakeEngine(pageSizes: sizes),
+              );
+              await tester.pumpWidget(const SizedBox());
+              final PdfCoordinatesPlatformController controller = await pump(
+                viewer,
+                settings: PdfViewSettings(
+                  pageMode: mode,
+                  swipeHorizontal: horizontal,
+                  pageFling: fling,
+                  rtl: rtl,
+                  fitPolicy: fit,
+                ),
+              );
+              for (final double scale in <double>[1, 2.5]) {
+                await viewer.controller!.setScale(scale);
+                for (int page = 0; page < sizes.length; page++) {
+                  await viewer.controller!.setPage(page);
+                  final Offset place = sizes[page].center(const Offset(-20, 30));
+                  final Offset shown = (await controller.pageToView(
+                    PdfPagePosition(pageIndex: page, position: place),
+                  ))!;
+                  final PdfPagePosition? back = await controller.viewToPage(shown);
+                  final String reason = '$mode $horizontal $fling $rtl $fit $scale $page';
+                  expect(back?.pageIndex, page, reason: reason);
+                  expect((back!.position - place).distance, lessThan(1e-6), reason: reason);
+                }
+              }
+              await tester.pumpAndSettle();
+            }
+          }
+        }
+      }
+    });
+
+    testWidgets('are null before a document is open', (WidgetTester tester) async {
+      final PdfCoordinatesPlatformController controller = await pump(
+        ViewerTester(tester, engine: FakeEngine(password: 'x')),
+      );
+      expect(await controller.viewToPage(const Offset(10, 10)), isNull);
+      expect(await controller.pageToView(at(0, 0, 0)), isNull);
+    });
+  });
+
   group('search', () {
     ViewerTester create(WidgetTester tester) => ViewerTester(
       tester,

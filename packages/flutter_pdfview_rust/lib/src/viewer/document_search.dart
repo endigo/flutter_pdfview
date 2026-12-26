@@ -4,7 +4,6 @@ import 'dart:ui' show Rect;
 import 'package:flutter/foundation.dart';
 
 import '../engine/engine.dart';
-import 'page_text.dart';
 import 'text_matcher.dart';
 
 /// One occurrence of the search text.
@@ -51,7 +50,7 @@ class DocumentSearch extends ChangeNotifier {
     String query, {
     required bool caseSensitive,
     required int pageCount,
-    required Future<PdfPageText> Function(int page) loadText,
+    required Future<PdfTextPage> Function(int page) loadText,
   }) async {
     final int run = ++_run;
     final List<SearchMatch> found = <SearchMatch>[];
@@ -61,7 +60,7 @@ class DocumentSearch extends ChangeNotifier {
     final Stopwatch slice = Stopwatch()..start();
     pages:
     for (int page = 0; page < pageCount; page++) {
-      final PdfPageText text = await loadText(page);
+      final PdfTextPage text = await loadText(page);
       if (run != _run) return null;
       for (final ({int start, int end}) match in findTextMatches(
         text.text,
@@ -70,7 +69,7 @@ class DocumentSearch extends ChangeNotifier {
       )) {
         remainingUnits -= match.end - match.start;
         if (remainingUnits < 0) break pages;
-        final List<Rect> rects = text.lineRects(match.start, match.end);
+        final List<Rect> rects = text.rectsOf(match.start, match.end);
         remainingRects -= rects.length;
         if (remainingRects < 0) break pages;
         (byPage[page] ??= <int>[]).add(found.length);

@@ -1,6 +1,7 @@
 part of '../flutter_pdfview.dart';
 
-/// A document opened without a viewer, to draw its pages into images.
+/// A document opened without a viewer, to draw its pages into images or read
+/// their text.
 ///
 /// ```dart
 /// final PdfDocument document = await PdfDocument.open(PdfSource.asset('assets/manual.pdf'));
@@ -136,10 +137,7 @@ final class PdfDocument {
   }) {
     final PdfPageRender render;
     try {
-      if (_closing != null) throw _invalid('The document is closed.');
-      if (pageIndex < 0 || pageIndex >= pageCount) {
-        throw _invalid('There is no page $pageIndex in a document of $pageCount pages.');
-      }
+      _checkPage(pageIndex);
       final PdfPageRenderParams params = _renderParams(
         pageIndex,
         pageSize(pageIndex),
@@ -158,6 +156,41 @@ final class PdfDocument {
     _renders.add(render);
     render.image.whenComplete(() => _renders.remove(render)).ignore();
     return render;
+  }
+
+  void _checkPage(int pageIndex) {
+    if (_closing != null) throw _invalid('The document is closed.');
+    if (pageIndex < 0 || pageIndex >= pageCount) {
+      throw _invalid('There is no page $pageIndex in a document of $pageCount pages.');
+    }
+  }
+
+  /// Whether the engine on this device can read the text of pages.
+  ///
+  /// It says nothing about this document: a scan has pages without text.
+  bool get isTextSupported => _document is PdfTextPlatformDocument;
+
+  /// Reads the text of the page at the zero-based [pageIndex], with the place of
+  /// every character. The text is empty on a page without any.
+  ///
+  /// ```dart
+  /// final PdfTextPage page = await document.pageText(0);
+  /// for (final RegExpMatch match in RegExp(r'\d+').allMatches(page.text)) {
+  ///   final List<Rect> rects = page.rectsOf(match.start, match.end);
+  ///   // ... highlight the number with PdfHighlight(rects: rects, ...)
+  /// }
+  /// ```
+  ///
+  /// Throws an [UnsupportedError] where [isTextSupported] is false, and a
+  /// [PdfDocumentException] with [PdfDocumentError.invalidArgument] when the
+  /// document is closed or the page does not exist.
+  Future<PdfTextPage> pageText(int pageIndex) async {
+    final PdfPlatformDocument document = _document;
+    if (document is! PdfTextPlatformDocument) {
+      throw UnsupportedError('This PDF engine cannot read the text of a page.');
+    }
+    _checkPage(pageIndex);
+    return (document as PdfTextPlatformDocument).pageText(pageIndex);
   }
 
   /// Cancels every render and releases the document. Idempotent.

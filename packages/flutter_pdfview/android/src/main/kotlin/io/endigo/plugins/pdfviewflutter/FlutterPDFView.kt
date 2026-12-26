@@ -46,6 +46,7 @@ import androidx.pdf.exceptions.RequestFailedException
 import androidx.pdf.selection.ContextMenuComponent
 import androidx.pdf.selection.PdfSelectionMenuKeys
 import androidx.pdf.selection.Selection
+import androidx.pdf.selection.SelectionMenuComponent
 import androidx.pdf.selection.model.TextSelection
 import androidx.pdf.view.PdfView
 
@@ -190,6 +191,7 @@ class FlutterPDFView(
         getBoolean(params, "enableTextSelection", DEFAULT_ENABLE_TEXT_SELECTION)
     private var enableCopy = getBoolean(params, "enableCopy", DEFAULT_ENABLE_COPY)
     private var enableDoubleTap = getBoolean(params, "enableDoubleTap", true)
+    private var selectionActions = getStrings(params, "selectionActions")
 
     private val containerAttachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
@@ -600,8 +602,28 @@ class FlutterPDFView(
                 if (!enableCopy) {
                     components.removeAll { it.key in COPY_MENU_KEYS }
                 }
+                if (view.currentSelection is TextSelection) {
+                    components += selectionActions.mapIndexed { index, title ->
+                        selectionMenuItem(view, index, title)
+                    }
+                }
             }
         })
+    }
+
+    private fun selectionMenuItem(view: PdfView, index: Int, title: String) =
+        SelectionMenuComponent("selectionAction$index", title, contentDescription = null) {
+            reportSelectionAction(index, title)
+            close()
+            view.clearCurrentSelection()
+        }
+
+    private fun reportSelectionAction(index: Int, title: String) {
+        val text = selectedText() ?: return
+        methodChannel.invokeMethod(
+            "onSelectionAction",
+            mapOf("index" to index, "title" to title, "text" to text, "areas" to selectedTextAreas()),
+        )
     }
 
     private fun isNearSelectionHandle(x: Float, y: Float): Boolean {
@@ -643,13 +665,16 @@ class FlutterPDFView(
     }
 
     private fun reportPageTap(event: MotionEvent) {
-        val view = pdfView ?: return
+        val place = pagePlaceAt(event.x, event.y) ?: return
+        methodChannel.invokeMethod("onPageTap", place)
+    }
+
+    /** The place on a page at [x] and [y] in the container, or null between pages. */
+    private fun pagePlaceAt(x: Float, y: Float): Map<String, Any>? {
+        val view = pdfView ?: return null
         // PdfView counts in points of the page as shown, from its top left.
-        val point = view.viewToPdfPoint(event.x - view.left, event.y - view.top) ?: return
-        methodChannel.invokeMethod(
-            "onPageTap",
-            mapOf("page" to point.pageNum, "x" to point.x.toDouble(), "y" to point.y.toDouble()),
-        )
+        val point = view.viewToPdfPoint(x - view.left, y - view.top) ?: return null
+        return mapOf("page" to point.pageNum, "x" to point.x.toDouble(), "y" to point.y.toDouble())
     }
 
     private fun installContainerListeners() {
@@ -1108,6 +1133,8 @@ class FlutterPDFView(
                 pdfView?.let { ViewportMath.toRelativeScale(it.zoom, fitZoom) } ?: 1f,
             )
             "setPosition" -> setPosition(methodCall, result)
+            "viewToPage" -> viewToPage(methodCall, result)
+            "pageToView" -> pageToView(methodCall, result)
             "setScale" -> setScale(methodCall, result)
             "getScreenshot" -> getScreenshot(methodCall, result)
             "reload" -> {
@@ -1183,6 +1210,64 @@ class FlutterPDFView(
         jumpTarget = null
         view.scrollTo((-x * displayDensity).toInt(), (-y * displayDensity).toInt())
         result.success(true)
+    }
+
+    private fun viewToPage(call: MethodCall, result: Result) {
+        val (x, y) = pointArgument(call) ?: return invalidPlace(result)
+        result.success(pagePlaceAt(x * displayDensity, y * displayDensity))
+    }
+
+    private fun pageToView(call: MethodCall, result: Result) {
+        val (x, y) = pointArgument(call) ?: return invalidPlace(result)
+        val page = call.argument<Number>("page")?.toInt() ?: return invalidPlace(result)
+        val view = pdfView
+        if (view == null || page !in 0 until pageCount) {
+            result.success(null)
+            return
+        }
+        val corner = cornerOf(view, page)
+        result.success(
+            mapOf(
+                "x" to ((view.left + corner.x + x * view.zoom) / displayDensity).toDouble(),
+                "y" to ((view.top + corner.y + y * view.zoom) / displayDensity).toDouble(),
+            ),
+        )
+    }
+
+    private fun pointArgument(call: MethodCall): Pair<Float, Float>? {
+        val x = call.argument<Number>("x")?.toFloat() ?: return null
+        val y = call.argument<Number>("y")?.toFloat() ?: return null
+        return x to y
+    }
+
+    private fun invalidPlace(result: Result) =
+        result.error("INVALID_ARGS", "A place needs numbers for x and y, and for page", null)
+
+    /**
+     * Where the top left corner of [page] is in [view], or will be: PdfView measures
+     * pages as the reader gets near them, and gives a wrong place for those after that.
+     */
+    private fun cornerOf(view: PdfView, page: Int): PointF {
+        val firstVisible = view.firstVisiblePage
+        val shown = view.pdfToViewPoint(PdfPoint(firstVisible, 0f, 0f))
+        if (firstContentLoaded && page < firstVisible + view.visiblePagesCount) {
+            view.pdfToViewPoint(PdfPoint(page, 0f, 0f))?.let { return it }
+        }
+        fun topOf(page: Int) = ViewportMath.pageTop(
+            page, pageHeights, view.pagesPerRow, view.verticalPageSpacing.toFloat(),
+        )
+        val left = ViewportMath.pageLeft(
+            page,
+            pageWidths,
+            view.pagesPerRow,
+            view.horizontalPageSpacing.toFloat(),
+            viewportLeft = view.scrollX / view.zoom,
+            viewportWidth = view.width / view.zoom,
+        )
+        return PointF(
+            left * view.zoom - view.scrollX,
+            (shown?.y ?: -view.scrollY.toFloat()) + (topOf(page) - topOf(firstVisible)) * view.zoom,
+        )
     }
 
     private fun setScale(call: MethodCall, result: Result) {
@@ -1318,6 +1403,7 @@ class FlutterPDFView(
                 "enableCopy" -> enableCopy = getBoolean(settings, key, DEFAULT_ENABLE_COPY)
                 "enableDoubleTap" -> enableDoubleTap = getBoolean(settings, key, true)
                 "annotations" -> annotationLayer.show(value)
+                "selectionActions" -> selectionActions = getStrings(settings, key)
                 // pageFling / pageSnap only apply to horizontal paging, which
                 // this engine does not have, as little as rtl; anything
                 // unknown is ignored rather than failing the rebuild that sent it.
@@ -1807,6 +1893,11 @@ class FlutterPDFView(
         @VisibleForTesting
         fun getString(params: Map<String, Any?>, key: String): String? =
             if (params.containsKey(key)) params[key] as String? else ""
+
+        @JvmStatic
+        @VisibleForTesting
+        fun getStrings(params: Map<String, Any?>, key: String): List<String> =
+            (params[key] as? List<*>).orEmpty().filterIsInstance<String>()
 
         @JvmStatic
         @VisibleForTesting

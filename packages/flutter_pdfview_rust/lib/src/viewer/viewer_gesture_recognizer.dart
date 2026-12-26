@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/painting.dart' show Axis;
 
 /// Receives what a [ViewerGestureRecognizer] recognizes. Positions are in the
 /// viewer's coordinates.
@@ -16,6 +17,10 @@ abstract interface class ViewerGestureHandler {
 
   /// A pointer went down; nothing is decided yet.
   void onPointerDown();
+
+  /// Whether the last pointer went down on a widget of the app, which may want
+  /// the tap for itself.
+  bool get isOnPageWidget;
 
   /// Whether a double tap at [position] does anything.
   bool canDoubleTap(Offset position, PointerDeviceKind kind);
@@ -73,6 +78,10 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
   /// Receives the gestures.
   final ViewerGestureHandler handler;
 
+  /// Where the scrollable around the viewer scrolls, if there is one. It may take
+  /// one finger of a pinch.
+  Axis? surroundingScrollAxis;
+
   late final List<OneSequenceGestureRecognizer> _teammates;
 
   final Map<int, _Pointer> _pointers = <int, _Pointer>{};
@@ -81,6 +90,13 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
   bool _dragging = false;
   bool _longPressing = false;
   bool _multiTouch = false;
+
+  /// Whether to take a drag as soon as it is one, before the widgets around the
+  /// viewer can.
+  bool _claimsDrag = false;
+
+  /// Whether every pointer is on a widget of the app, which may want the pinch.
+  bool _allOnPageWidgets = false;
   Duration _lastPinch = Duration.zero;
   Offset _focal = Offset.zero;
   double _span = 0;
@@ -107,10 +123,14 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
   @override
   void addAllowedPointer(PointerDownEvent event) {
     super.addAllowedPointer(event);
-    for (final OneSequenceGestureRecognizer teammate in _teammates) {
-      teammate.addPointer(event);
-    }
     _addPointer(event);
+    for (final OneSequenceGestureRecognizer teammate in _teammates) {
+      if (teammate is EagerGestureRecognizer && handler.isOnPageWidget) {
+        _claimsDrag = true;
+      } else {
+        teammate.addPointer(event);
+      }
+    }
   }
 
   @override
@@ -128,17 +148,20 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
       _accepted = false;
       _moved = false;
       _multiTouch = false;
+      _claimsDrag = false;
       _lastPinch = Duration.zero;
     }
+    final bool first = _pointers.isEmpty;
     _pointers[event.pointer] = _Pointer(event.localPosition, event.kind);
     handler.onPointerDown();
+    _allOnPageWidgets = handler.isOnPageWidget && (first || _allOnPageWidgets);
     if (_pointers.length > 1) {
       _stopLongPressTimer();
       _multiTouch = true;
       _moved = true;
       _resetReference();
       // Nothing around the viewer handles two fingers.
-      resolve(GestureDisposition.accepted);
+      if (!_allOnPageWidgets) resolve(GestureDisposition.accepted);
     } else if (event.kind != PointerDeviceKind.mouse && event.kind != PointerDeviceKind.trackpad) {
       _longPressTimer = Timer(kLongPressTimeout, _onLongPressTimeout);
     }
@@ -191,14 +214,37 @@ class ViewerGestureRecognizer extends OneSequenceGestureRecognizer {
     if (distance > (trackpad ? 0 : computeHitSlop(pointer.kind, gestureSettings))) {
       _moved = true;
       _stopLongPressTimer();
+      if (!_accepted && (_claimsDrag || (_multiTouch && _wouldScrollAround(pointer)))) {
+        resolve(GestureDisposition.accepted);
+      }
     }
     if (!pinching && (!_moved || !handler.canDrag(pointer.kind))) return;
-    if (!_accepted && (pinching || distance > computePanSlop(pointer.kind, gestureSettings))) {
-      // Farther than a scrollable waits: without help from `factories`, the
-      // widgets around the viewer come first, as with a platform view.
-      resolve(GestureDisposition.accepted);
-    }
+    final bool claims = pinching
+        ? !_allOnPageWidgets || _isLargePinch(pointer)
+        // Farther than a scrollable waits: without help from `factories`, the
+        // widgets around the viewer come first, as with a platform view.
+        : distance > computePanSlop(pointer.kind, gestureSettings);
+    if (!_accepted && claims) resolve(GestureDisposition.accepted);
     if (_accepted) _startDrag(pointer, event.timeStamp);
+  }
+
+  bool _wouldScrollAround(_Pointer pointer) {
+    final Offset moved = pointer.position - pointer.origin;
+    final double along = switch (surroundingScrollAxis) {
+      Axis.vertical => moved.dy,
+      Axis.horizontal => moved.dx,
+      null => 0,
+    };
+    return along.abs() > computeHitSlop(pointer.kind, gestureSettings);
+  }
+
+  /// Whether a [ScaleGestureRecognizer] would take the pinch by now. One on a
+  /// page is asked first, so it wins.
+  bool _isLargePinch(_Pointer pointer) {
+    if (pointer.kind == PointerDeviceKind.trackpad) return (pointer.scale - 1).abs() > 0.05;
+    final Offset center = _center();
+    return (_spread(center) - _span).abs() > computeScaleSlop(pointer.kind) ||
+        (center - _focal).distance > computePanSlop(pointer.kind, gestureSettings);
   }
 
   void _startDrag(_Pointer pointer, Duration time) {

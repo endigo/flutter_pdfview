@@ -36,6 +36,9 @@ class ViewerInput implements ViewerGestureHandler {
   /// Where the menu of a right click is open, or null.
   final ValueNotifier<Offset?> menu = ValueNotifier<Offset?>(null);
 
+  /// Has the focus while a button of the selection's menu has it.
+  final FocusNode menuFocusNode = FocusNode(debugLabel: 'PDF selection menu');
+
   /// Whether the user is dragging something.
   final ValueNotifier<bool> dragging = ValueNotifier<bool>(false);
 
@@ -52,6 +55,11 @@ class ViewerInput implements ViewerGestureHandler {
   bool _stoppedMotion = false;
   bool _lastTapStoppedMotion = false;
 
+  /// Whether the last pointer that went down did so on one of the app's
+  /// widgets on a page, and whether the one before that did.
+  bool _downOnPageWidget = false;
+  bool _pageWidgetHit = false;
+
   /// Where the last tap hit a page, or null if it was beside them.
   PagePoint? _tappedPoint;
   double _pageTurn = 0;
@@ -65,10 +73,22 @@ class ViewerInput implements ViewerGestureHandler {
       (kind == PointerDeviceKind.mouse && core.options.enableTextSelection);
 
   @override
-  bool get canLongPress => core.options.enableTextSelection;
+  bool get canLongPress => core.options.enableTextSelection && !_downOnPageWidget;
+
+  /// A pointer went down on one of the app's widgets on a page. Comes just
+  /// before [onPointerDown] for the same pointer.
+  void onPageWidgetPointerDown(PointerDownEvent event) {
+    // The viewer only follows the primary button.
+    if (event.buttons == kPrimaryButton) _pageWidgetHit = true;
+  }
+
+  @override
+  bool get isOnPageWidget => _downOnPageWidget;
 
   @override
   void onPointerDown() {
+    _downOnPageWidget = _pageWidgetHit;
+    _pageWidgetHit = false;
     menu.value = null;
     _stoppedMotion = core.motion.isActive;
     core.motion.stop();
@@ -187,7 +207,7 @@ class ViewerInput implements ViewerGestureHandler {
       }
     }
     final PagePoint? at = core.viewport.nearestPage(origin);
-    if (core.options.enableTextSelection && at != null) {
+    if (core.options.enableTextSelection && at != null && !_downOnPageWidget) {
       _drag = _Drag.select;
       unawaited(core.text.startSelection(at));
     }
@@ -393,6 +413,7 @@ class ViewerInput implements ViewerGestureHandler {
     _pageTurnPause?.cancel();
     cursor.dispose();
     menu.dispose();
+    menuFocusNode.dispose();
     dragging.dispose();
   }
 }

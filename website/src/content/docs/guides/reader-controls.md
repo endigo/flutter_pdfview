@@ -80,5 +80,5 @@ onViewCreated: (controller) async {
 ```
 
 The flags are `supportsSearch`, `supportsSelection`, `supportsOutline`,
-`supportsHorizontalPaging`, `supportsDoublePage` and `supportsRtl`. They describe the engine,
+`supportsPagePositions`, `supportsHorizontalPaging`, `supportsDoublePage` and `supportsRtl`. They describe the engine,
 not the document: a document can still have no outline or searchable text.

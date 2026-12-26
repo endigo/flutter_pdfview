@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../pdf_annotation.dart';
 import '../pdf_outline.dart';
+import '../pdf_text_page.dart';
+import '../pdf_selection.dart';
 import '../pdf_view_callbacks.dart';
 import '../pdf_view_platform_controller.dart';
 import '../types.dart';
@@ -18,6 +20,7 @@ class MethodChannelPdfViewController
         PdfViewPlatformController,
         PdfOutlinePlatformController,
         PdfSelectionPlatformController,
+        PdfCoordinatesPlatformController,
         PdfLayoutPlatformController,
         PdfZoomPlatformController {
   /// Connects to the view with the given platform view [id] and dispatches its
@@ -108,6 +111,13 @@ class MethodChannelPdfViewController
           (call.arguments['total'] as num?)?.toInt() ?? 0,
         );
         return null;
+      case 'onSelectionAction':
+        callbacks.onSelectionAction?.call(
+          call.arguments['index'] as int,
+          call.arguments['title'] as String,
+          PdfSelection.fromMap(call.arguments),
+        );
+        return null;
     }
     throw MissingPluginException('${call.method} was invoked but has no handler');
   }
@@ -160,6 +170,46 @@ class MethodChannelPdfViewController
       return value != null && value.isFinite && value > 0 ? value : 1.0;
     } on MissingPluginException {
       return 1.0;
+    }
+  }
+
+  @override
+  Future<PdfPagePosition?> viewToPage(Offset offset) async {
+    final Object? place = await _convert('viewToPage', <String, Object?>{
+      'x': offset.dx,
+      'y': offset.dy,
+    });
+    return switch (place) {
+      {'page': final int page, 'x': final num x, 'y': final num y} => PdfPagePosition(
+        pageIndex: page,
+        position: Offset(x.toDouble(), y.toDouble()),
+      ),
+      null => null,
+      _ => throw FormatException('Not a place on a page', place),
+    };
+  }
+
+  @override
+  Future<Offset?> pageToView(PdfPagePosition position) async {
+    final Object? offset = await _convert('pageToView', <String, Object?>{
+      'page': position.pageIndex,
+      'x': position.position.dx,
+      'y': position.position.dy,
+    });
+    return switch (offset) {
+      {'x': final num x, 'y': final num y} => Offset(x.toDouble(), y.toDouble()),
+      null => null,
+      _ => throw FormatException('Not a place in the viewer', offset),
+    };
+  }
+
+  Future<Object?> _convert(String method, Map<String, Object?> place) async {
+    await _setPositionQueue;
+    await _setScaleQueue;
+    try {
+      return await _channel.invokeMethod<Object?>(method, place);
+    } on MissingPluginException {
+      throw UnsupportedError('This PDF viewer cannot convert between the view and its pages.');
     }
   }
 

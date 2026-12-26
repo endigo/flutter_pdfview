@@ -2,9 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 
-const module = new WebAssembly.Module(
-  readFileSync('target/wasm32-unknown-unknown/release/flutter_pdfview_engine.wasm'),
-);
+const wasm = readFileSync('target/wasm32-unknown-unknown/release/flutter_pdfview_engine.wasm');
+const module = new WebAssembly.Module(wasm);
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const api = new WebAssembly.Instance(module).exports;
 assert.equal(api.fpv_abi_version(), 4);
@@ -137,4 +136,21 @@ api.fpv_close(formDoc);
 api.fpv_free(tile, tileSize);
 api.fpv_free(outputs, 8);
 api.fpv_free(password, 7);
+// The worker script that ships with the package, as pages of this and earlier versions use it.
+const replies = [];
+const worker = { postMessage: reply => replies.push(reply) };
+new Function('self', readFileSync('../lib/src/engine/web/assets/pdf_worker.js', 'utf8'))(worker);
+const ask = async message => {
+  await worker.onmessage({ data: { id: 1, ...message } });
+  const reply = replies.pop();
+  assert(reply.ok, JSON.stringify(reply));
+  return reply;
+};
+await ask({ type: 'init', wasmUrl: 'data:application/wasm;base64,' + wasm.toString('base64') });
+const demo = new Uint8Array(readFileSync(`${assets}/demo-text.pdf`));
+const { doc } = await ask({ type: 'open', data: demo.buffer });
+const packed = await ask({ type: 'pageText', doc, page: 0, packed: true });
+const { text, boxes } = JSON.parse((await ask({ type: 'pageText', doc, page: 0 })).json);
+assert.equal(packed.text, text);
+assert.deepEqual(new Float32Array(packed.edges), Float32Array.from(boxes));
 console.log('Verified zero imports and', pages, 'pages');

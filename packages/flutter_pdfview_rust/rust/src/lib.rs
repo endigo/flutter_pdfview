@@ -431,12 +431,15 @@ pub unsafe extern "C" fn fpv_render(
             width: width as u16,
             height: height as u16,
         };
-        let mut pixmap = doc.cache.render(&doc.pdf, tile, order)?;
-        let pixels = pixmap.data_as_u8_slice_mut();
+        let pixels = unsafe {
+            // The caller's memory may be uninitialized, which a slice must not be.
+            out.write_bytes(0, out_len);
+            std::slice::from_raw_parts_mut(out, out_len)
+        };
+        doc.cache.render(&doc.pdf, tile, order, pixels)?;
         if flags == 1 {
             render::dark(pixels);
         }
-        unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), out, out_len) };
         Ok(0)
     })
 }

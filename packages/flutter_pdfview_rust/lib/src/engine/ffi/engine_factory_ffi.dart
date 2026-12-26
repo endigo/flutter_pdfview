@@ -124,7 +124,7 @@ final class _FfiDocument implements PdfEngineDocument {
       _closing != null ? const _ClosedRenderTask() : _FfiRenderTask(this, request);
 
   @override
-  Future<PdfPageText> pageText(int pageIndex) => _query(TextJob(_handle, pageIndex));
+  Future<PdfTextPage> pageText(int pageIndex) => _query(TextJob(_handle, pageIndex));
 
   @override
   Future<List<PdfPageLink>> pageLinks(int pageIndex) => _query(LinksJob(_handle, pageIndex));

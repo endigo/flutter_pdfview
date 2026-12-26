@@ -10,8 +10,13 @@ import 'viewer_core.dart';
 ///
 /// Builds nothing, and loads no text, while none is in use.
 class PageSemantics extends StatefulWidget {
-  /// Creates semantics for the pages of [core].
-  const PageSemantics({super.key, required this.core, required this.textDirection});
+  /// Creates semantics for the pages of [core], and puts [child] above them.
+  const PageSemantics({
+    super.key,
+    required this.core,
+    required this.textDirection,
+    required this.child,
+  });
 
   /// The viewer to describe.
   final ViewerCore core;
@@ -19,12 +24,22 @@ class PageSemantics extends StatefulWidget {
   /// The reading direction of the app.
   final TextDirection textDirection;
 
+  /// Shown above the pages. Its semantics are ordered among theirs by
+  /// [OrdinalSortKey]: those of a page have its index as key.
+  final Widget child;
+
   @override
   State<PageSemantics> createState() => _PageSemanticsState();
 }
 
 class _PageSemanticsState extends State<PageSemantics> {
   late bool _enabled = SemanticsBinding.instance.semanticsEnabled;
+  late final Listenable _changes = Listenable.merge(<Listenable>[
+    widget.core.viewport,
+    widget.core.content,
+    widget.core.appearance,
+  ]);
+  static final Listenable _nothing = Listenable.merge(const <Listenable>[]);
 
   @override
   void initState() {
@@ -44,15 +59,14 @@ class _PageSemanticsState extends State<PageSemantics> {
   @override
   Widget build(BuildContext context) {
     final ViewerCore core = widget.core;
-    if (!_enabled) return const SizedBox.expand();
     return ListenableBuilder(
-      listenable: Listenable.merge(<Listenable>[core.viewport, core.content, core.appearance]),
-      builder: (BuildContext context, _) {
-        if (core.viewport.layout == null) return const SizedBox.expand();
-        final ({int first, int last}) pages = core.viewport.visiblePages();
+      listenable: _enabled ? _changes : _nothing,
+      builder: (BuildContext context, Widget? child) {
+        final bool shown = _enabled && core.viewport.layout != null;
+        final ({int first, int last})? pages = shown ? core.viewport.visiblePages() : null;
+        final bool canScroll = shown && core.options.enableSwipe;
         final bool horizontal = core.viewport.horizontal;
         final bool mirrored = core.viewport.readingDirection < 0;
-        final bool canScroll = core.options.enableSwipe;
         void forward() => _move(1);
         void back() => _move(-1);
         return Semantics(
@@ -63,12 +77,16 @@ class _PageSemanticsState extends State<PageSemantics> {
           onScrollLeft: canScroll && horizontal ? (mirrored ? back : forward) : null,
           onScrollRight: canScroll && horizontal ? (mirrored ? forward : back) : null,
           child: Stack(
+            fit: StackFit.expand,
             children: <Widget>[
-              for (int page = pages.first; page <= pages.last; page++) _buildPage(core, page),
+              if (pages != null)
+                for (int page = pages.first; page <= pages.last; page++) _buildPage(core, page),
+              child!,
             ],
           ),
         );
       },
+      child: KeyedSubtree(key: const ValueKey<String>('above the pages'), child: widget.child),
     );
   }
 
@@ -85,7 +103,7 @@ class _PageSemanticsState extends State<PageSemantics> {
   }
 
   Widget _buildPage(ViewerCore core, int page) {
-    final PdfPageText? text = core.content.textOf(page);
+    final PdfTextPage? text = core.content.textOf(page);
     if (text == null) unawaited(core.content.loadText(page));
     final double scale = core.viewport.pageScale(page);
     return Positioned.fromRect(
@@ -94,6 +112,7 @@ class _PageSemanticsState extends State<PageSemantics> {
       child: Semantics(
         container: true,
         explicitChildNodes: true,
+        sortKey: OrdinalSortKey(page.toDouble()),
         label: text?.text.trim() ?? '',
         textDirection: widget.textDirection,
         child: Stack(

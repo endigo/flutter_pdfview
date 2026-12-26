@@ -1,3 +1,16 @@
+## 0.1.10
+
+For `flutter_pdfview` 2.9.0.
+
+- Page text with the place of every character, places in the view and on pages, your own actions for
+  selected text, and Flutter widgets on pages
+- Right-to-left text that is stored from left to right, bold text that is drawn twice, wide and narrow
+  spacing, ligatures and text outside the page are read correctly by search, copy and selection
+- Faster vector drawings, long pages of text, pages with many pictures and scans in strips, with less
+  memory
+- Uses version 0.4.0 of the engine library, which the next build downloads. It is about 13% smaller on
+  64-bit Android and 5% on macOS
+
 ## 0.1.9
 
 - Add an example that searches a document, and a link to the

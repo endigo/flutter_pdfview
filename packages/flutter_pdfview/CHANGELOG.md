@@ -1,3 +1,27 @@
+## 2.9.0
+
+More ways to work with a page, and a smaller and faster Rust engine.
+
+- **New**: `PdfDocument.pageText` reads the text of a page with the place of every character. Find a
+  word under a tap with `wordAt`, or highlight a part with `rectsOf`. Check `isTextSupported` first
+- **New**: `PDFViewController.viewToPage` and `pageToView` convert between points of the view and
+  places on a page. Check `isPagePositionSupported()` first
+- **New**: `PDFView.selectionActions` adds your own actions to the menu of selected text, after Copy and
+  Select all. They also show with `enableCopy: false`
+- **New**: `PDFView.pageWidgetsBuilder` places your own Flutter widgets on pages, with the Rust engine:
+  on the web and desktop, and on phones with `flutter_pdfview_android_rust` or
+  `flutter_pdfview_ios_rust`. Check `PDFView.arePageWidgetsSupported()` first
+- All but the widgets also work with the default engines of Android and iOS. On Android, page text and
+  selection need Android 15, or Android 11 and later with the PDF system update
+- **Rust engine**: search, copy and selection read more documents correctly, such as Arabic and Hebrew
+  stored from left to right, bold text that is drawn twice, and text with wide or narrow spacing
+- **Rust engine**: vector drawings, long pages of text, pages with many pictures and scans in strips are
+  drawn faster, and use less memory. The library is about 13% smaller on 64-bit Android
+- **Deprecated**: the `flutter_pdfview_android_pdfium` package. Use `flutter_pdfview_android_rust`, which is
+  faster and has a text layer. The PDFium package keeps working with 2.x, but gets no new features. Apps
+  for Android 5 and 6 can stay on it. See
+  [Moving from the PDFium package](README.md#moving-from-the-pdfium-package)
+
 ## 2.8.0
 
 Downloads that stay on the device.

@@ -1,7 +1,6 @@
 import 'dart:ui';
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
-import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/viewer/document_search.dart';
 import 'package:flutter_pdfview_rust/src/viewer/page_content.dart';
 import 'package:flutter_pdfview_rust/src/viewer/rust_pdf_view_controller.dart';
@@ -63,7 +62,7 @@ void main() {
   test('a broad search stops at the limit and keeps the first results in order', () async {
     final DocumentSearch search = DocumentSearch();
     addTearDown(search.dispose);
-    final PdfPageText text = layOutText('x' * 1001);
+    final PdfTextPage text = layOutText('x' * 1001);
     int loaded = 0;
     final results = await search.find(
       'x',

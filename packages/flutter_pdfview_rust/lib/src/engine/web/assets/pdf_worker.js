@@ -381,6 +381,16 @@ function handleJsonOut(msg, fn) {
   }
 }
 
+// Unpacks the JSON here: a full page has too many boxes to do it on the UI thread.
+function handlePageText(msg) {
+  const { reply } = handleJsonOut(msg, exports.fpv_page_text);
+  // A tab opened before an update of the site gets this script too, and wants JSON.
+  if (!reply.ok || !msg.packed) return { reply };
+  const { text, boxes } = JSON.parse(reply.json);
+  const edges = Float32Array.from(boxes).buffer;
+  return { reply: { id: msg.id, ok: true, text, edges }, transfer: [edges] };
+}
+
 self.onmessage = async (event) => {
   const msg = event.data;
   if (!msg || typeof msg !== 'object') {
@@ -418,7 +428,7 @@ self.onmessage = async (event) => {
         outcome = handleRender(msg);
         break;
       case 'pageText':
-        outcome = handleJsonOut(msg, exports.fpv_page_text);
+        outcome = handlePageText(msg);
         break;
       case 'pageLinks':
         outcome = handleJsonOut(msg, exports.fpv_page_links);

@@ -16,6 +16,7 @@ mod typeset;
 mod update;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Display;
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIdentifier, Stream};
@@ -458,7 +459,7 @@ impl<'a> Writer<'a> {
     fn substitute(&mut self, substitute: &Substitute) -> Option<()> {
         let name = substitute.face.font_name();
         let Kind::Simple {
-            chars,
+            texts,
             widths,
             ascent,
             descent,
@@ -508,8 +509,16 @@ impl<'a> Writer<'a> {
             descriptor,
             descriptor_body(&name, *ascent, *descent).as_bytes(),
         );
-        self.update.stream(glyph_map, b"", &[0; 512]);
-        let codes = chars.iter().map(|&(code, c)| (u32::from(code), c));
+        // hayro finds a glyph through ToUnicode only for a single character.
+        let face = Face::load(substitute.face)?;
+        let mut glyphs = [0; 512];
+        for (code, text) in texts {
+            if let Some((glyph, _)) = text.chars().next().and_then(|c| face.glyph(c)) {
+                glyphs[usize::from(*code) * 2..][..2].copy_from_slice(&glyph.to_be_bytes());
+            }
+        }
+        self.update.stream(glyph_map, b"", &glyphs);
+        let codes = texts.iter().map(|(code, text)| (u32::from(*code), text));
         self.update
             .stream(to_unicode, b"", &to_unicode_cmap(1, codes));
         Some(())
@@ -672,7 +681,10 @@ fn descriptor_body(name: &str, ascent: f32, descent: f32) -> String {
 const ONE_BYTE_CMAP: &[u8] = b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap\n/CMapName/PdfViewOneByte def/CMapType 1 def\n1 begincodespacerange <00><FF> endcodespacerange\n1 begincidrange <00><FF> 0 endcidrange\nendcmap CMapName currentdict/CMap defineresource pop end end\n";
 
 /// A ToUnicode CMap from codes of `code_bytes` bytes to the characters they show.
-fn to_unicode_cmap(code_bytes: usize, codes: impl Iterator<Item = (u32, char)>) -> Vec<u8> {
+fn to_unicode_cmap<T: Display>(
+    code_bytes: usize,
+    codes: impl Iterator<Item = (u32, T)>,
+) -> Vec<u8> {
     let digits = code_bytes * 2;
     let (first, last) = if code_bytes == 1 {
         ("00", "FF")
@@ -682,14 +694,13 @@ fn to_unicode_cmap(code_bytes: usize, codes: impl Iterator<Item = (u32, char)>) 
     let mut cmap = format!(
         "/CIDInit/ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo<</Registry(Adobe)/Ordering(UCS)/Supplement 0>>def\n/CMapName/Adobe-Identity-UCS def/CMapType 2 def\n1 begincodespacerange <{first}><{last}> endcodespacerange\n",
     );
-    let entries: Vec<(u32, char)> = codes.collect();
+    let entries: Vec<(u32, T)> = codes.collect();
     for chunk in entries.chunks(100) {
         cmap.push_str(&format!("{} beginbfchar\n", chunk.len()));
         for (code, text) in chunk {
-            let mut units = [0u16; 2];
             let hex: String = text
-                .encode_utf16(&mut units)
-                .iter()
+                .to_string()
+                .encode_utf16()
                 .map(|unit| format!("{unit:04X}"))
                 .collect();
             cmap.push_str(&format!("<{code:0digits$X}><{hex}>\n"));

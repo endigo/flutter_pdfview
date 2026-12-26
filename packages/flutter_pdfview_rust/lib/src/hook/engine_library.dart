@@ -152,11 +152,16 @@ Future<File> _cargoBuild(
   final Directory targetDir = Directory.fromUri(input.outputDirectoryShared.resolve('cargo/'));
   final String cargo = _findCargo();
   final List<String> arguments = <String>[
-    'build',
-    '--release',
+    'rustc',
+    '--lib',
+    '--crate-type=cdylib',
+    '--profile=native',
     '--locked',
     '--target=$target',
     '--target-dir=${targetDir.path}',
+    '--',
+    '-C',
+    'llvm-args=--inline-threshold=50',
   ];
   final ProcessResult result;
   try {
@@ -192,7 +197,7 @@ Future<File> _cargoBuild(
     );
   }
   return File.fromUri(
-    targetDir.uri.resolve('$target/release/${code.targetOS.dylibFileName(_crate)}'),
+    targetDir.uri.resolve('$target/native/${code.targetOS.dylibFileName(_crate)}'),
   );
 }
 
@@ -211,7 +216,7 @@ Map<String, String> androidCargoEnvironment(CodeConfig code, String target) {
     'RUSTFLAGS':
         '-C link-arg=--target=$clangTarget${code.android.targetNdkApi} '
         // Android 15 devices may have memory pages of 16 KB.
-        '-C link-arg=-Wl,-z,max-page-size=16384',
+        '-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android',
   };
 }
 

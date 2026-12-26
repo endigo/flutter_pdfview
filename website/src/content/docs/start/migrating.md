@@ -5,8 +5,9 @@ description: What changes when you move an app from flutter_pdfview 1.x to 2.x.
 
 1. **Flutter, Dart and Android requirements.** 2.x requires Flutter 3.44.0, Dart 3.12.0,
    AGP 8.9.1, `compileSdk 36`, `compileSdkExtension 19` and `minSdkVersion 28`
-   ([Platform setup](/start/installation/#platform-setup)). To keep the 1.x engine and
-   Android 5.0+, add [`flutter_pdfview_android_pdfium`](/platforms/android/) instead.
+   ([Platform setup](/start/installation/#platform-setup)). To support
+   Android 7.0+, add [`flutter_pdfview_android_rust`](/platforms/android/) instead. The 1.x engine is
+   [deprecated](/platforms/android/#moving-from-the-pdfium-package), and only needed for Android 5 and 6.
 2. **Pages follow your theme.** `colorMode` defaults to `PdfColorMode.system`, so a dark app
    theme now shows dark pages. Pass `colorMode: PdfColorMode.light` for the 1.x look.
    `system` reads the `Theme` from `package:material_ui`. An app still on

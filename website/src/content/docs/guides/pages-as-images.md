@@ -3,7 +3,8 @@ title: Pages as images
 description: Draw PDF pages without a viewer, for thumbnails, covers and document lists.
 ---
 
-`PdfDocument` opens a document without a `PDFView` and draws its pages into images:
+`PdfDocument` opens a document without a `PDFView` and draws its pages into images. It can also
+[read their text](/guides/page-text/).
 
 ```dart
 import 'dart:ui' as ui;

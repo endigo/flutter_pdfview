@@ -1,6 +1,6 @@
 [package]
 name = "flutter_pdfview_engine"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -33,5 +33,13 @@ libc = "0.2"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.native]
+inherits = "release"
+
+# Smaller color transforms also speed up CMYK scans with native LTO.
+[profile.native.package]
+moxcms.opt-level = "s"
+pxfm.opt-level = "s"
 
 [workspace]

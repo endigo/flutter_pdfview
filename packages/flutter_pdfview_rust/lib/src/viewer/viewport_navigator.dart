@@ -61,8 +61,10 @@ class ViewportNavigator {
   }
 
   /// Brings [rect] on [page] into view.
-  void reveal(int page, Rect rect) =>
-      _slideTo(() => viewport.revealOffset(page, rect), page: _inPair(page));
+  void reveal(int page, Rect rect, {bool animate = true}) {
+    Offset target() => viewport.revealOffset(page, rect);
+    _moveTo(target(), page: _inPair(page), animate: animate, again: target);
+  }
 
   /// [page] when two are shown, where the offset does not tell which is meant.
   int? _inPair(int page) => viewport.layout!.pagesPerRow > 1 ? page : null;

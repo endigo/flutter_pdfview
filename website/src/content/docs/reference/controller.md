@@ -30,6 +30,9 @@ PDFView(
 | `getCapabilities` | Available text, outline and page layout features | - | `Future<PdfCapabilities>` |
 | `isOutlineSupported` | Whether this platform can read the contents of a document — see [Contents](/guides/outline/) | - | `Future<bool>` |
 | `getOutline` | The contents of the document, empty if it has none | - | `Future<List<PdfOutlineEntry>>` |
+| `isPagePositionSupported` | Whether `viewToPage` and `pageToView` work here — see [Text of a page](/guides/page-text/#between-the-screen-and-the-page) | - | `Future<bool>` |
+| `viewToPage` | The place on a page that is shown at a point of the view, null outside the pages | `Offset offset` | `Future<PdfPagePosition?>` |
+| `pageToView` | Where in the view a place on a page is | `PdfPagePosition position` | `Future<Offset?>` |
 | `isTextLayerSupported` | Whether this platform can search/select text — see [Text layer](/guides/text-layer/) | - | `Future<bool>` |
 | `searchText` | Find every occurrence of a string; activates the first match | `String query, {bool caseSensitive}` | `Future<List<PdfTextMatch>>` |
 | `nextMatch` | Activate the next match, wrapping at the end | - | `Future<PdfTextMatch?>` |

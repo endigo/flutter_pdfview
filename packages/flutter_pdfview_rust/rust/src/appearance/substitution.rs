@@ -21,7 +21,7 @@ const MAX_FORMS: usize = 2_000;
 pub(super) enum Kind {
     /// A simple font, which becomes a composite font with one-byte codes.
     Simple {
-        chars: Vec<(u8, char)>,
+        texts: Vec<(u8, String)>,
         widths: Vec<f32>,
         ascent: f32,
         descent: f32,
@@ -156,17 +156,20 @@ impl<'a> Scan<'a> {
             .cache
             .font(dict, &settings.font_resolver, &settings.cmap_resolver)?;
         let codes = char_codes(composite);
-        let mut chars = Vec::new();
+        let mut texts = Vec::new();
         self.codes_left = self.codes_left.checked_sub(codes.len())?;
         let mut missing = Vec::new();
         let mut seen = HashSet::new();
         for code in codes {
             let glyph = font.map_code(code);
-            let Some(c) = unicode(&font, glyph, code).filter(|c| !c.is_control()) else {
+            let Some(text) = unicode(&font, glyph, code) else {
+                continue;
+            };
+            let Some(c) = text.chars().next().filter(|c| !c.is_control()) else {
                 continue;
             };
             if !composite {
-                chars.push((code.value as u8, c));
+                texts.push((code.value as u8, text));
             }
             let lacking = if composite {
                 !self
@@ -197,7 +200,7 @@ impl<'a> Scan<'a> {
                 .collect();
             let (ascent, descent) = vertical_metrics(dict, &standard);
             Kind::Simple {
-                chars,
+                texts,
                 widths,
                 ascent,
                 descent,
@@ -249,14 +252,14 @@ fn is_cjk(dict: &Dict<'_>) -> bool {
         )
 }
 
-fn unicode(font: &Font<'_>, glyph: GlyphId, code: CharCode) -> Option<char> {
+fn unicode(font: &Font<'_>, glyph: GlyphId, code: CharCode) -> Option<String> {
     let unicode = match font.glyph(glyph, code) {
         FontGlyph::Outline(glyph) => glyph.as_unicode(),
         FontGlyph::Type3(glyph) => glyph.as_unicode(),
     };
     match unicode? {
-        BfString::Char(c) => Some(c),
-        BfString::String(s) => s.chars().next(),
+        BfString::Char(c) => Some(c.to_string()),
+        BfString::String(s) => Some(s),
     }
 }
 

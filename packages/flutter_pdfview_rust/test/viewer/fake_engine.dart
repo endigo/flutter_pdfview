@@ -12,7 +12,7 @@ const double charWidth = 10;
 const double charHeight = 12;
 
 /// Lays [text] out from (20, 20), one line every 20 points.
-PdfPageText layOutText(String text) {
+PdfTextPage layOutText(String text) {
   final List<Rect> boxes = <Rect>[];
   int column = 0;
   int line = 0;
@@ -30,7 +30,7 @@ PdfPageText layOutText(String text) {
     );
     column++;
   }
-  return PdfPageText(text, boxes);
+  return PdfTextPage(text: text, boxes: boxes);
 }
 
 /// The center of character [column] of [line], as laid out by [layOutText].
@@ -109,7 +109,7 @@ class FakeDocument implements PdfEngineDocument {
   }
 
   @override
-  Future<PdfPageText> pageText(int pageIndex) async {
+  Future<PdfTextPage> pageText(int pageIndex) async {
     if (closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
     textRequests.add(pageIndex);
     await engine.textGate?.future;

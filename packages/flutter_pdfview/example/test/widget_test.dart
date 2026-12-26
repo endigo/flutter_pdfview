@@ -14,7 +14,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview_example/src/annotate_screen.dart';
 import 'package:flutter_pdfview_example/src/demo_documents.dart';
+import 'package:flutter_pdfview_example/src/form_screen.dart';
 import 'package:flutter_pdfview_example/src/home_screen.dart';
+import 'package:flutter_pdfview_example/src/page_text_screen.dart';
 import 'package:flutter_pdfview_example/src/pages_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_pdfview_example/src/display_settings.dart';
@@ -124,6 +126,97 @@ void main() {
       <Object?>['highlight', 'marker'],
       reason: 'back below the marker added after it',
     );
+  }, variant: iOS);
+
+  group('text of a page', () {
+    Future<void> pumpScreen(WidgetTester tester, {required bool hasText}) async {
+      const MethodChannel documents = MethodChannel('plugins.endigo.io/pdf_documents');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        documents,
+        (MethodCall call) async => switch (call.method) {
+          'open' => <String, Object?>{
+            'id': 1,
+            'pageSizes': Float64List.fromList(<double>[400, 600, 400, 600]),
+            'hasText': hasText,
+          },
+          'pageText' => <String, Object?>{
+            'text': 'ab c${(call.arguments as Map<Object?, Object?>)['pageIndex']}',
+            'boxes': Float32List.fromList(<double>[
+              for (int i = 0; i < 5; i++) ...<double>[i * 10, 0, i * 10 + 10, 12],
+            ]),
+          },
+          _ => null,
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(documents, null),
+      );
+      await tester.pumpWidget(
+        const MaterialApp(home: PageTextScreen(document: DemoDocuments.searchable)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a tap marks the word on the page and in the text', (WidgetTester tester) async {
+      await pumpScreen(tester, hasText: true);
+      expect(find.text('ab c0', findRichText: true), findsOneWidget);
+      List<PdfAnnotation> marks() => tester.widget<PDFView>(find.byType(PDFView)).annotations;
+      expect(marks(), isEmpty);
+
+      Future<void> tapPage(int page, double x) async {
+        await _nativeCallback(tester, viewIds.single, 'onPageTap', <String, Object?>{
+          'page': page,
+          'x': x,
+          'y': 5.0,
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await tapPage(0, 15);
+      expect((marks().single as PdfHighlight).rects, const <Rect>[Rect.fromLTRB(0, 0, 20, 12)]);
+      await tapPage(1, 35);
+      expect(find.text('ab c1', findRichText: true), findsOneWidget);
+      expect(marks().single.pageIndex, 1);
+      expect((marks().single as PdfHighlight).rects, const <Rect>[Rect.fromLTRB(30, 0, 50, 12)]);
+      await tapPage(1, 300);
+      expect(marks(), isEmpty);
+    }, variant: iOS);
+
+    testWidgets('says when the engine cannot read text', (WidgetTester tester) async {
+      await pumpScreen(tester, hasText: false);
+      expect(find.textContaining('cannot read the text'), findsOneWidget);
+    }, variant: iOS);
+  });
+
+  testWidgets('the form screen offers Highlight, which marks the selection', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: FormScreen()));
+    await tester.pump();
+    expect(
+      find.textContaining('cannot show widgets on pages'),
+      findsOneWidget,
+      reason: 'the native viewer of iOS has no page widgets',
+    );
+    final int view = viewIds.single;
+    await _nativeCallback(tester, view, 'onSelectionAction', <String, Object?>{
+      'index': 0,
+      'title': 'Highlight',
+      'text': 'searchable',
+      'areas': <Object?>[
+        <String, Object?>{
+          'page': 0,
+          'rects': <Object?>[
+            <double>[140, 60, 290, 84],
+          ],
+        },
+      ],
+    });
+    await tester.pump();
+    final MethodCall update = viewCalls.lastWhere((MethodCall c) => c.method == 'updateSettings');
+    final List<Object?> marks =
+        (update.arguments as Map<Object?, Object?>)['annotations']! as List<Object?>;
+    expect(PdfAnnotation.fromMap(marks.single! as Map<Object?, Object?>), isA<PdfHighlight>());
   }, variant: iOS);
 
   group('page grid', () {

@@ -16,8 +16,9 @@ class ViewerShortcuts {
   static const double _line = 50;
   static const double _zoomStep = 1.25;
 
-  /// Handles [event] if it is one of the viewer's shortcuts.
-  KeyEventResult handle(KeyEvent event) {
+  /// Handles [event] if it is one of the viewer's shortcuts, or with
+  /// [commandsOnly] if it is one with Ctrl or Cmd.
+  KeyEventResult handle(KeyEvent event, {bool commandsOnly = false}) {
     if (event is KeyUpEvent || core.viewport.layout == null) return KeyEventResult.ignored;
     final HardwareKeyboard keyboard = HardwareKeyboard.instance;
     final bool apple =
@@ -29,7 +30,7 @@ class ViewerShortcuts {
     if (otherModifier) return KeyEventResult.ignored;
     final bool handled = command
         ? _handleCommand(event.logicalKey)
-        : _handleNavigation(event.logicalKey, shift: keyboard.isShiftPressed);
+        : !commandsOnly && _handleNavigation(event.logicalKey, shift: keyboard.isShiftPressed);
     return handled ? KeyEventResult.handled : KeyEventResult.ignored;
   }
 

@@ -4,15 +4,20 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 
 import '../pdf_document_platform.dart';
+import '../pdf_text_page.dart';
 
 /// Opens documents without a viewer, on Android and iOS.
 ///
 /// - `isSupported` returns whether the device can draw pages.
 /// - `open` takes [PdfDocumentParams.toMap] and returns `{id: int, pageSizes:
-///   Float64List}`, with the width and height of every page in turn.
+///   Float64List}`, with the width and height of every page in turn. A native side
+///   that has `pageText` adds `hasText: true`.
 /// - `render` takes [PdfPageRenderParams.toMap] with `id` and `renderId`, and
 ///   returns the pixels, or null when cancelled.
 /// - `cancel` takes `id` and `renderId`.
+/// - `pageText` takes `id` and `pageIndex`, and returns `{text: String, boxes:
+///   Float32List}`, with left, top, right and bottom of the box of every UTF-16
+///   code unit in turn. See [PdfTextPage].
 /// - `close` takes `id`.
 ///
 /// Errors have the name of a [PdfDocumentError] as their code.
@@ -21,6 +26,11 @@ const MethodChannel kPdfDocumentsChannel = MethodChannel('plugins.endigo.io/pdf_
 /// A document held by the native side of the plugin.
 class MethodChannelPdfDocument extends PdfPlatformDocument {
   MethodChannelPdfDocument._(this._id, this.pageSizes);
+
+  static const PdfDocumentException _closed = PdfDocumentException(
+    PdfDocumentError.invalidArgument,
+    'The document is closed.',
+  );
 
   final int _id;
   int _nextRenderId = 0;
@@ -57,21 +67,19 @@ class MethodChannelPdfDocument extends PdfPlatformDocument {
       await kPdfDocumentsChannel.invokeMethod<void>('close', <String, Object?>{'id': id});
       throw const PdfDocumentException(PdfDocumentError.invalid, 'Invalid PDF page sizes.');
     }
-    return MethodChannelPdfDocument._(
-      id,
-      List<Size>.unmodifiable(<Size>[
-        for (int i = 0; i + 1 < sizes.length; i += 2) Size(sizes[i], sizes[i + 1]),
-      ]),
-    );
+    final List<Size> pageSizes = List<Size>.unmodifiable(<Size>[
+      for (int i = 0; i + 1 < sizes.length; i += 2) Size(sizes[i], sizes[i + 1]),
+    ]);
+    return reply['hasText'] == true
+        ? _MethodChannelPdfTextDocument(id, pageSizes)
+        : MethodChannelPdfDocument._(id, pageSizes);
   });
 
   @override
   PdfPlatformRender render(PdfPageRenderParams params) {
     final _Render render = _Render(this, _nextRenderId++);
     if (_closing != null) {
-      render._fail(
-        const PdfDocumentException(PdfDocumentError.invalidArgument, 'The document is closed.'),
-      );
+      render._fail(_closed);
       return render;
     }
     _renders.add(render);
@@ -105,6 +113,32 @@ class MethodChannelPdfDocument extends PdfPlatformDocument {
       rethrow;
     } catch (error) {
       throw PdfDocumentException(PdfDocumentError.internal, '$error');
+    }
+  }
+}
+
+class _MethodChannelPdfTextDocument extends MethodChannelPdfDocument
+    implements PdfTextPlatformDocument {
+  _MethodChannelPdfTextDocument(super.id, super.pageSizes) : super._();
+
+  @override
+  Future<PdfTextPage> pageText(int pageIndex) async {
+    if (_closing != null) throw MethodChannelPdfDocument._closed;
+    try {
+      return await MethodChannelPdfDocument._guard(() async {
+        final Map<String, Object?> reply = (await kPdfDocumentsChannel
+            .invokeMapMethod<String, Object?>('pageText', <String, Object?>{
+              'id': _id,
+              'pageIndex': pageIndex,
+            }))!;
+        return PdfTextPage.packed(
+          text: reply['text']! as String,
+          edges: reply['boxes']! as Float32List,
+        );
+      });
+    } on PdfDocumentException catch (error) {
+      if (error.error != PdfDocumentError.unsupported) rethrow;
+      throw UnsupportedError(error.message ?? 'This PDF engine cannot read the text of a page.');
     }
   }
 }

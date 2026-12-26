@@ -23,11 +23,14 @@ if command -v rustup >/dev/null 2>&1; then
   fi
 fi
 
-# Respect caller's CARGO_BUILD_JOBS if set; otherwise let Cargo decide.
-cargo build \
+# Shorten padded relocation operands once the linker knows their final values.
+cargo rustc \
   --manifest-path "$RUST_DIR/Cargo.toml" \
+  --lib \
+  --locked \
   --release \
-  --target "$TARGET"
+  --target "$TARGET" \
+  -- -C link-arg=--compress-relocations
 
 BUILT="$RUST_DIR/target/$TARGET/release/flutter_pdfview_engine.wasm"
 if [ ! -f "$BUILT" ]; then

@@ -68,6 +68,8 @@ class PDFView extends StatefulWidget {
     this.enableTextSelection = true,
     this.enableCopy = true,
     this.annotations = const <PdfAnnotation>[],
+    this.pageWidgetsBuilder,
+    this.selectionActions = const <PdfSelectionAction>[],
   }) : assert(
          (source != null ? 1 : 0) + (filePath != null ? 1 : 0) + (pdfData != null ? 1 : 0) == 1,
          'Give PDFView exactly one of source, filePath and pdfData.',
@@ -426,6 +428,42 @@ class PDFView extends StatefulWidget {
   /// [PDFViewController.getSelectedTextAreas] returns to a [PdfHighlight]. To place
   /// a [PdfMarker], use the position of [onPageTap].
   final List<PdfAnnotation> annotations;
+
+  /// Builds widgets to show on a page, such as form fields or buttons, each at a
+  /// place on the page given by a [PdfPageWidget].
+  ///
+  /// Called only for pages on or near the screen, and again when this widget is
+  /// rebuilt. A page without widgets returns an empty list.
+  ///
+  /// The widgets move and zoom with their page. They take taps, text and the
+  /// focus, while a drag or a pinch that starts on them still scrolls and zooms
+  /// the document, unless the widget handles that gesture itself. Their state
+  /// survives zooming, and scrolling as long as the page stays near the screen.
+  ///
+  /// Only on the web and the desktop, and with `flutter_pdfview_android_rust`
+  /// and `flutter_pdfview_ios_rust`: the native viewers of Android and iOS
+  /// ignore it. Ask [arePageWidgetsSupported] first.
+  final PdfPageWidgetsBuilder? pageWidgetsBuilder;
+
+  /// Your own actions for selected text, shown in the selection menu after
+  /// Copy and Select all.
+  ///
+  /// They also show when [enableCopy] is `false`, which only removes Copy: an
+  /// action then still receives the selected text, and what it does with it is
+  /// up to your app.
+  ///
+  /// The list can change while the document is open. Implementations without a
+  /// selection menu (`flutter_pdfview_android_pdfium`) and native builds older
+  /// than this setting do not show them.
+  final List<PdfSelectionAction> selectionActions;
+
+  /// Whether the viewer shows the widgets of [pageWidgetsBuilder].
+  ///
+  /// `true` on the web and the desktop, and with `flutter_pdfview_android_rust`
+  /// and `flutter_pdfview_ios_rust`. `false` with the native viewers of Android
+  /// and iOS, which ignore the builder.
+  static bool arePageWidgetsSupported() =>
+      FlutterPdfViewPlatform.instance is PdfPageWidgetsPlatform;
 
   @override
   State<PDFView> createState() => _PDFViewState();
