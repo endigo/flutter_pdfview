@@ -4,6 +4,7 @@ apply plugin: "com.facebook.react"
 
 react {
     autolinkLibrariesWithApp()
+    extraPackagerArgs = ["--max-workers", "4"]
 }
 
 android {
@@ -11,9 +12,11 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     ndkVersion rootProject.ext.ndkVersion
+    testBuildType "release"
 
     defaultConfig {
         applicationId "dev.fpvtest.rnpdf"
+        testInstrumentationRunner "dev.fpvtest.rnpdf.test.ReaderInstrumentation"
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
         versionCode 1

@@ -22,6 +22,7 @@ function Button({label, press, disabled = false}: {
 }) {
   return (
     <Pressable
+      testID={`action-${label}`}
       accessibilityRole="button"
       disabled={disabled}
       onPress={press}
@@ -56,10 +57,11 @@ function Reader({document}: {document: (typeof documents)[number]}) {
     <>
       <View style={s.heading}>
         <Text numberOfLines={1} style={s.title}>{document.title}</Text>
-        <Text style={s.count}>{count ? `${page + 1} / ${count}` : '…'}</Text>
+        <Text testID="count" style={s.count}>{count ? `${page + 1} / ${count}` : '…'}</Text>
       </View>
       <View style={s.paper}>
         <PdfView
+          testID="pdf"
           key={attempt}
           ref={view}
           style={s.fill}
@@ -77,7 +79,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
         {!count && !error && <ActivityIndicator style={StyleSheet.absoluteFill} color="#156552" />}
         {!!error && (
           <View style={s.failure}>
-            <Text style={s.message}>{error}</Text>
+            <Text testID="error" style={s.message}>{error}</Text>
             <Button label="Try again" press={() => {
               setCount(0);
               setError('');
@@ -86,7 +88,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
           </View>
         )}
       </View>
-      <Text style={s.hint} numberOfLines={1}>
+      <Text testID="hint" style={s.hint} numberOfLines={1}>
         {tap || 'Tap for coordinates  ·  Double tap to zoom'}
       </Text>
       <View style={s.actions}>
@@ -110,6 +112,7 @@ export default function App() {
           {documents.map(({tab}, i) => (
             <Pressable
               key={tab}
+              testID={`tab-${tab}`}
               accessibilityRole="tab"
               accessibilityState={{selected: selected === i}}
               style={[s.tab, selected === i && s.selected]}
