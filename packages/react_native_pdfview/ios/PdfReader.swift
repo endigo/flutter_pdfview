@@ -34,6 +34,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
+        clipsToBounds = true
         scroll.delegate = self
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.bouncesZoom = false
@@ -139,7 +140,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         guard let document = renderer.document, !bounds.isEmpty else { return }
         changing = true
         let old = layout
-        let center = CGPoint(x: viewport.midX, y: viewport.midY)
+        let previous = viewport
         let zoom = old == nil ? targetZoom : scroll.zoomScale
         let next = PageLayout(pages: document.pages, width: bounds.width, spacing: spacing)
         layout = next
@@ -155,11 +156,12 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         scroll.zoomScale = min(maximum, max(minimum, zoom))
         centerContent()
         if let old {
-            let index = old.page(at: center.y)
+            let index = old.page(at: previous.midY)
             let ratio = next.size.width / old.size.width
-            let point = CGPoint(x: center.x * ratio,
-                                y: next.frames[index].minY + (center.y - old.frames[index].minY) * ratio)
-            place(point, at: CGPoint(x: bounds.midX, y: bounds.midY))
+            let centerY = next.frames[index].minY + (previous.midY - old.frames[index].minY) * ratio
+            let atTop = previous.minY <= 0
+            place(CGPoint(x: previous.midX * ratio, y: atTop ? 0 : centerY),
+                  at: CGPoint(x: bounds.midX, y: atTop ? 0 : bounds.midY))
         } else {
             position(page: pendingPage)
         }

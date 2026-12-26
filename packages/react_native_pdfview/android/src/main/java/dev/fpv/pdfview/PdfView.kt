@@ -182,7 +182,12 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         super.onDetachedFromWindow()
     }
 
-    override fun onDraw(canvas: Canvas) = renderer.draw(canvas, frames)
+    override fun onDraw(canvas: Canvas) {
+        canvas.save()
+        canvas.clipRect(0, 0, width, height)
+        renderer.draw(canvas, frames)
+        canvas.restore()
+    }
 
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         private var focusX = 0.0

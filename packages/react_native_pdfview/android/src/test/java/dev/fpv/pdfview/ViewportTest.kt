@@ -50,6 +50,20 @@ class ViewportTest {
         assertEquals(0, tall.current(tall.visible()))
     }
 
+    @Test fun resizeKeepsAnUnscrolledDocumentAtTheTop() {
+        val initial = Viewport(pages, 1080.0, 1900.0, 33.0)
+        initial.jump(0)
+        val inset = Viewport(pages, 1080.0, 1766.0, 33.0)
+        inset.restore(initial)
+        assertEquals(0.0, inset.frame(0).top, 0.0)
+        assertEquals(PagePoint(0, 0.0, 0.0), inset.hit(0.0, 0.0))
+
+        inset.move(0.0, 0.0)
+        val wide = Viewport(pages, 1766.0, 1080.0, 33.0)
+        wide.restore(inset)
+        assertEquals(0.0, wide.y, 0.0)
+    }
+
     @Test fun resizePreservesPageAndPointAtCenter() {
         view.jump(1)
         view.zoomAt(2.0, 450.0, 500.0)

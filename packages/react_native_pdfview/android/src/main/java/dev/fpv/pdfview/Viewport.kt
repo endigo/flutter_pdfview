@@ -94,8 +94,9 @@ internal class Viewport(
         val old = previous.frame(page)
         zoom = previous.zoom
         val scale = width / previous.width
-        move((previous.x + previous.width / 2 - previous.insetX) * scale + insetX - width / 2,
-            tops[page] * zoom + (previous.height / 2 - old.top) * scale + insetY - height / 2)
+        val left = (previous.x + previous.width / 2 - previous.insetX) * scale + insetX - width / 2
+        val top = tops[page] * zoom + (previous.height / 2 - old.top) * scale + insetY - height / 2
+        move(left, if (previous.y == 0.0) 0.0 else top)
         pinned = previous.pinned
     }
 }
