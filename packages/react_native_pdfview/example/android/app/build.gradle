@@ -1,0 +1,43 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+react {
+    autolinkLibrariesWithApp()
+}
+
+android {
+    namespace "dev.fpvtest.rnpdf"
+    compileSdk rootProject.ext.compileSdkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    ndkVersion rootProject.ext.ndkVersion
+
+    defaultConfig {
+        applicationId "dev.fpvtest.rnpdf"
+        minSdk rootProject.ext.minSdkVersion
+        targetSdk rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0"
+        externalNativeBuild.cmake {
+            arguments "-DCMAKE_JOB_POOLS=jobs=4", "-DCMAKE_JOB_POOL_COMPILE=jobs", "-DCMAKE_JOB_POOL_LINK=jobs"
+        }
+    }
+
+    buildTypes.release {
+        signingConfig signingConfigs.debug
+    }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir("pdfs").get().asFile
+}
+
+def copyDocuments = tasks.register("copyDocuments", Sync) {
+    from("../../../../flutter_pdfview/example/assets") {
+        include "demo-text.pdf", "demo.pdf"
+    }
+    into layout.buildDirectory.dir("pdfs")
+}
+preBuild.dependsOn copyDocuments
+
+dependencies {
+    implementation "com.facebook.react:react-android"
+    implementation "com.facebook.react:hermes-android"
+}
