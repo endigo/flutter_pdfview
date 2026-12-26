@@ -1,0 +1,159 @@
+import Foundation
+import PdfEngineABI
+
+struct PdfFailure: Error {
+    let code: String
+    let message: String
+
+    init(_ code: String, _ message: String) {
+        self.code = code
+        self.message = message
+    }
+
+    static func from(_ error: Error) -> Self {
+        error as? Self ?? Self("internal", "PDF engine failure")
+    }
+}
+
+@discardableResult
+func checked(_ value: Int32) throws -> Int32 {
+    switch value {
+    case 0...: return value
+    case -1: throw PdfFailure("invalid", "Invalid PDF")
+    case -2: throw PdfFailure("passwordMissing", "A password is required")
+    case -3: throw PdfFailure("passwordIncorrect", "Incorrect password")
+    case -4: throw PdfFailure("unsupportedEncryption", "Unsupported encryption")
+    case -5: throw PdfFailure("argument", "Invalid page or argument")
+    case -6: throw PdfFailure("tooLarge", "PDF exceeds 1 GiB")
+    case -7: throw PdfFailure("file", "Cannot read the file snapshot")
+    default: throw PdfFailure("internal", "PDF engine failure")
+    }
+}
+
+private final class Handle {
+    let id: Int32
+
+    init(_ result: Int32) throws {
+        id = try checked(result)
+    }
+
+    deinit {
+        let value = id
+        DispatchQueue.global(qos: .utility).async { fpv_close(value) }
+    }
+}
+
+final class PdfSource {
+    let name: String
+    private let snapshot: Task<Handle, Error>
+
+    init(_ name: String) {
+        self.name = name
+        snapshot = Task.detached(priority: .userInitiated) {
+            guard fpv_abi_version() == 4 else { throw PdfFailure("internal", "Unexpected engine ABI") }
+            return try await Self.read(name)
+        }
+    }
+
+    func cancel() { snapshot.cancel() }
+
+    func open(password: String?) async throws -> Document {
+        let input = try await snapshot.value
+        try Task.checkCancellation()
+        let result = withExtendedLifetime(input) {
+            if let password {
+                let bytes = Array(password.utf8) + [0]
+                return fpv_open_snapshot(input.id, bytes, bytes.count - 1)
+            }
+            return fpv_open_snapshot(input.id, nil, 0)
+        }
+        return try Document(handle: result)
+    }
+
+    private static func read(_ source: String) async throws -> Handle {
+        guard let url = URL(string: source), let scheme = url.scheme?.lowercased() else {
+            return try local(URL(fileURLWithPath: source))
+        }
+        switch scheme {
+        case "file":
+            guard url.host == nil || url.host == "" || url.host == "localhost" else {
+                throw PdfFailure("argument", "Expected a local file URL")
+            }
+            return try local(url)
+        case "asset":
+            guard let file = Bundle.main.url(forResource: url.lastPathComponent, withExtension: nil) else {
+                throw PdfFailure("file", "Missing bundled PDF")
+            }
+            return try local(file)
+        case "http", "https":
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+            let file: URL
+            let response: URLResponse
+            do {
+                (file, response) = try await URLSession.shared.download(for: request)
+            } catch {
+                throw PdfFailure("network", "Could not download PDF")
+            }
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw PdfFailure("network", "Unsuccessful HTTP response")
+            }
+            try Task.checkCancellation()
+            return try local(file, temporary: true)
+        default:
+            throw PdfFailure("argument", "Unsupported source")
+        }
+    }
+
+    private static func local(_ url: URL, temporary: Bool = false) throws -> Handle {
+        let path = Array(url.path.utf8)
+        return try Handle(fpv_snapshot_path(path, path.count, nil, 0, temporary ? FPV_TEMPORARY : 0))
+    }
+}
+
+final class Document {
+    private let handle: Handle
+    let pages: [CGSize]
+
+    fileprivate init(handle result: Int32) throws {
+        let doc = try Handle(result)
+        handle = doc
+        let count = Int(try checked(fpv_page_count(doc.id)))
+        var values = [Float](repeating: 0, count: count * 2)
+        try checked(fpv_page_sizes(doc.id, &values, count * 2))
+        pages = (0..<count).map { CGSize(width: CGFloat(values[2 * $0]), height: CGFloat(values[2 * $0 + 1])) }
+    }
+
+    func text(_ page: Int32) throws -> String {
+        var bytes: UnsafeMutablePointer<UInt8>?
+        var count = 0
+        try checked(fpv_page_text(handle.id, page, &bytes, &count))
+        guard let bytes else { throw PdfFailure("internal", "Missing text result") }
+        defer { fpv_free(bytes, count) }
+        struct TextPage: Decodable { let text: String }
+        let data = Data(bytesNoCopy: bytes, count: count, deallocator: .none)
+        return try JSONDecoder().decode(TextPage.self, from: data).text
+    }
+
+    func draw(_ tile: Tile, order: UInt32, into pixels: UnsafeMutablePointer<UInt8>) throws {
+        try checked(fpv_render(handle.id, Int32(tile.page), Float(tile.scale), Int32(tile.x), Int32(tile.y),
+                               Int32(tile.width), Int32(tile.height), 0, order, pixels, tile.bytes))
+    }
+}
+
+@objc(FPVTextReader)
+public final class TextReader: NSObject {
+    @objc(read:page:completion:)
+    public static func read(_ name: String, page: Int32,
+                            completion: @escaping (String?, String?, String?) -> Void) {
+        Task.detached(priority: .userInitiated) {
+            do {
+                let document = try await PdfSource(name).open(password: nil)
+                completion(try document.text(page), nil, nil)
+            } catch {
+                let failure = PdfFailure.from(error)
+                completion(nil, failure.code, failure.message)
+            }
+        }
+    }
+}

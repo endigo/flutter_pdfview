@@ -1,0 +1,4 @@
+module PdfEngineABI {
+  header "../../../flutter_pdfview_rust/rust/include/flutter_pdfview_engine.h"
+  export *
+}
