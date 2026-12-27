@@ -53,6 +53,7 @@ fn prepared(data: Vec<u8>) -> Pdf {
         .backing
         .prepare(Pdf::new(input.data).unwrap(), "")
         .unwrap()
+        .pdf
 }
 
 fn normal_appearance(pdf: &Pdf, annot: u32) -> Vec<u8> {

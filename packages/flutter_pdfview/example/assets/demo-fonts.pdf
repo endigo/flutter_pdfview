@@ -1,0 +1,58 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm << /NeedAppearances true /DR << /Font << /Helv 5 0 R >> >> /DA (/Helv 0 Tf 0 g) /Fields [9 0 R 10 0 R] >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /Helv 5 0 R /Song 6 0 R >> >> /Annots [9 0 R 10 0 R] >>
+endobj
+4 0 obj
+<< /Length 460 >>
+stream
+BT /Helv 26 Tf 60 750 Td (Text without its font) Tj ET
+BT /Helv 13 Tf 60 722 Td (This PDF uses four writing systems, and has no font for three of them.) Tj ET
+BT /Helv 13 Tf 60 660 Td (Chinese, as page text) Tj ET
+BT /Song 28 Tf 60 620 Td <4F60597DFF0C4E16754CFF01> Tj ET
+BT /Song 28 Tf 60 578 Td <8FD94EFD65874EF66CA1670981EA5E265B574F533002> Tj ET
+BT /Helv 13 Tf 60 502 Td (Hindi, in a form field) Tj ET
+BT /Helv 13 Tf 60 392 Td (Thai, in a form field) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [7 0 R] >>
+endobj
+7 0 obj
+<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /DW 1000 /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /FontDescriptor 8 0 R >>
+endobj
+8 0 obj
+<< /Type /FontDescriptor /FontName /STSong-Light /Flags 6 /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 880 /StemV 93 >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (Hindi) /V <FEFF0928092E0938094D092409470020092609410928093F092F093E00210020092F093900200939093F0928094D092609400020092E0947090200200932093F0916093E0020093909480964> /F 4 /Ff 1 /DA (/Helv 22 Tf 0 g) /Rect [60 440 535 488] /MK << /BC [0.7] >> >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (Thai) /V <FEFF0E2A0E270E310E2A0E140E350E0A0E320E270E420E250E0100200E190E350E480E040E370E2D0E200E320E290E320E440E170E22> /F 4 /Ff 1 /DA (/Helv 22 Tf 0 g) /Rect [60 330 535 378] /MK << /BC [0.7] >> >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000174 00000 n 
+0000000231 00000 n 
+0000000394 00000 n 
+0000000905 00000 n 
+0000000975 00000 n 
+0000001097 00000 n 
+0000001277 00000 n 
+0000001449 00000 n 
+0000001753 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+2013
+%%EOF

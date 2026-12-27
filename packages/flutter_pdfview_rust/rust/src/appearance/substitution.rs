@@ -112,7 +112,7 @@ impl<'a> Scan<'a> {
     }
 
     pub(super) fn appearances(&mut self, annot: &Dict<'a>) {
-        if !fonts::has_system_faces() || !may_show_text(annot) {
+        if !fonts::can_substitute() || !may_show_text(annot) {
             return;
         }
         let Some(normal) = annot
@@ -145,16 +145,21 @@ impl<'a> Scan<'a> {
             b"Type0" => true,
             _ => return None,
         };
-        if is_embedded(dict)
-            || composite && is_cjk(dict)
-            || !composite && has_standard_characters(dict)
-        {
+        if is_embedded(dict) || !composite && has_standard_characters(dict) {
+            return None;
+        }
+        let cjk = composite && is_cjk(dict);
+        if cjk && fonts::supplied::offered() == 0 {
             return None;
         }
         let settings = fonts::settings();
+        // The resolver records that a Chinese, Japanese or Korean font is missing.
         let font = self
             .cache
             .font(dict, &settings.font_resolver, &settings.cmap_resolver)?;
+        if cjk {
+            return None;
+        }
         let codes = char_codes(composite);
         let mut texts = Vec::new();
         self.codes_left = self.codes_left.checked_sub(codes.len())?;
@@ -285,5 +290,12 @@ fn face_for(missing: &[char], standard: &super::text::Standard) -> Option<FaceId
             best = Some((covered, id));
         }
     }
-    best.map(|(_, id)| id)
+    let best = best.map(|(_, id)| id);
+    let face = best.and_then(Face::load);
+    for &c in missing {
+        if face.as_ref().is_none_or(|face| face.glyph(c).is_none()) {
+            fonts::supplied::note_missing(fonts::script_of(c).unwrap_or(Script::Latin));
+        }
+    }
+    best
 }

@@ -176,8 +176,9 @@ dependencies = [
 
 [[package]]
 name = "flutter_pdfview_engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
+ "harfrust",
  "hayro",
  "hayro-font",
  "libc",
@@ -241,6 +242,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b17e70c989c36bad147b27a58d148c0741c51448aa5653436547323e524d0ab"
 dependencies = [
  "euclid",
+]
+
+[[package]]
+name = "harfrust"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d29463af2039b1bd7ccf60cb9f11fafbfe14b18ab6fb1790dab57aba456e155f"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts 0.47.0",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]

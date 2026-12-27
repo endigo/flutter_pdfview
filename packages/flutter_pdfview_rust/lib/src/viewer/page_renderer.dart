@@ -62,6 +62,16 @@ class PageRenderer extends ChangeNotifier {
     _pageSizes = pageSizes;
   }
 
+  /// Drops the images of [pages], which look different now.
+  void forget(Set<int> pages) {
+    if (pages.isEmpty) return;
+    for (final _Job job in _active.values.toList()) {
+      if (pages.contains(job.key.page)) _cancel(job);
+    }
+    _grids.removeWhere(((int, double) id, _) => pages.contains(id.$1));
+    cache.removeWhere((TileKey key) => pages.contains(key.page));
+  }
+
   /// Stops rendering until the next [attach].
   void detach() {
     _document = null;
@@ -190,9 +200,13 @@ class PageRenderer extends ChangeNotifier {
       bool matches(TileKey key) => key.page == page && !key.isPreview && key.scale == scale;
       return !wanted.keys.any(matches) && !cache.tilesOf(page).any((tile) => matches(tile.key));
     });
+    final PdfEngineDocument document = _document!;
     _queue = <_Job>[
       for (final _Job job in wanted.values)
-        if (!cache.contains(job.key) && !_active.containsKey(job.key) && !_failed.contains(job.key))
+        if (!cache.contains(job.key) &&
+            !_active.containsKey(job.key) &&
+            !_failed.contains(job.key) &&
+            (document is! PdfGrowingDocument || document.isAvailable(job.key.page)))
           job,
     ];
     // Request the current page last so its scan can stay decoded for zoom.

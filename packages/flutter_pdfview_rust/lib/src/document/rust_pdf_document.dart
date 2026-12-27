@@ -5,14 +5,16 @@ import 'dart:ui' show Size;
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
 import '../engine/engine.dart';
+import 'document_fonts.dart';
 import 'document_opener.dart';
 
 /// A document whose pages are drawn without a viewer.
 class RustPdfDocument extends PdfPlatformDocument implements PdfTextPlatformDocument {
   /// Takes ownership of [_document].
-  RustPdfDocument(this._document);
+  RustPdfDocument(this._document) : _fonts = DocumentFonts(_document);
 
   final PdfEngineDocument _document;
+  final DocumentFonts _fonts;
   final Set<_Render> _renders = <_Render>{};
   Future<void>? _closing;
 
@@ -23,7 +25,9 @@ class RustPdfDocument extends PdfPlatformDocument implements PdfTextPlatformDocu
   PdfPlatformRender render(PdfPageRenderParams params) {
     final _Render render = _Render();
     _renders.add(render);
-    unawaited(render._start(_document, params).whenComplete(() => _renders.remove(render)));
+    unawaited(
+      render._start(_document, params, _fonts.ready).whenComplete(() => _renders.remove(render)),
+    );
     return render;
   }
 
@@ -43,6 +47,7 @@ class RustPdfDocument extends PdfPlatformDocument implements PdfTextPlatformDocu
     for (final _Render render in _renders.toList()) {
       render.cancel();
     }
+    _fonts.close();
     return _document.close();
   }
 }
@@ -62,7 +67,11 @@ class _Render extends PdfPlatformRender {
   @override
   Future<Uint8List?> get pixels => _pixels.future;
 
-  Future<void> _start(PdfEngineDocument document, PdfPageRenderParams params) async {
+  Future<void> _start(
+    PdfEngineDocument document,
+    PdfPageRenderParams params,
+    Future<void>? fonts,
+  ) async {
     try {
       if (params.pageIndex < 0 ||
           params.pageIndex >= document.pageSizes.length ||
@@ -79,6 +88,10 @@ class _Render extends PdfPlatformRender {
           params.y > 0x7fffffff ||
           params.colorMode == PdfColorMode.system) {
         throw const PdfEngineException(PdfEngineError.invalidArgument);
+      }
+      if (fonts != null) {
+        await fonts;
+        if (_pixels.isCompleted) return;
       }
       final PdfRenderTask task = _task = document.render(
         PdfRenderRequest(

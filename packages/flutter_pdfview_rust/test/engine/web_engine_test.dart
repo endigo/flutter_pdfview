@@ -1,13 +1,15 @@
 @TestOn('browser')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfOutlineEntry, kPdfSepiaPaper;
+    show PdfFont, PdfFonts, PdfOutlineEntry, PdfScript, kPdfSepiaPaper;
+import 'package:flutter_pdfview_rust/src/document/document_fonts.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
 import 'package:flutter_pdfview_rust/src/engine/outline_codec.dart';
@@ -145,12 +147,13 @@ final Uint8List _demoLandscapePdf = base64Decode(
 // Minimal valid 303-byte WebAssembly module implementing the fpv_* ABI whose
 // fpv_render executes `unreachable`, triggering a real WebAssembly.RuntimeError.
 final Uint8List _trappingWasm = base64Decode(
-  'AGFzbQEAAAABMAdgAAF/YAF/AX9gAn9/AGAEf39/fwF/YAF/AGADf39/AX9gCn9/fX9/f39/f38BfwML'
-  'CgABAgMEAQUGAwMFAwEAAQevAQwGbWVtb3J5AgAPZnB2X2FiaV92ZXJzaW9uAAAJZnB2X2FsbG9jAAEI'
-  'ZnB2X2ZyZWUAAg9mcHZfb3Blbl9idWZmZXIAAwlmcHZfY2xvc2UABA5mcHZfcGFnZV9jb3VudAAFDmZw'
-  'dl9wYWdlX3NpemVzAAYKZnB2X3JlbmRlcgAHDWZwdl9wYWdlX3RleHQACA5mcHZfcGFnZV9saW5rcwAJ'
-  'C2Zwdl9vdXRsaW5lAAYKLwoEAEEECwUAQcAACwIACwQAQQELAgALBABBAQsEAEECCwMAAAsEAEF7CwQA'
-  'QXsL',
+  'AGFzbQEAAAABMAdgAAF/YAF/AX9gAn9/AGAEf39/fwF/YAF/AGADf39/AX9gCn9/fX9/f39/f38BfwMP'
+  'DgABAgMEAQUGAwMEBQEBBQMBAAEH+AEQBm1lbW9yeQIAD2Zwdl9hYmlfdmVyc2lvbgAACWZwdl9hbGxv'
+  'YwABCGZwdl9mcmVlAAIPZnB2X29wZW5fYnVmZmVyAAMJZnB2X2Nsb3NlAAQOZnB2X3BhZ2VfY291bnQA'
+  'BQ5mcHZfcGFnZV9zaXplcwAGCmZwdl9yZW5kZXIABw1mcHZfcGFnZV90ZXh0AAgOZnB2X3BhZ2VfbGlu'
+  'a3MACQtmcHZfb3V0bGluZQAGD2Zwdl9vZmZlcl9mb250cwAKDGZwdl9hZGRfZm9udAALEWZwdl9taXNz'
+  'aW5nX2ZvbnRzAAwRZnB2X3JlZnJlc2hfZm9udHMADQpBDgQAQQULBQBBwAALAgALBABBAQsCAAsEAEEB'
+  'CwQAQQILAwAACwQAQXsLBABBewsCAAsEAEEBCwQAQQALBABBAAs=',
 );
 
 Matcher _isEngineError(PdfEngineError error) =>
@@ -537,4 +540,70 @@ self.onmessage = ({data}) => {
     expect(document.pageSizes, hasLength(2));
     await document.close();
   });
+
+  test('draws with a font that arrives after the document', () async {
+    addTearDown(PdfFonts.reset);
+    final font = Completer<Uint8List>();
+    PdfFonts.register(PdfFont(() => font.future, scripts: {PdfScript.korean}));
+    Future<int> darkness(PdfEngineDocument document) async {
+      const request = PdfRenderRequest(pageIndex: 0, scale: 1, width: 100, height: 100);
+      final pixels = (await document.render(request).pixels)!;
+      return [for (var i = 0; i < pixels.length; i += 4) pixels[i]].where((v) => v < 128).length;
+    }
+
+    final document = await createPdfEngine().open(_koreanPdf);
+    expect(await darkness(document), 0);
+    final drawnAgain = Completer<void>();
+    DocumentFonts(document, onChanged: drawnAgain.complete);
+    font.complete(base64Decode(_squaresFont));
+    await drawnAgain.future;
+    expect(await darkness(document), greaterThan(1500));
+    await document.close();
+  });
+
+  test('a font that cannot be used harms nothing', () async {
+    addTearDown(PdfFonts.reset);
+    PdfFonts.register(PdfFont(() async => Uint8List(9), scripts: {PdfScript.thai}));
+    final document = await createPdfEngine().open(_demoTextPdf) as PdfFontDocument;
+    expect(document.missingFonts, 0);
+    final invalid = throwsA(
+      isA<PdfEngineException>().having((e) => e.error, 'error', PdfEngineError.invalid),
+    );
+    await expectLater(document.addFont(Uint8List(9), PdfScript.thai.bit), invalid);
+    await expectLater(document.addFont(Uint8List(0), PdfScript.thai.bit), invalid);
+    await document.refreshFonts();
+    expect((await document.pageText(0)).text, 'Alpha searchable Beta');
+    await document.close();
+  });
 }
+
+/// Draws a few characters as squares, such as 한 and 글.
+const String _squaresFont =
+    'AAEAAAAHAEAAAgAwY21hcAAAAAAAAAB8AAAATGdseWYAAAAAAAAAyAAAAHhoZWFkAAAAAAAAAUAA'
+    'AAA2aGhlYQAAAAAAAAF4AAAAJGhtdHgAAAAAAAABnAAAABhsb2NhAAAAAAAAAbQAAAAcbWF4cAAA'
+    'AAAAAAHQAAAAIAAAAAEAAwAKAAAADAAMAAAAAABAAAAAAAAAAAQAAA4BAAAOAgAAAAEAAE4tAABO'
+    'LQAAAAMAAK4AAACuAAAAAAQAANVcAADVXAAAAAUAAQAAAAADIAMgAAMAADERIREDIAMg/OAAAQAA'
+    'AAADIAMgAAMAADERIREDIAMg/OAAAQAAAAADIAMgAAMAADERIREDIAMg/OAAAQAAAAADIAMgAAMA'
+    'ADERIREDIAMg/OAAAQAAAAADIAMgAAMAADERIREDIAMg/OAAAQAAAAEAAAAAAABfDzz1AAAD6AAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAyADIAAAAAgAAgABAAAAAAABAAADIP84AAADhAAAAAAAAAABAAAA'
+    'AAAAAAAAAAAAAAAABgPoAAADhAAAA4QAAAOEAAADhAAAA4QAAAAAAAAAAAAAAAAAGAAAADAAAABI'
+    'AAAAYAAAAHgAAQAAAAb/////AAAAAAABAAAAAAAAAAAAAAAAAAAAAA==';
+
+/// The word 한글 in a font that is not embedded.
+final Uint8List _koreanPdf = latin1.encode('''
+%PDF-1.7
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R
+/Resources << /Font << /F 5 0 R >> >> >> endobj
+4 0 obj << /Length 36 >> stream
+BT /F 40 Tf 5 40 Td <D55CAE00> Tj ET
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type0 /BaseFont /Batang /Encoding /UniKS-UTF16-H
+/DescendantFonts [6 0 R] >> endobj
+6 0 obj << /Type /Font /Subtype /CIDFontType0 /BaseFont /Batang
+/CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 1 >>
+/FontDescriptor << /Type /FontDescriptor /FontName /Batang /Flags 6 >> >> endobj
+trailer << /Root 1 0 R >>
+%%EOF
+''');

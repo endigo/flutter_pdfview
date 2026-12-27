@@ -51,11 +51,15 @@ sealed class PdfSource {
   /// Pass a [cache] to reuse completed downloads while the app runs, or
   /// [PdfDownloadCache.persistent] to open them after a restart or offline too.
   /// Give a [cacheKey] if the URL or headers of the document change.
+  ///
+  /// With [progressive], a large document shows its first pages while it is
+  /// still downloading. See [NetworkPdfSource.progressive].
   const factory PdfSource.network(
     Uri url, {
     Map<String, String>? headers,
     PdfDownloadCache? cache,
     String? cacheKey,
+    bool progressive,
   }) = NetworkPdfSource;
 }
 
@@ -156,7 +160,13 @@ final class UriPdfSource extends PdfSource {
 /// A document downloaded over HTTP(S). See [PdfSource.network].
 final class NetworkPdfSource extends PdfSource {
   /// Creates a source that downloads [url], sending [headers].
-  const NetworkPdfSource(this.url, {this.headers, this.cache, this.cacheKey}) : super._();
+  const NetworkPdfSource(
+    this.url, {
+    this.headers,
+    this.cache,
+    this.cacheKey,
+    this.progressive = false,
+  }) : super._();
 
   /// The document's URL.
   final Uri url;
@@ -174,12 +184,26 @@ final class NetworkPdfSource extends PdfSource {
   /// part of it.
   final String? cacheKey;
 
+  /// Whether a [PDFView] shows pages while the document is still downloading.
+  ///
+  /// If the download takes longer than about a second, the viewer fetches the
+  /// pages the reader looks at with requests of their own. The download goes on
+  /// meanwhile, and takes over when it is complete. Until then, the outline and
+  /// a search wait for it, and form fields may be empty.
+  ///
+  /// Only for viewers drawn by the Rust engine: the web, the desktop, and Android
+  /// and iOS with `flutter_pdfview_android_rust` or `flutter_pdfview_ios_rust`.
+  /// The server has to answer range requests with status 206. Everywhere else, and
+  /// for an encrypted or damaged document, it opens once it is downloaded.
+  final bool progressive;
+
   @override
   bool operator ==(Object other) =>
       other is NetworkPdfSource &&
       other.url == url &&
       other.cache == cache &&
       other.cacheKey == cacheKey &&
+      other.progressive == progressive &&
       mapEquals(other.headers, headers);
 
   @override
@@ -188,6 +212,7 @@ final class NetworkPdfSource extends PdfSource {
     url,
     cache,
     cacheKey,
+    progressive,
     headers == null
         ? null
         : Object.hashAllUnordered(

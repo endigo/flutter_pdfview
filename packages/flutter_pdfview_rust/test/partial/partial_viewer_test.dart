@@ -1,0 +1,151 @@
+import 'dart:typed_data';
+import 'dart:ui' show Offset, Size;
+
+import 'package:flutter/widgets.dart' show ChangeNotifier, SizedBox;
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
+import 'package:flutter_pdfview_rust/src/engine/engine.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../viewer/fake_engine.dart';
+import '../viewer/viewer_tester.dart';
+
+const Size _page = Size(400, 600);
+
+/// A download that the test controls, over a fake document.
+class _Download extends ChangeNotifier implements PdfGrowingDocument, PdfPartialDocument {
+  _Download(this.document) : pageSizes = List<Size>.filled(document.pageSizes.length, _page);
+
+  final FakeDocument document;
+  final Set<int> available = <int>{0};
+  final Set<int> changed = <int>{};
+  final List<(int, int)> requests = <(int, int)>[];
+  bool closed = false;
+
+  @override
+  List<Size> pageSizes;
+  @override
+  PdfEngineDocument? whole;
+  @override
+  String? filePath;
+  @override
+  String? failure;
+
+  void grow() => notifyListeners();
+
+  void finish() {
+    whole = document;
+    filePath = '/a.pdf';
+    pageSizes = document.pageSizes;
+    grow();
+  }
+
+  @override
+  bool isAvailable(int pageIndex) => whole != null || available.contains(pageIndex);
+  @override
+  void request(int first, int last) => requests.add((first, last));
+  @override
+  Set<int> takeChangedPages() {
+    final Set<int> pages = changed.toSet();
+    changed.clear();
+    return pages;
+  }
+
+  @override
+  void complete(String filePath) {}
+  @override
+  PdfRenderTask render(PdfRenderRequest request) => document.render(request);
+  @override
+  Future<PdfTextPage> pageText(int pageIndex) => document.pageText(pageIndex);
+  @override
+  Future<List<PdfPageLink>> pageLinks(int pageIndex) => document.pageLinks(pageIndex);
+  @override
+  Future<List<PdfOutlineEntry>> outline() => document.outline();
+  @override
+  Future<void> close() async => closed = true;
+}
+
+void main() {
+  late ViewerTester viewer;
+  late _Download download;
+
+  Future<void> show(WidgetTester tester, {List<Size>? sizes, int page = 0}) async {
+    final FakeEngine engine = FakeEngine(pageSizes: sizes);
+    download = _Download(await engine.open(Uint8List(1)) as FakeDocument);
+    viewer = ViewerTester(tester, engine: engine);
+    await viewer.pump(
+      params: PdfViewCreationParams(
+        partialDocument: download,
+        settings: PdfViewSettings(defaultPage: page, autoSpacing: false),
+      ),
+    );
+  }
+
+  Set<int> drawn() => <int>{
+    for (final FakeRenderTask task in download.document.tasks) task.request.pageIndex,
+  };
+
+  testWidgets('shows a page as soon as it is there', (WidgetTester tester) async {
+    await show(tester);
+    expect(viewer.events, containsAllInOrder(<String>['created', 'page 0/5', 'render 5']));
+    expect(drawn(), <int>{0});
+
+    await viewer.scroll(const Offset(0, 600));
+    expect(download.requests.last.$1, 1);
+    expect(drawn(), <int>{0});
+    download
+      ..available.add(1)
+      ..grow();
+    await tester.pumpAndSettle();
+    expect(drawn(), <int>{0, 1});
+    expect(viewer.engine.documents, hasLength(1));
+  });
+
+  testWidgets('stays on the page when the sizes turn out different', (WidgetTester tester) async {
+    await show(
+      tester,
+      sizes: const <Size>[Size(400, 1200), Size(400, 900), _page, _page, _page],
+      page: 2,
+    );
+    await viewer.scroll(const Offset(0, 150));
+    expect((await viewer.position()).dy, -1350);
+    download.finish();
+    await tester.pumpAndSettle();
+    expect(await viewer.page(), 2);
+    expect((await viewer.position()).dy, -(1200 + 900 + 150));
+    expect(viewer.events.where((String event) => event.startsWith('load')), hasLength(1));
+  });
+
+  testWidgets('draws pages again only if they changed', (WidgetTester tester) async {
+    await show(tester);
+    final int before = download.document.tasks.length;
+    download.grow();
+    await tester.pumpAndSettle();
+    expect(download.document.tasks, hasLength(before));
+    download
+      ..changed.add(0)
+      ..grow();
+    await tester.pumpAndSettle();
+    expect(download.document.tasks, hasLength(before + 1));
+    download.finish();
+    await tester.pumpAndSettle();
+    expect(drawn(), <int>{0});
+    expect(download.document.tasks, hasLength(before + 1));
+  });
+
+  testWidgets('reports that the complete file does not open', (WidgetTester tester) async {
+    await show(tester);
+    download
+      ..failure = 'broken'
+      ..grow();
+    await tester.pumpAndSettle();
+    expect(viewer.events.last, 'error broken');
+  });
+
+  testWidgets('closes the document with the viewer', (WidgetTester tester) async {
+    await show(tester);
+    await tester.pumpWidget(const SizedBox());
+    expect(download.closed, isTrue);
+    download.finish();
+    await tester.pump();
+  });
+}

@@ -9,7 +9,7 @@ library;
 import 'dart:ffi';
 
 /// The ABI version these bindings are written for.
-const int kEngineAbiVersion = 4;
+const int kEngineAbiVersion = 5;
 const int kTemporary = 1;
 
 /// Render flag: invert luminance, keep hue.
@@ -53,6 +53,18 @@ external int fpvSnapshotPath(
 
 @Native<Int32 Function(Int32, Pointer<Uint8>, Size)>(symbol: 'fpv_open_snapshot')
 external int fpvOpenSnapshot(int snapshot, Pointer<Uint8> password, int passwordLen);
+
+@Native<Void Function(Uint32)>(symbol: 'fpv_offer_fonts')
+external void fpvOfferFonts(int scripts);
+
+@Native<Int32 Function(Pointer<Uint8>, Size, Uint32)>(symbol: 'fpv_add_font')
+external int fpvAddFont(Pointer<Uint8> data, int len, int scripts);
+
+@Native<Int32 Function(Int32)>(symbol: 'fpv_missing_fonts')
+external int fpvMissingFonts(int doc);
+
+@Native<Int32 Function(Int32)>(symbol: 'fpv_refresh_fonts')
+external int fpvRefreshFonts(int doc);
 
 @Native<Void Function(Int32)>(symbol: 'fpv_close')
 external void fpvClose(int doc);

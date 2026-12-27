@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'pdf_partial_document.dart';
 import 'pdf_view_settings.dart';
 
 /// The parameters handed to a native PDF view when it is first created.
@@ -11,13 +12,21 @@ import 'pdf_view_settings.dart';
 /// * [assetPath]: a Flutter asset key such as `assets/manual.pdf`, which the
 ///   implementation resolves in the app bundle itself.
 /// * [pdfData]: the raw bytes of the document.
+/// * [partialDocument]: a document that is still downloading. Only for a
+///   [PdfPartialDocumentPlatform], which opened it.
 ///
 /// Sources that need work in Dart first (a download, for example) are
 /// resolved by `flutter_pdfview` before the view is created and arrive here as
 /// a [filePath].
 class PdfViewCreationParams {
   /// Creates the creation parameters for a native PDF view.
-  PdfViewCreationParams({this.filePath, this.assetPath, this.pdfData, required this.settings});
+  PdfViewCreationParams({
+    this.filePath,
+    this.assetPath,
+    this.pdfData,
+    this.partialDocument,
+    required this.settings,
+  });
 
   /// The path or URI of the document to load from disk.
   final String? filePath;
@@ -29,6 +38,9 @@ class PdfViewCreationParams {
 
   /// The binary data of a PDF document.
   final Uint8List? pdfData;
+
+  /// A document that is still downloading. Not part of [toMap].
+  final PdfPartialDocument? partialDocument;
 
   /// The initial settings of the view.
   final PdfViewSettings settings;

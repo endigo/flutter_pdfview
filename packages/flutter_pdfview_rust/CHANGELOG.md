@@ -1,3 +1,14 @@
+## 0.1.11
+
+For `flutter_pdfview` 2.10.0.
+
+- Fonts that the app supplies with `PdfFonts.register` are used for text that neither the PDF nor the
+  system has a font for
+- Pages of a document show while it is still downloading, for `PdfSource.network` with `progressive`
+- Hindi and Thai in form fields and notes are shaped correctly
+- **iOS**: Chinese text whose font is not in the PDF shows all of its characters
+- Uses version 0.5.0 of the engine library, which the next build downloads
+
 ## 0.1.10
 
 For `flutter_pdfview` 2.9.0.

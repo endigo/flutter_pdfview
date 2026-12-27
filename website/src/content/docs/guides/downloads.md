@@ -1,6 +1,6 @@
 ---
 title: Downloads and caching
-description: Show download progress, offer a retry, reuse downloads, and keep documents after an app restart.
+description: Show download progress, offer a retry, show pages while a document downloads, reuse downloads, and keep documents after an app restart.
 ---
 
 `PdfSource.network` downloads the document in Dart, then opens it like a file. `PDFView`
@@ -35,6 +35,30 @@ PDFView(
 
 On a download failure `onError` still fires, and `errorBuilder` gets a `retry` callback.
 A retry starts a fresh request.
+
+## Show pages while the document downloads
+
+Since 2.10.0, a large document can show its first pages before all of it is there:
+
+```dart
+PDFView(source: PdfSource.network(url, progressive: true))
+```
+
+If the download turns out to be slow, the pages that the reader looks at are fetched first, with
+requests of their own. The normal download goes on meanwhile and takes over when it is complete. In a
+test with a 20 MB scan at 500 KB per second, the first page showed after about 3 seconds instead of 40.
+
+It works where the [Rust engine](/platforms/web-desktop/) draws the pages: on the web and desktop, and on
+phones with `flutter_pdfview_android_rust` or `flutter_pdfview_ios_rust`. The server has to support range
+requests (status 206), as most file servers and storage services do. In all other cases, and for
+encrypted or damaged documents, the document opens once it is downloaded, as without the option.
+
+- It is off by default because it sends more requests to your server, and downloads some parts twice.
+- `loadingBuilder` shows until the first page is there. `onDownloadProgress` goes on until the end.
+- Until the download is complete, a search and the outline wait for it, links inside the document do
+  nothing, and form fields may look empty.
+- If the download fails, the pages are taken away and `errorBuilder` shows, as usual.
+- `PdfDocument` and `PdfPageThumbnail` always wait for the whole document.
 
 ## The session cache
 

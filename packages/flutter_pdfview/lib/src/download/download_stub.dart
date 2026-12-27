@@ -1,3 +1,6 @@
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfPartialFile;
+
 /// An in-flight temporary-file download that can be aborted via [cancel].
 final class PdfDownload {
   PdfDownload._(this.path);
@@ -17,6 +20,7 @@ PdfDownload startDownloadToTemporaryFile(
   Map<String, String>? headers,
   void Function(int received, int? total)? onProgress,
   void Function(Uri servedBy, String? Function(String name) header)? onHeaders,
+  void Function(PdfPartialFile file)? onPartial,
   String? directory,
   Duration? connectionTimeout,
   Duration? idleTimeout,

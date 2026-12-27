@@ -1,0 +1,23 @@
+/// Tells when a download will take long enough to show pages before it is done.
+class SlowDownload {
+  /// Calls [_onSlow] at most once, for a download of [_total] bytes that starts now.
+  SlowDownload(this._total, this._onSlow);
+
+  /// A smaller file is not worth more requests.
+  static const int _minBytes = 512 << 10;
+  static const Duration _patience = Duration(milliseconds: 500);
+
+  final int _total;
+  final void Function() _onSlow;
+  final Stopwatch _time = Stopwatch()..start();
+  bool _isDecided = false;
+
+  /// Has to be called with the number of bytes that were [received] so far.
+  void update(int received) {
+    if (_isDecided || _total < _minBytes || received <= 0 || _time.elapsed < _patience) return;
+    final Duration remaining = _time.elapsed * ((_total - received) / received);
+    if (remaining <= _patience * 2) return;
+    _isDecided = true;
+    _onSlow();
+  }
+}

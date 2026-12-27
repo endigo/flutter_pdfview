@@ -7,7 +7,7 @@ use std::{
     io::{Seek, SeekFrom, Write},
 };
 
-use crate::{ERR_INTERNAL, appearance, limits};
+use crate::{ERR_INTERNAL, appearance, fonts::supplied, limits};
 
 pub(crate) struct Input {
     pub data: PdfData,
@@ -21,6 +21,17 @@ pub(crate) enum Backing {
     /// The caller's file, mapped while nothing can change it.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     Original(crate::snapshot::Original),
+    /// A document in use, to copy.
+    Shared(PdfData),
+}
+
+/// A document with the appearances that it lacked.
+pub(crate) struct Prepared {
+    pub pdf: Pdf,
+    /// The size of the document without them.
+    pub original: usize,
+    /// The scripts that no font was found for.
+    pub missing: u32,
 }
 
 impl From<Arc<Vec<u8>>> for Input {
@@ -39,14 +50,20 @@ impl From<Vec<u8>> for Input {
 }
 
 impl Backing {
-    pub fn prepare(self, pdf: Pdf, password: &str) -> Result<Pdf, i32> {
-        let tail = appearance::prepare(&pdf)?;
+    pub fn prepare(self, pdf: Pdf, password: &str) -> Result<Prepared, i32> {
+        let (tail, missing) = supplied::collect_missing(|| appearance::prepare(&pdf));
+        let tail = tail?;
         let original = pdf.data().as_ref().len();
         if original == 0 {
             return Err(crate::ERR_FILE);
         }
+        let prepared = |pdf| Prepared {
+            pdf,
+            original,
+            missing,
+        };
         let Some(tail) = tail else {
-            return Ok(pdf);
+            return Ok(prepared(pdf));
         };
         let pages = pdf.pages().len();
         // Release the read-only mapping or the last parser reference to the Vec.
@@ -57,9 +74,11 @@ impl Backing {
             && updated.pages().len() == pages
             && limits::document(&updated).is_ok()
         {
-            return Ok(updated);
+            return Ok(prepared(updated));
         }
-        Pdf::new_with_password(Arc::new(Prefix(data, original)), password).map_err(|_| ERR_INTERNAL)
+        Pdf::new_with_password(prefix(data, original), password)
+            .map(prepared)
+            .map_err(|_| ERR_INTERNAL)
     }
 
     pub(crate) fn append(self, len: usize, tail: &[u8]) -> Result<PdfData, i32> {
@@ -97,8 +116,21 @@ impl Backing {
             }
             #[cfg(any(target_os = "linux", target_os = "android"))]
             Self::Original(original) => original.append(len, tail),
+            Self::Shared(data) => {
+                let mut copy = Vec::new();
+                copy.try_reserve_exact(len + tail.len())
+                    .map_err(|_| ERR_INTERNAL)?;
+                copy.extend_from_slice(&data.as_ref()[..len]);
+                copy.extend_from_slice(tail);
+                Ok(copy.into())
+            }
         }
     }
+}
+
+/// The first `len` bytes of a document.
+pub(crate) fn prefix(data: PdfData, len: usize) -> PdfData {
+    Arc::new(Prefix(data, len)).into()
 }
 
 struct Prefix(PdfData, usize);

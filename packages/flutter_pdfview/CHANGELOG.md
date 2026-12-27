@@ -1,3 +1,21 @@
+## 2.10.0
+
+Large online documents show their first pages while they download, and Chinese, Hindi and Thai text shows
+without a font in the PDF. Both with the Rust engine.
+
+- **New**: `PdfFonts.register` supplies a font of your app, from an asset, a URL or your own code, for text
+  whose font is not in the PDF. It matters most on the web, where such Chinese, Japanese and Korean text
+  stays blank and form fields show boxes. A font is loaded only when a document needs it, and one that is
+  slow, missing or damaged never keeps a document from opening. See
+  [Fonts for other scripts](README.md#fonts-for-other-scripts)
+- **New**: `PdfSource.network(url, progressive: true)` shows the pages of a large document while it is still
+  downloading, if the server supports range requests. On the web and desktop, and on phones with
+  `flutter_pdfview_android_rust` or `flutter_pdfview_ios_rust`; elsewhere the document opens once it is
+  downloaded. See [Download progress and caching](README.md#download-progress-and-caching)
+- **Rust engine**: Hindi and Thai in form fields and notes are written correctly, with joined letters and
+  marks in their places
+- **Rust engine on iOS**: Chinese text whose font is not in the PDF shows all of its characters
+
 ## 2.9.0
 
 More ways to work with a page, and a smaller and faster Rust engine.

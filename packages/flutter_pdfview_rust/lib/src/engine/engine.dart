@@ -1,8 +1,9 @@
 import 'dart:typed_data';
 import 'dart:ui' show Color, Offset, Rect, Size;
 
+import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
-    show PdfOutlineEntry, PdfTextPage;
+    show PdfFont, PdfFonts, PdfOutlineEntry, PdfScript, PdfTextPage;
 
 export 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
     show PdfTextPage;
@@ -57,6 +58,59 @@ abstract interface class PdfEngineDocument {
 
   /// Releases the document. Idempotent.
   Future<void> close();
+}
+
+/// A document that can draw with fonts that the app supplies.
+///
+/// Scripts are bits: `1 << index` of a [PdfScript].
+abstract interface class PdfFontDocument implements PdfEngineDocument {
+  /// The scripts that it needs one of the supplied fonts for.
+  int get missingFonts;
+
+  /// Makes [font] available for [scripts] to every document of the engine.
+  Future<void> addFont(Uint8List font, int scripts);
+
+  /// Draws with the fonts added since, and updates [missingFonts].
+  Future<void> refreshFonts();
+}
+
+/// A document that is still downloading, whose pages become available one by one.
+///
+/// It notifies when a page did, when [pageSizes] changed, and when it is
+/// complete or failed.
+abstract interface class PdfGrowingDocument implements PdfEngineDocument, Listenable {
+  /// Whether the page at [pageIndex] can be drawn now.
+  bool isAvailable(int pageIndex);
+
+  /// Asks for the pages from [first] to [last], instead of those asked for before.
+  void request(int first, int last);
+
+  /// The pages that have another size or look different since the last call.
+  Set<int> takeChangedPages();
+
+  /// The document with all of its pages, or null while it downloads.
+  PdfEngineDocument? get whole;
+
+  /// The path of the complete file, or null while it downloads.
+  String? get filePath;
+
+  /// Why the complete file could not be opened.
+  String? get failure;
+}
+
+/// The scripts, as in [PdfFontDocument], that the app registered fonts for.
+int get offeredFonts => PdfFonts.registered.fold(0, (int bits, PdfFont font) => bits | font.bits);
+
+/// The scripts of a font as bits.
+extension PdfFontBits on PdfFont {
+  /// See [PdfFontDocument].
+  int get bits => scripts.fold(0, (int bits, PdfScript script) => bits | script.bit);
+}
+
+/// A script as a bit.
+extension PdfScriptBit on PdfScript {
+  /// See [PdfFontDocument].
+  int get bit => 1 << index;
 }
 
 /// A region of a page to draw.

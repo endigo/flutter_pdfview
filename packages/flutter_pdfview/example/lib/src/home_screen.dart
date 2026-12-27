@@ -103,6 +103,7 @@ class HomeScreen extends StatelessWidget {
             DemoDocuments.links,
             DemoDocuments.outline,
             DemoDocuments.landscape,
+            DemoDocuments.fonts,
             DemoDocuments.corrupted,
           ])
             FeatureTile(

@@ -5,9 +5,13 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'src/demo_fonts.dart';
 import 'src/home_screen.dart';
 
-void main() => runApp(const MyApp());
+void main() {
+  registerDemoFonts();
+  runApp(const MyApp());
+}
 
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
