@@ -566,6 +566,37 @@ mod tests {
     }
 
     #[test]
+    fn raster_workers_match_short_serial_bands_including_the_last_row() {
+        use hayro::kurbo::Rect;
+        use hayro::vello_cpu::color::AlphaColor;
+
+        let mut ctx = RenderContext::new(900, 809);
+        for i in 0..500 {
+            let x = f64::from(i * 37 % 903);
+            let y = f64::from(i * 71 % 817);
+            ctx.set_paint(AlphaColor::from_rgba8(i as u8, 70, 60, 150));
+            ctx.fill_rect(&Rect::new(x + 0.1, y + 0.3, x + 87.5, y + 91.2));
+        }
+        ctx.flush();
+        let mut serial = vec![0; 809 * 900 * 4];
+        for (i, band) in serial.chunks_mut(400 * 900 * 4).enumerate() {
+            let height = (band.len() / (900 * 4)) as u16;
+            ctx.render_with(
+                PixmapMut::new(900, height, band).unwrap(),
+                &mut Resources::default(),
+                RasterizerSettings {
+                    target_init: TargetInit::Clear(WHITE),
+                    offset: (0, -400 * i as i32),
+                    ..Default::default()
+                },
+            );
+        }
+        let mut whole = vec![0; serial.len()];
+        rasterize_into(ctx, 0, &mut whole);
+        assert!(whole == serial);
+    }
+
+    #[test]
     fn recorded_text_dashes_clips_and_images_match_a_fresh_interpretation() {
         let content = "q 1.1 0 0 0.9 0 2 cm 10 10 120 180 re W n
             q 180 0 0 190 0 0 cm /Im Do Q
