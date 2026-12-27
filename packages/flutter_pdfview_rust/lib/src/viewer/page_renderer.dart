@@ -275,7 +275,9 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
             job.pixels <= _wholePagePixels &&
             !wanted.containsKey(job.key) &&
             !_failed.contains(job.key)) {
-          _nextPage = job..speculative = true;
+          _nextPage = job
+            ..fitted = true
+            ..speculative = true;
         }
       }
     }

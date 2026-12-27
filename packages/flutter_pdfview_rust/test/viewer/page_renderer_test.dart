@@ -93,6 +93,24 @@ void main() {
     expect(draws.map((r) => r.height), [768, 1200]);
   });
 
+  test('a fast idle fit supersedes a slow first paint when predicting a jump', () async {
+    final rig = Rig();
+    addTearDown(rig.renderer.dispose);
+    final gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await Future<void>.delayed(const Duration(milliseconds: 70));
+    gate.complete();
+    await rig.finish();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await rig.finish();
+    expect(rig.document.tasks.last.request.background, isTrue);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(4));
+    rig.update();
+    await rig.finish();
+    final draws = rig.document.tasks.map((task) => task.request).where((r) => r.pageIndex == 4);
+    expect(draws.map((r) => r.height), [1200]);
+  });
+
   test('discarding a changed page cancels the pending idle timer', () async {
     final rig = Rig()..update();
     addTearDown(rig.renderer.dispose);
