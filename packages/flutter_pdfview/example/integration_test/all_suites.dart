@@ -14,18 +14,35 @@ import 'sources_test.dart' as sources;
 import 'text_layer_test.dart' as text_layer;
 import 'zoom_test.dart' as zoom;
 
+const String _shard = String.fromEnvironment('PDFVIEW_SHARD');
+
+typedef _Suite = ({String name, void Function() run, String balanced, String rust});
+
+const List<_Suite> _suites = <_Suite>[
+  (name: 'annotation', run: annotation.main, balanced: '2/2', rust: 'rust-2'),
+  (name: 'password', run: password.main, balanced: '1/2', rust: 'rust-2'),
+  (name: 'layout', run: layout.main, balanced: '1/2', rust: 'rust-1'),
+  (name: 'outline', run: outline.main, balanced: '1/2', rust: 'rust-2'),
+  (name: 'page places on iOS', run: page_places_ios.main, balanced: '2/2', rust: 'rust-1'),
+  (name: 'page tap', run: page_tap.main, balanced: '2/2', rust: 'rust-2'),
+  (name: 'page text', run: page_text.main, balanced: '2/2', rust: 'rust-2'),
+  (name: 'paging', run: paging.main, balanced: '1/2', rust: 'rust-2'),
+  (name: 'pdf document', run: pdf_document.main, balanced: '1/2', rust: 'rust-2'),
+  (name: 'progressive', run: progressive.main, balanced: '1/2', rust: 'rust-2'),
+  (name: 'sources', run: sources.main, balanced: '2/2', rust: 'rust-2'),
+  (name: 'text layer', run: text_layer.main, balanced: '2/2', rust: 'rust-2'),
+  (name: 'zoom', run: zoom.main, balanced: '2/2', rust: 'rust-2'),
+];
+
+const Set<String> _validShards = <String>{'', '1/2', '2/2', 'rust-1', 'rust-2'};
+
 void main() {
-  group('annotation', annotation.main);
-  group('password', password.main);
-  group('layout', layout.main);
-  group('outline', outline.main);
-  group('page places on iOS', page_places_ios.main);
-  group('page tap', page_tap.main);
-  group('page text', page_text.main);
-  group('paging', paging.main);
-  group('pdf document', pdf_document.main);
-  group('progressive', progressive.main);
-  group('sources', sources.main);
-  group('text layer', text_layer.main);
-  group('zoom', zoom.main);
+  if (!_validShards.contains(_shard)) {
+    throw ArgumentError.value(_shard, 'PDFVIEW_SHARD', 'Expected one of $_validShards');
+  }
+  for (final _Suite suite in _suites) {
+    if (_shard.isEmpty || suite.balanced == _shard || suite.rust == _shard) {
+      group(suite.name, suite.run);
+    }
+  }
 }

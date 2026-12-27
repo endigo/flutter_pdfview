@@ -1,0 +1,26 @@
+name: Set up Flutter and the native engine
+description: Compile the hook's library during the Flutter SDK download, before any simulator boots.
+inputs:
+  target:
+    description: Rust target used by the Flutter build hook.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Start the native build
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        python=${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        "$python" "$GITHUB_ACTION_PATH/prebuild.py" start "$TARGET"
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: stable
+        # Extracting the pub cache on Windows took longer than pub get.
+        pub-cache: ${{ runner.os != 'Windows' }}
+    - name: Check the native build
+      shell: bash
+      run: |
+        python=${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        "$python" "$GITHUB_ACTION_PATH/prebuild.py" wait

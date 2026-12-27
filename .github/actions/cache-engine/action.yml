@@ -7,20 +7,58 @@ inputs:
   variant:
     description: What sets this build apart from others on the same runner.
     default: hook
+  save:
+    description: Whether to save the cache at the end of the job (false for restore-only).
+    default: 'true'
+  fast:
+    description: Allow fast no-LTO builds on cache miss; false always uses Cargo.toml release settings.
+    default: 'false'
 runs:
   using: composite
   steps:
+    - id: rust
+      shell: bash
+      run: |
+        version="$(rustc -V 2>/dev/null | awk '{print $2}' || true)"
+        echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
+    # On pull requests (fast=true), reuse main's exact release cache when Rust sources match.
+    - id: release_exact
+      if: inputs.fast == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ inputs.path }}
+        key: engine-v2-${{ inputs.variant }}-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
     - id: cache
+      if: inputs.save != 'false' && steps.release_exact.outputs.cache-hit != 'true'
       uses: actions/cache@v4
       with:
         path: |
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ${{ inputs.path }}
-        key: engine-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
-        restore-keys: engine-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-
+        key: engine-v2-${{ inputs.variant }}-${{ inputs.fast == 'true' && 'fast' || 'release' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
+        restore-keys: engine-v2-${{ inputs.variant }}-${{ inputs.fast == 'true' && 'fast' || 'release' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
+    - id: restore
+      if: inputs.save == 'false' && steps.release_exact.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ inputs.path }}
+        key: engine-v2-${{ inputs.variant }}-${{ inputs.fast == 'true' && 'fast' || 'release' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
+        restore-keys: engine-v2-${{ inputs.variant }}-${{ inputs.fast == 'true' && 'fast' || 'release' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
+    - name: Configure fast native profile on pull-request builds
+      if: inputs.fast == 'true' && steps.release_exact.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        echo "CARGO_PROFILE_NATIVE_LTO=off" >> "$GITHUB_ENV"
+        echo "CARGO_PROFILE_NATIVE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
     - name: Keep cargo from rebuilding unchanged sources
       # Cargo compares file times, and a checkout makes every file new.
-      if: steps.cache.outputs.cache-hit == 'true'
+      if: steps.release_exact.outputs.cache-hit == 'true' || steps.cache.outputs.cache-hit == 'true' || steps.restore.outputs.cache-hit == 'true'
       shell: bash
       run: git ls-files -z packages/flutter_pdfview_rust/rust | xargs -0 touch -t 202001010000

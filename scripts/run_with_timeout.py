@@ -3,6 +3,7 @@
 
 import argparse
 import os
+from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -55,10 +56,37 @@ def positive_seconds(value):
     return seconds
 
 
+def wait_for_ios_launch(process, timeout, log, launch_timeout=180):
+    """Bound a silent wait for the debug connection, never a build or a test."""
+    deadline = time.monotonic() + timeout
+    launch_deadline = None
+    while True:
+        now = time.monotonic()
+        if now >= deadline:
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        output = log.read_bytes().rstrip()
+        if b"Xcode build done." in output:
+            if not output.splitlines()[-1].startswith(b"Xcode build done."):
+                try:
+                    return process.wait(timeout=deadline - now)
+                except subprocess.TimeoutExpired:
+                    raise subprocess.TimeoutExpired(process.args, timeout) from None
+            if launch_deadline is None:
+                launch_deadline = now + launch_timeout
+            if now >= launch_deadline:
+                print(f"--- no output for {launch_timeout}s after Xcode build", flush=True)
+                raise subprocess.TimeoutExpired(process.args, launch_timeout)
+        try:
+            return process.wait(timeout=min(1, deadline - now))
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=positive_seconds, default=600)
     parser.add_argument("--kill-after", type=positive_seconds, default=30)
+    parser.add_argument("--ios-launch-log", type=Path)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command
@@ -94,10 +122,13 @@ def main():
         if pending_signal is not None:
             raise SystemExit(128 + pending_signal)
         try:
-            result = process.wait(timeout=args.timeout)
-        except subprocess.TimeoutExpired:
+            if args.ios_launch_log:
+                result = wait_for_ios_launch(process, args.timeout, args.ios_launch_log)
+            else:
+                result = process.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired as error:
             print(
-                f"--- command exceeded {args.timeout:g}s; stopping process group "
+                f"--- command exceeded {error.timeout:g}s; stopping process group "
                 f"{process.pid} (SIGKILL after {args.kill_after:g}s)",
                 file=sys.stderr,
                 flush=True,

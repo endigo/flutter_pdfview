@@ -1,0 +1,50 @@
+name: Cache Xcode build intermediates
+description: Restores Xcode DerivedData and module caches to avoid recompiling unchanged Apple SDK and SwiftPM modules.
+inputs:
+  variant:
+    description: Cache namespace (e.g. ios-pdfkit, ios-rust, macos).
+    required: true
+  path:
+    description: Paths to cache.
+    default: |
+      ~/Library/Developer/Xcode/DerivedData/Runner-*
+      ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
+  touch-paths:
+    description: Git-tracked native paths whose mtimes are reset on exact cache hit.
+    default: packages/flutter_pdfview/ios packages/flutter_pdfview/example/ios
+  save:
+    description: Whether to save the cache at the end of the job (false for restore-only).
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - id: env
+      shell: bash
+      run: |
+        xcode="$(xcodebuild -version | awk '{printf "%s-", $NF}' | sed 's/-$//')"
+        flutter_root="${FLUTTER_ROOT:-$(dirname "$(dirname "$(command -v flutter)")")}"
+        flutter="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1] + "/bin/cache/flutter.version.json"))["flutterVersion"])' "$flutter_root" 2>/dev/null || echo unknown)"
+        echo "xcode=${xcode:-unknown}" >> "$GITHUB_OUTPUT"
+        echo "flutter=${flutter:-unknown}" >> "$GITHUB_OUTPUT"
+    - id: cache
+      if: inputs.save != 'false'
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.path }}
+        key: xcode-v1-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.xcode }}-${{ steps.env.outputs.flutter }}-${{ hashFiles('pubspec.lock', 'packages/flutter_pdfview/ios/**', 'packages/flutter_pdfview/example/ios/**', 'packages/flutter_pdfview/example/macos/**') }}
+        restore-keys: xcode-v1-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.xcode }}-${{ steps.env.outputs.flutter }}-
+    - id: restore
+      if: inputs.save == 'false'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.path }}
+        key: xcode-v1-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.xcode }}-${{ steps.env.outputs.flutter }}-${{ hashFiles('pubspec.lock', 'packages/flutter_pdfview/ios/**', 'packages/flutter_pdfview/example/ios/**', 'packages/flutter_pdfview/example/macos/**') }}
+        restore-keys: xcode-v1-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.xcode }}-${{ steps.env.outputs.flutter }}-
+    - name: Keep Xcode from rebuilding unchanged sources
+      if: steps.cache.outputs.cache-hit == 'true' || steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        TOUCH_PATHS: ${{ inputs.touch-paths }}
+      run: |
+        read -ra paths <<< "$TOUCH_PATHS"
+        git ls-files -z -- "${paths[@]}" | xargs -0 touch -t 202001010000
