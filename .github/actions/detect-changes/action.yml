@@ -1,0 +1,36 @@
+name: Detect changed areas
+description: Maps pull-request file changes to the CI jobs they can affect; runs all jobs on main and manual triggers.
+outputs:
+  dart:
+    value: ${{ steps.detect.outputs.dart }}
+  engine:
+    value: ${{ steps.detect.outputs.engine }}
+  web:
+    value: ${{ steps.detect.outputs.web }}
+  desktop_macos:
+    value: ${{ steps.detect.outputs.desktop_macos }}
+  desktop_windows:
+    value: ${{ steps.detect.outputs.desktop_windows }}
+  desktop_linux:
+    value: ${{ steps.detect.outputs.desktop_linux }}
+  android_bundled:
+    value: ${{ steps.detect.outputs.android_bundled }}
+  android_pdfium:
+    value: ${{ steps.detect.outputs.android_pdfium }}
+  android_rust:
+    value: ${{ steps.detect.outputs.android_rust }}
+  ios_pdfkit:
+    value: ${{ steps.detect.outputs.ios_pdfkit }}
+  ios_rust:
+    value: ${{ steps.detect.outputs.ios_rust }}
+  scripts:
+    value: ${{ steps.detect.outputs.scripts }}
+runs:
+  using: composite
+  steps:
+    - id: detect
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: python3 "$GITHUB_ACTION_PATH/detect_changes.py"
