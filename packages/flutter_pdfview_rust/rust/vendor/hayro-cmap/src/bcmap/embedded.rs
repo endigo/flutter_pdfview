@@ -139,3 +139,10 @@ pub fn load_embedded(name: CMapName<'_>) -> Option<&'static [u8]> {
 
     Some(&BUNDLE.data[range.clone()])
 }
+
+#[test]
+fn original_bundle_is_intact() {
+    assert_eq!(BUNDLE.entries.len(), 65);
+    assert_eq!(BUNDLE.data.len(), 467_235);
+    assert_eq!(zlib_rs::crc32::crc32(0, &BUNDLE.data), 0xbaea_d89b);
+}
