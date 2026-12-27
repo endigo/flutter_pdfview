@@ -234,9 +234,7 @@ fn draw_whole<'a>(
     out: &mut [u8],
     paths: Option<&paths::Paths>,
 ) {
-    if tile.scale >= 0.1
-        && let Some(paths) = paths
-    {
+    if let Some(paths) = paths {
         return paths.draw(page, tile, out);
     }
     let mut context = RenderContext::new(tile.width, tile.height);

@@ -91,40 +91,38 @@ pub(super) fn paint_path<'a>(
     props: crate::DrawProps<'a>,
     mode: &DrawMode,
 ) {
-    if let DrawMode::Fill(_) = mode {
-        // pdf.js issue 4260: Replace zero-sized paths with a small stroke instead.
-        let bbox = path.fast_bounding_box();
-        let (x_advance, y_advance) = x_y_advances(&props.transform);
-        match (
-            ((bbox.width() * x_advance.length()) as f32).is_nearly_zero(),
-            ((bbox.height() * y_advance.length()) as f32).is_nearly_zero(),
-        ) {
-            (false, false) => {
-                if let Some(rect) = path_as_rect(path) {
-                    device.draw_rect(&rect, props, mode);
-                } else {
-                    device.draw_path(path, props, mode);
-                }
-            }
-            _ => {
-                let mut path = BezPath::new();
-                path.move_to((bbox.x0, bbox.y0));
-                path.line_to((bbox.x1, bbox.y1));
-
-                let scale = x_advance.length().max(y_advance.length()) as f32;
-                let stroke_props = StrokeProps {
-                    line_width: if scale > 0.0 { 1.0 / scale } else { 0.001 },
-                    line_join: Join::Bevel,
-                    line_cap: Cap::Butt,
-                    ..Default::default()
-                };
-
-                device.draw_path(&path, props, &DrawMode::Stroke(stroke_props));
-            }
+    if matches!(mode, DrawMode::Fill(_))
+        && !device.defers_hairlines()
+        && let Some((bbox, line_width)) = fill_hairline(path, &props.transform)
+    {
+        let mut line = BezPath::new();
+        line.move_to((bbox.x0, bbox.y0));
+        line.line_to((bbox.x1, bbox.y1));
+        let stroke = StrokeProps {
+            line_width,
+            line_join: Join::Bevel,
+            line_cap: Cap::Butt,
+            ..Default::default()
         };
+        device.draw_path(&line, props, &DrawMode::Stroke(stroke));
     } else if let Some(rect) = path_as_rect(path) {
         device.draw_rect(&rect, props, mode);
     } else {
         device.draw_path(path, props, mode);
+    }
+}
+
+/// Bounds and stroke width for a fill that collapses to a hairline in device space.
+pub fn fill_hairline(path: &BezPath, transform: &kurbo::Affine) -> Option<(kurbo::Rect, f32)> {
+    let bbox = path.fast_bounding_box();
+    let (x, y) = x_y_advances(transform);
+    let (sx, sy) = (x.length(), y.length());
+    if ((bbox.width() * sx) as f32).is_nearly_zero()
+        || ((bbox.height() * sy) as f32).is_nearly_zero()
+    {
+        let scale = sx.max(sy) as f32;
+        Some((bbox, if scale > 0.0 { 1.0 / scale } else { 0.001 }))
+    } else {
+        None
     }
 }

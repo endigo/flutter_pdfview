@@ -927,6 +927,10 @@ impl ImageDevice<'_> {
 }
 
 impl<'a> Device<'a> for ImageDevice<'_> {
+    fn defers_hairlines(&self) -> bool {
+        self.paths.is_some()
+    }
+
     fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
         self.supported = self.supported
             && self.paths.is_none()

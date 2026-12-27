@@ -7,6 +7,10 @@ use kurbo::{BezPath, Rect, Shape};
 
 /// A trait for a device that can be used to process PDF drawing instructions.
 pub trait Device<'a> {
+    /// Whether the device records fills and will apply [crate::fill_hairline] at replay.
+    fn defers_hairlines(&self) -> bool {
+        false
+    }
     /// Draw a path.
     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, draw_mode: &DrawMode);
     /// Push a new clip path to the clip stack.
