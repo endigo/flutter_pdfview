@@ -25,6 +25,10 @@ outputs:
     value: ${{ steps.detect.outputs.ios_rust }}
   scripts:
     value: ${{ steps.detect.outputs.scripts }}
+  android_matrix:
+    value: ${{ steps.detect.outputs.android_matrix }}
+  emulator_matrix:
+    value: ${{ steps.detect.outputs.emulator_matrix }}
 runs:
   using: composite
   steps:

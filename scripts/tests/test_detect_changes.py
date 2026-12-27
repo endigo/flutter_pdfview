@@ -9,7 +9,7 @@ sys.path.insert(
     str(Path(__file__).resolve().parents[2] / ".github" / "actions" / "detect-changes"),
 )
 
-from detect_changes import ALL_FLAGS, classify
+from detect_changes import ALL_FLAGS, classify, matrices_for
 
 
 class DetectChangesTest(unittest.TestCase):
@@ -124,6 +124,28 @@ class DetectChangesTest(unittest.TestCase):
             self.active(["packages/flutter_pdfview/example/linux/my_application.cc"]),
             {"dart", "desktop_linux"},
         )
+
+    def test_example_assets_also_trigger_rust_engine(self):
+        self.assertEqual(
+            self.active(["packages/flutter_pdfview/example/assets/demo-text.pdf"]),
+            set(ALL_FLAGS) - {"scripts"},
+        )
+
+    def test_android_and_emulator_matrices_match_active_engines(self):
+        pdfium = matrices_for(classify(["packages/flutter_pdfview_android_pdfium/android/build.gradle"]))
+        self.assertEqual([e["engine"] for e in pdfium["android_matrix"]], ["pdfium"])
+        self.assertEqual([(e["engine"], e["api"]) for e in pdfium["emulator_matrix"]], [("pdfium", 35)])
+
+        rust = matrices_for(classify(["packages/flutter_pdfview_rust/rust/src/lib.rs"]))
+        self.assertEqual([e["engine"] for e in rust["android_matrix"]], ["rust"])
+        self.assertEqual(
+            [(e["engine"], e["api"], e["save_cache"]) for e in rust["emulator_matrix"]],
+            [("rust", 28, True), ("rust", 35, False)],
+        )
+
+        all_m = matrices_for(classify(None))
+        self.assertEqual(len(all_m["android_matrix"]), 3)
+        self.assertEqual(len(all_m["emulator_matrix"]), 5)
 
 
 if __name__ == "__main__":

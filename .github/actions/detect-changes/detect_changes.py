@@ -129,6 +129,8 @@ def flags_for_file(path: str) -> set[str]:
             return {"dart", "ios_pdfkit"}
         if path.startswith(("packages/flutter_pdfview/test/", "packages/flutter_pdfview/example/test/")):
             return {"dart", "web"}
+        if path.startswith("packages/flutter_pdfview/example/assets/"):
+            return {"engine", *ALL_FLUTTER}
         if path.startswith("packages/flutter_pdfview/example/android/"):
             return {"dart", *ALL_ANDROID}
         if path.startswith("packages/flutter_pdfview/example/ios/"):
@@ -179,6 +181,99 @@ def fetch_pr_files(repo: str, pr_number: str) -> list[str] | None:
     return files
 
 
+ANDROID_ENTRIES = (
+    (
+        "android_bundled",
+        {
+            "engine": "bundled",
+            "module": "packages/flutter_pdfview/android",
+            "plugin_class": "io.endigo.plugins.pdfviewflutter.PDFViewFlutterPlugin",
+        },
+    ),
+    (
+        "android_pdfium",
+        {
+            "engine": "pdfium",
+            "module": "packages/flutter_pdfview_android_pdfium/android",
+            "plugin_class": "io.endigo.plugins.pdfviewflutter.pdfium.PDFViewFlutterPlugin",
+        },
+    ),
+    (
+        "android_rust",
+        {
+            "engine": "rust",
+            "module": "packages/flutter_pdfview_android_rust/android",
+            "plugin_class": "io.endigo.plugins.pdfviewflutter.rust.PDFViewFlutterPlugin",
+        },
+    ),
+)
+
+EMULATOR_ENTRIES = (
+    (
+        "android_bundled",
+        {
+            "engine": "androidx",
+            "api": 28,
+            "target": "google_apis",
+            "text_layer": False,
+            "password_open": False,
+            "save_cache": False,
+        },
+    ),
+    (
+        "android_bundled",
+        {
+            "engine": "androidx",
+            "api": 35,
+            "target": "google_apis",
+            "text_layer": True,
+            "password_open": True,
+            "save_cache": False,
+        },
+    ),
+    (
+        "android_pdfium",
+        {
+            "engine": "pdfium",
+            "api": 35,
+            "target": "google_apis",
+            "text_layer": False,
+            "password_open": True,
+            "save_cache": False,
+        },
+    ),
+    (
+        "android_rust",
+        {
+            "engine": "rust",
+            "api": 28,
+            "target": "google_apis",
+            "text_layer": True,
+            "password_open": True,
+            "save_cache": True,
+        },
+    ),
+    (
+        "android_rust",
+        {
+            "engine": "rust",
+            "api": 35,
+            "target": "google_apis",
+            "text_layer": True,
+            "password_open": True,
+            "save_cache": False,
+        },
+    ),
+)
+
+
+def matrices_for(result: dict[str, bool]) -> dict[str, list[dict[str, object]]]:
+    return {
+        "android_matrix": [entry for flag, entry in ANDROID_ENTRIES if result[flag]],
+        "emulator_matrix": [entry for flag, entry in EMULATOR_ENTRIES if result[flag]],
+    }
+
+
 def main() -> int:
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
     if event_name != "pull_request":
@@ -189,12 +284,16 @@ def main() -> int:
         paths = fetch_pr_files(repo, pr_number) if repo and pr_number else None
         result = classify(paths)
 
+    matrices = matrices_for(result)
     output_path = os.environ.get("GITHUB_OUTPUT")
     lines = [f"{key}={str(value).lower()}" for key, value in result.items()]
+    lines.extend(
+        f"{key}={json.dumps(value, separators=(',', ':'))}" for key, value in matrices.items()
+    )
     if output_path:
         with open(output_path, "a", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
-    print(json.dumps(result, indent=2))
+    print(json.dumps({**result, **matrices}, indent=2))
     return 0
 
 
