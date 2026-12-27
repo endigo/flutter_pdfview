@@ -16,7 +16,7 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 if command -v rustup >/dev/null 2>&1; then
-  if ! rustup target list --installed | grep -qx "$TARGET"; then
+  if ! rustup target list --installed | grep -Fx "$TARGET" >/dev/null; then
     echo "error: Rust target '$TARGET' is not installed." >&2
     echo "Run: rustup target add $TARGET" >&2
     exit 1
