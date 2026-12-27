@@ -146,13 +146,15 @@ impl ToRgb for ICCProfile {
     fn convert(&self, input: &[u8], output: &mut [u8]) -> Option<()> {
         let transform = self.transform_u8()?;
         #[cfg(not(target_arch = "wasm32"))]
-        if self.number_components() == 4
+        if matches!(self.number_components(), 3 | 4)
             && input.len() >= 1 << 20
-            && input.len().is_multiple_of(4)
-            && output.len() == input.len() / 4 * 3
+            && input.len().is_multiple_of(self.number_components())
+            && output.len() == input.len() / self.number_components() * 3
         {
             const PIXELS: usize = 64 << 10;
-            let chunks = input.chunks(4 * PIXELS).zip(output.chunks_mut(3 * PIXELS));
+            let chunks = input
+                .chunks(self.number_components() * PIXELS)
+                .zip(output.chunks_mut(3 * PIXELS));
             return pdfview_parallel::try_for_each(chunks, |_: &mut (), (src, dst)| {
                 transform.transform(src, dst)
             })
@@ -165,7 +167,16 @@ impl ToRgb for ICCProfile {
 
     fn convert_in_place(&self, input: &mut [u8]) -> Option<()> {
         if !self.is_srgb() {
-            self.transform_in_place_u8()?.transform(input).ok()?;
+            let transform = self.transform_in_place_u8()?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if input.len() >= 1 << 20 && input.len().is_multiple_of(3) {
+                return pdfview_parallel::try_for_each(
+                    input.chunks_mut(3 * (64 << 10)),
+                    |_: &mut (), chunk| transform.transform(chunk),
+                )
+                .ok();
+            }
+            transform.transform(input).ok()?;
         }
 
         Some(())
