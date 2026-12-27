@@ -25,7 +25,6 @@ self_cell = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pdfview-parallel = { path = "src/render/parallel" }
-moxcms = { version = "0.8.2", default-features = false }
 memmap2 = "0.9.12"
 tempfile = "3.27"
 
@@ -54,6 +53,7 @@ harfrust.opt-level = "z"
 members = ["src/render/parallel"]
 
 [patch.crates-io]
+hayro = { path = "vendor/hayro" }
 hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000" }
 hayro-font = { path = "vendor/hayro-font" }
 hayro-cmap = { path = "vendor/hayro-cmap" }

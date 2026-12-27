@@ -144,7 +144,21 @@ impl ICCProfile {
 
 impl ToRgb for ICCProfile {
     fn convert(&self, input: &[u8], output: &mut [u8]) -> Option<()> {
-        self.transform_u8()?.transform(input, output).ok()?;
+        let transform = self.transform_u8()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.number_components() == 4
+            && input.len() >= 1 << 20
+            && input.len().is_multiple_of(4)
+            && output.len() == input.len() / 4 * 3
+        {
+            const PIXELS: usize = 64 << 10;
+            let chunks = input.chunks(4 * PIXELS).zip(output.chunks_mut(3 * PIXELS));
+            return pdfview_parallel::try_for_each(chunks, |_: &mut (), (src, dst)| {
+                transform.transform(src, dst)
+            })
+            .ok();
+        }
+        transform.transform(input, output).ok()?;
 
         Some(())
     }
