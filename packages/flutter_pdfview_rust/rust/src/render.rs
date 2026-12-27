@@ -239,7 +239,7 @@ fn rasterize_into(mut context: RenderContext, start: u16, out: &mut [u8]) {
 mod worker {
     use super::*;
     use std::sync::{
-        OnceLock,
+        Mutex, OnceLock, PoisonError,
         mpsc::{self, SyncSender},
     };
 
@@ -255,9 +255,7 @@ mod worker {
     unsafe impl Send for Output {}
 
     pub(super) fn thread() -> std::thread::Builder {
-        std::thread::Builder::new()
-            .name("fpv-render".into())
-            .stack_size(8 << 20)
+        pdfview_parallel::thread().name("fpv-render".into())
     }
 
     struct Worker {
@@ -271,9 +269,6 @@ mod worker {
         slot: usize,
         second: pdfview_parallel::SecondWorker,
     ) -> Option<Worker> {
-        if slot == 1 {
-            second.claim();
-        }
         let (sender, rx) = mpsc::sync_channel::<Request>(1);
         let thread = thread()
             .spawn(move || {
@@ -329,16 +324,39 @@ mod worker {
 
     #[derive(Default)]
     pub(crate) struct Cache {
-        workers: [OnceLock<Option<Worker>>; 2],
-        primary: std::sync::Mutex<()>,
+        workers: [OnceLock<Worker>; 2],
+        starting: Mutex<()>,
+        primary: Mutex<()>,
         second: pdfview_parallel::SecondWorker,
         scans: Arc<scan::Store>,
     }
 
     impl Cache {
+        fn worker(
+            &self,
+            slot: usize,
+            start: impl FnOnce() -> Option<Worker>,
+        ) -> Result<&Worker, i32> {
+            let cell = &self.workers[slot];
+            if let Some(worker) = cell.get() {
+                return Ok(worker);
+            }
+            let _guard = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+            if cell.get().is_none() {
+                let worker = if slot == 1 {
+                    self.second.claim(start)
+                } else {
+                    start()
+                };
+                cell.set(worker.ok_or(ERR_INTERNAL)?)
+                    .map_err(|_| ERR_INTERNAL)?;
+            }
+            cell.get().ok_or(ERR_INTERNAL)
+        }
+
         pub(crate) fn trim(&self) {
             for slot in &self.workers {
-                if let Some(Some(worker)) = slot.get() {
+                if let Some(worker) = slot.get() {
                     // The caller is a background isolate. Queue the trim
                     // after any two outstanding draws, even on a full queue.
                     let _ = worker.sender.send(Request::Trim);
@@ -378,14 +396,13 @@ mod worker {
             }
             // A large output buffer also competes with the other worker's cache.
             if u32::from(tile.width) * u32::from(tile.height) > 2 << 20
-                && let Some(Some(other)) = self.workers[1 - slot].get()
+                && let Some(other) = self.workers[1 - slot].get()
             {
                 let _ = other.sender.try_send(Request::Trim);
             }
-            let worker = self.workers[slot]
-                .get_or_init(|| start(pdf.clone(), self.scans.clone(), slot, self.second.clone()))
-                .as_ref()
-                .ok_or(ERR_INTERNAL)?;
+            let worker = self.worker(slot, || {
+                start(pdf.clone(), self.scans.clone(), slot, self.second.clone())
+            })?;
             let (tx, rx) = mpsc::sync_channel(1);
             worker
                 .sender
@@ -395,13 +412,30 @@ mod worker {
         }
     }
 
+    #[test]
+    fn failed_worker_start_can_be_retried() {
+        let cache = Cache::default();
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let pdf = Arc::new(Pdf::new(bytes.to_vec()).unwrap());
+        for slot in 0..2 {
+            assert!(matches!(cache.worker(slot, || None), Err(ERR_INTERNAL)));
+            let _busy = (slot == 1).then(|| cache.primary.lock().unwrap());
+            let tile = Tile {
+                index: 0,
+                scale: 1.,
+                x: 0,
+                y: 0,
+                width: 10,
+                height: 10,
+            };
+            cache.render(&pdf, tile, 0, &mut [0; 400]).unwrap();
+            assert!(cache.workers[slot].get().is_some());
+        }
+    }
+
     impl Drop for Cache {
         fn drop(&mut self) {
-            for worker in self
-                .workers
-                .iter_mut()
-                .filter_map(|slot| slot.take().flatten())
-            {
+            for worker in self.workers.iter_mut().filter_map(OnceLock::take) {
                 drop(worker.sender);
                 let _ = worker.thread.join();
             }
