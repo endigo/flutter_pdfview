@@ -241,24 +241,71 @@ EMULATOR_ENTRIES = (
 )
 
 
-def matrices_for(result: dict[str, bool]) -> dict[str, list[dict[str, object]]]:
+def busy_macs(repo: str, current_run: str) -> int:
+    """Count Macs occupied by other runs, including reruns of individual jobs."""
+    def query(path: str, fields: str) -> list[str]:
+        return subprocess.check_output(
+            ["gh", "api", f"repos/{repo}/actions/{path}", "--jq", fields],
+            text=True, timeout=10,
+        ).splitlines()
+
+    try:
+        runs = query("runs?status=in_progress&per_page=100", ".workflow_runs[].id")
+        busy = 0
+        for run in runs:
+            if run == current_run:
+                continue
+            jobs = query(
+                f"runs/{run}/jobs?per_page=100",
+                '.jobs[] | select(.status == "in_progress" and '
+                'any(.labels[]; startswith("macos-"))) | .id',
+            )
+            busy += len(jobs)
+            if busy >= 5:
+                break
+        return busy
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"::warning::Cannot count busy Macs ({error}), reserving one slot", file=sys.stderr)
+        return 1
+
+
+def matrices_for(result: dict[str, bool], busy: int = 0) -> dict[str, list[dict[str, object]]]:
+    # Each engine gets at least one job. Give spare Macs to Rust first because
+    # its two shards also split the font tests and the physical iPhone build.
+    fixed = int(result["desktop_macos"]) + int(result["scripts"] and not result["ios_pdfkit"])
+    spare = 5 - busy - fixed - sum(result[key] for key in ALL_IOS)
+    rust = [{"label": "all", "shard": "", "run_fonts": True, "build_device": True}]
+    pdfkit = [{"label": "all", "shard": ""}]
+    if result["ios_rust"] and spare > 0:
+        rust = [
+            {"label": "1/2", "shard": "rust-1", "run_fonts": True, "build_device": False},
+            {"label": "2/2", "shard": "rust-2", "run_fonts": False, "build_device": True},
+        ]
+        spare -= 1
+    if result["ios_pdfkit"] and spare > 0:
+        pdfkit = [{"label": shard, "shard": shard} for shard in ("1/2", "2/2")]
     return {
         "android_matrix": [entry for flag, entry in ANDROID_ENTRIES if result[flag]],
         "emulator_matrix": [entry for flag, entry in EMULATOR_ENTRIES if result[flag]],
+        "ios_pdfkit_matrix": pdfkit if result["ios_pdfkit"] else [],
+        "ios_rust_matrix": rust if result["ios_rust"] else [],
     }
 
 
 def main() -> int:
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
     if event_name != "pull_request":
         result = all_enabled()
     else:
-        repo = os.environ.get("GITHUB_REPOSITORY", "")
         pr_number = os.environ.get("PR_NUMBER", "")
         paths = fetch_pr_files(repo, pr_number) if repo and pr_number else None
         result = classify(paths)
 
-    matrices = matrices_for(result)
+    busy = busy_macs(repo, run_id) if repo and run_id and any(result[k] for k in ALL_IOS) else 0
+    print(f"Other macOS jobs running: {busy}", file=sys.stderr)
+    matrices = matrices_for(result, busy)
     output_path = os.environ.get("GITHUB_OUTPUT")
     lines = [f"{key}={str(value).lower()}" for key, value in result.items()]
     lines.extend(

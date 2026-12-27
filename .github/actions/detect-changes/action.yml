@@ -29,6 +29,10 @@ outputs:
     value: ${{ steps.detect.outputs.android_matrix }}
   emulator_matrix:
     value: ${{ steps.detect.outputs.emulator_matrix }}
+  ios_pdfkit_matrix:
+    value: ${{ steps.detect.outputs.ios_pdfkit_matrix }}
+  ios_rust_matrix:
+    value: ${{ steps.detect.outputs.ios_rust_matrix }}
 runs:
   using: composite
   steps:

@@ -1,15 +1,17 @@
 """Unit tests for PR path-to-job change detection."""
 
+from itertools import product
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(
     0,
     str(Path(__file__).resolve().parents[2] / ".github" / "actions" / "detect-changes"),
 )
 
-from detect_changes import ALL_FLAGS, classify, matrices_for
+from detect_changes import ALL_FLAGS, busy_macs, classify, matrices_for
 
 
 class DetectChangesTest(unittest.TestCase):
@@ -159,6 +161,38 @@ class DetectChangesTest(unittest.TestCase):
         all_m = matrices_for(classify(None))
         self.assertEqual(len(all_m["android_matrix"]), 3)
         self.assertEqual(len(all_m["emulator_matrix"]), 5)
+
+    @mock.patch("detect_changes.subprocess.check_output")
+    def test_excludes_own_run_and_counts_individual_mac_jobs(self, query):
+        query.side_effect = ["100\n101\n102\n", "200\n201\n", ""]
+        self.assertEqual(busy_macs("owner/repo", "101"), 2)
+        self.assertEqual(query.call_count, 3)
+        self.assertIn("/runs/100/jobs?", query.call_args_list[1].args[0][2])
+        self.assertIn("/runs/102/jobs?", query.call_args_list[2].args[0][2])
+        query.side_effect = OSError("no API")
+        self.assertEqual(busy_macs("owner/repo", "101"), 1)
+
+    def test_one_busy_mac_combines_pdfkit_and_keeps_both_rust_shards(self):
+        matrices = matrices_for(classify(None), busy=1)
+        self.assertEqual(matrices["ios_pdfkit_matrix"], [{"label": "all", "shard": ""}])
+        self.assertEqual([m["shard"] for m in matrices["ios_rust_matrix"]], ["rust-1", "rust-2"])
+
+    def test_mac_capacity_never_drops_a_suite_or_a_device_check(self):
+        for desktop, pdfkit, rust, scripts in product((False, True), repeat=4):
+            flags = classify([])
+            flags.update(desktop_macos=desktop, ios_pdfkit=pdfkit, ios_rust=rust, scripts=scripts)
+            for busy in range(6):
+                matrices = matrices_for(flags, busy)
+                pdf = matrices["ios_pdfkit_matrix"]
+                rs = matrices["ios_rust_matrix"]
+                self.assertIn([m["shard"] for m in pdf], [[""], ["1/2", "2/2"]] if pdfkit else [[]])
+                self.assertIn([m["shard"] for m in rs], [[""], ["rust-1", "rust-2"]] if rust else [[]])
+                self.assertEqual(sum(m["run_fonts"] for m in rs), int(rust))
+                self.assertEqual(sum(m["build_device"] for m in rs), int(rust))
+                fixed = int(desktop) + int(scripts and not pdfkit)
+                minimum = fixed + int(pdfkit) + int(rust)
+                maximum = fixed + 2 * (int(pdfkit) + int(rust))
+                self.assertEqual(fixed + len(pdf) + len(rs), min(maximum, max(minimum, 5 - busy)))
 
 
 if __name__ == "__main__":
