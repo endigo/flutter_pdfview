@@ -6,6 +6,7 @@ import 'dart:ui' show Offset, Size;
 import 'package:flutter/widgets.dart' show ChangeNotifier, SizedBox;
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
+import 'package:flutter_pdfview_rust/src/viewer/page_content.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../viewer/fake_engine.dart';
@@ -170,11 +171,27 @@ void main() {
     unawaited(controller.searchText('draft').then((List<PdfTextMatch> found) => replaced = found));
     unawaited(controller.searchText('final').then((List<PdfTextMatch> found) => matches = found));
     await tester.pumpAndSettle();
+    expect(replaced, isEmpty, reason: 'only the last search waits');
     expect(matches, isNull);
     download.finish();
     await tester.pumpAndSettle();
-    expect(replaced, isEmpty);
     expect(matches!.single.pageIndex, 2);
+  });
+
+  test('text that arrives after the complete file is not kept', () async {
+    final FakeEngine engine = FakeEngine(texts: <int, String>{0: 'draft'});
+    final PageContent content = PageContent(onPageError: (_, _) {});
+    addTearDown(content.dispose);
+    final PdfEngineDocument document = await engine.open(Uint8List(1));
+    content.attach(document);
+    final Completer<void> gate = engine.textGate = Completer<void>();
+    final Future<PdfTextPage> late = content.loadText(0);
+    content
+      ..detach()
+      ..attach(document);
+    gate.complete();
+    await late;
+    expect(content.textOf(0), isNull);
   });
 
   testWidgets('ends a search with the viewer', (WidgetTester tester) async {

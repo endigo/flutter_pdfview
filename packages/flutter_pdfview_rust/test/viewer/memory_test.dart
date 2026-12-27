@@ -67,7 +67,7 @@ void main() {
     final results = await search.find(
       'x',
       caseSensitive: true,
-      pageCount: 200,
+      pageCount: () => 200,
       loadText: (int page) async {
         loaded++;
         return text;
@@ -81,7 +81,7 @@ void main() {
     expect(search.matchesOn(99).last, 99999);
     expect(search.matchesOn(100), isEmpty);
     expect(
-      await search.find('x', caseSensitive: true, pageCount: 1, loadText: (_) async => text),
+      await search.find('x', caseSensitive: true, pageCount: () => 1, loadText: (_) async => text),
       hasLength(1001),
     );
   });

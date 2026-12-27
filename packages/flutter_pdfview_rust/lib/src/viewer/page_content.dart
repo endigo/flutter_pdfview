@@ -95,6 +95,7 @@ class _PageMap<T extends Object> {
   }
 
   void clear() {
+    _generation++;
     _loaded.clear();
     _loading.clear();
     _failed.clear();
@@ -107,6 +108,9 @@ class _PageMap<T extends Object> {
   final Map<int, T> _loaded = <int, T>{};
   final Map<int, Future<T>> _loading = <int, Future<T>>{};
   final Set<int> _failed = <int>{};
+
+  /// What was asked for before [clear] is of no use afterwards.
+  int _generation = 0;
 
   T? cached(int page) => _failed.contains(page) ? _empty : _loaded[page];
 
@@ -131,9 +135,10 @@ class _PageMap<T extends Object> {
 
   Future<T> _load(int page, {required bool keep}) async {
     final PdfEngineDocument document = _owner._document!;
+    final int generation = _generation;
     try {
       final T value = await _read(document, page);
-      if (keep && identical(document, _owner._document)) {
+      if (keep && generation == _generation) {
         _loaded[page] = value;
         _bytes += _estimateBytes(value);
         _trim();
@@ -142,7 +147,7 @@ class _PageMap<T extends Object> {
       return value;
     } on Exception catch (error) {
       // Closing the document fails whatever is still loading; nobody waits.
-      if (identical(document, _owner._document) && _failed.add(page)) {
+      if (generation == _generation && _failed.add(page)) {
         _owner.onPageError(page, error);
       }
       return _empty;

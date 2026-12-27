@@ -173,7 +173,7 @@ class ViewerCore {
     if (document is PdfGrowingDocument) {
       document.addListener(_onDocumentGrew);
       _growing = document;
-      text.completion = Completer<void>();
+      text.search.isHeld = true;
       // It can have grown before this viewer got it.
       if (document.filePath != null) _onDocumentGrew();
     } else {
@@ -212,8 +212,7 @@ class ViewerCore {
   void _stopGrowing() {
     _growing?.removeListener(_onDocumentGrew);
     _growing = null;
-    text.completion?.complete();
-    text.completion = null;
+    text.search.isHeld = false;
   }
 
   void _onFontsChanged() {

@@ -33,7 +33,7 @@ void main() {
     await search.find(
       'Search',
       caseSensitive: true,
-      pageCount: doc.pageSizes.length,
+      pageCount: () => doc.pageSizes.length,
       loadText: content.scanText,
     );
     expect(search.matches, hasLength(10000));

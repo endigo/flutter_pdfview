@@ -27,6 +27,10 @@ class DocumentSearch extends ChangeNotifier {
   Map<int, List<int>> _byPage = const <int, List<int>>{};
   int _current = -1;
   int _run = 0;
+  bool _isHeld = false;
+
+  /// What the last search waits for.
+  Completer<void>? _waiting;
 
   /// Every match, in document order.
   List<SearchMatch> get matches => _matches;
@@ -43,20 +47,40 @@ class DocumentSearch extends ChangeNotifier {
   /// The indexes of the matches on [page].
   List<int> matchesOn(int page) => _byPage[page] ?? const <int>[];
 
+  /// Whether searches have to wait, as the document is not complete.
+  set isHeld(bool value) {
+    _isHeld = value;
+    if (!value) _wake();
+  }
+
+  int _start() {
+    _run++;
+    _wake();
+    return _run;
+  }
+
+  void _wake() {
+    _waiting?.complete();
+    _waiting = null;
+  }
+
   /// Searches [pageCount] pages for [query] and keeps the result.
   ///
   /// Returns null when a newer search or [clear] took over.
   Future<List<SearchMatch>?> find(
     String query, {
     required bool caseSensitive,
-    required FutureOr<int> pageCount,
+    required int Function() pageCount,
     required Future<PdfTextPage> Function(int page) loadText,
   }) async {
-    final int run = ++_run;
+    final int run = _start();
     final List<SearchMatch> found = <SearchMatch>[];
     final Map<int, List<int>> byPage = <int, List<int>>{};
-    final int count = await pageCount;
-    if (run != _run) return null;
+    if (_isHeld) {
+      await (_waiting = Completer<void>()).future;
+      if (run != _run) return null;
+    }
+    final int count = pageCount();
     int remainingUnits = 8 << 20;
     int remainingRects = 250000;
     final Stopwatch slice = Stopwatch()..start();
@@ -97,7 +121,7 @@ class DocumentSearch extends ChangeNotifier {
 
   /// Forgets the matches and stops a running search.
   void clear() {
-    _run++;
+    _start();
     if (_matches.isEmpty) return;
     _matches = const <SearchMatch>[];
     _byPage = const <int, List<int>>{};
@@ -107,7 +131,7 @@ class DocumentSearch extends ChangeNotifier {
 
   @override
   void dispose() {
-    _run++;
+    _start();
     _matches = const <SearchMatch>[];
     _byPage = const <int, List<int>>{};
     super.dispose();
