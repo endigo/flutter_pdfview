@@ -22,6 +22,7 @@ class NativeBuildTest(unittest.TestCase):
                 'echo "$@"\n'
                 'echo "ios=$IPHONEOS_DEPLOYMENT_TARGET macos=$MACOSX_DEPLOYMENT_TARGET"\n'
                 'echo "lto=$CARGO_PROFILE_NATIVE_LTO"\n'
+                'echo "sdk=$SDKROOT"\n'
                 'exit "$FAKE_STATUS"\n'
             )
             cargo.chmod(0o755)
@@ -42,10 +43,13 @@ class NativeBuildTest(unittest.TestCase):
             return result.stdout
 
     def test_simulator_uses_phone_hook_and_inherits_fast_profile(self):
-        output = self.run_build("aarch64-apple-ios-sim", 0, CARGO_PROFILE_NATIVE_LTO="off")
+        output = self.run_build(
+            "aarch64-apple-ios-sim", 0, CARGO_PROFILE_NATIVE_LTO="off", SDKROOT="/host/MacOSX.sdk",
+        )
         self.assertIn("shared/flutter_pdfview_ios_rust/build/cargo", output)
         self.assertIn("ios=15.0", output)
         self.assertIn("lto=off", output)
+        self.assertIn("sdk=\n", output)
 
     def test_desktop_preserves_release_profile_and_build_failure(self):
         output = self.run_build("aarch64-apple-darwin", 7)
