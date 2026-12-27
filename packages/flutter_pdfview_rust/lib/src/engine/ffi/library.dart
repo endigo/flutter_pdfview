@@ -89,6 +89,11 @@ final int Function(int) fpvMissingFonts =
     _phone?.lookupFunction<Int32 Function(Int32), int Function(int)>('fpv_missing_fonts') ??
     native.fpvMissingFonts;
 
+/// `fpv_trim_memory`, optional on older ABI 5 builds.
+final int Function(int) fpvTrimMemory =
+    _phone?.lookupFunction<Int32 Function(Int32), int Function(int)>('fpv_trim_memory') ??
+    native.fpvTrimMemory;
+
 /// `fpv_refresh_fonts`.
 final int Function(int) fpvRefreshFonts =
     _phone?.lookupFunction<Int32 Function(Int32), int Function(int)>('fpv_refresh_fonts') ??

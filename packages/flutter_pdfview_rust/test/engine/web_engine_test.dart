@@ -197,6 +197,7 @@ void main() {
       expect(marginPixels[2], 255);
       expect(marginPixels[3], 255);
 
+      await (doc as PdfRenderCache).trimMemory();
       final bannerPixels = await doc
           .render(
             const PdfRenderRequest(pageIndex: 0, scale: 1.0, x: 42, y: 42, width: 4, height: 4),

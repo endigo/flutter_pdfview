@@ -91,7 +91,7 @@ final class _FfiSnapshot implements PdfFileSnapshot {
   }
 }
 
-final class _FfiDocument implements PdfFontDocument, PdfRenderHints {
+final class _FfiDocument implements PdfFontDocument, PdfRenderHints, PdfRenderCache {
   _FfiDocument(OpenedDocument opened, int bytes)
     : _handle = opened.handle,
       preferPreview = bytes >= opened.pageSizes.length * (2 << 20),
@@ -159,6 +159,11 @@ final class _FfiDocument implements PdfFontDocument, PdfRenderHints {
 
   @override
   Future<void> refreshFonts() async => missingFonts = await _query(RefreshFontsJob(_handle));
+
+  @override
+  Future<void> trimMemory() async {
+    if (_closing == null) await _submit(TrimMemoryJob(_handle), urgent: true).result;
+  }
 
   @override
   Future<void> close() => _closing ??= _close();

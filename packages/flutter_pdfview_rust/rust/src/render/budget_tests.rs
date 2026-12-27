@@ -64,4 +64,12 @@ fn adjacent_scans_share_one_budget_and_keep_the_last_page() {
         assert!(sizes[last] >= 27_000_000, "{sizes:?}");
         assert!(sizes.iter().sum::<usize>() <= 36 << 20, "{sizes:?}");
     }
+    cache.trim();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while cache.retained() != [0, 0] {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    draw(0, 40);
+    assert!(cache.retained()[0] >= 27_000_000);
 }

@@ -475,6 +475,10 @@ self.onmessage = async (event) => {
       case 'addFont':
         outcome = handleAddFont(msg);
         break;
+      case 'trimMemory':
+        exports.fpv_trim_memory?.(msg.doc | 0);
+        outcome = { reply: { id: msg.id, ok: true } };
+        break;
       case 'refreshFonts':
         outcome = handleRefreshFonts(msg);
         break;

@@ -568,7 +568,7 @@ final class WebPdfEngine implements PdfEngine {
   }
 }
 
-final class _WebPdfDocument implements PdfFontDocument {
+final class _WebPdfDocument implements PdfFontDocument, PdfRenderCache {
   _WebPdfDocument(
     this._engine,
     this._generation,
@@ -613,6 +613,16 @@ final class _WebPdfDocument implements PdfFontDocument {
       buildMessage: (id) =>
           _WorkerRequest.addFont(id: id, type: 'addFont', data: buffer, fonts: scripts),
       transfer: <JSAny>[buffer],
+    );
+  }
+
+  @override
+  Future<void> trimMemory() async {
+    if (_checkUsable() != null) return;
+    await _engine._enqueue(
+      generation: _generation,
+      docHandle: _handle,
+      buildMessage: (id) => _WorkerRequest.trimMemory(id: id, type: 'trimMemory', doc: _handle),
     );
   }
 
@@ -874,6 +884,12 @@ extension type _WorkerRequest._(JSObject _) implements JSObject {
   });
 
   external factory _WorkerRequest.refreshFonts({
+    required int id,
+    required String type,
+    required int doc,
+  });
+
+  external factory _WorkerRequest.trimMemory({
     required int id,
     required String type,
     required int doc,

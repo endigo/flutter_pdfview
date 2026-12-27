@@ -103,6 +103,15 @@ impl Document {
         Ok(())
     }
 
+    pub fn trim(&self) {
+        let parsed = self
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        parsed.cache.trim();
+    }
+
     pub fn pdf(&self) -> Read<Arc<Pdf>> {
         let pdf = self
             .active

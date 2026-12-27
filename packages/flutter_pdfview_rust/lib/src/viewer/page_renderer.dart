@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding, WidgetsBindingObserver;
 
 import '../engine/engine.dart';
 import 'phone.dart';
@@ -10,7 +11,7 @@ import 'tile_cache.dart';
 import 'viewport_model.dart';
 
 /// Renders visible pages and prepares nearby tiles while scrolling.
-class PageRenderer extends ChangeNotifier {
+class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   /// Creates a renderer that decodes with [decodePixels] and reports each page
   /// that fails to [onPageError] once.
   PageRenderer({required this.decodePixels, required this.onPageError});
@@ -66,6 +67,8 @@ class PageRenderer extends ChangeNotifier {
   void attach(PdfEngineDocument document, List<ui.Size> pageSizes) {
     _stopIdle();
     if (document != _document) {
+      if (_document is PdfRenderCache) WidgetsBinding.instance.removeObserver(this);
+      if (document is PdfRenderCache) WidgetsBinding.instance.addObserver(this);
       _slow = document is PdfRenderHints && document.preferPreview;
     }
     _document = document;
@@ -96,8 +99,21 @@ class PageRenderer extends ChangeNotifier {
 
   /// Stops rendering until the next [attach].
   void detach() {
+    if (_document is PdfRenderCache) WidgetsBinding.instance.removeObserver(this);
     _document = null;
     reset();
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    _stopIdle();
+    _queue.removeWhere((job) => job.speculative);
+    _active.values.where((job) => job.speculative).toList().forEach(_cancel);
+    cache.removeWhere((key) => !cache.pinned.contains(key));
+    if (_document case final PdfRenderCache doc) {
+      // Closing a worker can race a memory warning.
+      doc.trimMemory().ignore();
+    }
   }
 
   /// Device pixels per point of the sharp tiles of [page].

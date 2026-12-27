@@ -361,6 +361,16 @@ mod worker {
     }
 
     impl Cache {
+        pub(crate) fn trim(&self) {
+            for slot in &self.workers {
+                if let Some(Some(worker)) = slot.get() {
+                    // The caller is a background isolate. Queue the trim
+                    // after any two outstanding draws, even on a full queue.
+                    let _ = worker.sender.send(Request::Trim);
+                }
+            }
+        }
+
         #[cfg(test)]
         pub(super) fn retained(&self) -> [usize; 2] {
             self.scans.sizes()
@@ -485,6 +495,12 @@ mod worker {
 
     impl Drop for Cache {
         fn drop(&mut self) {
+            self.trim();
+        }
+    }
+
+    impl Cache {
+        pub(crate) fn trim(&self) {
             if let Some(pdf) = self.0.get() {
                 LAST.with_borrow_mut(|slot| {
                     if slot

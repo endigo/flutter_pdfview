@@ -102,6 +102,18 @@ void main() {
     expect(rig.document.tasks, hasLength(1));
   });
 
+  test('memory pressure keeps visible pages and discards idle work', () async {
+    final rig = Rig()..update();
+    addTearDown(rig.renderer.dispose);
+    await rig.finish();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await rig.finish();
+    expect(rig.renderer.cache.tilesOf(1), isNotEmpty);
+    rig.renderer.didHaveMemoryPressure();
+    expect(rig.renderer.cache.tilesOf(1), isEmpty);
+    expect(rig.renderer.cache.tilesOf(0), isNotEmpty);
+  });
+
   test('a pause prepares one page and turning reuses it', () async {
     final rig = Rig()..update();
     addTearDown(rig.renderer.dispose);

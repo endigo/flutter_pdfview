@@ -60,6 +60,12 @@ abstract interface class PdfEngineDocument {
   Future<void> close();
 }
 
+/// A document with disposable render state outside the Flutter image cache.
+abstract interface class PdfRenderCache implements PdfEngineDocument {
+  /// Asks the renderer to release its cached images, commands and fonts.
+  Future<void> trimMemory();
+}
+
 /// An estimate for the first paint, before the viewer has measured a page.
 abstract interface class PdfRenderHints implements PdfEngineDocument {
   /// Whether to show a smaller image while waiting for a fitted page.

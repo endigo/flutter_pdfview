@@ -393,6 +393,15 @@ pub extern "C" fn fpv_refresh_fonts(doc: i32) -> i32 {
     })
 }
 
+/// Optional on ABI 5. Releases disposable render caches after in-flight draws.
+#[unsafe(no_mangle)]
+pub extern "C" fn fpv_trim_memory(doc: i32) -> i32 {
+    guard(|| {
+        document(doc)?.trim();
+        Ok(0)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn fpv_close(doc: i32) {
     guard(|| {
