@@ -2,7 +2,9 @@
 //! Keep the original points. Flattening curves or widening strokes at the first
 //! scale would change the antialiasing when zooming.
 use super::*;
-use hayro::hayro_interpret::{BlendMode, DrawMode, DrawProps, FillRule, Paint, RectExt};
+use hayro::hayro_interpret::{
+    BlendMode, DrawMode, DrawProps, FillRule, Paint, RectExt, fill_hairline,
+};
 use hayro::kurbo::{BezPath, Cap, Join, PathEl, Point, Rect, Stroke, Vec2};
 use hayro::vello_cpu::{
     color::{AlphaColor, Srgb},
@@ -92,17 +94,10 @@ impl Paths {
             return None;
         }
         let mode = match mode {
-            DrawMode::Fill(rule) => {
-                let bounds = path.control_box();
-                // Hayro treats near-zero fills as hairlines at small scales.
-                if bounds.width().min(bounds.height()) < 0.01 {
-                    return None;
-                }
-                Mode::Fill(match rule {
-                    FillRule::NonZero => Fill::NonZero,
-                    FillRule::EvenOdd => Fill::EvenOdd,
-                })
-            }
+            DrawMode::Fill(rule) => Mode::Fill(match rule {
+                FillRule::NonZero => Fill::NonZero,
+                FillRule::EvenOdd => Fill::EvenOdd,
+            }),
             DrawMode::Stroke(stroke)
                 if stroke.dash_array.is_empty()
                     && stroke.line_cap == Cap::Butt
@@ -197,50 +192,56 @@ impl Paths {
                 ctx.set_paint(AlphaColor::<Srgb>::from_rgba8(r, g, b, a));
                 last_color = Some(cmd.color);
             }
-            match cmd.mode {
+            let width = match cmd.mode {
                 Mode::Fill(rule) => {
-                    ctx.set_fill_rule(rule);
-                    ctx.fill_path(&path);
-                }
-                Mode::Stroke(width) => {
-                    let mut width = width.max(0.01 / factor);
-                    if width * factor < 1. {
-                        width /= width * factor;
-                    }
-                    let width = f64::from(width);
-                    let bbox = path.control_box().inflate(5. * width, 5. * width);
-                    if !transform.transform_rect_bbox(bbox).overlaps(target) {
+                    let Some((bbox, width)) = fill_hairline(&path, &transform) else {
+                        ctx.set_fill_rule(rule);
+                        ctx.fill_path(&path);
                         continue;
-                    }
-                    // Hayro outlines a single butt-capped line directly.
-                    if let [PathEl::MoveTo(p), PathEl::LineTo(q)] = *path.elements() {
-                        let delta = q - p;
-                        let len = delta.hypot();
-                        if len > 0. && len.is_finite() {
-                            let dir = delta / len;
-                            let n = Vec2::new(-dir.y, dir.x) * (width * 0.5);
-                            path.truncate(0);
-                            path.move_to(p + n);
-                            path.line_to(q + n);
-                            path.line_to(q - n);
-                            path.line_to(p - n);
-                            path.close_path();
-                            ctx.set_fill_rule(Fill::NonZero);
-                            ctx.fill_path(&path);
-                            continue;
-                        }
-                    }
-                    ctx.set_stroke(Stroke {
-                        width,
-                        start_cap: Cap::Butt,
-                        end_cap: Cap::Butt,
-                        join: Join::Miter,
-                        miter_limit: 10.,
-                        ..Default::default()
-                    });
-                    ctx.stroke_path(&path);
+                    };
+                    path.truncate(0);
+                    path.move_to((bbox.x0, bbox.y0));
+                    path.line_to((bbox.x1, bbox.y1));
+                    width
+                }
+                Mode::Stroke(width) => width,
+            };
+            let mut width = width.max(0.01 / factor);
+            if width * factor < 1. {
+                width /= width * factor;
+            }
+            let width = f64::from(width);
+            let bbox = path.control_box().inflate(5. * width, 5. * width);
+            if !transform.transform_rect_bbox(bbox).overlaps(target) {
+                continue;
+            }
+            // Hayro outlines a single butt-capped line directly.
+            if let [PathEl::MoveTo(p), PathEl::LineTo(q)] = *path.elements() {
+                let delta = q - p;
+                let len = delta.hypot();
+                if len > 0. && len.is_finite() {
+                    let dir = delta / len;
+                    let n = Vec2::new(-dir.y, dir.x) * (width * 0.5);
+                    path.truncate(0);
+                    path.move_to(p + n);
+                    path.line_to(q + n);
+                    path.line_to(q - n);
+                    path.line_to(p - n);
+                    path.close_path();
+                    ctx.set_fill_rule(Fill::NonZero);
+                    ctx.fill_path(&path);
+                    continue;
                 }
             }
+            ctx.set_stroke(Stroke {
+                width,
+                start_cap: Cap::Butt,
+                end_cap: Cap::Butt,
+                join: Join::Miter,
+                miter_limit: 10.,
+                ..Default::default()
+            });
+            ctx.stroke_path(&path);
         }
         if clip {
             ctx.pop_clip();
@@ -272,6 +273,51 @@ mod tests {
         let list = scan::record_paths(&pdf.pages()[0]).unwrap();
         assert_eq!(list.decimals.len(), 48_000);
         assert_eq!(list.precise.len(), 2);
+    }
+
+    #[test]
+    fn thin_fills_match_fresh_draws_at_every_scale() {
+        let mut content = " ".repeat(65536);
+        for (i, width) in [0., 0.0008, 0.00390625, 0.006, 0.01, 0.02, 0.03125, 0.07]
+            .into_iter()
+            .enumerate()
+        {
+            let x = 3 + i * 4;
+            let y = 397 - i * 4;
+            let right = x as f64 + width;
+            let top = y as f64 + width;
+            content += &format!(
+                "{x} 30 m {right} 30 l {x} 399 l h f
+                2 {y} m 8 {top} 19 {y} 380 {top} c f*
+                {x} 20 m {right} 20 l {x} 210 l h 0.01 w B\n"
+            );
+        }
+        let pdf = drawing(&content);
+        let page = &pdf.pages()[0];
+        let paths = scan::record_paths(page).expect("compact recording");
+        let mut mixed = RenderCache::new();
+        mixed.cache_page(Some(page));
+        let scales = (1..=120).map(|i| i as f32 / 20.).chain([
+            0.0731, 0.125, 0.1953125, 0.390625, 0.65099, 1.33333, 2.735, 4.8828125, 5.997,
+        ]);
+        for scale in scales {
+            let tile = Tile {
+                index: 0,
+                scale,
+                x: 0,
+                y: 0,
+                width: 199,
+                height: 181,
+            };
+            let mut expected = vec![0; 199 * 181 * 4];
+            let mut actual = expected.clone();
+            draw_whole(page, &RenderCache::new(), &tile, &mut expected, None);
+            assert!(expected.iter().any(|&c| c != 255));
+            draw_whole(page, &mixed, &tile, &mut actual, None);
+            assert!(actual == expected, "mixed list at {scale}");
+            paths.draw(page, &tile, &mut actual);
+            assert!(actual == expected, "compact paths at {scale}");
+        }
     }
 
     #[test]

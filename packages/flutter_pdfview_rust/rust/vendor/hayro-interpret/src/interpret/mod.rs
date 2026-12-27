@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 pub(crate) mod list;
 pub use list::PageCache;
+pub use path::fill_hairline;
 pub(crate) mod path;
 pub(crate) mod stack;
 pub(crate) mod state;

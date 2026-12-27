@@ -105,7 +105,11 @@ impl Store {
 }
 
 fn bytes(layers: &Vec<Layer>) -> usize {
-    layers.capacity() * size_of::<Layer>() + layers.iter().map(Layer::bytes).sum::<usize>()
+    let storage = layers.capacity().saturating_mul(size_of::<Layer>());
+    layers
+        .iter()
+        .map(Layer::bytes)
+        .fold(storage, usize::saturating_add)
 }
 
 #[cfg(test)]

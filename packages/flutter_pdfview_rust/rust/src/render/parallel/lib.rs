@@ -1,7 +1,7 @@
 //! Scoped helpers shared by rendering, image decoding and color conversion.
 use std::cell::OnceCell;
 use std::sync::{
-    Arc, Mutex, PoisonError,
+    Arc, Mutex, PoisonError, TryLockError,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -27,9 +27,12 @@ impl SecondWorker {
         });
     }
 
-    /// Before spawning the second worker, wait for any current loan to end.
-    pub fn claim(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    /// Wait for the current loan and retire the slot only after a successful spawn.
+    pub fn claim<T>(&self, start: impl FnOnce() -> Option<T>) -> Option<T> {
+        let mut claimed = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let worker = start()?;
+        *claimed = true;
+        Some(worker)
     }
 }
 
@@ -54,19 +57,28 @@ impl Drop for Permit {
     }
 }
 
+/// Page workers and helpers can both recurse through nested PDF objects.
+pub fn thread() -> std::thread::Builder {
+    std::thread::Builder::new().stack_size(8 << 20)
+}
+
 fn run(task: &(dyn Fn() + Sync)) {
     let spare = SPARE.with(|slot| slot.get().cloned());
     let loan = spare
         .as_ref()
-        .and_then(|s| s.0.try_lock().ok())
+        .and_then(|s| match s.0.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        })
         .filter(|used| !**used);
     std::thread::scope(|scope| {
         if loan.is_some() {
-            let _ = std::thread::Builder::new().spawn_scoped(scope, task);
+            let _ = thread().spawn_scoped(scope, task);
         }
         for _ in 0..HELPERS {
             let Some(permit) = try_acquire() else { break };
-            let helper = std::thread::Builder::new().spawn_scoped(scope, move || {
+            let helper = thread().spawn_scoped(scope, move || {
                 let _permit = permit;
                 task();
             });
@@ -88,15 +100,23 @@ pub fn try_for_each<I: Iterator + Send, S: Default, E: Send>(
     run(&|| {
         let mut scratch = S::default();
         loop {
-            let job = queue.lock().unwrap().as_mut().ok().and_then(Iterator::next);
+            let job = {
+                let Ok(mut jobs) = queue.lock() else { break };
+                jobs.as_mut().ok().and_then(Iterator::next)
+            };
             let Some(job) = job else { break };
             if let Err(err) = process(&mut scratch, job) {
-                *queue.lock().unwrap() = Err(err);
+                if let Ok(mut jobs) = queue.lock() {
+                    *jobs = Err(err);
+                }
                 break;
             }
         }
     });
-    queue.into_inner().unwrap().map(drop)
+    queue
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .map(drop)
 }
 
 #[cfg(test)]
@@ -117,7 +137,7 @@ mod tests {
                 });
             });
             started.recv().unwrap();
-            second.claim();
+            second.claim(|| Some(())).unwrap();
             first.join().unwrap();
             assert!(*second.0.lock().unwrap());
         });
@@ -146,5 +166,26 @@ mod tests {
         let _a = try_acquire().unwrap();
         let _b = try_acquire().unwrap();
         assert!(try_acquire().is_none());
+        panic_does_not_disable_the_loan();
+    }
+
+    fn panic_does_not_disable_the_loan() {
+        let second = SecondWorker::default();
+        assert_eq!(second.claim(|| None::<()>), None);
+        second.lend();
+        let caller = std::thread::current().id();
+        let failure = std::panic::catch_unwind(|| {
+            run(&|| {
+                if std::thread::current().id() != caller {
+                    panic!("decoder failed");
+                }
+            });
+        });
+        assert!(failure.is_err());
+        let participants = AtomicUsize::new(0);
+        run(&|| {
+            participants.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(participants.into_inner(), 2);
     }
 }

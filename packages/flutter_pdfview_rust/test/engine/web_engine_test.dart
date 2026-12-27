@@ -338,6 +338,31 @@ Uint8Array.prototype.slice = function(start, end) {
       expect(await first.render(small).pixels, hasLength(64));
     });
 
+    test('visible pages and memory pressure overtake queued search and preparation', () async {
+      final doc = await engine.open(_demoTextPdf);
+      addTearDown(doc.close);
+      PdfRenderTask draw({bool background = false}) => doc.render(
+        PdfRenderRequest(pageIndex: 0, scale: 1, width: 16, height: 16, background: background),
+      );
+      final first = draw();
+      final idle = draw(background: true);
+      final search = doc.pageText(0);
+      final promoted = draw(background: true);
+      final trim = (doc as PdfRenderCache).trimMemory();
+      promoted.promote();
+      final visible = draw();
+      final order = <String>[];
+      await Future.wait([
+        first.pixels.then((_) => order.add('first')),
+        idle.pixels.then((_) => order.add('idle')),
+        search.then((_) => order.add('search')),
+        promoted.pixels.then((_) => order.add('promoted')),
+        trim.then((_) => order.add('trim')),
+        visible.pixels.then((_) => order.add('visible')),
+      ]);
+      expect(order, ['first', 'trim', 'promoted', 'visible', 'search', 'idle']);
+    });
+
     test('drops cancelled queued renders and handles close during render', () async {
       final doc = await engine.open(_demoLandscapePdf);
 

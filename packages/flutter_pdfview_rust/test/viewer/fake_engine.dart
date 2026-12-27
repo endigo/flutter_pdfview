@@ -163,6 +163,10 @@ class FakeRenderTask implements PdfRenderTask {
   final FakeDocument document;
   final PdfRenderRequest request;
   bool cancelled = false;
+  bool promoted = false;
+
+  @override
+  void promote() => promoted = true;
 
   @override
   late final Future<Uint8List?> pixels = _render();

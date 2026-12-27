@@ -126,6 +126,11 @@ class TileCache {
     }
   }
 
+  /// Drops a temporary image unless the viewport adopted it or it was replaced.
+  void removeIfUnpinned(Tile tile) {
+    if (!pinned.contains(tile.key) && identical(_tiles[tile.key], tile)) _remove(tile.key);
+  }
+
   /// Drops the tiles that [test] selects.
   void removeWhere(bool Function(TileKey key) test) {
     _tiles.keys.where(test).toList().forEach(_remove);

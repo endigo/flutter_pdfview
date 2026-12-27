@@ -100,7 +100,7 @@ fn decode_tiles<'a>(
                             tile,
                             header,
                             ctx,
-                            &mut channels.lock().unwrap()[idx],
+                            &mut channels.lock().map_err(|_| TileError::Invalid)?[idx],
                             info,
                             cancel,
                         )

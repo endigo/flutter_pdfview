@@ -12,3 +12,9 @@ and covered by assets/LICENSE.txt.
 
 Run `cargo test --release --locked -p hayro-cmap --lib` from the engine
 workspace to check the original bundle's count, length, CRC and mappings.
+
+The embed-cmaps feature selects zlib-rs with rust-allocator in place of brotli.
+
+The packaged copy omits registry metadata, Cargo.lock, Cargo.toml.orig,
+README files and CHANGELOG. The manifest drops the generated header, authors
+and readme fields.

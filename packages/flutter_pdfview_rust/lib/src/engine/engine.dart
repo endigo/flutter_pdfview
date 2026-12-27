@@ -171,6 +171,9 @@ abstract interface class PdfRenderTask {
   /// `width * height * 4` bytes of premultiplied RGBA, or null when cancelled.
   Future<Uint8List?> get pixels;
 
+  /// Gives a queued background render the priority of a visible page.
+  void promote();
+
   /// Drops the render if it has not started yet. Safe to call at any time.
   void cancel();
 }

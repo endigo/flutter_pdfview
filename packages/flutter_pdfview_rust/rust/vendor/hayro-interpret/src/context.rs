@@ -39,6 +39,11 @@ impl<'a> Default for InterpreterCache<'a> {
 }
 
 impl<'a> InterpreterCache<'a> {
+    /// Decoded font program bytes held across page draws.
+    pub fn font_program_bytes(&self) -> usize {
+        self.font_cache.program_bytes()
+    }
+
     /// Create a new interpreter cache.
     pub fn new() -> Self {
         Self {
