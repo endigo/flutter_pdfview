@@ -50,5 +50,7 @@ Future<void> _finish() async {
     stdout.writeln('Integration binding passed: ${const String.fromEnvironment('PDFVIEW_ENGINE')}');
   }
   await stdout.flush();
+  // simctl drops the output it has not read when the app ends.
+  await Future<void>.delayed(const Duration(seconds: 3));
   exit(passed ? 0 : 1);
 }
