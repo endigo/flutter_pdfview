@@ -3,6 +3,7 @@ edition = "2024"
 rust-version = "1.92"
 name = "hayro-interpret"
 version = "0.10.0"
+build = false
 autolib = false
 autobins = false
 autoexamples = false
