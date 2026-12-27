@@ -356,6 +356,7 @@ mod worker {
     #[derive(Default)]
     pub(crate) struct Cache {
         workers: [OnceLock<Option<Worker>>; 2],
+        text: std::sync::Mutex<()>,
         scans: Arc<scan::Store>,
     }
 
@@ -372,26 +373,35 @@ mod worker {
             order: u32,
             out: &mut [u8],
         ) -> Result<(), i32> {
+            let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
+            let no_images = page.resources().x_objects.is_empty();
             // Match PageRenderer's alternating 1024 px bands on phones.
             // Keep pages with image resources on the worker that decoded them.
             let band = if cfg!(any(target_os = "android", target_os = "ios"))
                 && tile.y >= 1024
-                && pdf
-                    .pages()
-                    .get(tile.index)
-                    .is_some_and(|page| page.resources().x_objects.is_empty())
+                && no_images
             {
                 tile.y as usize / 1024
             } else {
                 0
             };
-            let slot = (tile.index + band) % self.workers.len();
+            // Sequential text pages usually share their embedded fonts. Keep
+            // them on one warm cache, without serializing simultaneous draws.
+            let prose = no_images
+                && !page.resources().fonts.is_empty()
+                && page
+                    .page_stream()
+                    .is_some_and(|s| s.len() < PARALLEL_CONTENT);
+            let primary = prose.then(|| self.text.try_lock());
+            let slot = match primary {
+                Some(Ok(_)) => 0,
+                Some(Err(_)) => 1,
+                None => (tile.index + band) % self.workers.len(),
+            };
             // A zoom can require a full JPEG 2000 decode even for a small tile.
-            if let Some(page) = pdf.pages().get(tile.index) {
-                let (w, h) = page.render_dimensions();
-                if w * h * tile.scale * tile.scale > (2 << 20) as f32 {
-                    self.scans.discard_other_fits(tile.index);
-                }
+            let (w, h) = page.render_dimensions();
+            if w * h * tile.scale * tile.scale > (2 << 20) as f32 {
+                self.scans.discard_other_fits(tile.index);
             }
             // A large output buffer also competes with the other worker's cache.
             if u32::from(tile.width) * u32::from(tile.height) > 2 << 20
