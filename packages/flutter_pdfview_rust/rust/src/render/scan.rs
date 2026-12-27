@@ -224,9 +224,14 @@ pub(super) fn parallel_image(page: &Page<'_>) -> bool {
 
 /// The size of an image as RGBA.
 fn native_bytes(image: &Stream<'_>) -> usize {
-    let number = |key: &[u8]| image.dict().get::<u32>(key).unwrap_or_default() as usize;
-    let pixels = number(b"Width").saturating_mul(number(b"Height"));
-    pixels.saturating_mul(4)
+    let number = |key: &[u8]| image.dict().get::<u32>(key).unwrap_or_default();
+    rgba_bytes(number(b"Width"), number(b"Height"))
+}
+
+fn rgba_bytes(width: u32, height: u32) -> usize {
+    (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -406,7 +411,10 @@ impl Layer {
             .image
             .iter()
             .map(|image| image.data_as_u8_slice().len());
-        samples.map(size).chain(image).sum()
+        samples
+            .map(size)
+            .chain(image)
+            .fold(0, usize::saturating_add)
     }
 
     fn draw(&mut self, ctx: &mut RenderContext, placement: Placement) -> Option<()> {
@@ -525,7 +533,7 @@ impl Layer {
         self.source.jpx = jpx;
         if self.source.width == 0 {
             self.decode(image, target)?;
-            return self.scale(transform, w as usize * h as usize * 4);
+            return self.scale(transform);
         }
         if let Some(placement) = self.ready(transform) {
             return Some(placement);
@@ -534,7 +542,7 @@ impl Layer {
             (self.scaled, self.image) = (None, None);
             self.decode(image, target)?;
         }
-        self.scale(transform, w as usize * h as usize * 4)
+        self.scale(transform)
     }
 
     fn ready(&self, transform: Affine) -> Option<Placement> {
@@ -571,12 +579,14 @@ impl Layer {
         }
     }
 
-    fn scale(&mut self, transform: Affine, budget: usize) -> Option<Placement> {
+    fn scale(&mut self, transform: Affine) -> Option<Placement> {
         let placement = self.place(transform);
         (self.scaled, self.image) = (None, None);
         let samples = self.samples.take()?;
-        let bytes = usize::from(placement.width) * usize::from(placement.height) * 4;
-        if bytes > budget {
+        let (w, h) = self.source.original;
+        let budget = rgba_bytes(w, h);
+        let bytes = rgba_bytes(placement.width.into(), placement.height.into());
+        if bytes > budget || bytes > isize::MAX as usize {
             return None;
         }
         if fits(&samples, placement) {
@@ -584,7 +594,7 @@ impl Layer {
             return Some(placement);
         }
         self.scaled = Some(resample(&samples, placement)?);
-        if bytes + size(&samples) <= budget {
+        if size(&samples) <= budget - bytes {
             self.samples = Some(samples);
         }
         Some(placement)
@@ -650,8 +660,10 @@ fn expand_in_place<const N: usize>(
 ) -> Option<Vec<u8>> {
     let count = data.len() / N;
     // On the web a failed allocation would close every open document.
-    data.try_reserve_exact(count * 4 - data.len()).ok()?;
-    data.resize(count * 4, 0);
+    let bytes = count.checked_mul(4)?;
+    data.try_reserve_exact(bytes.checked_sub(data.len())?)
+        .ok()?;
+    data.resize(bytes, 0);
     let mut block = [[0; N]; 256];
     for start in (0..count).step_by(block.len()).rev() {
         let end = count.min(start + block.len());
@@ -704,7 +716,10 @@ fn resize<const N: usize>(
     dest: ImageSize,
     plan: &Resampling<u8, N>,
 ) -> Option<Vec<u8>> {
-    let mut scaled = vec![0; dest.width * dest.height * N];
+    let len = dest.width.checked_mul(dest.height)?.checked_mul(N)?;
+    let mut scaled = Vec::new();
+    scaled.try_reserve_exact(len).ok()?;
+    scaled.resize(len, 0);
     let src = ImageStore::from_slice(data, source.width, source.height).ok()?;
     let mut dst = ImageStoreMut::from_slice(&mut scaled, dest.width, dest.height).ok()?;
     plan.resample(&src, &mut dst).ok()?;
@@ -794,7 +809,7 @@ impl ImageDevice<'_> {
         }
         let placement = layer.ready(transform).or_else(|| {
             layer.samples.as_ref()?;
-            layer.scale(transform, w as usize * h as usize * 4)
+            layer.scale(transform)
         })?;
         self.next = 1;
         self.alone = Some(placement);
@@ -864,7 +879,11 @@ impl ImageDevice<'_> {
             Some(_) => PIXEL_BUDGET / 2,
             None => PIXEL_BUDGET,
         };
-        let mut held: usize = self.layers.iter().map(Layer::bytes).sum();
+        let mut held = self
+            .layers
+            .iter()
+            .map(Layer::bytes)
+            .fold(0, usize::saturating_add);
         for layer in self.layers.iter_mut() {
             if (held > budget || !self.keeps_samples)
                 && (layer.scaled.is_some() || layer.image.is_some())

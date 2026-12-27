@@ -7,12 +7,8 @@ use std::sync::Arc;
 
 use hayro::hayro_interpret::TransformExt;
 #[cfg(not(target_arch = "wasm32"))]
-use hayro::hayro_syntax::object::Name;
-use hayro::hayro_syntax::{
-    Pdf,
-    object::{Array, Dict, ObjectIdentifier, Stream},
-    page::Page,
-};
+use hayro::hayro_syntax::object::{Dict, Name, Stream};
+use hayro::hayro_syntax::{Pdf, page::Page};
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{
@@ -72,7 +68,6 @@ const PARALLEL_PIXELS: usize = 256 << 10;
 #[derive(Default)]
 struct Local<'a> {
     cache: RenderCache<'a>,
-    fonts: Fonts,
     page: usize,
     uses: u8,
     scan: Option<scan::Scan<'a>>,
@@ -98,13 +93,11 @@ impl<'a> Local<'a> {
         if turned {
             self.uses = self.uses.saturating_add(PAGE_USES);
         }
-        if self.uses >= MAX_USES || turned && self.fonts.bytes > FONT_BUDGET {
+        if self.uses >= MAX_USES || turned && self.cache.font_program_bytes() > FONT_BUDGET {
             self.cache = RenderCache::new();
-            self.fonts = Fonts::default();
             self.uses = 0;
         }
         if turned || self.uses == 0 {
-            self.fonts.add(page);
             let record = self.paths.is_none() && self.scan.is_none();
             self.cache.cache_page(record.then_some(page));
         }
@@ -171,60 +164,28 @@ fn finish(helper: std::io::Result<std::thread::ScopedJoinHandle<'_, ()>>) {
 #[cfg(not(target_arch = "wasm32"))]
 fn is_worth_two_threads(page: &Page<'_>) -> bool {
     let mut content = page.page_stream().unwrap_or_default().len();
-    let mut pixels = 0;
+    let mut pixels = 0usize;
     let objects = &page.resources().x_objects;
     for object in objects
         .keys()
         .filter_map(|name| objects.get::<Stream<'_>>(name))
     {
         let dict = object.dict();
-        let number = |key: &[u8]| dict.get::<u32>(key).unwrap_or_default() as usize;
         if dict.get::<Name<'_>>(b"Subtype").as_deref() == Some(b"Image") {
-            pixels += number(b"Width").saturating_mul(number(b"Height"));
+            let (Some(w), Some(h)) = (dict.get::<u32>(b"Width"), dict.get::<u32>(b"Height")) else {
+                return false;
+            };
+            pixels = pixels.saturating_add((w as usize).saturating_mul(h as usize));
         } else if dict
             .get::<Dict<'_>>(b"Resources")
             .is_some_and(|resources| resources.contains_key(b"XObject"))
         {
             return false;
         } else {
-            content += number(b"Length");
+            content = content.saturating_add(dict.get::<usize>(b"Length").unwrap_or_default());
         }
     }
     content >= PARALLEL_CONTENT && pixels <= PARALLEL_PIXELS
-}
-
-/// The font programs in a [`RenderCache`].
-#[derive(Default)]
-struct Fonts {
-    seen: Vec<ObjectIdentifier>,
-    bytes: usize,
-}
-
-impl Fonts {
-    fn add(&mut self, page: &Page<'_>) {
-        let fonts = &page.resources().fonts;
-        for font in fonts.keys().filter_map(|name| fonts.get::<Dict<'_>>(name)) {
-            let descendant = font
-                .get::<Array<'_>>(b"DescendantFonts")
-                .and_then(|fonts| fonts.iter::<Dict<'_>>().next());
-            let Some(program) = descendant
-                .unwrap_or(font)
-                .get::<Dict<'_>>(b"FontDescriptor")
-                .and_then(|descriptor| {
-                    [b"FontFile".as_slice(), b"FontFile2", b"FontFile3"]
-                        .into_iter()
-                        .find_map(|key| descriptor.get::<Stream<'_>>(key))
-                })
-            else {
-                continue;
-            };
-            if !self.seen.contains(&program.obj_id()) {
-                self.seen.push(program.obj_id());
-                let length = |key: &[u8]| program.dict().get::<u32>(key).unwrap_or_default();
-                self.bytes += length(b"Length1").max(length(b"Length")) as usize;
-            }
-        }
-    }
 }
 
 fn draw_whole<'a>(
@@ -533,6 +494,88 @@ pub(super) fn dark(pixels: &mut [u8]) {
 mod tests {
     use super::*;
 
+    pub(super) fn document(objects: &[(String, Vec<u8>)]) -> Pdf {
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        for (i, (dict, data)) in objects.iter().enumerate() {
+            bytes.extend(format!("{} 0 obj << {dict}", i + 1).bytes());
+            if data.is_empty() {
+                bytes.extend(b" >> endobj\n");
+            } else {
+                bytes.extend(format!(" /Length {} >> stream\n", data.len()).bytes());
+                bytes.extend(data);
+                bytes.extend(b"\nendstream endobj\n");
+            }
+        }
+        bytes.extend(b"trailer << /Root 1 0 R >>\n%%EOF");
+        Pdf::new(bytes).unwrap()
+    }
+
+    #[test]
+    fn oversized_decoded_fonts_do_not_survive_a_page_turn() {
+        use miniz_oxide::deflate::compress_to_vec_zlib;
+
+        let mut font = include_bytes!(
+            "../../../flutter_pdfview/example/assets/fonts/NotoSansThai-Regular.ttf"
+        )
+        .to_vec();
+        font.resize(5 << 20, 0);
+        let compressed = compress_to_vec_zlib(&font, 1);
+        assert!(compressed.len() < FONT_BUDGET);
+        let text = b"BT /F 10 Tf 1 5 Td (A) Tj ET";
+        let fonts = "/Font <</F 6 0 R>>";
+        for (resources, content) in [
+            (format!("/Resources <<{fonts}>>"), text.as_slice()),
+            ("/Resources <</XObject <</Fm 5 0 R>>>>".into(), b"/Fm Do"),
+            (
+                "/Annots [<</Subtype /Stamp /Rect [0 0 20 20] /AP <</N 5 0 R>>>>]".into(),
+                b"q Q",
+            ),
+        ] {
+            let pdf = document(&[
+                ("/Type/Catalog/Pages 2 0 R".into(), vec![]),
+                (
+                    "/Type/Pages/Kids[3 0 R 8 0 R]/Count 2/MediaBox[0 0 20 20]".into(),
+                    vec![],
+                ),
+                (
+                    format!("/Type/Page/Parent 2 0 R/Contents 4 0 R {resources}"),
+                    vec![],
+                ),
+                (String::new(), content.into()),
+                (
+                    format!("/Type/XObject/Subtype/Form/BBox[0 0 20 20]/Resources <<{fonts}>>"),
+                    text.to_vec(),
+                ),
+                (
+                    "/Type/Font/Subtype/TrueType/BaseFont/Test/FontDescriptor <</FontFile2 7 0 R>>"
+                        .into(),
+                    vec![],
+                ),
+                ("/Filter/FlateDecode".into(), compressed.clone()),
+                ("/Type/Page/Parent 2 0 R".into(), vec![]),
+            ]);
+            let mut local = Local::default();
+            for index in [0, 0, 1] {
+                local.pixels(
+                    &pdf,
+                    Tile {
+                        index,
+                        scale: 1.,
+                        x: 0,
+                        y: 0,
+                        width: 20,
+                        height: 20,
+                    },
+                );
+                if index == 0 {
+                    assert_eq!(local.cache.font_program_bytes(), font.len(), "{resources}");
+                }
+            }
+            assert_eq!(local.uses, 1, "{resources}");
+            assert_eq!(local.cache.font_program_bytes(), 0);
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn dropping_cache_releases_pdf() {
@@ -696,12 +739,7 @@ mod tests {
             assert!(local.uses > uses);
             uses = local.uses;
         }
-        local.fonts.bytes = FONT_BUDGET + 1;
-        local.pixels(&pdf, tile(1));
-        assert!(local.uses > uses, "a page with large fonts keeps its own");
-        local.pixels(&pdf, tile(0));
-        assert_eq!(local.uses, 1);
-        assert!(local.fonts.bytes <= FONT_BUDGET);
+        assert!((1..=FONT_BUDGET).contains(&local.cache.font_program_bytes()));
         for index in 0..100 {
             local.pixels(&pdf, tile(index % 2));
             assert!(local.uses <= MAX_USES);

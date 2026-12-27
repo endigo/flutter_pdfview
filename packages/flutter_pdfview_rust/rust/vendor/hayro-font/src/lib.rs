@@ -232,6 +232,18 @@ impl<'a> FontCache<'a> {
         Self::default()
     }
 
+    /// Decoded program bytes held by the cache, counted once per loaded program.
+    pub fn program_bytes(&self) -> usize {
+        self.0
+            .programs
+            .borrow()
+            .values()
+            .flatten()
+            .fold(0, |bytes, program| {
+                bytes.saturating_add(program.data().as_ref().as_ref().len())
+            })
+    }
+
     /// Return the font described by a font dictionary.
     pub fn font(
         &self,
@@ -579,7 +591,8 @@ impl ProgramLoader<'_> {
         let key = hash128(&("font program", stream.cache_key()));
 
         self.get_or_insert_with(key, || {
-            FontProgram::new(Arc::new(stream.decoded_data().ok()?.into_owned()), 0)
+            let data = stream.decoded_data().ok()?.into_owned().into_boxed_slice();
+            FontProgram::new(Arc::new(data), 0)
         })
     }
 

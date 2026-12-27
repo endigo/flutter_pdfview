@@ -207,6 +207,11 @@ pub struct RenderCache<'a> {
 }
 
 impl<'a> RenderCache<'a> {
+    /// Decoded font program bytes held across page draws.
+    pub fn font_program_bytes(&self) -> usize {
+        self.interpreter_cache.font_program_bytes()
+    }
+
     /// Record one page for reuse with unchanged interpreter settings.
     /// Passing `None` releases all recorded commands and image samples.
     pub fn cache_page(&mut self, page: Option<&'a Page<'a>>) {

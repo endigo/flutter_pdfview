@@ -1,4 +1,5 @@
 use super::*;
+use crate::render::tests::document;
 use crate::render::{Local, Tile};
 use hayro::hayro_interpret::font::StandardFont;
 use hayro::hayro_syntax::Pdf;
@@ -265,22 +266,6 @@ fn unsupported_paint_discards_partial_draw_and_stays_on_hayro() {
     }
 }
 
-fn document(objects: &[(String, Vec<u8>)]) -> Pdf {
-    let mut bytes = b"%PDF-1.7\n".to_vec();
-    for (i, (dict, data)) in objects.iter().enumerate() {
-        bytes.extend(format!("{} 0 obj << {dict}", i + 1).bytes());
-        if data.is_empty() {
-            bytes.extend(b" >> endobj\n");
-        } else {
-            bytes.extend(format!(" /Length {} >> stream\n", data.len()).bytes());
-            bytes.extend(data);
-            bytes.extend(b"\nendstream endobj\n");
-        }
-    }
-    bytes.extend(b"trailer << /Root 1 0 R >>\n%%EOF");
-    Pdf::new(bytes).unwrap()
-}
-
 fn images(content: &str, images: Vec<(String, Vec<u8>)>) -> Pdf {
     let names: String = (0..images.len())
         .map(|i| format!("/I{i} {} 0 R ", i + 5))
@@ -336,6 +321,33 @@ fn jpeg_2000_samples_are_decoded_again_only_for_another_resolution() {
     let first = samples(&cached);
     cached.pixels(&doc, tile(1.5, 40));
     assert_eq!(samples(&cached), first);
+}
+
+#[test]
+fn rgba_sizes_saturate_before_they_can_wrap() {
+    assert_eq!(rgba_bytes(u32::MAX, u32::MAX), usize::MAX);
+    assert_eq!(
+        rgba_bytes(32768, 32768),
+        usize::try_from(1u64 << 32).unwrap_or(usize::MAX)
+    );
+    assert_eq!(rgba_bytes(640, 480), 640 * 480 * 4);
+}
+
+#[test]
+fn huge_image_dimensions_never_qualify_for_parallel_drawing() {
+    let image = |w, h| {
+        (
+            format!("/Type /XObject /Subtype /Image /Width {w} /Height {h}"),
+            vec![0],
+        )
+    };
+    let doc = images(
+        &"q Q ".repeat(16384),
+        vec![image(u32::MAX, u32::MAX), image(u32::MAX, 2), image(1, 1)],
+    );
+    let page = &doc.pages()[0];
+    assert!(!crate::render::is_worth_two_threads(page));
+    assert!(!Scan::new(page).unwrap().keeps_samples);
 }
 
 #[test]

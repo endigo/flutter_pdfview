@@ -12,6 +12,8 @@ use hayro_syntax::object::{Name, Object, Stream};
 use kurbo::Affine;
 use std::sync::{Arc, OnceLock};
 
+const MAX_SAMPLE_BYTES: usize = 3 << 20;
+
 #[derive(Clone)]
 pub(crate) struct ImageXObject<'a> {
     width: u32,
@@ -228,7 +230,7 @@ impl<'a> ImageXObject<'a> {
             crate::ImageData::Rgb(data) => data.data.len(),
             crate::ImageData::Luma(data) => data.data.len(),
         };
-        if decoded.alpha.is_none() && bytes <= self.width as usize * self.height as usize * 3 {
+        if decoded.alpha.is_none() && bytes <= MAX_SAMPLE_BYTES {
             let _ = cache.set(decoded.clone());
         }
         Some(decoded)
@@ -244,7 +246,7 @@ impl<'a> ImageXObject<'a> {
         let bytes = (self.width as usize)
             .saturating_mul(self.height as usize)
             .saturating_mul(3);
-        if (16 << 10..=3 << 20).contains(&bytes)
+        if (16 << 10..=MAX_SAMPLE_BYTES).contains(&bytes)
             && !self.has_mask()
             && !self
                 .stream

@@ -117,12 +117,11 @@ impl<'a> Recording<'a> {
         let Some(list) = &mut self.0 else { return };
         let commands = &mut list.commands;
         list.bytes = list.bytes.saturating_add(extra);
-        if list
-            .bytes
-            .saturating_add((commands.len() + 64) * size_of::<Command<'_>>())
-            > 512 << 10
-            || (commands.len() == commands.capacity() && commands.try_reserve_exact(64).is_err())
-        {
+        if commands.len() == commands.capacity() && commands.try_reserve_exact(64).is_err() {
+            return self.stop();
+        }
+        let storage = commands.capacity().saturating_mul(size_of::<Command<'_>>());
+        if list.bytes.saturating_add(storage) > 512 << 10 {
             return self.stop();
         }
         commands.push(make());
@@ -148,10 +147,13 @@ impl<'a> Recording<'a> {
             return self.stop();
         }
         let dashes = match mode {
-            DrawMode::Stroke(stroke) => stroke.dash_array.len() * size_of::<f32>(),
+            DrawMode::Stroke(stroke) => size_of_val(stroke.dash_array.as_slice()),
             _ => 0,
         };
-        self.add(bytes + dashes + size_of::<Drawing<'_>>(), || {
+        let extra = bytes
+            .saturating_add(dashes)
+            .saturating_add(size_of::<Drawing<'_>>());
+        self.add(extra, || {
             Command::Draw(Box::new(Drawing {
                 shape: shape(),
                 mode: mode.clone(),
