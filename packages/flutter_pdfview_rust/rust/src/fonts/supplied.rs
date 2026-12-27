@@ -104,10 +104,7 @@ fn usable_scripts(data: &Arc<Vec<u8>>, scripts: u32) -> Option<u32> {
             samples.extend(char::from_u32(c));
         }
     }
-    let face = Face {
-        data: data.clone(),
-        index: 0,
-    };
+    let face = Face::new(data.clone(), 0);
     face.vertical_metrics();
     face.shape(&samples);
     (covered != 0).then_some(covered)
@@ -163,7 +160,7 @@ pub(crate) fn note_use(id: FaceId, script: Script) {
 pub(super) fn load(id: FaceId) -> Option<Face> {
     let index = usize::from(id.0.checked_sub(FIRST_ID)?);
     let data = supplied().get(index)?.data.clone();
-    Some(Face { data, index: 0 })
+    Some(Face::new(data, 0))
 }
 
 #[cfg(test)]
@@ -204,6 +201,19 @@ pub(super) mod tests {
             })
             .collect();
         Arc::new(font(&glyphs, 1000, 800, -200).unwrap())
+    }
+
+    #[test]
+    fn shaping_one_run_does_not_change_the_next() {
+        let face = Face::new(squares("กข글한"), 0);
+        let first = face.shape(&['ก', 'ข']).unwrap();
+        assert!(face.shape(&['ค']).is_none());
+        let korean = face.shape(&['한']).unwrap();
+        assert_eq!(korean[0].id, face.glyph('한').unwrap().0);
+        let reversed = face.shape(&['ข', 'ก']).unwrap();
+        assert_eq!(reversed[0].id, first[1].id);
+        assert_eq!(reversed[1].id, first[0].id);
+        assert_eq!(reversed[0].char_index, 0);
     }
 
     fn open(objects: &[&str]) -> i32 {

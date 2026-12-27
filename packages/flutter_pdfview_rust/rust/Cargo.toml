@@ -37,6 +37,10 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# Use the compact powers-of-ten table for JSON number formatting.
+[profile.release.package.zmij]
+opt-level = "s"
+
 [profile.native]
 inherits = "release"
 
@@ -51,3 +55,6 @@ members = ["src/render/parallel"]
 
 [patch.crates-io]
 hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000" }
+hayro-font = { path = "vendor/hayro-font" }
+hayro-cmap = { path = "vendor/hayro-cmap" }
+hayro-interpret = { path = "vendor/hayro-interpret" }
