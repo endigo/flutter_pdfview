@@ -240,20 +240,21 @@ impl<'a> ImageXObject<'a> {
             && self.transfer_function.is_none()
     }
 
-    pub(crate) fn retain_samples(&mut self, total: &mut usize) {
+    pub(crate) fn retain_samples(&mut self) -> bool {
         let bytes = (self.width as usize)
             .saturating_mul(self.height as usize)
             .saturating_mul(3);
-        if bytes <= (3 << 20) - *total
+        if (16 << 10..=3 << 20).contains(&bytes)
             && !self.has_mask()
             && !self
                 .stream
                 .filters()
                 .contains(&hayro_syntax::Filter::JpxDecode)
         {
-            *total += bytes;
             self.samples = Some(Arc::default());
+            return true;
         }
+        false
     }
 
     pub(crate) fn width(&self) -> u32 {

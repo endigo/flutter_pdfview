@@ -83,7 +83,7 @@ pub(crate) struct Recording<'a>(Option<Box<List<'a>>>);
 struct List<'a> {
     commands: Vec<Command<'a>>,
     bytes: usize,
-    samples: usize,
+    has_samples: bool,
 }
 
 pub(crate) enum Command<'a> {
@@ -190,7 +190,9 @@ impl<'a> Recording<'a> {
         {
             return self.stop();
         }
-        image.retain_samples(&mut list.samples);
+        if !list.has_samples {
+            list.has_samples = image.retain_samples();
+        }
         self.add(size_of_val(image), || {
             Command::Image(Box::new(image.clone()))
         });

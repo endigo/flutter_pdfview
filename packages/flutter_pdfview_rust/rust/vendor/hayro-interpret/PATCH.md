@@ -22,5 +22,6 @@ original sequence of transforms, reruns clip elimination and hairline tests
 in device space and keeps the font's positioned outline glyphs. Recording
 stops on patterns, transparency groups, soft masks, Type 3 text, inline
 images, stencils, unsupported image state or more than 512 KiB of commands.
-A separate 3 MiB budget retains decoded samples by paint occurrence. Only
-unmasked images independent of the requested resolution may keep samples.
+Keep samples of one unmasked, resolution-independent image (16 KiB to
+3 MiB as RGB) by paint occurrence. This bounds the retained buffer while
+another image is decoded and avoids spending the slot on small icons.
