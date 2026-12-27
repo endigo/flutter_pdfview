@@ -16,6 +16,41 @@ from unittest import mock
 SUPERVISOR = Path(__file__).resolve().parents[1] / "run_with_timeout.py"
 
 
+class IOSLaunchTest(unittest.TestCase):
+    def setUp(self):
+        self.wait = runpy.run_path(str(SUPERVISOR))["wait_for_ios_launch"]
+        self.process = mock.Mock(args=["flutter"])
+        self.log = mock.Mock()
+
+    def test_only_silence_after_a_completed_build_has_a_shorter_deadline(self):
+        self.log.read_bytes.side_effect = [
+            b"loading\n", b"Running Xcode build...\n",
+            b"Xcode build done. 159.9s\n", b"Xcode build done. 159.9s\n",
+        ]
+        self.process.wait.side_effect = subprocess.TimeoutExpired("flutter", 1)
+        with mock.patch("time.monotonic", side_effect=[0, 1, 210, 300, 480]):
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                self.wait(self.process, 900, self.log)
+        self.assertEqual(raised.exception.timeout, 180)
+        self.assertEqual(self.process.wait.call_count, 3)
+
+    def test_first_test_disarms_launch_timer_and_keeps_original_deadline(self):
+        built = b"Xcode build done. 159.9s\n"
+        self.log.read_bytes.side_effect = [built, built + b"00:00 +0: layout a pair\n"]
+        self.process.wait.side_effect = [subprocess.TimeoutExpired("flutter", 1), 7]
+        with mock.patch("time.monotonic", side_effect=[0, 120, 187]):
+            self.assertEqual(self.wait(self.process, 900, self.log), 7)
+        self.process.wait.assert_called_with(timeout=713)
+
+    def test_launch_does_not_extend_total_timeout(self):
+        self.log.read_bytes.return_value = b"Xcode build done. 500s\n"
+        self.process.wait.side_effect = subprocess.TimeoutExpired("flutter", 1)
+        with mock.patch("time.monotonic", side_effect=[0, 539, 540]):
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                self.wait(self.process, 540, self.log)
+        self.assertEqual(raised.exception.timeout, 540)
+
+
 class TimeoutTest(unittest.TestCase):
     def start(self, code, timeout=2):
         process = subprocess.Popen(

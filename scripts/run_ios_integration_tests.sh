@@ -279,7 +279,8 @@ retry_limit="${IOS_TEST_RETRY_TIMEOUT:-780}"
 for attempt in 1 2 3; do
   echo "=== iOS integration tests (attempt $attempt)"
   rc=0
-  limited "$limit" flutter test integration_test/all_suites.dart -d "$SIMULATOR" \
+  python3 "$supervisor" --timeout "$limit" --kill-after 30 --ios-launch-log "$test_log" -- \
+    flutter test integration_test/all_suites.dart -d "$SIMULATOR" \
     -r expanded "$@" 2>&1 | tee "$test_log" || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     exit 0

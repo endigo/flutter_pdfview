@@ -96,10 +96,12 @@ class RetryTest(unittest.TestCase):
             for index, (output, code) in enumerate(attempts, start=1):
                 (root / f"output{index}").write_text(output)
                 (root / f"code{index}").write_text(str(code))
-            # Stands in for the supervisor: SCRIPT --timeout N --kill-after N -- COMMAND...
+            # Only flutter needs the post-build launch watchdog.
             self.write_tool(
                 root / "python3",
-                'limit="$3"; shift 6\n'
+                'limit="$3"; shift 5\n'
+                'if [ "$1" = --ios-launch-log ]; then test -f "$2" || exit 1; shift 2; fi\n'
+                'shift\n'
                 'if [ "$1" = xcrun ]; then name="$3"; else name="$1"; fi\n'
                 'echo "$limit $name" >> "$FAKES/commands"\n'
                 'exec "$@"\n',
