@@ -30,6 +30,7 @@ use pic_scale::{ImageSize, ImageStore, ImageStoreMut, Resampling, ResamplingFunc
 // A 300 dpi A4 page fits as RGBA, or as RGB plus a phone-width resample.
 const MAX_BYTES: usize = 36 << 20;
 const MAX_LAYERS: usize = 256;
+const MAX_FIT: usize = 6 << 20;
 /// An image as RGBA from which its decoding outweighs a thread.
 #[cfg(not(target_arch = "wasm32"))]
 const LARGE_IMAGE: usize = 1 << 20;
@@ -39,6 +40,8 @@ const PIXEL_BUDGET: usize = MAX_BYTES - MAX_LAYERS * size_of::<Layer>();
 pub(super) struct Scan<'a> {
     layers: Vec<Layer>,
     photos: photos::Photos,
+    #[cfg(not(target_arch = "wasm32"))]
+    single_photo: Option<hayro::hayro_syntax::object::ObjectIdentifier>,
     /// Whether the samples of all images fit in the cache.
     keeps_samples: bool,
     fonts_and_colors: InterpreterCache<'a>,
@@ -94,6 +97,10 @@ impl<'a> Scan<'a> {
         }
         Some(Self {
             photos,
+            #[cfg(not(target_arch = "wasm32"))]
+            single_photo: previous
+                .filter(|_| plain && images_seen == 1)
+                .map(|s| s.obj_id()),
             keeps_samples: images(page).fold(0, |total: usize, image| {
                 total.saturating_add(native_bytes(&image))
             }) <= PIXEL_BUDGET,
@@ -774,10 +781,22 @@ impl ImageDevice<'_> {
         if copied.is_none() {
             self.supported = self.paint_alone().is_some();
         }
-        self.release(
-            0,
-            placement.transform.transform_rect_bbox(placement.bounds()),
-        );
+        // An oversized JPEG cannot stay decoded. Keep its phone-sized
+        // resample instead. JPEG 2000 needs the memory for its next decode.
+        let layer = &mut self.layers[0];
+        if cfg!(not(target_arch = "wasm32"))
+            && copied.is_some()
+            && !self.keeps_samples
+            && layer.source.halvings == 0
+            && layer.scaled.as_ref().is_some_and(|s| size(s) <= MAX_FIT)
+        {
+            layer.samples = None;
+        } else {
+            self.release(
+                0,
+                placement.transform.transform_rect_bbox(placement.bounds()),
+            );
+        }
         self.trim(self.next);
         copied
     }

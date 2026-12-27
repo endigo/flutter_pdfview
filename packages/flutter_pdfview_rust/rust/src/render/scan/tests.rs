@@ -504,3 +504,55 @@ fn different_decodes_and_different_streams_do_not_alias() {
         compare(&doc, 2);
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn only_identical_single_photos_can_move_between_workers() {
+    let page = |image| {
+        (
+            format!(
+                "/Type /Page /Parent 2 0 R /MediaBox [0 0 32 24] /Contents 6 0 R \
+                 /Resources << /XObject << /I {image} 0 R >> >>"
+            ),
+            vec![],
+        )
+    };
+    let pdf = document(&[
+        ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+        (
+            "/Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3".into(),
+            vec![],
+        ),
+        page(7),
+        page(8),
+        page(9),
+        (String::new(), b"q 32 0 0 24 0 0 cm /I Do Q".to_vec()),
+        photo(""),
+        photo(""),
+        photo("/Decode [1 0 1 0 1 0]"),
+    ]);
+    let store = Store::default();
+    let mut local = Local::default();
+    let mut draw = |index, order, reused| {
+        let tile = Tile {
+            index,
+            width: 32,
+            height: 24,
+            ..tile(1., 0)
+        };
+        let mut pixels = vec![0; 32 * 24 * 4];
+        local
+            .draw(&pdf, tile, &mut pixels, |scan| {
+                let scan = scan.unwrap();
+                store.restore(index % 2, index, &pdf, scan);
+                assert_eq!(!scan.layers.is_empty(), reused);
+            })
+            .unwrap();
+        store.retain(index % 2, index, order, local.scan.as_mut().unwrap());
+        pixels
+    };
+    let first = draw(0, 1, false);
+    assert!(first == draw(1, 2, true));
+    assert!(first != draw(2, 3, false));
+    assert!(first == draw(1, 4, true));
+}

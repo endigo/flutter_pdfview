@@ -78,12 +78,19 @@ struct Local<'a> {
 }
 
 impl<'a> Local<'a> {
-    fn draw(&mut self, pdf: &'a Pdf, tile: Tile, out: &mut [u8]) -> Result<(), i32> {
+    fn draw(
+        &mut self,
+        pdf: &'a Pdf,
+        tile: Tile,
+        out: &mut [u8],
+        restore: impl FnOnce(Option<&mut scan::Scan<'a>>),
+    ) -> Result<(), i32> {
         let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
         let turned = self.page != tile.index;
         if turned || self.uses == 0 {
             self.scan = scan::Scan::new(page);
         }
+        restore(self.scan.as_mut());
         if turned {
             self.uses = self.uses.saturating_add(PAGE_USES);
         }
@@ -114,7 +121,7 @@ impl<'a> Local<'a> {
     #[cfg(test)]
     fn pixels(&mut self, pdf: &'a Pdf, tile: Tile) -> Vec<u8> {
         let mut out = vec![0x5a; usize::from(tile.width) * usize::from(tile.height) * 4];
-        self.draw(pdf, tile, &mut out).unwrap();
+        self.draw(pdf, tile, &mut out, |_| {}).unwrap();
         out
     }
 
@@ -295,12 +302,13 @@ mod worker {
                     // SAFETY: `Cache::render` borrows them until the reply below.
                     let out = unsafe { &mut *out.0 };
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let index = tile.index;
+                        let result = local.draw(&pdf, tile, out, |scan| match scan {
+                            Some(scan) => scans.restore(slot, index, &pdf, scan),
+                            None => scans.clear(slot),
+                        });
                         if let Some(scan) = &mut local.scan {
-                            scans.restore(slot, scan);
-                        }
-                        let result = local.draw(&pdf, tile, out);
-                        if let Some(scan) = &mut local.scan {
-                            scans.retain(slot, order, scan);
+                            scans.retain(slot, index, order, scan);
                         }
                         result
                     }))
@@ -348,8 +356,14 @@ mod worker {
                 0
             };
             let slot = (tile.index + band) % self.workers.len();
-            // Above the viewer's whole-page limit a crop may need a full
-            // resolution scan. Release the other worker's cached page.
+            // A zoom can require a full JPEG 2000 decode even for a small tile.
+            if let Some(page) = pdf.pages().get(tile.index) {
+                let (w, h) = page.render_dimensions();
+                if w * h * tile.scale * tile.scale > (2 << 20) as f32 {
+                    self.scans.discard_other_fits(tile.index);
+                }
+            }
+            // A large output buffer also competes with the other worker's cache.
             if u32::from(tile.width) * u32::from(tile.height) > 2 << 20
                 && let Some(Some(other)) = self.workers[1 - slot].get()
             {
@@ -424,7 +438,7 @@ mod worker {
                 }
                 let entry =
                     slot.get_or_insert_with(|| Entry::new(pdf.clone(), |_| Local::default()));
-                entry.with_dependent_mut(|pdf, local| local.draw(pdf, tile, out))
+                entry.with_dependent_mut(|pdf, local| local.draw(pdf, tile, out, |_| {}))
             })
         }
     }
