@@ -1,0 +1,130 @@
+use crate::context::Context;
+use crate::device::Device;
+use crate::font::{GlyphRun, Type3Glyph, UNITS_PER_EM};
+use crate::interpret::state::TextState;
+use crate::x_object::soft_mask::SoftMask;
+use crate::{BlendMode, interpret};
+use crate::{ClipPath, DrawMode, DrawProps, ImageDrawProps};
+use crate::{Image, Paint};
+use hayro_syntax::content::TypedIter;
+use hayro_syntax::content::ops::TypedInstruction;
+use hayro_syntax::object::dict::keys::RESOURCES;
+use hayro_syntax::page::Resources;
+use kurbo::{Affine, BezPath};
+
+pub(crate) fn render_glyph<'a>(
+    glyph: &Type3Glyph<'a>,
+    transform: Affine,
+    glyph_transform: Affine,
+    paint: &Paint<'a>,
+    device: &mut impl Device<'a>,
+) -> Option<()> {
+    if glyph.nesting_depth > crate::context::MAX_NESTED_INTERPRETATION_DEPTH {
+        return None;
+    }
+
+    let mut state = glyph.state.clone();
+    let root_transform = transform
+        * glyph_transform
+        * glyph.glyph.font().matrix()
+        * Affine::scale(UNITS_PER_EM as f64);
+    state.ctm = root_transform;
+
+    // The text state is reset for glyph procedures, the graphics state is kept.
+    state.text_state = TextState::default();
+
+    let program = glyph.glyph.program()?;
+    let decoded = program.decoded_data().ok()?;
+    let iter = TypedIter::new(decoded.as_ref());
+
+    let is_shape_glyph = {
+        let mut iter = iter.clone();
+        let mut is_shape_glyph = true;
+
+        while let Some(op) = iter.next() {
+            match op {
+                TypedInstruction::ShapeGlyph(_) => {
+                    break;
+                }
+                TypedInstruction::ColorGlyph(_) => {
+                    is_shape_glyph = false;
+                    break;
+                }
+                _ => {}
+            }
+        }
+
+        is_shape_glyph
+    };
+
+    let mut context = Context::new_with(
+        state.ctm,
+        glyph.bbox,
+        &glyph.cache,
+        glyph.xref,
+        glyph.settings.clone(),
+        state,
+        glyph.nesting_depth,
+    );
+
+    let resources = program
+        .dict()
+        .get(RESOURCES)
+        .or_else(|| glyph.glyph.font().resources())
+        .map(Resources::new);
+    let resources = resources.as_ref().unwrap_or(&glyph.parent_resources);
+
+    if is_shape_glyph {
+        context.shape_paints = Some((paint.clone(), glyph.stroke_paint.clone()));
+        let mut device = Type3ShapeGlyphDevice(device);
+        interpret(iter, resources, &mut context, &mut device);
+    } else {
+        interpret(iter, resources, &mut context, device);
+    }
+
+    Some(())
+}
+
+struct Type3ShapeGlyphDevice<'b, T>(&'b mut T);
+
+// Only filling, stroking of paths and stencil masks are allowed.
+impl<'a, T: Device<'a>> Device<'a> for Type3ShapeGlyphDevice<'_, T> {
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, draw_mode: &DrawMode) {
+        self.0.draw_path(path, props, draw_mode);
+    }
+
+    fn push_clip_path(&mut self, clip_path: &ClipPath) {
+        self.0.push_clip_path(clip_path);
+    }
+
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<SoftMask<'_>>,
+        _: BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
+
+    fn draw_glyph_run(
+        &mut self,
+        glyph_run: &GlyphRun<'_, 'a>,
+        props: DrawProps<'a>,
+        draw_mode: &DrawMode,
+    ) {
+        self.0.draw_glyph_run(glyph_run, props, draw_mode);
+    }
+
+    fn pop_clip(&mut self) {
+        self.0.pop_clip();
+    }
+
+    fn pop_transparency_group(&mut self) {}
+
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        if matches!(image, Image::Stencil(_)) {
+            self.0.draw_image(image, props);
+        }
+    }
+}

@@ -6,3 +6,5 @@ string IDs and values. Byte encodings use direct indexes and the reverse
 Unicode map uses sorted pairs. The conversion checks that every width and
 code fits exactly. src/generated.rs reads the tables, and standard_font.rs
 converts the widths back to f32. Font programs and licenses are unchanged.
+For an exact standard font without a program advance, skip looking up
+the same width twice to stretch the glyph to its own width.

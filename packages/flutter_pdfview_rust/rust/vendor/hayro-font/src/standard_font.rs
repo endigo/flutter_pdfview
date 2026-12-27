@@ -252,29 +252,25 @@ impl StandardKind {
     }
 
     pub(crate) fn glyph_stretch(&self, glyph: GlyphId, code: u8) -> f64 {
-        let Some(actual_width) = self.program.advance_width(glyph).or_else(|| {
+        let standard_width = || {
             self.code_to_ps_name(code)
                 .and_then(|name| self.base_font.get_width(name))
-        }) else {
-            return 1.0;
         };
-
-        // Viewers ignore `Widths` for recognised standard fonts, so only substitutes use it.
-        let expected_width = if self.fallback {
-            match self.widths.get(code as usize).copied() {
-                Some(Width::Value(w)) => w,
-                _ => return 1.0,
-            }
-        } else if let Some(w) = self
-            .code_to_ps_name(code)
-            .and_then(|name| self.base_font.get_width(name))
-        {
-            w
+        // Without a program advance, an exact match uses the same standard
+        // width on both sides. Only substitutes take a width from the PDF.
+        if self.fallback {
+            let Some(Width::Value(expected)) = self.widths.get(code as usize).copied() else {
+                return 1.0;
+            };
+            self.program
+                .advance_width(glyph)
+                .or_else(standard_width)
+                .map_or(1.0, |actual| stretch_factor(expected, actual))
+        } else if let Some(actual) = self.program.advance_width(glyph) {
+            standard_width().map_or(1.0, |expected| stretch_factor(expected, actual))
         } else {
-            return 1.0;
-        };
-
-        stretch_factor(expected_width, actual_width)
+            1.0
+        }
     }
 
     pub(crate) fn glyph_width(&self, code: u8) -> Option<f32> {
