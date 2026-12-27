@@ -413,10 +413,13 @@ impl<'l, 'a> Typesetter<'l, 'a> {
     }
 
     fn system_glyph(&self, c: char) -> Option<Glyph> {
-        fonts::candidates(self.script_of(c), self.style)
+        let script = self.script_of(c);
+        let (id, glyph) = fonts::candidates(script, self.style)
             .into_iter()
             .chain(fonts::candidates(Script::Other, self.style))
-            .find_map(|id| self.library.system_glyph(id, c))
+            .find_map(|id| Some((id, self.library.system_glyph(id, c)?)))?;
+        fonts::supplied::note_use(id, script);
+        Some(glyph)
     }
 
     fn mark(&mut self, glyph: Glyph, text: char, dx: f32, dy: f32) -> Mark {

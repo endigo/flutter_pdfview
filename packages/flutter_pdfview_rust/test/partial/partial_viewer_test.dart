@@ -157,6 +157,21 @@ void main() {
     expect(old.debugDisposed, isTrue);
   });
 
+  testWidgets('shows no old page of another size either', (WidgetTester tester) async {
+    await show(tester);
+    final ui.Image old = viewer.decoder.images.single;
+    final Completer<void> gate = viewer.engine.renderGate = Completer<void>();
+    await viewer.controller!.setScale(1.5);
+    await tester.pump(const Duration(milliseconds: 500));
+    viewer.engine.brokenPages.add(0);
+    download.finish();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(old.debugDisposed, isFalse);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(old.debugDisposed, isTrue);
+  });
+
   testWidgets('tries a page that failed again with the complete file', (WidgetTester tester) async {
     final FakeEngine engine = FakeEngine()..brokenPages.add(0);
     download = _Download(await engine.open(Uint8List(1)) as FakeDocument);

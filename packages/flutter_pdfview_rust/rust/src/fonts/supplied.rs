@@ -146,17 +146,17 @@ pub(super) fn candidates(script: Script) -> Vec<FaceId> {
             .map(|(i, _)| FaceId(FIRST_ID + i as u16))
     };
     let own = bit(script);
-    let others = substitutes(script, offered());
-    with(own, 0).chain(with(others, own)).collect()
+    with(own, 0).chain(with(users_of(script), own)).collect()
 }
 
-/// The scripts whose fonts can draw `script` too. They would keep a font that is offered
-/// for `script` itself from being loaded.
-fn substitutes(script: Script, offered: u32) -> u32 {
-    if offered & bit(script) == 0 {
-        users_of(script)
-    } else {
-        0
+/// Records that `script` has no font if face `id` only stands in for one that the app offers.
+pub(crate) fn note_use(id: FaceId, script: Script) {
+    let own = bit(script);
+    if id.0 >= FIRST_ID
+        && offered() & own != 0
+        && !supplied().iter().any(|font| font.scripts & own != 0)
+    {
+        note_missing(script);
     }
 }
 
@@ -282,6 +282,16 @@ pub(super) mod tests {
             fpv_close(doc);
         }
         assert_eq!(fpv_refresh_fonts(field), ERR_ARGUMENT);
+
+        // A font that only stands in does not keep the offered one from being loaded.
+        let [simplified, traditional] = [Script::Simplified, Script::Traditional].map(bit);
+        offer(simplified | traditional);
+        assert_eq!(add(squares("體繁"), traditional), Ok(traditional));
+        let id = candidates(Script::Traditional)[0];
+        let missing = |script| collect_missing(|| note_use(id, script)).1;
+        assert_eq!(missing(Script::Simplified), simplified);
+        assert_eq!(missing(Script::Traditional), 0);
+        offer(KOREAN);
         SYSTEM_FACES_HIDDEN.set(false);
     }
 
@@ -293,8 +303,6 @@ pub(super) mod tests {
         let id = candidates(Script::Traditional)[0];
         assert!(simplified.contains(&id));
         assert!(!candidates(Script::Korean).contains(&id));
-        let own = bit(Script::Simplified);
-        assert_eq!(substitutes(Script::Simplified, own | traditional), 0);
     }
 
     #[test]

@@ -7,6 +7,7 @@ void main() {
     expect(versionOf(etag: '"a"', lastModified: null), versionOf(etag: '"a"', lastModified: date));
     expect(versionOf(etag: null, lastModified: null), isNull);
     expect(versionOf(etag: 'W/"a"', lastModified: null), isNull);
+    expect(versionOf(etag: '"a", "b"', lastModified: null), isNull);
     expect(versionOf(etag: null, lastModified: date), isNotNull);
     expect(
       versionOf(etag: 'W/"a"', lastModified: date),

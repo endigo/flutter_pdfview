@@ -16,11 +16,11 @@ class PdfPageExtractor {
   static Future<PdfPageExtractor> open(BlockReader file) async {
     final PdfCrossReferences objects = await PdfCrossReferences.read(file);
     if (objects.trailer['Encrypt'] != null) throw const FormatException('The file is encrypted');
-    final Object? catalog = await objects.resolve(objects.trailer['Root']);
+    final Object? catalog = await objects.resolve(objects.trailer['Root'], limit: _maxNodeBytes);
     if (catalog is! PdfDict) throw const FormatException('The file has no catalog');
-    final Object? root = await objects.resolve(catalog['Pages']);
+    final Object? root = await objects.resolve(catalog['Pages'], limit: _maxNodeBytes);
     if (root is! PdfDict) throw const FormatException('The file has no pages');
-    final Object? count = await objects.resolve(root['Count']);
+    final Object? count = await objects.resolve(root['Count'], limit: _maxNodeBytes);
     if (count is! int || count < 1 || count > _maxPages) {
       throw const FormatException('The number of pages is not valid');
     }
@@ -32,7 +32,7 @@ class PdfPageExtractor {
   /// A page that needs more than this waits for the whole file.
   static const int _maxPageBytes = 16 << 20;
 
-  /// More than this is no part of the page tree.
+  /// The catalog, the page tree and lists of annotations have no larger objects.
   static const int _maxNodeBytes = 2 << 20;
 
   static const List<String> _inherited = <String>['Resources', 'MediaBox', 'CropBox', 'Rotate'];
@@ -60,7 +60,7 @@ class PdfPageExtractor {
         case 'Parent' || 'B' || 'Thumb' || 'AA' || 'Metadata' || 'PieceInfo':
           break;
         case 'Annots':
-          final Object? annotations = await _objects.resolve(value);
+          final Object? annotations = await _objects.resolve(value, limit: _maxNodeBytes);
           if (value is PdfReference) links.addAll(value);
           if (annotations is List<Object>) annotations.forEach(links.addAnnotation);
         default:
@@ -123,8 +123,8 @@ class PdfPageExtractor {
       for (final String key in _inherited) {
         if (node[key] case final Object value) inherited[key] = value;
       }
-      final Object? kids = await _objects.resolve(node['Kids']);
-      final Object? count = await _objects.resolve(node['Count']);
+      final Object? kids = await _objects.resolve(node['Kids'], limit: _maxNodeBytes);
+      final Object? count = await _objects.resolve(node['Count'], limit: _maxNodeBytes);
       if (kids is! List<Object> || count is! int) break;
       final (PdfIndirectObject? kid, int before) = await _findKid(kids, remaining, count);
       final Object? value = kid?.value;
@@ -138,11 +138,8 @@ class PdfPageExtractor {
 
   /// The one of [kids] that page [index] is in, and how many pages are before it.
   Future<(PdfIndirectObject?, int)> _findKid(List<Object> kids, int index, int count) async {
-    Future<PdfIndirectObject?> read(Object kid) async {
-      if (kid is! PdfReference || _objects.sizeOf(kid.number) > _maxNodeBytes) return null;
-      final PdfIndirectObject? node = await _objects.object(kid.number);
-      return (node?.bytes.length ?? 0) > _maxNodeBytes ? null : node;
-    }
+    Future<PdfIndirectObject?> read(Object kid) async =>
+        kid is PdfReference ? _objects.object(kid.number, limit: _maxNodeBytes) : null;
 
     // Usually these are all pages. An empty branch can make it look like that.
     if (count == kids.length && index < count) {
@@ -158,7 +155,9 @@ class PdfPageExtractor {
       for (final PdfIndirectObject? kid in group) {
         final Object? value = kid?.value;
         if (value is! PdfDict) throw const FormatException('A page is missing');
-        final Object? count = value['Kids'] == null ? 1 : await _objects.resolve(value['Count']);
+        final Object? count = value['Kids'] == null
+            ? 1
+            : await _objects.resolve(value['Count'], limit: _maxNodeBytes);
         if (count is! int) throw const FormatException('The number of pages is not valid');
         if (index < before + count) return (kid, before);
         before += count;
@@ -199,6 +198,7 @@ class PdfPageExtractor {
     add('>>\nendobj\n');
 
     final int references = out.length;
+    if (references > _maxPageBytes) throw const FormatException('The page is too large');
     table.sort(((int, int, int) a, (int, int, int) b) => a.$1.compareTo(b.$1));
     add('xref\n0 1\n0000000000 65535 f \n');
     for (final (int number, int generation, int offset) in table) {

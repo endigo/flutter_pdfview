@@ -386,9 +386,7 @@ class PageRenderer extends ChangeNotifier {
     } on Exception catch (error) {
       if (!job.cancelled) {
         _failed.add(job.key);
-        if (_stale.contains(job.key)) {
-          cache.removeWhere((TileKey key) => key.page == job.key.page && _stale.contains(key));
-        }
+        cache.removeWhere((TileKey key) => key.page == job.key.page && _stale.contains(key));
         if (job.fitted && job.pixels > 1) {
           final fallback = _fallback(job)..visible = job.visible;
           if (cache.pinned.add(fallback.key) && !cache.contains(fallback.key)) {

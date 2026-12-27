@@ -245,11 +245,19 @@ fn fallback_font(query: &FallbackFontQuery) -> Option<(FontData, u32)> {
             } else {
                 Style::Sans
             };
-            let face = candidates(script, style).into_iter().find_map(Face::load);
-            if face.is_none() {
-                supplied::note_missing(script);
+            let found = candidates(script, style)
+                .into_iter()
+                .find_map(|id| Some((id, Face::load(id)?)));
+            match found {
+                Some((id, face)) => {
+                    supplied::note_use(id, script);
+                    face
+                }
+                None => {
+                    supplied::note_missing(script);
+                    return None;
+                }
             }
-            face?
         }
     };
     Some((face.data, face.index))

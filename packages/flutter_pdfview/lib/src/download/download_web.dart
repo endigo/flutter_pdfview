@@ -99,8 +99,7 @@ Future<String> _download(
     if (_plainLength(response) case final int length
         when onPartial != null &&
             response.status == 200 &&
-            // Other origins often do not let the browser tell.
-            (version != null || response.type == 'cors')) {
+            (version != null || _hidesVersion(response))) {
       slow = SlowDownload(length, () {
         onPartial(
           partial = _PartialFile(url, requestHeaders, length, version, <Uint8List>[
@@ -163,6 +162,12 @@ String? _versionOf(web.Response response) => versionOf(
   etag: response.headers.get('etag'),
   lastModified: response.headers.get('last-modified'),
 );
+
+/// Whether the server, on another origin, does not let the browser tell the version.
+bool _hidesVersion(web.Response response) =>
+    response.type == 'cors' &&
+    !response.headers.has('etag') &&
+    !response.headers.has('last-modified');
 
 /// A download in progress. What has not arrived yet comes from requests of its own.
 class _PartialFile implements PdfPartialFile {

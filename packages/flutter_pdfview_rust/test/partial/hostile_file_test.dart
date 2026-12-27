@@ -70,6 +70,33 @@ void main() {
     await expectLater(PdfPageExtractor.open(BlockReader(MemoryFile(file))), _refuses('Too many'));
   });
 
+  test('counts the entries of all tables', () async {
+    final String part = '0 200000\n${'0000000009 00000 n \n' * 200000}';
+    final String first = '%PDF-1.4\nxref\n${part * 2}trailer\n<</Size 200000/Root 1 0 R>>\n';
+    final Uint8List file = latin1.encode(
+      '${first}xref\n${part}trailer\n<</Size 200000/Root 1 0 R/Prev 9>>\n'
+      'startxref\n${first.length}\n%%EOF\n',
+    );
+    await expectLater(PdfPageExtractor.open(BlockReader(MemoryFile(file))), _refuses('Too many'));
+  });
+
+  for (final (String name, int size) in <(String, int)>[('one', 1 << 20), ('too much', 3 << 20)]) {
+    test('inherits $name from the page tree', () async {
+      final _Pdf pdf = _Pdf()
+        ..add(1, '/Type/Catalog/Pages 2 0 R')
+        ..add(2, '/Type/Pages/Count 1/Kids[3 0 R]/Resources(${'a' * size})')
+        ..add(3, '/Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]');
+      final BytesBuilder rows = BytesBuilder();
+      for (int number = 0; number < 4; number++) {
+        final int at = pdf.offsets[number] ?? 0;
+        rows.add(<int>[1, at >> 24, at >> 16 & 255, at >> 8 & 255, at & 255, 0]);
+      }
+      pdf.add(4, '/Type/XRef/Size 4/W[1 4 1]/Root 1 0 R', rows.takeBytes());
+      if (size > 2 << 20) return expectLater(pdf.open(), _refuses('too large'));
+      expect(await (await pdf.open()).extract(0), hasLength(greaterThan(size)));
+    });
+  }
+
   test('refuses a page that grows too much when decompressed', () async {
     const int streams = 3;
     final _Pdf pdf = _Pdf()

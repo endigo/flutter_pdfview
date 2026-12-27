@@ -116,13 +116,13 @@ class PdfCrossReferences {
   }
 
   Future<PdfDict> _readSection(int start) async {
-    final (PdfDict, Map<int, int>)? table = await _parse(start, (Uint8List data) {
+    final (PdfDict, Map<int, int>, int)? table = await _parse(start, (Uint8List data) {
       final PdfSyntax syntax = PdfSyntax(data);
       return syntax.skipKeyword('xref') ? _parseTable(syntax) : null;
     });
     if (table == null) return _readStream(start);
-    final (PdfDict dict, Map<int, int> offsets) = table;
-    _count(offsets.length);
+    final (PdfDict dict, Map<int, int> offsets, int entries) = table;
+    _count(entries);
     // The table lists the objects of this stream as deleted, for old readers.
     if (dict['XRefStm'] case final int hybrid) await _readStream(hybrid);
     offsets.forEach((int number, int offset) => _offsets.putIfAbsent(number, () => offset));
@@ -134,7 +134,8 @@ class PdfCrossReferences {
     if (_entries > _maxObjects) throw const FormatException('Too many objects');
   }
 
-  static (PdfDict, Map<int, int>) _parseTable(PdfSyntax syntax) {
+  /// The trailer, the offsets, and how many entries it lists.
+  static (PdfDict, Map<int, int>, int) _parseTable(PdfSyntax syntax) {
     final Map<int, int> offsets = <int, int>{};
     int entries = 0;
     while (!syntax.skipKeyword('trailer')) {
@@ -165,7 +166,7 @@ class PdfCrossReferences {
     }
     final Object dict = syntax.readObject();
     if (dict is! PdfDict) throw const FormatException('The trailer is not a dictionary');
-    return (dict, offsets);
+    return (dict, offsets, entries);
   }
 
   Future<PdfDict> _readStream(int start) async {
@@ -330,9 +331,18 @@ class PdfCrossReferences {
   }
 
   /// Object [number], or null if there is none.
-  Future<PdfIndirectObject?> object(int number) async {
+  ///
+  /// Fails if it has more than [limit] bytes.
+  Future<PdfIndirectObject?> object(int number, {int? limit}) async {
+    void check(int size) {
+      if (limit != null && size > limit) throw FormatException('Object $number is too large');
+    }
+
+    check(sizeOf(number));
     if (_compressed[number] case (:final int stream, :final int index)) {
-      return (await _objectStream(stream)).object(number, index);
+      final PdfIndirectObject? object = (await _objectStream(stream)).object(number, index);
+      check(object?.bytes.length ?? 0);
+      return object;
     }
     final int start = _offsets[number] ?? -1;
     if (start < 0) return null;
@@ -344,14 +354,15 @@ class PdfCrossReferences {
   /// Requests objects [numbers], which are read later.
   void prefetch(Iterable<int> numbers) {
     for (final int number in numbers) {
+      if (_streams.containsKey(number)) continue;
       final int start = _offsets[number] ?? -1;
       if (start >= 0) _file.prefetch(start, _endOf(start));
     }
   }
 
   /// [value], or the object it refers to.
-  Future<Object?> resolve(Object? value) async =>
-      value is PdfReference ? (await object(value.number))?.value : value;
+  Future<Object?> resolve(Object? value, {int? limit}) async =>
+      value is PdfReference ? (await object(value.number, limit: limit))?.value : value;
 
   Future<_ObjectStream> _objectStream(int number) async {
     if (sizeOf(number) > _maxDecoded) {

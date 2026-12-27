@@ -145,16 +145,10 @@ Future<String?> _download(
 }
 
 /// What the server calls the version of the document it sent.
-String? _versionOf(HttpClientResponse response) {
-  String? single(String name) => switch (response.headers[name]) {
-    [final String value] => value,
-    _ => null,
-  };
-  return versionOf(
-    etag: single(HttpHeaders.etagHeader),
-    lastModified: single(HttpHeaders.lastModifiedHeader),
-  );
-}
+String? _versionOf(HttpClientResponse response) => versionOf(
+  etag: response.headers[HttpHeaders.etagHeader]?.join(', '),
+  lastModified: response.headers[HttpHeaders.lastModifiedHeader]?.join(', '),
+);
 
 /// A download in progress. What has not arrived yet comes from requests of its own.
 class _PartialFile implements PdfPartialFile {

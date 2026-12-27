@@ -26,6 +26,8 @@ class SlowDownload {
 ///
 /// A weak [etag] alone does not: it can stay the same for other bytes.
 String? versionOf({required String? etag, required String? lastModified}) {
-  if (etag != null && !etag.startsWith('W/')) return etag;
+  if (etag != null && _strongTag.hasMatch(etag)) return etag;
   return lastModified == null ? null : '$etag $lastModified';
 }
+
+final RegExp _strongTag = RegExp(r'^"[^"]*"$');
