@@ -8,3 +8,6 @@ code fits exactly. src/generated.rs reads the tables, and standard_font.rs
 converts the widths back to f32. Font programs and licenses are unchanged.
 For an exact standard font without a program advance, skip looking up
 the same width twice to stretch the glyph to its own width.
+
+Run `cargo test --release --locked -p hayro-font --lib` from the engine
+workspace to check every entry, including missing codes and WinAnsi fallback.

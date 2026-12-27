@@ -44,11 +44,11 @@ use std::sync::Arc;
 
 mod cid;
 mod generated;
-#[cfg(test)]
-mod table_tests;
 mod outline;
 mod program;
 mod standard_font;
+#[cfg(test)]
+mod table_tests;
 mod true_type;
 mod type1;
 mod type3;

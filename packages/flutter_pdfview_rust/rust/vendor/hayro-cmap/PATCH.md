@@ -9,3 +9,6 @@ To regenerate, install Python Brotli and run
 from the package root. The script verifies the unpacked bytes before writing.
 The original maps are from https://github.com/LaurenzV/cmap-resources/tree/hayro
 and covered by assets/LICENSE.txt.
+
+Run `cargo test --release --locked -p hayro-cmap --lib` from the engine
+workspace to check the original bundle's count, length, CRC and mappings.
