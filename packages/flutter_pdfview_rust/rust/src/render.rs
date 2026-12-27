@@ -346,7 +346,9 @@ mod worker {
                         let index = tile.index;
                         let result = local.draw(&pdf, tile, out, |scan| match scan {
                             Some(scan) => scans.restore(slot, index, &pdf, scan),
-                            None => scans.clear(slot),
+                            // Text pages share the primary font cache. Keep the
+                            // opposite page's scan for a turn back to its cover.
+                            None => scans.clear(index % 2),
                         });
                         if let Some(scan) = &mut local.scan {
                             scans.retain(slot, index, order, scan);
