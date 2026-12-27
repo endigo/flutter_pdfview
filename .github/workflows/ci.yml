@@ -494,11 +494,12 @@ jobs:
         shard: ['1/2', '2/2']
     steps:
       - uses: actions/checkout@v4
-      - name: Start booting an iPhone simulator
-        run: bash scripts/run_ios_simulator_boot.sh start "$RUNNER_TEMP/ios-sim"
+      # The process timeout tests measure wall time. Run them alone before boot.
       - name: Test the CI scripts
         if: matrix.shard == '1/2'
         run: python3 -B -m unittest discover -s scripts/tests -v
+      - name: Start booting an iPhone simulator
+        run: bash scripts/run_ios_simulator_boot.sh start "$RUNNER_TEMP/ios-sim"
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
