@@ -4,6 +4,10 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter_test/flutter_test.dart';
 
+/// How long to wait for a viewer: the first document after a simulator starts can
+/// take half a minute on a busy Mac.
+const Duration viewerTimeout = Duration(seconds: 60);
+
 /// PDFKit finishes layout on the next run loop. The Flutter viewer settles
 /// zoom after 150 ms. Neither is tracked by pumpAndSettle.
 Future<void> settleViewer(

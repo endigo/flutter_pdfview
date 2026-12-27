@@ -59,7 +59,7 @@ void main() {
         ),
       ),
     );
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (!rendered) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'nothing was rendered');
       await tester.pump(const Duration(milliseconds: 50));

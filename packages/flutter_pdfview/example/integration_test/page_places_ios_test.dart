@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'pdfkit_menu.dart';
+import 'viewer_frames.dart';
 
 /// Which opt-in engine the example was built with; see text_layer_test.dart.
 const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'pdfkit');
@@ -177,7 +178,7 @@ class Viewer {
   }
 
   Future<void> waitFor(bool Function() isDone) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (!isDone()) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'it never happened');
       await tester.pump(const Duration(milliseconds: 50));
@@ -193,7 +194,7 @@ class Viewer {
   /// Runs [check] on pictures of the viewer until it passes: PDFKit draws in the
   /// background, for seconds on a busy Mac.
   Future<T> onceDrawn<T>(Future<T> Function(Picture picture) check) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (true) {
       await settle();
       final Picture picture = await capture();

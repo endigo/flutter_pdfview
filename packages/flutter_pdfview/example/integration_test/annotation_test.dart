@@ -159,7 +159,7 @@ void main() {
         ),
       ),
     );
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (!rendered) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'nothing was rendered');
       await tester.pump(const Duration(milliseconds: 50));
@@ -178,10 +178,10 @@ void main() {
     return shot;
   }
 
-  /// Screenshots until [ready], for up to 30 seconds: the first pages after the
+  /// Screenshots until [ready], for up to [viewerTimeout]: the first pages after the
   /// app starts can take long to draw on a slow device.
   Future<Shot> screenshotWhen(WidgetTester tester, bool Function(Shot shot) ready) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     Shot shot = await screenshot();
     while (!ready(shot) && DateTime.now().isBefore(deadline)) {
       await settleViewer(tester);

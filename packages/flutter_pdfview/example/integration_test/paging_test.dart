@@ -12,6 +12,8 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'viewer_frames.dart';
+
 /// Which opt-in engine the example was built with; see text_layer_test.dart.
 const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
 
@@ -34,7 +36,7 @@ void main() {
       ),
     );
     Future<void> until(bool Function() condition) async {
-      final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+      final DateTime deadline = DateTime.now().add(viewerTimeout);
       while (!condition() && DateTime.now().isBefore(deadline)) {
         await tester.pump(const Duration(milliseconds: 50));
       }

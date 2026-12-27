@@ -65,7 +65,7 @@ void main() {
     Future<bool> Function() condition, {
     String Function()? reason,
   }) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (!await condition()) {
       if (DateTime.now().isAfter(deadline)) fail(reason?.call() ?? 'timed out');
       await tester.pump(const Duration(milliseconds: 50));
