@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -48,15 +49,17 @@ class PdfCrossReferences {
     return references;
   }
 
-  static const int _maxObjects = 2000000;
+  static const int _maxObjects = 500000;
   static const int _maxSections = 256;
-  static const int _maxDecoded = 64 << 20;
+  static const int _maxDecoded = 16 << 20;
+  static const int _maxCachedStreams = 32 << 20;
 
   final BlockReader _file;
 
   /// Where objects start, or -1 for those in [_compressed] and deleted ones.
   final Map<int, int> _offsets = <int, int>{};
   final Map<int, ({int stream, int index})> _compressed = <int, ({int stream, int index})>{};
+  int _entries = 0;
 
   /// Where something starts in the file, in order.
   late final List<int> _starts;
@@ -64,8 +67,10 @@ class PdfCrossReferences {
   /// The dictionary at the end of the file.
   late final PdfDict trailer;
 
-  final LinkedHashMap<int, Future<_ObjectStream>> _streams =
-      LinkedHashMap<int, Future<_ObjectStream>>();
+  final LinkedHashMap<int, _ObjectStream> _streams = LinkedHashMap<int, _ObjectStream>();
+
+  /// Object streams are read one after the other, as they can grow a lot.
+  Future<void> _lastStream = Future<void>.value();
 
   /// The highest object number.
   int get maxNumber => _offsets.keys.fold(0, math.max);
@@ -117,10 +122,16 @@ class PdfCrossReferences {
     });
     if (table == null) return _readStream(start);
     final (PdfDict dict, Map<int, int> offsets) = table;
+    _count(offsets.length);
     // The table lists the objects of this stream as deleted, for old readers.
     if (dict['XRefStm'] case final int hybrid) await _readStream(hybrid);
     offsets.forEach((int number, int offset) => _offsets.putIfAbsent(number, () => offset));
     return dict;
+  }
+
+  void _count(int entries) {
+    _entries += entries;
+    if (_entries > _maxObjects) throw const FormatException('Too many objects');
   }
 
   static (PdfDict, Map<int, int>) _parseTable(PdfSyntax syntax) {
@@ -128,7 +139,9 @@ class PdfCrossReferences {
     while (!syntax.skipKeyword('trailer')) {
       final int first = syntax.readInteger();
       final int count = syntax.readInteger();
-      if (count > _maxObjects) throw const FormatException('Too many objects');
+      if (count < 0 || offsets.length + count > _maxObjects) {
+        throw const FormatException('Too many objects');
+      }
       syntax.skipSpace();
       final Uint8List data = syntax.data;
       final int start = syntax.position;
@@ -168,7 +181,8 @@ class PdfCrossReferences {
         size > _maxObjects ||
         widths is! List<Object> ||
         widths.length < 3 ||
-        widths.any((Object width) => width is! int || width > 7)) {
+        widths.any((Object width) => width is! int || width < 0 || width > 6) ||
+        widths.every((Object width) => width == 0)) {
       throw const FormatException('The cross-reference stream is not valid');
     }
     final int from = start + object.streamStart!;
@@ -192,8 +206,12 @@ class PdfCrossReferences {
       _ => <Object>[0, size],
     };
     for (int range = 0; range + 1 < ranges.length; range += 2) {
-      final int first = ranges[range] as int;
-      final int count = ranges[range + 1] as int;
+      final Object first = ranges[range];
+      final Object count = ranges[range + 1];
+      if (first is! int || count is! int || first < 0 || count < 0) {
+        throw const FormatException('The cross-reference stream is not valid');
+      }
+      _count(count);
       if (at + count * row > data.length) {
         throw const FormatException('Cross-references are missing');
       }
@@ -287,6 +305,9 @@ class PdfCrossReferences {
     return toUp <= toCorner ? up : corner;
   }
 
+  /// The object stream that object [number] is in, if any.
+  int? streamOf(int number) => _compressed[number]?.stream;
+
   /// How many bytes object [number] takes in the file: none in an object stream.
   int sizeOf(int number) {
     final int start = _offsets[number] ?? -1;
@@ -323,11 +344,28 @@ class PdfCrossReferences {
   Future<Object?> resolve(Object? value) async =>
       value is PdfReference ? (await object(value.number))?.value : value;
 
-  Future<_ObjectStream> _objectStream(int number) {
-    final Future<_ObjectStream> stream = _streams.remove(number) ?? _readObjectStream(number);
-    _streams[number] = stream;
-    if (_streams.length > 16) _streams.remove(_streams.keys.first);
-    return stream;
+  Future<_ObjectStream> _objectStream(int number) async {
+    final int start = _offsets[number] ?? -1;
+    if (start < 0 || sizeOf(number) > _maxDecoded) {
+      throw const FormatException('Not an object stream');
+    }
+    // The requests need not wait for each other.
+    if (!_streams.containsKey(number)) _file.read(start, _endOf(start)).ignore();
+    final Future<void> previous = _lastStream;
+    final Completer<void> done = Completer<void>();
+    _lastStream = done.future;
+    try {
+      await previous;
+      final _ObjectStream stream = _streams.remove(number) ?? await _readObjectStream(number);
+      _streams[number] = stream;
+      int size = _streams.values.fold(0, (int sum, _ObjectStream each) => sum + each.size);
+      while (size > _maxCachedStreams && _streams.length > 1) {
+        size -= _streams.remove(_streams.keys.first)!.size;
+      }
+      return stream;
+    } finally {
+      done.complete();
+    }
   }
 
   Future<_ObjectStream> _readObjectStream(int number) async {
@@ -366,6 +404,10 @@ class _ObjectStream {
 
   final Uint8List _data;
   final int _first;
+
+  /// How many bytes it has.
+  int get size => _data.length;
+
   final List<int> _numbers = <int>[];
   final List<int> _offsets = <int>[];
 

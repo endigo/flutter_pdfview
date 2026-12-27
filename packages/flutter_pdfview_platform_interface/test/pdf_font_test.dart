@@ -55,6 +55,35 @@ void main() {
     await expectLater(PdfFont.network(url, scripts: thai).load(), throwsA(isA<HttpException>()));
   });
 
+  test('stops downloading what is too large for a font', () async {
+    final HttpServer server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((HttpRequest request) async {
+      final HttpResponse response = request.response;
+      try {
+        await response.addStream(
+          Stream<List<int>>.fromIterable(
+            Iterable<List<int>>.generate(80, (_) => Uint8List(1 << 20)),
+          ),
+        );
+        await response.close();
+      } on IOException {
+        // The client stopped.
+      }
+    });
+    final Uri url = Uri.parse('http://127.0.0.1:${server.port}/a.ttf');
+    await expectLater(
+      PdfFont.network(url, scripts: thai).load(),
+      throwsA(
+        isA<HttpException>().having(
+          (HttpException e) => e.message,
+          'message',
+          contains('too large'),
+        ),
+      ),
+    );
+  });
+
   test('the engine relies on the order of the scripts', () {
     expect(PdfScript.values.map((PdfScript script) => script.name), <String>[
       'latin',

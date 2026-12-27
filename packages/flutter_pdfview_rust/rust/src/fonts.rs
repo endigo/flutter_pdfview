@@ -656,6 +656,8 @@ mod system {
             &[
                 "/system/fonts/NotoSansDevanagari-Regular.otf",
                 "/system/fonts/NotoSansDevanagari-Regular.ttf",
+                // Since Android 12.
+                "/system/fonts/NotoSansDevanagari-VF.ttf",
                 "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
             ],
             0,

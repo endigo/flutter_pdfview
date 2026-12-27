@@ -108,11 +108,13 @@ Future<String?> _download(
         ? response.contentLength
         : null;
     Stream<List<int>> data = idleTimeout == null ? response : response.timeout(idleTimeout);
-    final SlowDownload? slow = onPartial == null || total == null || status != HttpStatus.ok
+    final String? version = _versionOf(response);
+    final SlowDownload? slow =
+        onPartial == null || total == null || version == null || status != HttpStatus.ok
         ? null
         : SlowDownload(
             total,
-            () => onPartial(_PartialFile(client, url, headers, file, total, _versionOf(response))),
+            () => onPartial(_PartialFile(client, url, headers, file, total, version)),
           );
     if (onProgress != null || slow != null) {
       int received = 0;
@@ -137,14 +139,16 @@ Future<String?> _download(
     await deleteDownloadedFile(file.path);
     rethrow;
   } finally {
-    client.close();
+    // Also ends requests for parts.
+    client.close(force: true);
   }
 }
 
 /// What the server calls the version of the document it sent.
-String? _versionOf(HttpClientResponse response) =>
-    response.headers.value(HttpHeaders.etagHeader) ??
-    response.headers.value(HttpHeaders.lastModifiedHeader);
+String? _versionOf(HttpClientResponse response) => versionOf(
+  etag: response.headers.value(HttpHeaders.etagHeader),
+  lastModified: response.headers.value(HttpHeaders.lastModifiedHeader),
+);
 
 /// A download in progress. What has not arrived yet comes from requests of its own.
 class _PartialFile implements PdfPartialFile {
@@ -154,7 +158,9 @@ class _PartialFile implements PdfPartialFile {
   final Uri _url;
   final Map<String, String>? _headers;
   final File _file;
-  final String? _version;
+  final String _version;
+
+  static const Duration _patience = Duration(seconds: 30);
 
   /// Whether the server does not send parts of this document.
   bool _isRefused = false;
@@ -174,12 +180,18 @@ class _PartialFile implements PdfPartialFile {
       }
     }
     if (_isRefused) throw const HttpException('The server does not send parts');
-    final HttpClientRequest request = await _client.getUrl(_url);
+    final HttpClientRequest request = await _client.getUrl(_url).timeout(_patience);
     _headers?.forEach(request.headers.set);
     request.headers
       ..set(HttpHeaders.rangeHeader, 'bytes=$start-${end - 1}')
       ..set(HttpHeaders.acceptEncodingHeader, 'identity');
-    final HttpClientResponse response = await request.close();
+    final HttpClientResponse response = await request.close().timeout(
+      _patience,
+      onTimeout: () {
+        request.abort();
+        throw const HttpException('The server does not answer');
+      },
+    );
     if (response.statusCode != HttpStatus.partialContent ||
         response.headers.value(HttpHeaders.contentRangeHeader) !=
             'bytes $start-${end - 1}/$length' ||
@@ -190,7 +202,7 @@ class _PartialFile implements PdfPartialFile {
     }
     final Uint8List bytes = Uint8List(end - start);
     int received = 0;
-    await for (final List<int> chunk in response.timeout(const Duration(seconds: 30))) {
+    await for (final List<int> chunk in response.timeout(_patience)) {
       if (received + chunk.length > bytes.length) throw const HttpException('Too many bytes');
       bytes.setAll(received, chunk);
       received += chunk.length;

@@ -52,7 +52,7 @@ class BlockReader {
   }
 
   Future<Uint8List> _block(int block) {
-    final Completer<Uint8List> found = _blocks.remove(block) ?? _request(block);
+    final Completer<Uint8List> found = _blocks.remove(block) ?? _missing[block] ?? _request(block);
     _blocks[block] = found;
     while (_blocks.length > _maxBlocks) {
       _blocks.remove(_blocks.keys.first);

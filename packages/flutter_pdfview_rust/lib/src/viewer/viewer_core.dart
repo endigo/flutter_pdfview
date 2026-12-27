@@ -192,6 +192,8 @@ class ViewerCore {
     }
     if (document.whole case final PdfEngineDocument whole) {
       _stopGrowing();
+      // Only the complete file has everything that some pages show, such as form fields.
+      renderer.redraw();
       // Links between pages work only now.
       content
         ..detach()
@@ -199,6 +201,8 @@ class ViewerCore {
       _fonts = DocumentFonts(whole, onChanged: _onFontsChanged);
     } else if (document.failure case final String message) {
       _stopGrowing();
+      // Set first, so that a callback can already reload.
+      _isUnreadable = true;
       _onFailed(message, null);
     }
     _scheduleUpdate();

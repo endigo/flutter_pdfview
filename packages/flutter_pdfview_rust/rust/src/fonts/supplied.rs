@@ -51,7 +51,13 @@ pub(crate) fn offered() -> u32 {
 
 /// Records that text in `script` has no font.
 pub(crate) fn note_missing(script: Script) {
-    MISSING.set(MISSING.get() | bit(script));
+    let offered = users_of(script) & offered();
+    let missing = if offered & bit(script) == 0 && offered != 0 {
+        offered
+    } else {
+        bit(script)
+    };
+    MISSING.set(MISSING.get() | missing);
 }
 
 /// Runs `run` and returns the scripts that it found no font for.
@@ -132,13 +138,15 @@ const FIRST_ID: u16 = 1 << 15;
 
 pub(super) fn candidates(script: Script) -> Vec<FaceId> {
     let fonts = supplied();
-    let with_script = fonts
-        .iter()
-        .enumerate()
-        .filter(|(_, font)| font.scripts & bit(script) != 0);
-    with_script
-        .map(|(i, _)| FaceId(FIRST_ID + i as u16))
-        .collect()
+    let with = |scripts: u32, but: u32| {
+        fonts
+            .iter()
+            .enumerate()
+            .filter(move |(_, font)| font.scripts & scripts != 0 && font.scripts & but == 0)
+            .map(|(i, _)| FaceId(FIRST_ID + i as u16))
+    };
+    let own = bit(script);
+    with(own, 0).chain(with(users_of(script), own)).collect()
 }
 
 pub(super) fn load(id: FaceId) -> Option<Face> {
@@ -264,6 +272,16 @@ pub(super) mod tests {
         }
         assert_eq!(fpv_refresh_fonts(field), ERR_ARGUMENT);
         SYSTEM_FACES_HIDDEN.set(false);
+    }
+
+    #[test]
+    fn han_characters_take_the_font_of_another_script() {
+        let traditional = bit(Script::Traditional);
+        assert_eq!(add(squares("繁體"), traditional), Ok(traditional));
+        let simplified = candidates(Script::Simplified);
+        let id = candidates(Script::Traditional)[0];
+        assert!(simplified.contains(&id));
+        assert!(!candidates(Script::Korean).contains(&id));
     }
 
     #[test]

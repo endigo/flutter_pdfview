@@ -55,6 +55,7 @@ Future<void> hybridMain(StreamChannel<dynamic> channel) async {
     final HttpResponse response = request.response
       ..headers.set('access-control-allow-origin', '*');
     final String? range = request.headers.value('range');
+    if (range == 'bytes=300000-300099') return;
     if (range != null) {
       ranges.add(range);
       final List<int> ends = range.split('=').last.split('-').map(int.parse).toList();
@@ -165,8 +166,11 @@ void main() {
     ];
     expect(await file.read(600000, 600100), expected(600000, 600100));
     expect(await file.read(900, 1100), expected(900, 1100));
+    final Future<void> stalled = expectLater(file.read(300000, 300100), throwsA(anything));
+    await pumpEventQueue();
     server.sink.add('rest');
     final String path = (await download.path)!;
+    await stalled;
     expect(await file.read(650000, 650100), expected(650000, 650100));
     await messages.moveNext();
     expect(messages.current, <String>['bytes=600000-600099']);

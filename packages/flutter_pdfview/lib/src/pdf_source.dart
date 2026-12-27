@@ -193,7 +193,8 @@ final class NetworkPdfSource extends PdfSource {
   ///
   /// Only for viewers drawn by the Rust engine: the web, the desktop, and Android
   /// and iOS with `flutter_pdfview_android_rust` or `flutter_pdfview_ios_rust`.
-  /// The server has to answer range requests with status 206. Everywhere else, and
+  /// The server has to answer range requests with status 206, and to send an
+  /// `ETag` or `Last-Modified` header. Everywhere else, and
   /// for an encrypted or damaged document, it opens once it is downloaded.
   final bool progressive;
 

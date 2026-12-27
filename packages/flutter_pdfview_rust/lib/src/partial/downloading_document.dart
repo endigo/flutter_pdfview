@@ -41,7 +41,8 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
   static const int _maxConcurrent = 2;
   static const int _maxOpen = 8;
 
-  final PdfPageExtractor _pages;
+  /// Null once nothing more is taken out of the file. It holds on to what was read.
+  PdfPageExtractor? _pages;
   final PdfEngine _engine;
   final PdfEngine Function() _createEngine;
 
@@ -90,7 +91,7 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
   }
 
   void _loadWanted() {
-    if (filePath != null || _closed) return;
+    if (_pages == null || _closed) return;
     for (final int page in _wanted) {
       if (_loading.length >= _maxConcurrent) return;
       if (_isMissing(page)) unawaited(_load(page));
@@ -102,7 +103,7 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
       !_open.containsKey(page) && !_failed.contains(page) && !_loading.contains(page);
 
   Future<PdfEngineDocument> _extract(int page) async {
-    final PdfEngineDocument document = await _engine.open(await _pages.extract(page));
+    final PdfEngineDocument document = await _engine.open(await _pages!.extract(page));
     if (document.pageSizes.length == 1) return document;
     closeUnused(document);
     throw const FormatException('The page cannot be shown alone');
@@ -152,6 +153,7 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
   void complete(String filePath) {
     if (_closed || this.filePath != null) return;
     this.filePath = filePath;
+    _pages = null;
     unawaited(_openWhole(filePath));
   }
 
@@ -229,6 +231,7 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _pages = null;
     _change.complete();
     _closePages();
     await whole?.close();

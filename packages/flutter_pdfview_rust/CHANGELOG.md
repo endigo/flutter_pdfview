@@ -6,6 +6,7 @@ For `flutter_pdfview` 2.10.0.
   system has a font for
 - Pages of a document show while it is still downloading, for `PdfSource.network` with `progressive`
 - Hindi and Thai in form fields and notes are shaped correctly
+- **Android**: Hindi in form fields and notes finds the font of Android 12 and later
 - **iOS**: Chinese text whose font is not in the PDF shows all of its characters
 - Uses version 0.5.0 of the engine library, which the next build downloads
 

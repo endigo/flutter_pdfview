@@ -29,7 +29,7 @@ void main() {
     addTearDown(() => server.close(force: true));
 
     Future<void> answer(HttpRequest request) async {
-      final HttpResponse response = request.response;
+      final HttpResponse response = request.response..headers.set('etag', '"1"');
       final RegExpMatch? range = RegExp(
         r'^bytes=(\d+)-(\d+)$',
       ).firstMatch(request.headers.value('range') ?? '');

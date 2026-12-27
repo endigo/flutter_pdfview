@@ -50,7 +50,10 @@ test with a 20 MB scan at 500 KB per second, the first page showed after about 3
 
 It works where the [Rust engine](/platforms/web-desktop/) draws the pages: on the web and desktop, and on
 phones with `flutter_pdfview_android_rust` or `flutter_pdfview_ios_rust`. The server has to support range
-requests (status 206), as most file servers and storage services do. In all other cases, and for
+requests (status 206) and send an `ETag` or `Last-Modified` header, as most file servers and storage
+services do. The header shows that all parts belong to the same version of the file. A browser hides it
+for a server on another origin, unless that server lists it in `Access-Control-Expose-Headers`; a file
+that is replaced during the download could then show a wrong page until the download is complete. In all other cases, and for
 encrypted or damaged documents, the document opens once it is downloaded, as without the option.
 
 - It is off by default because it sends more requests to your server, and downloads some parts twice.

@@ -145,7 +145,7 @@ jobs:
             title="$VERSION"
             latest=true
           fi
-          if [[ "$VERSION" == *-* ]]; then
+          if [[ "${VERSION%%+*}" == *-* ]]; then
             latest=false
             prerelease=true
           fi

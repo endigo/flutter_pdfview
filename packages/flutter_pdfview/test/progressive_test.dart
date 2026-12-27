@@ -79,12 +79,15 @@ void main() {
   late String partVersion;
   late bool sendsParts;
   late bool breaks;
+  late bool stalls;
+  late String? version;
   final List<Object> errors = <Object>[];
 
   Future<void> answer(HttpRequest request) async {
     final HttpResponse response = request.response;
     final String? range = request.headers.value('range');
     if (range != null) ranges.add(range);
+    if (range != null && stalls) return;
     if (range != null && sendsParts) {
       final RegExpMatch match = RegExp(r'^bytes=(\d+)-(\d+)$').firstMatch(range)!;
       final int start = int.parse(match[1]!);
@@ -97,8 +100,8 @@ void main() {
         ..add(_document.sublist(start, end));
       return response.close();
     }
+    if (version case final String version) response.headers.set('etag', version);
     response
-      ..headers.set('etag', '"1"')
       ..contentLength = _document.length
       ..bufferOutput = false;
     try {
@@ -127,7 +130,8 @@ void main() {
     rest = Completer<void>();
     partVersion = '"1"';
     sendsParts = true;
-    breaks = false;
+    breaks = stalls = false;
+    version = '"1"';
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((HttpRequest request) => unawaited(answer(request)));
   });
@@ -219,6 +223,35 @@ void main() {
       );
     }
     expect(ranges, hasLength(1), reason: 'the server is not asked again');
+  });
+
+  for (final String? unclear in <String?>[null, 'W/"1"']) {
+    testWidgets('waits if the versions of a document look the same: $unclear', (
+      WidgetTester tester,
+    ) async {
+      version = unclear;
+      await show(tester);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 700)));
+      expect(platform.opened, isEmpty);
+      rest.complete();
+      await wait(tester, () => shows('complete'));
+    });
+  }
+
+  testWidgets('stops waiting for parts once the download is complete', (WidgetTester tester) async {
+    stalls = true;
+    await show(tester);
+    await wait(tester, () => platform.opened.isNotEmpty);
+    Object? failure;
+    unawaited(
+      platform.opened.single.file
+          .read(500000, 500010)
+          .then<void>((_) {}, onError: (Object error) => failure = error),
+    );
+    await wait(tester, () => ranges.isNotEmpty);
+    expect(failure, isNull);
+    rest.complete();
+    await wait(tester, () => failure != null);
   });
 
   testWidgets('gives up on a server that sends everything', (WidgetTester tester) async {

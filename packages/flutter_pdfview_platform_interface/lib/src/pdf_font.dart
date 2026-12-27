@@ -70,7 +70,11 @@ final class PdfFont {
   /// On the web, the server must allow the origin of the app (CORS). The browser
   /// can cache the file, while other platforms download it once per run.
   PdfFont.network(Uri url, {required Set<PdfScript> scripts, Map<String, String>? headers})
-    : this._((url, headers?.toString()), () => downloadFont(url, headers), scripts);
+    : this._(
+        (url, headers?.toString()),
+        () => downloadFont(url, headers, maxBytes: 64 << 20, limit: const Duration(minutes: 5)),
+        scripts,
+      );
 
   PdfFont._(this._source, this.load, Set<PdfScript> scripts)
     : scripts = Set<PdfScript>.unmodifiable(scripts) {

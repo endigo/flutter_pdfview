@@ -31,7 +31,8 @@ def notes(package: str, version: str, changelog: str) -> str:
     if not changes:
         raise ValueError(f"The changelog of {package} has no entry for {version}")
     changes = absolute_links(changes, package, version)
-    constraint = version if "-" in version else f"^{version}"
+    is_prerelease = "-" in version.partition("+")[0]
+    constraint = version if is_prerelease else f"^{version}"
     return f"{changes}\n\n```yaml\ndependencies:\n  {package}: {constraint}\n```\n"
 
 

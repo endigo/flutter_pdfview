@@ -14,6 +14,7 @@ without a font in the PDF. Both with the Rust engine.
   downloaded. See [Download progress and caching](README.md#download-progress-and-caching)
 - **Rust engine**: Hindi and Thai in form fields and notes are written correctly, with joined letters and
   marks in their places
+- **Rust engine on Android**: Hindi in form fields and notes shows on Android 12 and later, instead of boxes
 - **Rust engine on iOS**: Chinese text whose font is not in the PDF shows all of its characters
 
 ## 2.9.0

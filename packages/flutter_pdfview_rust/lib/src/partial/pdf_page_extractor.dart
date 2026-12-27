@@ -68,16 +68,25 @@ class PdfPageExtractor {
     if (_layers case final Object layers) links.addAll(layers);
 
     final Set<int> seen = <int>{page.number};
-    int size = 0;
+    final Set<int> streams = <int>{};
+    int size = page.bytes.length;
+    void add(int bytes) {
+      size += bytes;
+      if (size > _maxPageBytes) throw const FormatException('The page is too large');
+    }
+
     while (links.isNotEmpty) {
       final List<(int, bool)> next = links.take(seen);
-      size += next.fold(0, (int sum, (int, bool) link) => sum + _objects.sizeOf(link.$1));
-      if (size > _maxPageBytes) throw const FormatException('The page is too large');
+      for (final (int number, _) in next) {
+        final int? stream = _objects.streamOf(number);
+        if (stream == null || streams.add(stream)) add(_objects.sizeOf(stream ?? number));
+      }
       final List<PdfIndirectObject?> found = await Future.wait(<Future<PdfIndirectObject?>>[
         for (final (int number, _) in next) _objects.object(number),
       ]);
       for (final (int i, PdfIndirectObject? object) in found.indexed) {
         if (object == null || _isStructure(object.value)) continue;
+        if (_objects.streamOf(object.number) != null) add(object.bytes.length);
         objects[object.number] = object;
         next[i].$2 ? links.addAnnotation(object.value) : links.addAll(object.value);
       }

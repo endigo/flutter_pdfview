@@ -24,12 +24,16 @@ class DocumentFonts {
 
   final Set<PdfFont> _tried = <PdfFont>{};
   final Set<PdfFont> _loading = <PdfFont>{};
+  Future<void> _lastRefresh = Future<void>.value();
   Completer<void>? _done;
   Future<void>? _ready;
   bool _closed = false;
 
   static const Duration _patience = Duration(seconds: 10);
   static const Duration _loadLimit = Duration(minutes: 5);
+
+  /// The engine takes no larger ones.
+  static const int _maxFontBytes = 64 << 20;
 
   /// Loads in progress, which documents share.
   static final Map<PdfFont, Future<void>> _additions = <PdfFont, Future<void>>{};
@@ -71,7 +75,7 @@ class DocumentFonts {
     try {
       await (_additions[font] ??= _add(font, document));
       if (_closed) return;
-      await document.refreshFonts();
+      await _refresh(document);
       if (!_closed) onChanged?.call();
     } on Object catch (error) {
       if (!_closed) debugPrint('flutter_pdfview: $font is not used: $error');
@@ -81,9 +85,23 @@ class DocumentFonts {
     }
   }
 
+  /// One after the other: the last one to finish decides how the document looks.
+  Future<void> _refresh(PdfFontDocument document) async {
+    final Future<void> previous = _lastRefresh;
+    final Completer<void> done = Completer<void>();
+    _lastRefresh = done.future;
+    try {
+      await previous;
+      if (!_closed) await document.refreshFonts();
+    } finally {
+      done.complete();
+    }
+  }
+
   static Future<void> _add(PdfFont font, PdfFontDocument document) async {
     try {
-      final Uint8List bytes = await font.load().timeout(_loadLimit);
+      final Uint8List bytes = await Future<Uint8List>.sync(font.load).timeout(_loadLimit);
+      if (bytes.length > _maxFontBytes) throw const FormatException('The font is too large');
       await document.addFont(bytes, font.bits);
     } finally {
       unawaited(_additions.remove(font));

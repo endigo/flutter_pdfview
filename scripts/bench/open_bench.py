@@ -1,4 +1,4 @@
-"""Time paired ABI 4 file opens after make_large.py, with no page draws."""
+"""Time paired ABI 5 file opens after make_large.py, with no page draws."""
 
 import ctypes as ffi
 import statistics
@@ -19,7 +19,7 @@ def main():
     libraries = {}
     for name in sys.argv[1:]:
         lib = engine(Path(name))
-        assert lib.fpv_abi_version() == 4
+        assert lib.fpv_abi_version() == 5
         lib.fpv_open_path.argtypes = lib.fpv_open.argtypes + [ffi.c_char_p, ffi.c_size_t, ffi.c_uint32]
         libraries[name] = lib
     for path in [root / "plain200.pdf", root / "large/text.pdf", root / "large/scan800.pdf"]:

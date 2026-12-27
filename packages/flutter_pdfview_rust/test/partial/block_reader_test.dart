@@ -49,6 +49,15 @@ void main() {
     await check(0, block * 3);
   });
 
+  test('answers everyone when more is asked for than it keeps', () async {
+    const int count = 600;
+    reader = BlockReader(file = MemoryFile(Uint8List(block * count)));
+    await Future.wait(<Future<void>>[
+      for (int i = 0; i < count; i++) check(block * i, block * i + 1),
+      check(0, 1),
+    ]).timeout(const Duration(seconds: 5));
+  });
+
   test('rejects what is outside of the file', () async {
     for (final (int start, int end) in <(int, int)>[(-1, 5), (5, 5), (0, file.length + 1)]) {
       await expectLater(reader.read(start, end), throwsFormatException);

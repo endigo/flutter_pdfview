@@ -21,3 +21,7 @@ class SlowDownload {
     _onSlow();
   }
 }
+
+/// What tells two versions of a document with the same length apart, if anything does.
+String? versionOf({required String? etag, required String? lastModified}) =>
+    etag == null || etag.startsWith('W/') ? lastModified : etag;

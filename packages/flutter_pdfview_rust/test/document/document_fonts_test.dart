@@ -27,6 +27,23 @@ class _Font {
   void fail() => loads.last.completeError(Exception('offline'));
 }
 
+/// A document whose refreshes the test ends.
+class _SlowDocument extends Fake implements PdfEngineDocument, PdfFontDocument {
+  final List<Completer<void>> refreshes = <Completer<void>>[];
+
+  @override
+  int get missingFonts => PdfScript.thai.bit | PdfScript.greek.bit;
+
+  @override
+  Future<void> addFont(Uint8List bytes, int scripts) async {}
+
+  @override
+  Future<void> refreshFonts() {
+    refreshes.add(Completer<void>());
+    return refreshes.last.future;
+  }
+}
+
 const PdfPageRenderParams _page = PdfPageRenderParams(
   pageIndex: 0,
   scale: 1,
@@ -123,6 +140,48 @@ void main() {
     expect(a.fontRefreshes, 0);
     expect(b.missingFonts, 0);
     expect(messages, isEmpty);
+  });
+
+  test('fonts that arrive together are used one after the other', () async {
+    final _Font thai = _Font(<PdfScript>{PdfScript.thai});
+    final _Font greek = _Font(<PdfScript>{PdfScript.greek});
+    int changes = 0;
+    final _SlowDocument document = _SlowDocument();
+    DocumentFonts(document, onChanged: () => changes++);
+    thai.arrive();
+    greek.arrive();
+    await pumpEventQueue();
+    expect(document.refreshes, hasLength(1));
+    document.refreshes.first.completeError(Exception('busy'));
+    await pumpEventQueue();
+    expect(document.refreshes, hasLength(2));
+    document.refreshes.last.complete();
+    await pumpEventQueue();
+    expect(changes, 1);
+  });
+
+  test('a loader that throws at once is tried again by the next document', () async {
+    int loads = 0;
+    PdfFonts.register(
+      PdfFont(() {
+        loads++;
+        throw StateError('no such font');
+      }, scripts: <PdfScript>{PdfScript.thai}),
+    );
+    for (int i = 1; i <= 2; i++) {
+      DocumentFonts(await open(<PdfScript>{PdfScript.thai}));
+      await pumpEventQueue();
+      expect(loads, i);
+    }
+  });
+
+  test('a font that is too large never reaches the engine', () async {
+    final _Font thai = _Font(<PdfScript>{PdfScript.thai});
+    DocumentFonts(await open(<PdfScript>{PdfScript.thai}));
+    thai.loads.single.complete(Uint8List((64 << 20) + 1));
+    await pumpEventQueue();
+    expect(engine.addedFonts, isEmpty);
+    expect(messages.single, contains('too large'));
   });
 
   test('a page without a viewer waits for its fonts', () async {

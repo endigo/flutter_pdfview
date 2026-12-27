@@ -40,6 +40,9 @@ class ReleaseNotesTest(unittest.TestCase):
             notes("some_package", "2.1.0-beta.1", CHANGELOG),
         )
 
+    def test_build_metadata_makes_no_prerelease(self):
+        self.assertIn("^2.0.0+build-1\n", notes("a", "2.0.0+build-1", "## 2.0.0+build-1\n\n- A\n"))
+
     def test_relative_links_point_at_the_released_files(self):
         base = "https://github.com/endigo/flutter_pdfview/blob"
         self.assertEqual(

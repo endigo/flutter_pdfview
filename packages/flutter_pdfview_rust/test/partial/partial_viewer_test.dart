@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui show Image;
 import 'dart:ui' show Offset, Size;
 
 import 'package:flutter/widgets.dart' show ChangeNotifier, SizedBox;
@@ -126,10 +128,24 @@ void main() {
       ..grow();
     await tester.pumpAndSettle();
     expect(download.document.tasks, hasLength(before + 1));
+  });
+
+  testWidgets('draws from the complete file, and shows the old page until then', (
+    WidgetTester tester,
+  ) async {
+    await show(tester);
+    final int before = download.document.tasks.length;
+    final ui.Image old = viewer.decoder.images.single;
+    final Completer<void> gate = viewer.engine.renderGate = Completer<void>();
     download.finish();
-    await tester.pumpAndSettle();
-    expect(drawn(), <int>{0});
+    await tester.pump(const Duration(milliseconds: 100));
     expect(download.document.tasks, hasLength(before + 1));
+    expect(old.debugDisposed, isFalse);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(download.document.tasks, hasLength(before + 1));
+    expect(viewer.decoder.images, hasLength(2));
+    expect(old.debugDisposed, isTrue);
   });
 
   testWidgets('reports that the complete file does not open', (WidgetTester tester) async {
@@ -139,6 +155,10 @@ void main() {
       ..grow();
     await tester.pumpAndSettle();
     expect(viewer.events.last, 'error broken');
+
+    unawaited(viewer.controller!.reload());
+    await tester.pump();
+    expect(download.closed, isTrue, reason: 'it is opened again');
   });
 
   testWidgets('closes the document with the viewer', (WidgetTester tester) async {

@@ -49,8 +49,20 @@ PdfDownload startDownloadToTemporaryFile(
   Duration? idleTimeout,
 }) {
   final web.AbortController abort = web.AbortController();
+  _PartialFile? partial;
+  final Future<String> path = _download(
+    url,
+    headers,
+    abort.signal,
+    onProgress,
+    onHeaders,
+    onPartial == null ? null : (_PartialFile file) => onPartial(partial = file),
+  );
   return PdfDownload._(
-    _download(url, headers, abort.signal, onProgress, onHeaders, onPartial),
+    path.whenComplete(() {
+      partial?.close();
+      partial = null;
+    }),
     () => abort.abort(),
   );
 }
@@ -61,7 +73,7 @@ Future<String> _download(
   web.AbortSignal signal,
   void Function(int, int?)? onProgress,
   void Function(Uri servedBy, String? Function(String name) header)? onHeaders,
-  void Function(PdfPartialFile file)? onPartial,
+  void Function(_PartialFile file)? onPartial,
 ) async {
   final web.Headers requestHeaders = web.Headers();
   headers?.forEach((String name, String value) => requestHeaders.set(name, value));
@@ -83,18 +95,17 @@ Future<String> _download(
     int received = 0;
     SlowDownload? slow;
     _PartialFile? partial;
+    final String? version = _versionOf(response);
     if (_plainLength(response) case final int length
-        when onPartial != null && response.status == 200) {
+        when onPartial != null &&
+            response.status == 200 &&
+            // Other origins often do not let the browser tell.
+            (version != null || response.type == 'cors')) {
       slow = SlowDownload(length, () {
         onPartial(
-          partial = _PartialFile(
-            url,
-            requestHeaders,
-            signal,
-            length,
-            _versionOf(response),
-            <Uint8List>[for (final web.BlobPart chunk in chunks) (chunk as JSUint8Array).toDart],
-          ),
+          partial = _PartialFile(url, requestHeaders, length, version, <Uint8List>[
+            for (final web.BlobPart chunk in chunks) (chunk as JSUint8Array).toDart,
+          ]),
         );
       });
     }
@@ -148,28 +159,25 @@ int? _plainLength(web.Response response) {
 }
 
 /// What the server calls the version of the document it sent, if the browser tells.
-String? _versionOf(web.Response response) =>
-    response.headers.get('etag') ?? response.headers.get('last-modified');
+String? _versionOf(web.Response response) => versionOf(
+  etag: response.headers.get('etag'),
+  lastModified: response.headers.get('last-modified'),
+);
 
 /// A download in progress. What has not arrived yet comes from requests of its own.
 class _PartialFile implements PdfPartialFile {
-  _PartialFile(
-    this._url,
-    this._headers,
-    this._signal,
-    this.length,
-    this._version,
-    List<Uint8List> chunks,
-  ) {
+  _PartialFile(this._url, this._headers, this.length, this._version, List<Uint8List> chunks) {
     chunks.forEach(add);
   }
 
   final Uri _url;
   final web.Headers _headers;
-  final web.AbortSignal _signal;
   final String? _version;
   final List<Uint8List> _chunks = <Uint8List>[];
   int _received = 0;
+
+  static const Duration _patience = Duration(seconds: 30);
+  final Set<web.AbortController> _requests = <web.AbortController>{};
 
   /// Whether the server does not send parts of this document.
   bool _isRefused = false;
@@ -183,18 +191,37 @@ class _PartialFile implements PdfPartialFile {
     _received += chunk.length;
   }
 
+  /// Ends the requests for parts.
+  void close() {
+    for (final web.AbortController request in _requests) {
+      request.abort();
+    }
+  }
+
   @override
   Future<Uint8List> read(int start, int end) async {
     if (_received >= end) return _readReceived(start, end);
     if (_isRefused) throw Exception('The server does not send parts');
+    final web.AbortController request = web.AbortController();
+    _requests.add(request);
+    try {
+      return await _request(start, end, request);
+    } finally {
+      _requests.remove(request);
+    }
+  }
+
+  Future<Uint8List> _request(int start, int end, web.AbortController request) async {
+    final Timer patience = Timer(_patience, () => request.abort());
     final web.Headers headers = web.Headers(_headers)..set('range', 'bytes=$start-${end - 1}');
     final web.Response response = await web.window
         .fetch(
           _url.toString().toJS,
           // The cache would let this wait for the download.
-          web.RequestInit(headers: headers, signal: _signal, cache: 'no-store'),
+          web.RequestInit(headers: headers, signal: request.signal, cache: 'no-store'),
         )
-        .toDart;
+        .toDart
+        .whenComplete(patience.cancel);
     final String? range = response.headers.get('content-range');
     if (response.status != 206 ||
         (range != null && range != 'bytes $start-${end - 1}/$length') ||
