@@ -64,15 +64,19 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   static const _slowFit = Duration(milliseconds: 150);
   final Map<int, Tile> _thumbnails = {};
 
+  bool get _observesMemory => _document is PdfRenderCache || _document is PdfGrowingDocument;
+
   /// Renders from [document], whose pages have [pageSizes].
   void attach(PdfEngineDocument document, List<ui.Size> pageSizes) {
+    if (_disposed) return;
     _stopIdle();
-    if (document != _document) {
-      if (_document is PdfRenderCache) WidgetsBinding.instance.removeObserver(this);
-      if (document is PdfRenderCache) WidgetsBinding.instance.addObserver(this);
-      _clearThumbnails();
+    if (!identical(document, _document)) {
+      if (_document != null) detach();
+      _document = document;
+      if (_observesMemory) WidgetsBinding.instance.addObserver(this);
+    } else if (pageSizes.length < _pageSizes.length) {
+      forget({for (int i = pageSizes.length; i < _pageSizes.length; i++) i});
     }
-    _document = document;
     _pageSizes = pageSizes;
   }
 
@@ -104,7 +108,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Stops rendering until the next [attach].
   void detach() {
-    if (_document is PdfRenderCache) WidgetsBinding.instance.removeObserver(this);
+    if (_observesMemory) WidgetsBinding.instance.removeObserver(this);
     _document = null;
     reset();
   }
@@ -113,6 +117,10 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   void didHaveMemoryPressure() {
     _clearThumbnails();
     _stopIdle();
+    for (final job in _active.values) {
+      job.timer?.cancel();
+      job.slow = false;
+    }
     _queue.removeWhere((job) => job.speculative);
     _active.values.where((job) => job.speculative).toList().forEach(_cancel);
     cache.removeWhere((key) => !cache.pinned.contains(key));
@@ -238,6 +246,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
         entry.value.visible = next.visible;
         entry.value.fitted = next.fitted;
         entry.value.speculative = false;
+        _watchFit(entry.value);
       }
     }
     wanted.keys.forEach(cache.touch);
@@ -248,13 +257,12 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       bool matches(TileKey key) => key.page == page && !key.isPreview && key.scale == scale;
       return !wanted.keys.any(matches) && !cache.tilesOf(page).any((tile) => matches(tile.key));
     });
-    final PdfEngineDocument document = _document!;
     _queue = <_Job>[
       for (final _Job job in wanted.values)
         if ((!cache.contains(job.key) || _stale.contains(job.key)) &&
             !_active.containsKey(job.key) &&
             !_failed.contains(job.key) &&
-            (document is! PdfGrowingDocument || document.isAvailable(job.key.page)))
+            _available(job.key.page))
           job,
     ];
     // Request the current page last so its scan can stay decoded for zoom.
@@ -270,8 +278,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (settled && _zoom == 1 && !_prefetch) {
       final int next = viewport.visiblePages().last + 1;
-      if (next < _pageSizes.length &&
-          (document is! PdfGrowingDocument || document.isAvailable(next))) {
+      if (next < _pageSizes.length && _available(next)) {
         final job = _pageImage(next, targetScale(viewport, next));
         if (job.width <= _maxEdge &&
             job.height <= _maxEdge &&
@@ -289,6 +296,11 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     _whenIdle();
   }
 
+  bool _available(int page) {
+    final document = _document;
+    return document != null && (document is! PdfGrowingDocument || document.isAvailable(page));
+  }
+
   void _stopIdle() {
     _idleTimer?.cancel();
     _idleTimer = null;
@@ -304,6 +316,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       _idleTimer = null;
       if (!isIdle ||
           _pendingPixels != 0 ||
+          !_available(job.key.page) ||
           cache.contains(job.key) ||
           job.pixels * 4 > cache.maxBytes - cache.bytes) {
         return;
@@ -413,6 +426,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       if (!job.visible && (index != 0 || _pendingPixels != 0)) return;
       if (_pendingPixels + job.pixels > _maxPixels) return;
       _queue.removeAt(index);
+      if (!_available(job.key.page)) continue;
       _pendingPixels += job.pixels;
       _active[job.key] = _rendering[job.worker] = job;
       unawaited(_run(job));
@@ -459,62 +473,67 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     final factor = 192 / math.max(job.width, job.height);
     if (factor >= 1) return;
     final recorder = ui.PictureRecorder();
-    ui.Canvas(recorder)
-      ..scale(factor)
-      ..drawImage(image, ui.Offset.zero, ui.Paint()..filterQuality = ui.FilterQuality.low);
-    final picture = recorder.endRecording();
+    ui.Picture? picture;
+    ui.Image? small;
     try {
-      final small = picture.toImageSync(_pixels(job.width * factor), _pixels(job.height * factor));
+      final region = ui.Offset.zero & _pageSizes[page];
       final key = TileKey.preview(page: page, scale: job.key.scale * factor, dark: job.key.dark);
+      ui.Canvas(recorder)
+        ..scale(factor)
+        ..drawImage(image, ui.Offset.zero, ui.Paint()..filterQuality = ui.FilterQuality.low);
+      picture = recorder.endRecording();
+      small = picture.toImageSync(_pixels(job.width * factor), _pixels(job.height * factor));
       if (_thumbnails.length >= 3) _thumbnails.remove(_thumbnails.keys.first)!.image.dispose();
-      _thumbnails[page] = Tile(key, small, ui.Offset.zero & _pageSizes[page]);
-    } on Exception {
-      // A failed thumbnail allocation must not discard the sharp image.
+      _thumbnails[page] = Tile(key, small, region);
+      small = null;
+    } on Object {
+      // Thumbnail creation is optional, even on backends that throw UnsupportedError.
       return;
     } finally {
-      picture.dispose();
+      small?.dispose();
+      picture?.dispose();
+      if (recorder.isRecording) recorder.endRecording().dispose();
     }
   }
 
+  void _watchFit(_Job job) {
+    if (!job.fitted || !job.visible || job.timer != null) return;
+    job.timer = Timer(_slowFit, () {
+      if (!job.visible || !job.fitted) return;
+      job.slow = true;
+      final tile = _thumbnails[job.key.page];
+      if (tile == null ||
+          cache.tilesOf(job.key.page).isNotEmpty ||
+          tile.key.scale >= job.key.scale ||
+          tile.bytes > cache.maxBytes - cache.bytes) {
+        return;
+      }
+      final preview = Tile(tile.key, tile.image.clone(), tile.region);
+      job.temporary = preview;
+      cache.put(preview);
+      notifyListeners();
+    });
+  }
+
   Future<void> _run(_Job job) async {
-    final watch = job.fitted ? (Stopwatch()..start()) : null;
-    Timer? timer;
-    TileKey? temporary;
-    if (job.fitted && job.visible && _thumbnails.containsKey(job.key.page)) {
-      timer = Timer(_slowFit, () {
-        final tile = _thumbnails[job.key.page];
-        if (job.cancelled ||
-            tile == null ||
-            cache.tilesOf(job.key.page).isNotEmpty ||
-            tile.key.scale >= job.key.scale ||
-            tile.bytes > cache.maxBytes - cache.bytes) {
-          return;
-        }
-        temporary = tile.key;
-        cache.put(Tile(tile.key, tile.image.clone(), tile.region));
-        notifyListeners();
-      });
-    }
+    _watchFit(job);
+    ui.Image? pending;
     try {
       final Uint8List? pixels = await _render(job);
-      timer?.cancel();
-      if (pixels != null && !job.cancelled) {
-        final ui.Image image = await decodePixels(pixels, job.width, job.height);
-        if (job.cancelled) {
-          image.dispose();
-        } else {
-          final double scale = job.key.scale;
-          _stale.remove(job.key);
-          if (watch != null && watch.elapsed >= _slowFit) _remember(job, image);
-          cache.put(
-            Tile(
-              job.key,
-              image,
-              ui.Rect.fromLTWH(job.x / scale, job.y / scale, job.width / scale, job.height / scale),
-            ),
-          );
-        }
-      }
+      if (pixels == null || job.cancelled) return;
+      final image = pending = await decodePixels(pixels, job.width, job.height);
+      if (job.cancelled) return;
+      final double scale = job.key.scale;
+      final region = ui.Rect.fromLTWH(
+        job.x / scale,
+        job.y / scale,
+        job.width / scale,
+        job.height / scale,
+      );
+      _stale.remove(job.key);
+      cache.put(Tile(job.key, image, region));
+      pending = null;
+      if (job.slow && cache.contains(job.key)) _remember(job, image);
     } on Exception catch (error) {
       // Retry an off-screen failure when the page is actually requested.
       if (!job.cancelled && !job.speculative) {
@@ -533,8 +552,9 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
         if (_reportedPages.add(job.key.page)) onPageError(job.key.page, error);
       }
     } finally {
-      timer?.cancel();
-      if (temporary != null) cache.removeWhere((key) => key == temporary);
+      job.timer?.cancel();
+      pending?.dispose();
+      if (job.temporary case final Tile tile) cache.removeIfUnpinned(tile);
       // Cancelling an upload cannot release its pixels until the decoder returns.
       _pendingPixels -= job.pixels;
       if (!job.cancelled) _active.remove(job.key);
@@ -546,6 +566,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
 
   void _cancel(_Job job) {
     job.cancelled = true;
+    job.timer?.cancel();
     _active.remove(job.key);
     job.task?.cancel();
   }
@@ -589,6 +610,9 @@ class _Job {
 
   int get pixels => width * height;
   PdfRenderTask? task;
+  Timer? timer;
+  Tile? temporary;
+  bool slow = false;
   bool fitted = false;
   bool speculative = false;
   bool visible = false;

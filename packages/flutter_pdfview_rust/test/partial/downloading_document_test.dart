@@ -4,20 +4,43 @@ library;
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Size;
 
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
     show PdfOutlineEntry;
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
 import 'package:flutter_pdfview_rust/src/partial/downloading_document.dart';
+import 'package:flutter_pdfview_rust/src/viewer/page_renderer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../viewer/fake_engine.dart';
 import 'memory_file.dart';
 
 const String _short = '../flutter_pdfview/example/assets/demo-outline.pdf';
 const String _long = '../flutter_pdfview/example/assets/demo.pdf';
 
 const PdfRenderRequest _request = PdfRenderRequest(pageIndex: 1, scale: 1, width: 80, height: 90);
+
+class _CacheEngine extends FakeEngine {
+  _CacheEngine() : super(pageSizes: const [Size(400, 600)]);
+
+  @override
+  Future<_CacheDocument> open(Uint8List bytes, {String? password}) async {
+    final doc = _CacheDocument(this);
+    documents.add(doc);
+    return doc;
+  }
+}
+
+class _CacheDocument extends FakeDocument implements PdfRenderCache {
+  _CacheDocument(super.engine);
+
+  int trims = 0;
+
+  @override
+  Future<void> trimMemory() async => trims++;
+}
 
 void main() {
   late MemoryFile file;
@@ -37,6 +60,39 @@ void main() {
       document.removeListener(change.complete);
     }
   }
+
+  test('pressure reaches the extracted pages and then the complete file exactly once', () async {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    final engine = _CacheEngine();
+    document = await DownloadingDocument.open(
+      MemoryFile(File(_short).readAsBytesSync()),
+      page: 0,
+      createEngine: () => engine,
+    );
+    addTearDown(document.close);
+    final renderer = PageRenderer(decodePixels: FakeDecoder().call, onPageError: (_, _) {});
+    renderer.attach(document, document.pageSizes);
+    document.request(1, 1);
+    await until(() => document.isAvailable(1) && document.isAvailable(2));
+    renderer.attach(document, document.pageSizes);
+    binding.handleMemoryPressure();
+    await pumpEventQueue();
+    final parts = engine.documents.cast<_CacheDocument>().toList();
+    expect(parts, hasLength(3));
+    expect(parts.map((doc) => doc.trims), [1, 1, 1]);
+    document.complete(_short);
+    await until(() => document.whole != null);
+    final whole = document.whole! as _CacheDocument;
+    binding.handleMemoryPressure();
+    await pumpEventQueue();
+    expect(parts.map((doc) => doc.trims), [1, 1, 1]);
+    expect(whole.trims, 1);
+    renderer.dispose();
+    renderer.attach(whole, whole.pageSizes);
+    binding.handleMemoryPressure();
+    await pumpEventQueue();
+    expect(whole.trims, 1);
+  });
 
   test('opens with the page to show, or the last one', () async {
     await open(page: 2);

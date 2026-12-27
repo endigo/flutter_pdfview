@@ -108,6 +108,77 @@ void main() {
     expect(rig.renderer.cache.tilesOf(0).single.image.height, 1200);
   });
 
+  Future<Rig> revisitSlowFit(WidgetTester tester) async {
+    final rig = Rig();
+    rig.decoder.realSize = true;
+    final gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await tester.pump(const Duration(milliseconds: 151));
+    gate.complete();
+    await tester.pump();
+    rig.renderer.cache.clear();
+    rig.engine.renderGate = Completer<void>();
+    rig.update();
+    return rig;
+  }
+
+  testWidgets('a pinch keeps the slow-fit thumbnail until the zoom is drawn', (tester) async {
+    final rig = await revisitSlowFit(tester);
+    await tester.pump(const Duration(milliseconds: 151));
+    final tile = rig.renderer.cache.tilesOf(0).single;
+    expect(tile.image.height, 192);
+    rig.viewport.zoomTo(1.5, const ui.Offset(200, 300));
+    rig.update(settled: false);
+    expect(rig.renderer.cache.pinned, contains(tile.key));
+    rig.engine.renderGate!.complete();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(0).single, same(tile));
+    expect(tile.image.debugDisposed, isFalse);
+    rig.update();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(0).any((t) => !t.key.isPreview), isTrue);
+    rig.renderer.dispose();
+    expect(tile.image.debugDisposed, isTrue);
+  });
+
+  testWidgets('dispose cancels a slow-fit timer before the engine replies', (tester) async {
+    final rig = await revisitSlowFit(tester);
+    rig.renderer.dispose();
+    expect(rig.document.tasks.last.cancelled, isTrue);
+  });
+
+  testWidgets('a thumbnail error leaves the sharp image owned by the cache', (tester) async {
+    final rig = Rig();
+    final sizes = rig.engine.pageSizes.toList();
+    rig.renderer.attach(rig.document, sizes);
+    rig.decoder.realSize = true;
+    final gate = rig.decoder.gate = Completer<void>();
+    rig.update();
+    await tester.pump(const Duration(milliseconds: 151));
+    sizes.clear();
+    gate.complete();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(0).single.image, same(rig.decoder.images.single));
+    rig.renderer.dispose();
+    expect(rig.decoder.alive, 0);
+  });
+
+  testWidgets('a page removed during a slow upload releases its image', (tester) async {
+    final rig = Rig();
+    rig.decoder.realSize = true;
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    final gate = rig.decoder.gate = Completer<void>();
+    rig.update();
+    await tester.pump(const Duration(milliseconds: 151));
+    rig.renderer.attach(rig.document, rig.engine.pageSizes.take(2).toList());
+    gate.complete();
+    await tester.pump();
+    expect(rig.decoder.images, isNotEmpty);
+    expect(rig.decoder.alive, 0);
+    expect(rig.renderer.cache.tilesOf(3), isEmpty);
+    rig.renderer.dispose();
+  });
+
   test('a jump after an idle fit starts at full resolution', () async {
     final rig = Rig();
     addTearDown(rig.renderer.dispose);

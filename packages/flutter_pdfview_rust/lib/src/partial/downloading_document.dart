@@ -16,7 +16,8 @@ import 'pdf_page_extractor.dart';
 /// Each page is taken out of the file as a document of its own. What cannot be
 /// had that way waits for the complete file: hard pages, the outline, and the
 /// text of pages that were not shown.
-class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, PdfPartialDocument {
+class DownloadingDocument extends ChangeNotifier
+    implements PdfGrowingDocument, PdfPartialDocument, PdfRenderCache {
   DownloadingDocument._(this._pages, this._engine, this._createEngine);
 
   /// Opens [file] once [page], or the last one if there is no such page, is ready.
@@ -225,6 +226,16 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
     }
     if (_closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
     return whole?.outline() ?? Future<List<PdfOutlineEntry>>.value(const <PdfOutlineEntry>[]);
+  }
+
+  @override
+  Future<void> trimMemory() async {
+    if (_closed) return;
+    await Future.wait([
+      for (final page in _open.values)
+        if (page.document case final PdfRenderCache doc) doc.trimMemory(),
+      if (whole case final PdfRenderCache doc) doc.trimMemory(),
+    ]);
   }
 
   @override
