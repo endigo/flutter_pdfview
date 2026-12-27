@@ -40,6 +40,14 @@ pid_alive() {
   [[ -n "$state" && "${state:0:1}" != "Z" ]]
 }
 
+check_emulator() {
+  if ! pid_alive "$emu_pid"; then
+    echo "::error::Android emulator exited before finishing boot" >&2
+    cat "$emu_log" >&2
+    exit 1
+  fi
+}
+
 cleanup() {
   local exit_code=$?
   if [[ -n "$emu_pid" ]]; then
@@ -61,11 +69,16 @@ cleanup() {
 trap cleanup EXIT
 
 echo "=== Creating AVD $avd_name ($package)"
+# With XDG_CONFIG_HOME set, avdmanager and the emulator disagree on the default.
+export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+mkdir -p "$ANDROID_AVD_HOME"
 "$avdmanager_bin" create avd --force -n "$avd_name" --package "$package" <<< "no"
-avd_config="$HOME/.android/avd/${avd_name}.avd/config.ini"
-if [[ -f "$avd_config" ]]; then
-  printf 'hw.cpu.ncore=2\n' >> "$avd_config"
+avd_config="$ANDROID_AVD_HOME/${avd_name}.avd/config.ini"
+if [[ ! -f "$ANDROID_AVD_HOME/$avd_name.ini" || ! -f "$avd_config" ]]; then
+  echo "::error::avdmanager did not create $avd_name in $ANDROID_AVD_HOME" >&2
+  exit 1
 fi
+printf 'hw.cpu.ncore=2\n' >> "$avd_config"
 
 echo "=== Starting Android emulator on $serial"
 run_limited 15 "$adb_bin" start-server >/dev/null 2>&1 || true
@@ -73,6 +86,9 @@ run_limited 15 "$adb_bin" start-server >/dev/null 2>&1 || true
   -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim \
   -camera-back none -no-snapshot-save >"$emu_log" 2>&1 &
 emu_pid=$!
+# Give the launcher a chance to reject the AVD before starting Gradle.
+sleep 1
+check_emulator
 
 echo "=== Pre-building integration test APK while emulator boots"
 flutter build apk --debug --target-platform android-x64 \
@@ -82,11 +98,7 @@ echo "=== Waiting for $serial to finish booting"
 deadline=$(( $(date +%s) + boot_timeout ))
 booted=""
 while [[ "$booted" != "1" ]]; do
-  if ! pid_alive "$emu_pid"; then
-    echo "::error::Android emulator exited before finishing boot" >&2
-    cat "$emu_log" >&2
-    exit 1
-  fi
+  check_emulator
   if [[ "$(date +%s)" -ge "$deadline" ]]; then
     echo "::error::Android emulator did not boot within ${boot_timeout}s" >&2
     cat "$emu_log" >&2

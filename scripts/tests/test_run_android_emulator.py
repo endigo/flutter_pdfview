@@ -19,18 +19,23 @@ class AndroidEmulatorRunnerTest(unittest.TestCase):
 
     def setup_fakes(self, root, *, build_rc=0, test_rc=0, emu_crash=False):
         sdk = root / "sdk"
-        avd_dir = root / "home" / ".android" / "avd" / "test.avd"
-        avd_dir.mkdir(parents=True)
-        (avd_dir / "config.ini").write_text("hw.ramSize=2048\n")
-
         self.write_tool(
             sdk / "cmdline-tools" / "latest" / "bin" / "avdmanager",
-            'echo "avdmanager $*" >> "$FAKES/events"\n',
+            'set -e\n'
+            'echo "avdmanager $*" >> "$FAKES/events"\n'
+            'dir="${ANDROID_AVD_HOME:-$XDG_CONFIG_HOME/.android/avd}"\n'
+            'mkdir -p "$dir/test.avd"\n'
+            'echo "path=$dir/test.avd" > "$dir/test.ini"\n'
+            'echo "hw.ramSize=2048" > "$dir/test.avd/config.ini"\n',
         )
         emu_body = (
+            'dir="${ANDROID_AVD_HOME:-$HOME/.android/avd}"\n'
+            'if [ ! -f "$dir/test.ini" ]; then echo "Unknown AVD name [test]"; exit 1; fi\n'
+        )
+        emu_body += (
             'echo "emulator_start $*" >> "$FAKES/events"\n'
             if not emu_crash
-            else 'echo "emulator_crash" >> "$FAKES/events"; exit 1\n'
+            else 'echo "emulator_crash" >> "$FAKES/events"; echo "launch failed"; exit 1\n'
         )
         if not emu_crash:
             emu_body += (
@@ -63,16 +68,20 @@ class AndroidEmulatorRunnerTest(unittest.TestCase):
         )
         return sdk
 
-    def run_script(self, root, sdk, *args):
+    def run_script(self, root, sdk, *args, avd_home=None):
         env = {
             **os.environ,
             "PATH": f"{root / 'bin'}{os.pathsep}{sdk / 'platform-tools'}{os.pathsep}{os.environ['PATH']}",
             "ANDROID_HOME": str(sdk),
             "HOME": str(root / "home"),
+            "XDG_CONFIG_HOME": str(root / "xdg"),
             "FAKES": str(root),
             "EMULATOR_API": "35",
             "EMULATOR_BOOT_TIMEOUT": "5",
         }
+        env.pop("ANDROID_AVD_HOME", None)
+        if avd_home:
+            env["ANDROID_AVD_HOME"] = str(avd_home)
         return subprocess.run(
             [str(SCRIPT), *args],
             env=env,
@@ -106,6 +115,15 @@ class AndroidEmulatorRunnerTest(unittest.TestCase):
             self.assertIn("window_animation_scale 0.0", adb_log)
             self.assertIn("emu kill", adb_log)
 
+    def test_uses_custom_avd_home_for_creation_configuration_and_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk = self.setup_fakes(root)
+            avd_home = root / "custom avd"
+            result = self.run_script(root, sdk, avd_home=avd_home)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("hw.cpu.ncore=2", (avd_home / "test.avd/config.ini").read_text())
+
     def test_cleans_up_emulator_when_apk_build_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -123,6 +141,8 @@ class AndroidEmulatorRunnerTest(unittest.TestCase):
             result = self.run_script(root, sdk)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("exited before finishing boot", result.stderr)
+            self.assertIn("launch failed", result.stderr)
+            self.assertNotIn("flutter", (root / "events").read_text())
 
 
 if __name__ == "__main__":
