@@ -71,7 +71,7 @@ class AndroidEmulatorRunnerTest(unittest.TestCase):
     def run_script(self, root, sdk, *args, avd_home=None):
         env = {
             **os.environ,
-            "PATH": f"{root / 'bin'}{os.pathsep}{sdk / 'platform-tools'}{os.pathsep}{os.environ['PATH']}",
+            "PATH": f"{root / 'bin'}{os.pathsep}/usr/bin{os.pathsep}/bin",
             "ANDROID_HOME": str(sdk),
             "HOME": str(root / "home"),
             "XDG_CONFIG_HOME": str(root / "xdg"),
@@ -116,6 +116,7 @@ class AndroidEmulatorRunnerTest(unittest.TestCase):
             adb_log = (root / "adb.log").read_text()
             self.assertIn("window_animation_scale 0.0", adb_log)
             self.assertIn("emu kill", adb_log)
+            self.assertIn("logcat -c", adb_log)
 
     def test_uses_custom_avd_home_for_creation_configuration_and_launch(self):
         with tempfile.TemporaryDirectory() as directory:

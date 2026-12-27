@@ -16,8 +16,9 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 : "${sdk_root:?ANDROID_HOME must be set}"
 
-adb_bin="$sdk_root/platform-tools/adb"
-[[ -x "$adb_bin" ]] || adb_bin="adb"
+# The test script calls adb by name.
+export PATH="$sdk_root/platform-tools:$PATH"
+adb_bin="adb"
 emulator_bin="$sdk_root/emulator/emulator"
 [[ -x "$emulator_bin" ]] || emulator_bin="emulator"
 avdmanager_bin="$sdk_root/cmdline-tools/latest/bin/avdmanager"
