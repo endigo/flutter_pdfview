@@ -65,35 +65,50 @@ class Rig {
 }
 
 void main() {
-  test('opening draws a fitted page once, on the web after a preview', () async {
+  test('opening starts the fitted page immediately', () async {
     final Rig rig = Rig()..update(opening: true);
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request);
-    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [
-      if (kIsWeb) (0, 512, 768),
-      (0, 800, 1200),
-    ]);
+    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [(0, 800, 1200)]);
     rig.renderer.dispose();
   });
 
-  test('after a slow fitted render the next visible page gets a preview first', () async {
+  test('a slow page never delays another page with a duplicate render', () async {
     final rig = Rig();
     addTearDown(rig.renderer.dispose);
     final gate = rig.engine.renderGate = Completer<void>();
     rig.update();
-    await Future<void>.delayed(const Duration(milliseconds: 70));
+    await Future<void>.delayed(const Duration(milliseconds: 180));
     gate.complete();
     await rig.finish();
     rig.viewport.scrollTo(rig.viewport.pageOffset(3));
     rig.update();
     await rig.finish();
-    rig.update();
-    await rig.finish();
-    final draws = rig.document.tasks.map((task) => task.request).where((r) => r.pageIndex == 3);
-    expect(draws.map((r) => r.height), [768, 1200]);
+    expect(rig.document.tasks.map((task) => task.request.height), [1200, 1200]);
   });
 
-  test('a fast idle fit supersedes a slow first paint when predicting a jump', () async {
+  test('a slow revisit can show a cached thumbnail without a second draw', () async {
+    final rig = Rig();
+    addTearDown(rig.renderer.dispose);
+    rig.decoder.realSize = true;
+    var gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    gate.complete();
+    await rig.finish();
+    rig.renderer.cache.clear();
+    gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    expect(rig.cached, isEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    expect(rig.renderer.cache.tilesOf(0).single.image.height, 192);
+    gate.complete();
+    await rig.finish();
+    expect(rig.document.tasks, hasLength(2));
+    expect(rig.renderer.cache.tilesOf(0).single.image.height, 1200);
+  });
+
+  test('a jump after an idle fit starts at full resolution', () async {
     final rig = Rig();
     addTearDown(rig.renderer.dispose);
     final gate = rig.engine.renderGate = Completer<void>();
@@ -262,6 +277,7 @@ void main() {
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request).where((r) => r.scale == 5);
     expect(requests.length, greaterThan(1));
+    expect(rig.document.tasks, hasLength(requests.length));
     expect(requests.every((r) => r.width <= 1024 && r.height <= 1024), isTrue);
     expect(requests.fold<int>(0, (total, r) => total + r.width * r.height), 2000 * 3000);
     rig.renderer.dispose();

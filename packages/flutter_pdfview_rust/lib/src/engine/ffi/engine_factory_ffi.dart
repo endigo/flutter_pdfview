@@ -38,10 +38,10 @@ final class _FfiEngine implements PdfFileEngine {
   @override
   Future<PdfFileSnapshot> snapshotFile(String path) =>
       withDocumentPath(path, (String local, bool temporary) async {
-        final snapshot = await _pool
+        final int? handle = await _pool
             .submit(SnapshotJob(local, temporary: temporary), urgent: true)
             .result;
-        return _FfiSnapshot(snapshot!.handle, snapshot.bytes);
+        return _FfiSnapshot(handle!);
       });
 
   @override
@@ -69,21 +69,19 @@ Future<T> _withShared<T>(Uint8List bytes, Future<T> Function(int address) use) a
   }
 }
 
-Future<PdfEngineDocument> _open(OpenJob job, [int? snapshotBytes]) async {
+Future<PdfEngineDocument> _open(OpenJob job) async {
   final OpenedDocument? opened = await _pool.submit(job, urgent: true).result;
-  return _FfiDocument(opened!, snapshotBytes ?? job.length);
+  return _FfiDocument(opened!);
 }
 
 final class _FfiSnapshot implements PdfFileSnapshot {
-  const _FfiSnapshot(this._handle, this._bytes);
-
-  final int _bytes;
+  const _FfiSnapshot(this._handle);
 
   final int _handle;
 
   @override
   Future<PdfEngineDocument> open({String? password}) =>
-      _open(OpenJob.snapshot(_handle, password, offeredFonts), _bytes);
+      _open(OpenJob.snapshot(_handle, password, offeredFonts));
 
   @override
   Future<void> close() async {
@@ -91,10 +89,9 @@ final class _FfiSnapshot implements PdfFileSnapshot {
   }
 }
 
-final class _FfiDocument implements PdfFontDocument, PdfRenderHints, PdfRenderCache {
-  _FfiDocument(OpenedDocument opened, int bytes)
+final class _FfiDocument implements PdfFontDocument, PdfRenderCache {
+  _FfiDocument(OpenedDocument opened)
     : _handle = opened.handle,
-      preferPreview = bytes >= opened.pageSizes.length * (2 << 20),
       pageSizes = List<Size>.unmodifiable(opened.pageSizes),
       missingFonts = opened.missingFonts;
 
@@ -107,9 +104,6 @@ final class _FfiDocument implements PdfFontDocument, PdfRenderHints, PdfRenderCa
   /// Queued and running work, so that [close] can drop what has not started.
   final Set<WorkerTask<Object?>> _tasks = <WorkerTask<Object?>>{};
   int _renders = 0;
-
-  @override
-  final bool preferPreview;
 
   @override
   final List<Size> pageSizes;
