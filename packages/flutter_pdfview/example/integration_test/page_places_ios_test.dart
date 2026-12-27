@@ -135,10 +135,7 @@ class Viewer {
     bool enableCopy = true,
     List<PdfSelectionAction> actions = const <PdfSelectionAction>[],
   }) async {
-    // Another suite may have turned the phone.
-    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[DeviceOrientation.portraitUp]);
-    addTearDown(() => SystemChrome.setPreferredOrientations(<DeviceOrientation>[]));
-    await waitFor(() => tester.view.physicalSize.aspectRatio < 1);
+    expect(tester.view.physicalSize.aspectRatio, lessThan(1), reason: 'expected portrait');
     bool isRendered = false;
     await tester.pumpWidget(
       Directionality(
@@ -218,7 +215,24 @@ class Viewer {
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final IntegrationTestWidgetsFlutterBinding binding =
+      IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // Layout can leave the phone in landscape. Finish rotating before the first viewer mounts.
+  if (Platform.isIOS) {
+    setUpAll(() async {
+      await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+      ]);
+      final ui.FlutterView view = binding.platformDispatcher.implicitView!;
+      final Stopwatch time = Stopwatch()..start();
+      while (view.physicalSize.aspectRatio >= 1) {
+        if (time.elapsed.inSeconds >= 20) fail('Still in landscape: ${view.physicalSize}');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    });
+    tearDownAll(() => SystemChrome.setPreferredOrientations(<DeviceOrientation>[]));
+  }
 
   void testOnIos(String description, WidgetTesterCallback body, {bool skip = false}) =>
       testWidgets(description, body, skip: skip || !Platform.isIOS);
