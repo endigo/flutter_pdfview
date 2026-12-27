@@ -105,6 +105,8 @@ impl<'a> Local<'a> {
         }
         if turned || self.uses == 0 {
             self.fonts.add(page);
+            let record = self.paths.is_none() && self.scan.is_none();
+            self.cache.cache_page(record.then_some(page));
         }
         self.page = tile.index;
         self.uses += 1;
@@ -561,6 +563,55 @@ mod tests {
         assert!(weak.upgrade().is_some());
         drop(cache);
         assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn recorded_text_dashes_clips_and_images_match_a_fresh_interpretation() {
+        let content = "q 1.1 0 0 0.9 0 2 cm 10 10 120 180 re W n
+            q 180 0 0 190 0 0 cm /Im Do Q
+            0 0 1 RG 2 w [3 2 4] 1 d 1 25 m 140 25 l S
+            0 0.4 0 rg BT /F 16 Tf 5 80 Td (Replayed glyphs) Tj ET
+            q 0.8 0.02 0.05 1 2 5 cm 11 40 m 60 45 l 130 95 l h W* n
+            0.4 g 0 0 150 150 re f Q Q";
+        let data = format!(
+            "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+             2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+             3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 160 200]/Contents 4 0 R\
+             /Resources<</Font<</F 5 0 R>>/XObject<</Im 6 0 R>>>>>>endobj\n\
+             4 0 obj<</Length {}>>stream\n{content}\nendstream endobj\n\
+             5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n\
+             6 0 obj<</Type/XObject/Subtype/Image/Width 2/Height 2/ColorSpace/DeviceRGB\
+             /BitsPerComponent 8/Length 12>>stream\nabcdefghijkl\nendstream endobj\n\
+             trailer<</Root 1 0 R>>\n%%EOF",
+            content.len()
+        );
+        let pdf = Pdf::new(data.into_bytes()).unwrap();
+        let mut local = Local::default();
+        for (scale, x, y) in [
+            (1.0, 0, 0),
+            (2.735, 73, 110),
+            (2.735, 220, 211),
+            (0.5, 0, 0),
+        ] {
+            let tile = Tile {
+                index: 0,
+                scale,
+                x,
+                y,
+                width: 160,
+                height: 200,
+            };
+            let mut reference = vec![0; 160 * 200 * 4];
+            draw_whole(
+                &pdf.pages()[0],
+                &RenderCache::new(),
+                &tile,
+                &mut reference,
+                None,
+            );
+            assert!(reference.iter().any(|c| *c != 255));
+            assert!(local.pixels(&pdf, tile) == reference);
+        }
     }
 
     #[test]

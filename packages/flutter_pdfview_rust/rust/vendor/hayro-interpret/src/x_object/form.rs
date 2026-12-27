@@ -84,6 +84,7 @@ impl<'a> FormXObject<'a> {
         context.push_root_transform();
 
         if self.is_transparency_group {
+            context.recording.stop();
             device.push_transparency_group(
                 context.fill_paint().alpha,
                 std::mem::take(&mut context.compositing_mut().soft_mask),
@@ -96,15 +97,17 @@ impl<'a> FormXObject<'a> {
             context.stroke_paint_mut().alpha = 1.0;
         }
 
+        let bounds = Rect::new(
+            self.bbox[0] as f64,
+            self.bbox[1] as f64,
+            self.bbox[2] as f64,
+            self.bbox[3] as f64,
+        );
+        context
+            .recording
+            .add(0, || interpret::list::Command::Form(bounds));
         device.push_clip_path(&ClipPath {
-            path: context.ctm()
-                * Rect::new(
-                    self.bbox[0] as f64,
-                    self.bbox[1] as f64,
-                    self.bbox[2] as f64,
-                    self.bbox[3] as f64,
-                )
-                .to_path(0.1),
+            path: context.ctm() * bounds.to_path(0.1),
             fill: FillRule::NonZero,
         });
 
@@ -115,6 +118,9 @@ impl<'a> FormXObject<'a> {
             device,
         );
 
+        context
+            .recording
+            .add(0, || interpret::list::Command::EndForm);
         device.pop_clip();
 
         if self.is_transparency_group {

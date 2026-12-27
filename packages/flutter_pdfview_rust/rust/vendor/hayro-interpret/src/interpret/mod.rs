@@ -23,6 +23,8 @@ use rustc_hash::FxHashMap;
 use smallvec::smallvec;
 use std::sync::Arc;
 
+pub(crate) mod list;
+pub use list::PageCache;
 pub(crate) mod path;
 pub(crate) mod stack;
 pub(crate) mod state;
@@ -483,7 +485,9 @@ pub fn interpret<'a>(
                 let has_outline = context.text_state().clip_paths.segments().next().is_some();
 
                 if has_outline {
-                    let clip_path = context.ctm() * context.text_state().clip_paths.clone();
+                    let path = context.text_state().clip_paths.clone();
+                    context.recording.clip(&path, FillRule::NonZero);
+                    let clip_path = context.ctm() * path;
 
                     context.push_clip_path(clip_path, FillRule::NonZero, device);
                 }
@@ -592,6 +596,7 @@ pub fn interpret<'a>(
                 }
             }
             TypedInstruction::InlineImage(i) => {
+                context.recording.stop();
                 let warning_sink = context.settings.warning_sink.clone();
                 let transfer_function = context.compositing().transfer_function.clone();
                 let cache = context.interpreter_cache.object_cache.clone();
@@ -609,6 +614,7 @@ pub fn interpret<'a>(
                 context.text_state_mut().rise = t.0.as_f32();
             }
             TypedInstruction::Shading(s) => {
+                context.recording.stop();
                 if !context.ocg_state.is_visible() {
                     continue;
                 }

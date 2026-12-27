@@ -105,50 +105,42 @@ pub(crate) fn show_glyph_run<'a>(ctx: &mut Context<'a>, device: &mut dyn Device<
             None
         };
 
+        let mut recording = std::mem::take(&mut ctx.recording);
+        let mut draw = |props, mode: DrawMode| {
+            recording.run(&run, &props, &mode);
+            device.draw_glyph_run(&run, props, &mode);
+        };
         match render_mode {
             TextRenderingMode::Invisible => {
                 // Invisible text still reaches the device, e.g. for text extraction.
-                device.draw_glyph_run(&run, ctx.draw_props(false), &DrawMode::Invisible);
+                draw(ctx.draw_props(false), DrawMode::Invisible);
             }
             TextRenderingMode::Clip => {
                 // TODO: Pass clipping-only text with its own draw mode, so that devices
                 // can tell it apart from invisible text.
-                device.draw_glyph_run(&run, ctx.draw_props(false), &DrawMode::Invisible);
+                draw(ctx.draw_props(false), DrawMode::Invisible);
             }
             _ if matches!(&*run.glyphs[0], Glyph::Type3(_)) => {
-                device.draw_glyph_run(
-                    &run,
-                    ctx.draw_props(false),
-                    &DrawMode::Fill(FillRule::NonZero),
-                );
+                draw(ctx.draw_props(false), DrawMode::Fill(FillRule::NonZero));
             }
             TextRenderingMode::Fill | TextRenderingMode::FillAndClip => {
-                device.draw_glyph_run(
-                    &run,
-                    ctx.draw_props(false),
-                    &DrawMode::Fill(FillRule::NonZero),
-                );
+                draw(ctx.draw_props(false), DrawMode::Fill(FillRule::NonZero));
             }
             TextRenderingMode::Stroke | TextRenderingMode::StrokeAndClip => {
-                device.draw_glyph_run(
-                    &run,
+                draw(
                     ctx.draw_props(true),
-                    &DrawMode::Stroke(ctx.stroke_props().clone()),
+                    DrawMode::Stroke(ctx.stroke_props().clone()),
                 );
             }
             TextRenderingMode::FillStroke | TextRenderingMode::FillAndStrokeAndClip => {
-                device.draw_glyph_run(
-                    &run,
-                    ctx.draw_props(false),
-                    &DrawMode::Fill(FillRule::NonZero),
-                );
-                device.draw_glyph_run(
-                    &run,
+                draw(ctx.draw_props(false), DrawMode::Fill(FillRule::NonZero));
+                draw(
                     ctx.draw_props(true),
-                    &DrawMode::Stroke(ctx.stroke_props().clone()),
+                    DrawMode::Stroke(ctx.stroke_props().clone()),
                 );
             }
         }
+        ctx.recording = recording;
 
         clip_path
     };

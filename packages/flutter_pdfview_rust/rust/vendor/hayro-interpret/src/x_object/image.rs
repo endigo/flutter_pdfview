@@ -10,11 +10,13 @@ use crate::{BlendMode, CacheKey, Image, ImageDrawProps, RasterImage, StencilImag
 use hayro_syntax::object::dict::keys::*;
 use hayro_syntax::object::{Name, Object, Stream};
 use kurbo::Affine;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone)]
 pub(crate) struct ImageXObject<'a> {
     width: u32,
     height: u32,
+    samples: Option<Arc<OnceLock<DecodedImage>>>,
     pub(crate) color_space: Option<ColorSpace>,
     pub(crate) cache: Cache,
     pub(crate) interpolate: bool,
@@ -116,6 +118,7 @@ impl<'a> ImageXObject<'a> {
             width,
             cache: cache.clone(),
             height,
+            samples: None,
             color_space: image_cs,
             warning_sink: warning_sink.clone(),
             transfer_function,
@@ -214,7 +217,43 @@ impl<'a> ImageXObject<'a> {
             return None;
         }
 
-        decode_image(self, target_dimension)
+        let Some(cache) = &self.samples else {
+            return decode_image(self, target_dimension);
+        };
+        if let Some(cached) = cache.get() {
+            return Some(cached.clone());
+        }
+        let decoded = decode_image(self, target_dimension)?;
+        let bytes = match &decoded.image {
+            crate::ImageData::Rgb(data) => data.data.len(),
+            crate::ImageData::Luma(data) => data.data.len(),
+        };
+        if decoded.alpha.is_none() && bytes <= self.width as usize * self.height as usize * 3 {
+            let _ = cache.set(decoded.clone());
+        }
+        Some(decoded)
+    }
+
+    pub(crate) fn can_replay(&self) -> bool {
+        self.kind == ImageKind::Image
+            && !self.stream.dict().contains_key(OC)
+            && self.transfer_function.is_none()
+    }
+
+    pub(crate) fn retain_samples(&mut self, total: &mut usize) {
+        let bytes = (self.width as usize)
+            .saturating_mul(self.height as usize)
+            .saturating_mul(3);
+        if bytes <= (3 << 20) - *total
+            && !self.has_mask()
+            && !self
+                .stream
+                .filters()
+                .contains(&hayro_syntax::Filter::JpxDecode)
+        {
+            *total += bytes;
+            self.samples = Some(Arc::default());
+        }
     }
 
     pub(crate) fn width(&self) -> u32 {

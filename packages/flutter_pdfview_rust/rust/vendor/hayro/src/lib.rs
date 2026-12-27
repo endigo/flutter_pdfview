@@ -199,6 +199,7 @@ impl<'a, 'r> Device<'a> for Renderer<'r> {
 // TODO: Allow clearing the cache.
 #[derive(Default)]
 pub struct RenderCache<'a> {
+    page: RefCell<Option<hayro_interpret::PageCache<'a>>>,
     pub(crate) interpreter_cache: InterpreterCache<'a>,
     pub(crate) outline_cache: Rc<RefCell<OutlineCache>>,
     pub(crate) glyph_cache: Rc<RefCell<GlyphCache>>,
@@ -206,9 +207,16 @@ pub struct RenderCache<'a> {
 }
 
 impl<'a> RenderCache<'a> {
+    /// Record one page for reuse with unchanged interpreter settings.
+    /// Passing `None` releases all recorded commands and image samples.
+    pub fn cache_page(&mut self, page: Option<&'a Page<'a>>) {
+        *self.page.get_mut() = page.map(hayro_interpret::PageCache::new);
+    }
+
     /// Create a new render cache.
     pub fn new() -> Self {
         Self {
+            page: RefCell::default(),
             interpreter_cache: InterpreterCache::new(),
             outline_cache: Rc::new(RefCell::new(FxHashMap::default())),
             glyph_cache: Rc::new(RefCell::new(GlyphCache::default())),
@@ -338,7 +346,11 @@ pub fn render_into<'a>(
         device.ctx.push_clip_rect(&crop_box);
     }
 
-    interpret_page(page, &mut state, &mut device);
+    if let Some(commands) = cache.page.borrow_mut().as_mut() {
+        commands.draw(page, &mut state, &mut device);
+    } else {
+        interpret_page(page, &mut state, &mut device);
+    }
 
     if clip_crop_box {
         device.pop_clip();

@@ -14,3 +14,13 @@ thread. Mesh subdivisions repeatedly ask for the same rounded colours.
 On native targets split large four-channel ICC image transforms into whole
 pixels using the engine's existing bounded executor, including inside forms.
 A standalone upstream patch could take the executor as an optional callback.
+The same queue handles large RGB profile transforms, including in-place ones.
+
+PageCache is an opt-in, one-page display list for a fixed interpreter setup.
+It records paint calls during the normal first render. The replay uses the
+original sequence of transforms, reruns clip elimination and hairline tests
+in device space and keeps the font's positioned outline glyphs. Recording
+stops on patterns, transparency groups, soft masks, Type 3 text, inline
+images, stencils, unsupported image state or more than 512 KiB of commands.
+A separate 3 MiB budget retains decoded samples by paint occurrence. Only
+unmasked images independent of the requested resolution may keep samples.

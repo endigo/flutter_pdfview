@@ -32,6 +32,7 @@ pub(crate) fn end_path<'a>(context: &mut Context<'a>, device: &mut dyn Device<'a
     if let Some(clip) = context.clip_mut().take()
         && !context.path().elements().is_empty()
     {
+        context.recording.clip(&context.path, clip);
         let clip_path = context.ctm() * context.path().clone();
         context.push_clip_path(clip_path, clip, device);
     }
@@ -60,7 +61,37 @@ pub(crate) fn fill_path_impl<'a>(
 
     let props = context.draw_props(false);
 
-    let draw = |path: &BezPath| {
+    let path = path.unwrap_or(&context.path);
+    let mode = DrawMode::Fill(fill_rule);
+    context.recording.path(path, &props, &mode);
+    paint_path(device, path, props, &mode);
+}
+
+pub(crate) fn stroke_path_impl<'a>(
+    context: &mut Context<'a>,
+    device: &mut dyn Device<'a>,
+    path: Option<&BezPath>,
+) {
+    if !context.ocg_state.is_visible() {
+        return;
+    }
+
+    let stroke_props = context.stroke_props().clone();
+    let props = context.draw_props(true);
+
+    let path = path.unwrap_or(&context.path);
+    let mode = DrawMode::Stroke(stroke_props);
+    context.recording.path(path, &props, &mode);
+    paint_path(device, path, props, &mode);
+}
+
+pub(super) fn paint_path<'a>(
+    device: &mut dyn Device<'a>,
+    path: &BezPath,
+    props: crate::DrawProps<'a>,
+    mode: &DrawMode,
+) {
+    if let DrawMode::Fill(_) = mode {
         // pdf.js issue 4260: Replace zero-sized paths with a small stroke instead.
         let bbox = path.fast_bounding_box();
         let (x_advance, y_advance) = x_y_advances(&props.transform);
@@ -69,11 +100,10 @@ pub(crate) fn fill_path_impl<'a>(
             ((bbox.height() * y_advance.length()) as f32).is_nearly_zero(),
         ) {
             (false, false) => {
-                let draw_mode = DrawMode::Fill(fill_rule);
                 if let Some(rect) = path_as_rect(path) {
-                    device.draw_rect(&rect, props, &draw_mode);
+                    device.draw_rect(&rect, props, mode);
                 } else {
-                    device.draw_path(path, props, &draw_mode);
+                    device.draw_path(path, props, mode);
                 }
             }
             _ => {
@@ -92,32 +122,9 @@ pub(crate) fn fill_path_impl<'a>(
                 device.draw_path(&path, props, &DrawMode::Stroke(stroke_props));
             }
         };
-    };
-
-    match path {
-        None => draw(context.path()),
-        Some(path) => draw(path),
-    };
-}
-
-pub(crate) fn stroke_path_impl<'a>(
-    context: &mut Context<'a>,
-    device: &mut dyn Device<'a>,
-    path: Option<&BezPath>,
-) {
-    if !context.ocg_state.is_visible() {
-        return;
-    }
-
-    let stroke_props = context.stroke_props().clone();
-    let props = context.draw_props(true);
-
-    let path = path.unwrap_or(context.path());
-    let draw_mode = DrawMode::Stroke(stroke_props);
-
-    if let Some(rect) = path_as_rect(path) {
-        device.draw_rect(&rect, props, &draw_mode);
+    } else if let Some(rect) = path_as_rect(path) {
+        device.draw_rect(&rect, props, mode);
     } else {
-        device.draw_path(path, props, &draw_mode);
+        device.draw_path(path, props, mode);
     }
 }

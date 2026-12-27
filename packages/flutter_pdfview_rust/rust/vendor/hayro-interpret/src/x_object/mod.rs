@@ -47,14 +47,19 @@ impl<'a> XObject<'a> {
     }
 
     pub(crate) fn draw(
-        &self,
+        self,
         resources: &Resources<'a>,
         context: &mut Context<'a>,
         device: &mut dyn Device<'a>,
     ) {
         match self {
             Self::FormXObject(form) => form.draw(resources, context, device),
-            Self::ImageXObject(image) => image.draw(context, device),
+            Self::ImageXObject(mut image) => {
+                let mut recording = std::mem::take(&mut context.recording);
+                recording.image(&mut image, context);
+                image.draw(context, device);
+                context.recording = recording;
+            }
         }
     }
 }

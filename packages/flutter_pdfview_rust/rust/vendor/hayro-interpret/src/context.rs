@@ -2,6 +2,7 @@ use crate::cache::{Cache, CacheKey};
 use crate::color::{Color, ColorSpace};
 use crate::convert::convert_transform;
 use crate::font::{FontCache, PositionedGlyph, StandardFont};
+use crate::interpret::list::{Command, Recording};
 use crate::interpret::stack::StateStack;
 use crate::interpret::state::{
     ClipType, CompositingState, PaintState, State, TextState, TextStateFont,
@@ -50,7 +51,8 @@ impl<'a> InterpreterCache<'a> {
 /// A per-page interpretation context that borrows shared data from an [`InterpreterCache`].
 pub struct Context<'a> {
     stack: StateStack<'a>,
-    path: BezPath,
+    pub(crate) recording: Recording<'a>,
+    pub(crate) path: BezPath,
     sub_path_start: Point,
     last_point: Point,
     clip: Option<FillRule>,
@@ -104,6 +106,7 @@ impl<'a> Context<'a> {
             sub_path_start: Point::default(),
             clip: None,
             bbox: vec![bbox],
+            recording: Recording::default(),
             path: BezPath::new(),
             interpreter_cache: cache.clone(),
             ocg_state,
@@ -114,6 +117,7 @@ impl<'a> Context<'a> {
     }
 
     pub(crate) fn save_state(&mut self) {
+        self.recording.add(0, || Command::Save);
         self.stack.save();
     }
 
@@ -201,6 +205,7 @@ impl<'a> Context<'a> {
             self.pop_clip(device);
         }
 
+        self.recording.add(0, || Command::Restore);
         self.stack.restore();
     }
 
@@ -330,6 +335,7 @@ impl<'a> Context<'a> {
     }
 
     pub(crate) fn pre_concat_affine(&mut self, transform: Affine) {
+        self.recording.add(0, || Command::Concat(transform));
         *self.ctm_mut() *= transform;
     }
 
