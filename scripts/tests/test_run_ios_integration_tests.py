@@ -24,7 +24,7 @@ REBOOT = ["60 shutdown", "60 boot", "300 bootstatus"]
 
 
 class RetryTest(unittest.TestCase):
-    def run_attempts(self, *attempts, broken=""):
+    def run_attempts(self, *attempts, broken="", extra_env=None):
         """Runs the script; each attempt is the (output, exit code) of flutter.
 
         Returns the exit code and every supervised command with its time limit.
@@ -51,15 +51,18 @@ class RetryTest(unittest.TestCase):
                 'exit "$(cat "$FAKES/code$run")"\n',
             )
             self.write_tool(root / "xcrun", '[ "$2" != "$BROKEN" ]\n')
+            env = {
+                **os.environ,
+                "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                "FAKES": str(root),
+                "BROKEN": broken,
+                "SIMULATOR": "udid",
+            }
+            if extra_env:
+                env.update(extra_env)
             result = subprocess.run(
                 [str(SCRIPT), "--dart-define=A=b"],
-                env={
-                    **os.environ,
-                    "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
-                    "FAKES": str(root),
-                    "BROKEN": broken,
-                    "SIMULATOR": "udid",
-                },
+                env=env,
                 capture_output=True,
                 text=True,
             )
@@ -123,6 +126,19 @@ class RetryTest(unittest.TestCase):
         self.assert_runs_once(FAILED, 1)
         self.assert_runs_once(FAILED + CUT_OFF, 124)
         self.assert_runs_once(STARTED + NO_CONNECTION, 1)
+        # Shards without a setUpAll still count as started once a test line prints.
+        shard_started = BUILT + "00:00 +0: layout a pair is shown whole\n"
+        self.assert_runs_once(shard_started + NO_CONNECTION, 1)
+
+    def test_custom_timeout_env_vars_override_defaults(self):
+        self.assertEqual(
+            self.run_attempts(
+                (BUILT + NO_CONNECTION, 1),
+                (PASSED, 0),
+                extra_env={"IOS_TEST_TIMEOUT": "900", "IOS_TEST_RETRY_TIMEOUT": "540"},
+            ),
+            (0, ["900 flutter", *REBOOT, "540 flutter"]),
+        )
 
     def test_failure_that_is_still_being_reported_is_not_retried(self):
         self.assert_runs_once(

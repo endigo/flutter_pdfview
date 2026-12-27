@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if command -v timeout >/dev/null 2>&1; then
+  limited() { timeout --kill-after=30 "$1" "${@:2}"; }
+else
+  limited() { python3 "$script_dir/run_with_timeout.py" --timeout "$1" --kill-after 30 -- "${@:2}"; }
+fi
+
 # Whether the reporter named anything but the loading of the suite.
 tests_started() {
   grep -E '^([0-9]+:)+[0-9]+ \+[0-9]+' "$test_log" |
@@ -11,18 +18,18 @@ test_log="$(mktemp)" || exit 1
 trap 'rm -f "$test_log"' EXIT
 for attempt in 1 2 3; do
   echo "=== Android integration tests (attempt $attempt)"
-  timeout 30 adb wait-for-device || exit 1
-  timeout 30 adb logcat -c || true
+  limited 30 adb wait-for-device || exit 1
+  limited 30 adb logcat -c || true
   # All suites share one app launch and one DDS connection.
   rc=0
-  timeout --kill-after=30 300 flutter test integration_test/all_suites.dart -r expanded "$@" 2>&1 |
+  limited 300 flutter test integration_test/all_suites.dart -r expanded "$@" 2>&1 |
     tee "$test_log" || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     exit 0
   fi
 
   echo "--- engine log"
-  timeout 30 adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E flutter:W | tail -n 250
+  limited 30 adb logcat -d -v brief -s FlutterPDFView:V AndroidRuntime:E flutter:W | tail -n 250
 
   retry=false
   if ! tests_started &&
@@ -37,8 +44,8 @@ for attempt in 1 2 3; do
   fi
 
   echo "--- Suite startup failed; resetting the app and adb forwards"
-  timeout 30 adb wait-for-device || exit 1
-  timeout 30 adb uninstall com.example.flutter_pdfview_example || true
-  timeout 30 adb forward --remove-all || true
+  limited 30 adb wait-for-device || exit 1
+  limited 30 adb uninstall com.example.flutter_pdfview_example || true
+  limited 30 adb forward --remove-all || true
   sleep 2
 done

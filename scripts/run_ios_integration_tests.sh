@@ -7,11 +7,17 @@ set -uo pipefail
 supervisor="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run_with_timeout.py"
 limited() { python3 "$supervisor" --timeout "$1" --kill-after 30 -- "${@:2}"; }
 
+tests_started() {
+  grep -E '^([0-9]+:)+[0-9]+ \+[0-9]+' "$test_log" |
+    grep -vE ': (loading .*|Some tests failed\.|No tests ran\.)$|: loading .* \[E\]$' >/dev/null
+}
+
 test_log="$(mktemp)" || exit 1
 trap 'rm -f "$test_log"' EXIT
 # Compiling the whole app takes up to 8 minutes on a slow runner, and the tests take 7.
 # Attempts after that reuse the build.
-limit=1200
+limit="${IOS_TEST_TIMEOUT:-1200}"
+retry_limit="${IOS_TEST_RETRY_TIMEOUT:-780}"
 for attempt in 1 2 3; do
   echo "=== iOS integration tests (attempt $attempt)"
   rc=0
@@ -22,7 +28,7 @@ for attempt in 1 2 3; do
   fi
 
   retry=false
-  if ! grep -qF '(setUpAll)' "$test_log" &&
+  if ! tests_started &&
     # Flutter gives Xcode a minute to list the build settings, and tries twice.
     grep -qE 'No Xcode build settings have been found|No tests ran\.|Connecting to the VM Service timed out|Failed to start Dart Development Service' "$test_log"; then
     retry=true
@@ -45,6 +51,6 @@ for attempt in 1 2 3; do
   limited 60 xcrun simctl boot "$SIMULATOR" || exit "$rc"
   limited 300 xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null || exit "$rc"
   if grep -qF 'Xcode build done' "$test_log"; then
-    limit=780
+    limit="$retry_limit"
   fi
 done
