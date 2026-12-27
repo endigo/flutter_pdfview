@@ -483,9 +483,74 @@ jobs:
           --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }}
           --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }}
 
+  ios-device:
+    name: iPhone release (Rust engine)
+    needs: changes
+    if: needs.changes.outputs.ios_rust == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-apple-ios
+      - uses: ./.github/actions/cache-engine
+        with:
+          variant: ios-device
+          fast: ${{ needs.changes.outputs.fast_build }}
+      - uses: ./.github/actions/setup-native
+        with:
+          target: aarch64-apple-ios
+      - name: Opt the example into the Rust engine
+        working-directory: packages/flutter_pdfview/example
+        run: dart pub add 'flutter_pdfview_ios_rust:{"path":"../../flutter_pdfview_ios_rust"}'
+      - run: flutter pub get
+      - name: Build for an iPhone
+        working-directory: packages/flutter_pdfview/example
+        run: |
+          flutter build ios --no-pub --release --no-codesign
+          test -f build/ios/iphoneos/Runner.app/Frameworks/flutter_pdfview_engine.framework/flutter_pdfview_engine
+          if grep FLTPDFViewFlutterPlugin ios/Runner/GeneratedPluginRegistrant.m; then
+            echo "::error::PDFKit's plugin is registered as well"
+            exit 1
+          fi
+
+  build-ios-pdfkit:
+    name: Build simulator tests (PDFKit)
+    needs: changes
+    if: needs.changes.outputs.ios_pdfkit == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    outputs:
+      artifact: ${{ steps.build.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+      # The process timeout tests measure wall time. Run them alone.
+      - name: Test the CI scripts
+        run: python3 -B -m unittest discover -s scripts/tests -v
+      - id: build
+        uses: ./.github/actions/build-ios-simulator
+        with:
+          engine: pdfkit
+          fast: ${{ needs.changes.outputs.fast_build }}
+
+  build-ios-rust:
+    name: Build simulator tests (Rust engine)
+    needs: changes
+    if: needs.changes.outputs.ios_rust == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.build.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: build
+        uses: ./.github/actions/build-ios-simulator
+        with:
+          engine: rust
+          fast: ${{ needs.changes.outputs.fast_build }}
+
   ios-pdfkit:
     name: iOS simulator (${{ matrix.label }})
-    needs: changes
+    needs: [changes, build-ios-pdfkit]
     if: needs.changes.outputs.ios_pdfkit == 'true'
     runs-on: macos-latest
     timeout-minutes: ${{ matrix.shard && 55 || 95 }}
@@ -495,42 +560,15 @@ jobs:
         include: ${{ fromJson(needs.changes.outputs.ios_pdfkit_matrix) }}
     steps:
       - uses: actions/checkout@v4
-      # The process timeout tests measure wall time. Run them alone before boot.
-      - name: Test the CI scripts
-        if: matrix.shard != '2/2'
-        run: python3 -B -m unittest discover -s scripts/tests -v
-      - uses: subosito/flutter-action@v2
+      - uses: ./.github/actions/ios-simulator
         with:
-          channel: stable
-          pub-cache: true
-      - uses: ./.github/actions/cache-xcode
-        with:
-          variant: ios-pdfkit
-          save: ${{ matrix.shard != '2/2' && 'true' || 'false' }}
-      - name: Resolve workspace and precache iOS SDK
-        run: |
-          flutter pub get
-          flutter precache --ios
-      - name: Boot an iPhone simulator
-        timeout-minutes: 10
-        run: |
-          bash scripts/run_ios_simulator_boot.sh start "$RUNNER_TEMP/ios-sim"
-          bash scripts/run_ios_simulator_boot.sh wait "$RUNNER_TEMP/ios-sim"
-      - name: Run integration tests
-        working-directory: packages/flutter_pdfview/example
-        env:
-          IOS_TEST_TIMEOUT: ${{ matrix.shard && '900' || '1200' }}
-          IOS_TEST_RETRY_TIMEOUT: ${{ matrix.shard && '540' || '780' }}
-        run: >-
-          bash "$GITHUB_WORKSPACE/scripts/run_ios_integration_tests.sh" --no-pub
-          --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true
-          --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true
-          --dart-define=PDFVIEW_ENGINE=pdfkit
-          --dart-define=PDFVIEW_SHARD=${{ matrix.shard }}
+          engine: pdfkit
+          shard: ${{ matrix.shard }}
+          artifact: ${{ needs.build-ios-pdfkit.outputs.artifact }}
 
   ios-rust:
-    name: ${{ matrix.simulator && format('iOS simulator (Rust engine, {0})', matrix.label) || 'iPhone release (Rust engine)' }}
-    needs: changes
+    name: iOS simulator (Rust engine, ${{ matrix.label }})
+    needs: [changes, build-ios-rust]
     if: needs.changes.outputs.ios_rust == 'true'
     runs-on: macos-latest
     timeout-minutes: ${{ matrix.shard && 60 || 95 }}
@@ -540,78 +578,11 @@ jobs:
         include: ${{ fromJson(needs.changes.outputs.ios_rust_matrix) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust for iOS
-        env:
-          BUILD_DEVICE: ${{ matrix.build_device }}
-          SIMULATOR_BUILD: ${{ matrix.simulator }}
-        run: |
-          targets=()
-          if [[ "$SIMULATOR_BUILD" == "true" ]]; then
-            targets+=(aarch64-apple-ios-sim)
-          fi
-          if [[ "$BUILD_DEVICE" == "true" ]]; then
-            targets+=(aarch64-apple-ios)
-          fi
-          rustup target add "${targets[@]}"
-      - uses: ./.github/actions/cache-engine
+      - uses: ./.github/actions/ios-simulator
         with:
-          variant: ${{ !matrix.simulator && 'ios-device' || matrix.build_device && 'ios' || 'ios-sim' }}
-          save: ${{ (matrix.run_fonts || matrix.build_device) && 'true' || 'false' }}
-          fast: ${{ needs.changes.outputs.fast_build }}
-      - uses: ./.github/actions/setup-native
-        with:
-          target: ${{ matrix.simulator && 'aarch64-apple-ios-sim' || 'aarch64-apple-ios' }}
-      - uses: ./.github/actions/cache-xcode
-        with:
-          variant: ${{ matrix.simulator && 'ios-rust' || 'ios-device' }}
-          save: ${{ (matrix.build_device || matrix.shard == '1/2') && 'true' || 'false' }}
-      - name: Opt the example into the Rust engine
-        working-directory: packages/flutter_pdfview/example
-        run: dart pub add 'flutter_pdfview_ios_rust:{"path":"../../flutter_pdfview_ios_rust"}'
-      - name: Resolve workspace and precache iOS SDK
-        run: |
-          flutter pub get
-          flutter precache --ios
-      - name: Build for an iPhone
-        if: matrix.build_device
-        working-directory: packages/flutter_pdfview/example
-        run: |
-          flutter build ios --no-pub --release --no-codesign
-          test -f build/ios/iphoneos/Runner.app/Frameworks/flutter_pdfview_engine.framework/flutter_pdfview_engine
-          if grep FLTPDFViewFlutterPlugin ios/Runner/GeneratedPluginRegistrant.m; then
-            echo "::error::PDFKit's plugin is registered as well"
-            exit 1
-          fi
-      - name: Boot an iPhone simulator
-        if: matrix.simulator
-        timeout-minutes: 10
-        run: |
-          bash scripts/run_ios_simulator_boot.sh start "$RUNNER_TEMP/ios-sim"
-          bash scripts/run_ios_simulator_boot.sh wait "$RUNNER_TEMP/ios-sim"
-      - name: Find the fonts of iOS
-        if: matrix.run_fonts
-        working-directory: packages/flutter_pdfview_rust/rust
-        env:
-          CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER: xcrun simctl spawn ${{ env.SIMULATOR }}
-          IPHONEOS_DEPLOYMENT_TARGET: '15.0'
-          RUSTFLAGS: -C link-arg=-Wl,-headerpad_max_install_names
-        run: >-
-          cargo test --profile=native --locked --lib
-          --target aarch64-apple-ios-sim
-          --target-dir "$GITHUB_WORKSPACE/.dart_tool/hooks_runner/shared/flutter_pdfview_ios_rust/build/cargo"
-          'fonts::'
-      - name: Run integration tests
-        if: matrix.simulator
-        working-directory: packages/flutter_pdfview/example
-        env:
-          IOS_TEST_TIMEOUT: ${{ matrix.shard && '900' || '1200' }}
-          IOS_TEST_RETRY_TIMEOUT: ${{ matrix.shard && '540' || '780' }}
-        run: >-
-          bash "$GITHUB_WORKSPACE/scripts/run_ios_integration_tests.sh" --no-pub
-          --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true
-          --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true
-          --dart-define=PDFVIEW_ENGINE=rust
-          --dart-define=PDFVIEW_SHARD=${{ matrix.shard }}
+          engine: rust
+          shard: ${{ matrix.shard }}
+          artifact: ${{ needs.build-ios-rust.outputs.artifact }}
 
   ci:
     name: CI
@@ -626,6 +597,9 @@ jobs:
       - desktop-windows
       - android
       - emulator
+      - ios-device
+      - build-ios-pdfkit
+      - build-ios-rust
       - ios-pdfkit
       - ios-rust
     if: always()

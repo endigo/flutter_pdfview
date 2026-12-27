@@ -269,44 +269,27 @@ def busy_macs(repo: str, current_run: str) -> int:
         return 1
 
 
-def ios_rust_jobs(slots: int) -> list[dict[str, object]]:
-    if slots == 0:
-        return []
-    if slots == 1:
-        return [dict(label="all", shard="", simulator=True, run_fonts=True, build_device=True)]
-    if slots == 2:
-        return [
-            dict(label="1/2", shard="rust-1", simulator=True, run_fonts=True, build_device=False),
-            dict(label="2/2", shard="rust-2", simulator=True, run_fonts=False, build_device=True),
-        ]
-    # With a dedicated release runner both simulator jobs can use even shards.
-    return [
-        dict(label="1/2", shard="1/2", simulator=True, run_fonts=True, build_device=False),
-        dict(label="2/2", shard="2/2", simulator=True, run_fonts=False, build_device=False),
-        dict(label="iPhone", shard="", simulator=False, run_fonts=False, build_device=True),
-    ]
-
-
 def matrices_for(result: dict[str, bool], busy: int = 0) -> dict[str, list[dict[str, object]]]:
-    # Each engine gets at least one job. Give spare Macs to Rust first because
-    # its two shards also split the font tests and the physical iPhone build.
-    fixed = int(result["desktop_macos"]) + int(result["scripts"] and not result["ios_pdfkit"])
+    # The release job can run throughout both simulator builds. Reserve its Mac
+    # even if it is likely to finish before the shards launch.
+    fixed = int(result["desktop_macos"]) + int(result["ios_rust"])
+    fixed += int(result["scripts"] and not result["ios_pdfkit"])
     spare = max(0, 5 - busy - fixed - sum(result[key] for key in ALL_IOS))
-    rust_slots = int(result["ios_rust"])
-    pdfkit = [{"label": "all", "shard": ""}]
-    if rust_slots and spare:
-        rust_slots += 1
-        spare -= 1
-    if result["ios_pdfkit"] and spare:
-        pdfkit = [{"label": shard, "shard": shard} for shard in ("1/2", "2/2")]
-        spare -= 1
-    if rust_slots and spare:
-        rust_slots += 1
+
+    def shards(engine: str) -> list[dict[str, str]]:
+        nonlocal spare
+        if not result[engine]:
+            return []
+        if spare:
+            spare -= 1
+            return [dict(label=shard, shard=shard) for shard in ("1/2", "2/2")]
+        return [dict(label="all", shard="")]
+
     return {
         "android_matrix": [entry for flag, entry in ANDROID_ENTRIES if result[flag]],
         "emulator_matrix": [entry for flag, entry in EMULATOR_ENTRIES if result[flag]],
-        "ios_pdfkit_matrix": pdfkit if result["ios_pdfkit"] else [],
-        "ios_rust_matrix": ios_rust_jobs(rust_slots),
+        "ios_rust_matrix": shards("ios_rust"),
+        "ios_pdfkit_matrix": shards("ios_pdfkit"),
     }
 
 

@@ -173,17 +173,27 @@ class DetectChangesTest(unittest.TestCase):
         with mock.patch("sys.stderr"):
             self.assertEqual(busy_macs("owner/repo", "101"), 1)
 
-    def test_one_busy_mac_combines_pdfkit_and_keeps_both_rust_shards(self):
-        matrices = matrices_for(classify(None), busy=1)
+    def test_full_run_reserves_a_device_runner_and_shards_rust_first(self):
+        matrices = matrices_for(classify(None))
         self.assertEqual(matrices["ios_pdfkit_matrix"], [{"label": "all", "shard": ""}])
-        self.assertEqual([m["shard"] for m in matrices["ios_rust_matrix"]], ["rust-1", "rust-2"])
+        self.assertEqual([m["shard"] for m in matrices["ios_rust_matrix"]], ["1/2", "2/2"])
+        for key in ("ios_rust_matrix", "ios_pdfkit_matrix"):
+            self.assertEqual(matrices_for(classify(None), busy=1)[key], [{"label": "all", "shard": ""}])
 
-    def test_spare_mac_builds_for_a_device_without_booting_a_simulator(self):
-        flags = classify(["packages/flutter_pdfview_rust/rust/src/render.rs"])
-        jobs = matrices_for(flags)["ios_rust_matrix"]
-        self.assertEqual([j["shard"] for j in jobs if j["simulator"]], ["1/2", "2/2"])
-        self.assertEqual([j["label"] for j in jobs if j["build_device"]], ["iPhone"])
-        self.assertFalse(jobs[-1]["simulator"])
+    def test_spare_mac_splits_pdfkit_too(self):
+        flags = classify(["packages/flutter_pdfview/example/ios/Runner/AppDelegate.swift"])
+        matrices = matrices_for(flags)
+        for key in ("ios_rust_matrix", "ios_pdfkit_matrix"):
+            self.assertEqual([job["shard"] for job in matrices[key]], ["1/2", "2/2"])
+
+    def test_device_build_and_both_producers_are_gated(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/ci.yml").read_text()
+        for job, flag in (("ios-device", "ios_rust"), ("build-ios-rust", "ios_rust"),
+                          ("build-ios-pdfkit", "ios_pdfkit")):
+            section = workflow.split(f"  {job}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn(f"if: needs.changes.outputs.{flag} == 'true'", section)
+            self.assertIn(f"      - {job}\n", workflow.split("  ci:\n")[1])
 
     def test_mac_capacity_never_drops_a_suite_or_a_device_check(self):
         for desktop, pdfkit, rust, scripts in product((False, True), repeat=4):
@@ -194,16 +204,11 @@ class DetectChangesTest(unittest.TestCase):
                 pdf = matrices["ios_pdfkit_matrix"]
                 rs = matrices["ios_rust_matrix"]
                 self.assertIn([m["shard"] for m in pdf], [[""], ["1/2", "2/2"]] if pdfkit else [[]])
-                self.assertIn(
-                    [m["shard"] for m in rs if m["simulator"]],
-                    [[""], ["rust-1", "rust-2"], ["1/2", "2/2"]] if rust else [[]],
-                )
-                self.assertTrue(all(m["simulator"] for m in rs if m["run_fonts"]))
-                self.assertEqual(sum(m["run_fonts"] for m in rs), int(rust))
-                self.assertEqual(sum(m["build_device"] for m in rs), int(rust))
-                fixed = int(desktop) + int(scripts and not pdfkit)
+                self.assertIn([m["shard"] for m in rs], [[""], ["1/2", "2/2"]] if rust else [[]])
+                self.assertEqual(sum(m["shard"] != "1/2" for m in rs), int(rust))
+                fixed = int(desktop) + int(rust) + int(scripts and not pdfkit)
                 minimum = fixed + int(pdfkit) + int(rust)
-                maximum = fixed + 2 * int(pdfkit) + 3 * int(rust)
+                maximum = fixed + 2 * int(pdfkit) + 2 * int(rust)
                 self.assertEqual(fixed + len(pdf) + len(rs), min(maximum, max(minimum, 5 - busy)))
 
 
