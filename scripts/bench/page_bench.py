@@ -6,7 +6,8 @@ python3 scripts/bench/page_bench.py build/pages old.dylib new.dylib [--runs 15] 
 The draws are those of PageRenderer on a phone 1080 pixels wide. Libraries take turns, and each
 run opens the document again. Totals sum the minimum time of each step. The last columns show
 the number of differing channels, the largest difference and the cumulative peak RSS increase
-at each step in a fresh process, including the output buffer.
+at each step in a fresh process, including the output buffer. With --peak-runs N the
+reported peak is the median of N independent high-water marks.
 """
 
 import argparse
@@ -83,12 +84,22 @@ def peak(library, path):
     return result.stdout.strip()
 
 
+def median_peaks(libraries, path, runs):
+    samples = [[] for _ in libraries]
+    for run in range(runs):
+        for offset in range(len(libraries)):
+            at = (run + offset) % len(libraries)
+            samples[at].append([float(n) for n in peak(libraries[at], path).split("/")])
+    return ["/".join(f"{statistics.median(col):.1f}" for col in zip(*rows)) for rows in samples]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("libraries", nargs="+", type=Path)
     parser.add_argument("--runs", type=int, default=15)
     parser.add_argument("--only", nargs="*")
+    parser.add_argument("--peak-runs", type=int, default=1)
     parser.add_argument("--peak", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     libs = [engine(path) for path in args.libraries]
@@ -113,13 +124,14 @@ def main():
             for offset in range(len(libs)):
                 at = (run + offset) % len(libs)
                 samples[at].append(session(libs[at], data))
+        rss = median_peaks(args.libraries, path, args.peak_runs)
         for at, library in enumerate(args.libraries):
             steps = list(zip(*samples[at]))
             total = sum(map(min, steps))
             totals[at] += total
             cells = (f"{min(step):7.3f}/{statistics.median(step):7.3f}" for step in steps)
             print(f"{path.stem:12}{library.stem:16}", *cells, f"{total:7.2f}",
-                  difference(pixels[0], pixels[at]).rjust(9), peak(library, path), flush=True)
+                  difference(pixels[0], pixels[at]).rjust(9), rss[at], flush=True)
     for library, total in zip(args.libraries, totals):
         print(f"{library.stem} total {total:.2f} ms")
 

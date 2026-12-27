@@ -228,11 +228,26 @@ def marks(doc, seed):
     return b"/Annots [%s]" % b" ".join(refs)
 
 
+def distinct_scans(directory):
+    """A 600 dpi control, with a different source image for each page."""
+    doc = Document()
+    w, h = 2 * WIDTH, 2 * HEIGHT
+    for seed in range(PAGES):
+        photo = Image.frombytes("RGB", (WIDTH, HEIGHT), bytes(sheet(seed + 1)[0]))
+        data = jpeg(photo.resize((w, h)).tobytes(), w, h)
+        doc.page(DRAW, {b"Scan": raster(data, w, h)})
+    doc.write(directory / "distinct600.pdf")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    directory = parser.parse_args().directory
+    parser.add_argument("--distinct-600", action="store_true", help="Only make the distinct scan control")
+    args = parser.parse_args()
+    directory = args.directory
     directory.mkdir(parents=True, exist_ok=True)
+    if args.distinct_600:
+        return distinct_scans(directory)
     with ProcessPoolExecutor(PAGES) as pool:
         encoded = list(pool.map(scans, range(1, PAGES + 1)))
     docs = {name: Document() for name in
