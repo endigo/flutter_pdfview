@@ -201,6 +201,7 @@ class Viewer {
     final List<int> png = await binding.takeScreenshot('places');
     final ui.Codec codec = await ui.instantiateImageCodec(Uint8List.fromList(png));
     final ui.Image screen = (await codec.getNextFrame()).image;
+    codec.dispose();
     final double scale =
         screen.width * tester.view.devicePixelRatio / tester.view.physicalSize.width;
     final ui.PictureRecorder recorder = ui.PictureRecorder();
@@ -300,7 +301,9 @@ void main() {
           for (final int page in layout.shown) {
             final (Offset square, String text) = pages[page];
             await controller.setPage(page);
-            await viewer.settle();
+            // Both engines jump synchronously. Give PDFKit its layout pass
+            // before reading the fit. Wait for painting after the move below.
+            await tester.pump(const Duration(milliseconds: 50));
             await controller.setScale(zoom * await controller.getFitScale());
             final Offset move = viewSize.center(Offset.zero) - await viewer.onScreen(page, square);
             await controller.setPosition(await controller.getPosition() + move);

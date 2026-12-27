@@ -14,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'viewer_frames.dart';
+
 /// Which opt-in engine the example was built with; see text_layer_test.dart.
 const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
 
@@ -82,12 +84,6 @@ void main() {
     ),
   );
 
-  Future<void> settle(WidgetTester tester) async {
-    for (int i = 0; i < 20; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-  }
-
   /// Where the red and blue pages of [_coloredPages] are across the middle of a
   /// view of [size], from left to right.
   Future<List<({double left, double right})>> pagesShown(
@@ -143,6 +139,7 @@ void main() {
           final String reason =
               'horizontal: $horizontal, animate: $animate, last: $lastWidth, $fit, $spacing';
           PDFViewController? controller;
+          bool rendered = false;
           Future<void> show(PdfPageMode pageMode) async {
             await tester.pumpWidget(
               host(
@@ -156,11 +153,12 @@ void main() {
                   spacing: spacing,
                   pageMode: pageMode,
                   onViewCreated: (PDFViewController c) => controller = c,
+                  onRender: (_) => rendered = true,
                 ),
               ),
             );
-            await until(tester, () async => controller != null);
-            await settle(tester);
+            await until(tester, () async => rendered && controller != null);
+            await settleViewer(tester);
           }
 
           await show(PdfPageMode.single);
@@ -180,7 +178,7 @@ void main() {
           if (!horizontal) continue;
 
           await controller!.setPage(4);
-          await settle(tester);
+          await settleViewer(tester);
           final double scale = await controller!.getScale();
           final List<({double left, double right})> last = await pagesShown(controller!, size);
           expect(last, hasLength(1), reason: '$reason: $last');
@@ -202,7 +200,7 @@ void main() {
       DeviceOrientation.landscapeLeft,
     ]);
     // An iPad may stay as it is, and has no safe area at the sides.
-    await settle(tester);
+    await settleViewer(tester, rotating: true);
     final Uint8List data = _coloredPages(List<Size>.filled(4, const Size(400, 600)));
     for (final PdfPageMode pageMode in <PdfPageMode>[PdfPageMode.single, PdfPageMode.double]) {
       PDFViewController? controller;
@@ -218,10 +216,10 @@ void main() {
         ),
       );
       await until(tester, () async => controller != null);
-      await settle(tester);
+      await settleViewer(tester);
       for (final int page in <int>[0, 2]) {
         await controller!.setPage(page);
-        await settle(tester);
+        await settleViewer(tester);
         final Size size = tester.getSize(find.byType(PDFView));
         final List<({double left, double right})> shown = await pagesShown(controller!, size);
         final String reason = '$pageMode, page $page of $size: $shown';
@@ -231,7 +229,7 @@ void main() {
       }
     }
     await SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
-    await settle(tester);
+    await settleViewer(tester, rotating: true);
   }, skip: !Platform.isIOS);
 
   testWidgets('a fitted page still fits after the view grows', (WidgetTester tester) async {
@@ -251,7 +249,7 @@ void main() {
           ),
         );
         await until(tester, () async => rendered && controller != null);
-        await settle(tester);
+        await settleViewer(tester);
       }
       return controller!.getScale();
     }
@@ -282,11 +280,11 @@ void main() {
         ),
       );
       await until(tester, () async => controller != null);
-      await settle(tester);
+      await settleViewer(tester);
       // Pages 3 and 4 are 600 and 300 points wide, the others 400.
       for (final (int page, double width) in <(int, double)>[(3, 600), (4, 300), (1, 400)]) {
         await controller!.setPage(page);
-        await settle(tester);
+        await settleViewer(tester);
         expect(
           await controller!.getScale(),
           closeTo(isPdfKit ? 360 / width : 1, 0.02),
@@ -318,7 +316,7 @@ void main() {
             ),
           ),
         );
-        await settle(tester);
+        await settleViewer(tester);
       }
 
       Future<void> expectPage(int page) => until(
@@ -376,7 +374,7 @@ void main() {
             ),
           ),
         );
-        await settle(tester);
+        await settleViewer(tester);
       }
 
       Future<void> expectPage(int page) => until(
@@ -393,7 +391,7 @@ void main() {
       for (final int page in <int>[4, 0, 1]) {
         expect(await controllers.single.setPage(page), isTrue);
         await expectPage(page);
-        await settle(tester);
+        await settleViewer(tester);
         expect(await controllers.single.getScale(), closeTo(scale, scale * 0.01));
       }
       await show(animate: true);
@@ -421,11 +419,11 @@ void main() {
       ),
     );
     await until(tester, () async => controller != null && pages.isNotEmpty);
-    await settle(tester);
+    await settleViewer(tester);
     expect(pages, <int>[0]);
     for (final int page in <int>[3, 4, 1]) {
       await controller!.setPage(page);
-      await settle(tester);
+      await settleViewer(tester);
       expect(await controller!.getCurrentPage(), page);
     }
     expect(pages, <int>[0, 3, 4, 1]);
@@ -450,7 +448,7 @@ void main() {
           ),
         );
         await until(tester, () async => controller != null);
-        await settle(tester);
+        await settleViewer(tester);
         expect(
           await controller!.getScale(),
           closeTo(isPdfKit ? width / pointsPerRow : 1, 0.02),
@@ -481,7 +479,7 @@ void main() {
         ),
       );
       await until(tester, () async => rendered && controller != null);
-      await settle(tester);
+      await settleViewer(tester);
     }
 
     final Directory directory = await getTemporaryDirectory();
