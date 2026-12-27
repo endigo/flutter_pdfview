@@ -4,12 +4,270 @@
 set -uo pipefail
 
 : "${SIMULATOR:?the UDID of a booted simulator}"
-supervisor="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run_with_timeout.py"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+supervisor="$script_dir/run_with_timeout.py"
+all_suites_file="integration_test/all_suites.dart"
+if [[ ! -f "$all_suites_file" ]]; then
+  all_suites_file="$script_dir/../packages/flutter_pdfview/example/integration_test/all_suites.dart"
+fi
+
+shard=""
+for arg in "$@"; do
+  case "$arg" in
+    --dart-define=PDFVIEW_SHARD=*) shard="${arg#--dart-define=PDFVIEW_SHARD=}" ;;
+  esac
+done
+
 limited() { python3 "$supervisor" --timeout "$1" --kill-after 30 -- "${@:2}"; }
 
 tests_started() {
   grep -E '^([0-9]+:)+[0-9]+ \+[0-9]+' "$test_log" |
     grep -vE ': (loading .*|Some tests failed\.|No tests ran\.)$|: loading .* \[E\]$' >/dev/null
+}
+
+expected_suites_list() {
+  if [[ -n "${IOS_EXPECTED_SUITES:-}" ]]; then
+    printf '%s\n' "$IOS_EXPECTED_SUITES"
+    return
+  fi
+  [[ -f "$all_suites_file" ]] || return 0
+  awk -v shard="$shard" '
+    /^[[:space:]]*\(name:[[:space:]]*'\''/ {
+      name = $0
+      sub(/^.*name:[[:space:]]*'\''/, "", name)
+      sub(/'\''.*$/, "", name)
+
+      bal = $0
+      if (sub(/^.*balanced:[[:space:]]*'\''/, "", bal)) {
+        sub(/'\''.*$/, "", bal)
+      } else {
+        bal = ""
+      }
+
+      rst = $0
+      if (sub(/^.*rust:[[:space:]]*'\''/, "", rst)) {
+        sub(/'\''.*$/, "", rst)
+      } else {
+        rst = ""
+      }
+
+      if (shard == "" || bal == shard || rst == shard) {
+        print name
+      }
+    }
+  ' "$all_suites_file"
+}
+
+# Succeeds only when the log proves every expected suite ran to completion into
+# the final top-level (tearDownAll) with zero failures, and only closing the app
+# via `simctl terminate` hung until the timeout fired.
+finished_before_close_hang() {
+  local expected
+  expected="$(expected_suites_list | paste -sd '|' -)"
+  [[ -n "$expected" ]] || return 1
+
+  awk -v expected="$expected" -v min_tests="${IOS_EXPECTED_MIN_TESTS:-0}" '
+    BEGIN {
+      n = split(expected, raw, "|")
+      count = 0
+      for (i = 1; i <= n; i++) {
+        if (raw[i] != "") {
+          count++
+          suite_names[count] = raw[i]
+          suite_index[raw[i]] = count
+        }
+      }
+      if (count == 0) {
+        exit 1
+      }
+      after = 0
+      saw_timeout = 0
+      failed = 0
+      bad_after = 0
+      saw_unable_to_terminate = 0
+      saw_simctl_terminate = 0
+      saw_final_teardown = 0
+      last_desc = ""
+      last_suite = ""
+      active_suite = ""
+      max_suite_idx = 0
+      prev_total = 0
+      pending_test = 0
+      final_passed = 0
+      final_skipped = 0
+    }
+    function parse_reporter(line,    rest, plus_str, tilde_str, minus_str, p, s, f, d) {
+      if (line !~ /^([0-9]+:)+[0-9]+ \+[0-9]+/) {
+        return 0
+      }
+      rest = line
+      sub(/^([0-9]+:)+[0-9]+ \+/, "", rest)
+      if (!match(rest, /^[0-9]+/)) {
+        return 0
+      }
+      p = substr(rest, 1, RLENGTH) + 0
+      rest = substr(rest, RLENGTH + 1)
+
+      s = 0
+      if (match(rest, /^ ~[0-9]+/)) {
+        tilde_str = substr(rest, 3, RLENGTH - 2)
+        s = tilde_str + 0
+        rest = substr(rest, RLENGTH + 1)
+      }
+
+      f = 0
+      if (match(rest, /^ -[0-9]+/)) {
+        minus_str = substr(rest, 3, RLENGTH - 2)
+        f = minus_str + 0
+        rest = substr(rest, RLENGTH + 1)
+      }
+
+      if (substr(rest, 1, 2) != ": ") {
+        return 0
+      }
+      d = substr(rest, 3)
+      rep_p = p
+      rep_s = s
+      rep_f = f
+      rep_d = d
+      return 1
+    }
+    /--- command exceeded / {
+      saw_timeout = 1
+      after = 1
+      next
+    }
+    after == 0 {
+      if ($0 ~ /\[E\]|EXCEPTION CAUGHT BY|Some tests failed\.|No tests ran\.|Lost connection to device/) {
+        failed = 1
+      }
+      if (!parse_reporter($0)) {
+        next
+      }
+      if (rep_f > 0) {
+        failed = 1
+      }
+      if (rep_d ~ /^loading / || rep_d == "All tests passed!" || rep_d == "Some tests failed." || rep_d == "No tests ran.") {
+        next
+      }
+      total = rep_p + rep_s
+      if (total < prev_total) {
+        failed = 1
+      }
+      if (active_suite != "" && total > prev_total) {
+        suite_completed[active_suite] += (total - prev_total)
+        pending_test = 0
+      }
+      if (rep_d == "(tearDownAll)") {
+        saw_final_teardown = 1
+        final_passed = rep_p
+        final_skipped = rep_s
+        last_desc = rep_d
+        active_suite = ""
+        prev_total = total
+        next
+      }
+      # Any test or hook after top-level (tearDownAll) invalidates completion.
+      if (saw_final_teardown) {
+        saw_final_teardown = 0
+      }
+      last_desc = rep_d
+      prev_total = total
+      matched = ""
+      matched_len = 0
+      is_hook = 0
+      for (i = 1; i <= count; i++) {
+        sn = suite_names[i]
+        sn_len = length(sn)
+        if (rep_d == sn " (setUpAll)") {
+          if (sn_len > matched_len) {
+            matched = sn
+            matched_len = sn_len
+            is_hook = 1
+          }
+        } else if (rep_d == sn " (tearDownAll)") {
+          if (sn_len > matched_len) {
+            matched = sn
+            matched_len = sn_len
+            is_hook = 2
+          }
+        } else if (index(rep_d, sn " ") == 1 && sn_len > matched_len) {
+          matched = sn
+          matched_len = sn_len
+          is_hook = 0
+        }
+      }
+      if (matched != "") {
+        if (is_hook == 1) {
+          suite_setup[matched] = 1
+        } else if (is_hook == 2) {
+          suite_teardown[matched] = 1
+        }
+        idx = suite_index[matched]
+        if (idx < max_suite_idx) {
+          failed = 1
+        } else {
+          max_suite_idx = idx
+        }
+        if (is_hook == 0) {
+          suite_ran[matched] = 1
+          last_suite = matched
+          active_suite = matched
+          pending_test = 1
+        } else {
+          active_suite = ""
+        }
+      } else {
+        active_suite = ""
+      }
+      next
+    }
+    after == 1 {
+      if ($0 ~ /Unable to terminate /) {
+        saw_unable_to_terminate = 1
+      }
+      if ($0 ~ /simctl terminate/) {
+        saw_simctl_terminate = 1
+      }
+      if ($0 ~ /- did not complete \[E\]|EXCEPTION CAUGHT BY/) {
+        bad_after = 1
+      }
+      if ($0 ~ /\[E\]/ && $0 !~ /: loading .* \[E\]$/) {
+        bad_after = 1
+      }
+    }
+    END {
+      if (!saw_timeout || failed || bad_after) {
+        exit 1
+      }
+      if (!saw_unable_to_terminate || !saw_simctl_terminate) {
+        exit 1
+      }
+      if (!saw_final_teardown || last_desc != "(tearDownAll)") {
+        exit 1
+      }
+      if (final_passed <= 0) {
+        exit 1
+      }
+      final_total = final_passed + final_skipped
+      if (pending_test != 0 || final_total < count || final_total < (min_tests + 0)) {
+        exit 1
+      }
+      if (last_suite != suite_names[count]) {
+        exit 1
+      }
+      for (i = 1; i <= count; i++) {
+        sn = suite_names[i]
+        if (!suite_ran[sn] || suite_completed[sn] < 1) {
+          exit 1
+        }
+        if (suite_setup[sn] && !suite_teardown[sn]) {
+          exit 1
+        }
+      }
+      exit 0
+    }
+  ' "$test_log"
 }
 
 test_log="$(mktemp)" || exit 1
@@ -24,6 +282,11 @@ for attempt in 1 2 3; do
   limited "$limit" flutter test integration_test/all_suites.dart -d "$SIMULATOR" \
     -r expanded "$@" 2>&1 | tee "$test_log" || rc=$?
   if [[ "$rc" -eq 0 ]]; then
+    exit 0
+  fi
+
+  if [[ "$rc" -eq 124 ]] && finished_before_close_hang; then
+    echo "::warning::iOS tests: every expected suite finished without failures, but closing the app hung (simctl terminate); counting attempt $attempt as passed"
     exit 0
   fi
 
