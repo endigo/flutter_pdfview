@@ -38,6 +38,7 @@ jobs:
       scripts: ${{ steps.detect.outputs.scripts }}
       android_matrix: ${{ steps.detect.outputs.android_matrix }}
       emulator_matrix: ${{ steps.detect.outputs.emulator_matrix }}
+      fast_build: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'false' || 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,9 +63,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.dart == 'true'
     runs-on: ubuntu-latest
-    env:
-      CARGO_PROFILE_NATIVE_LTO: 'off'
-      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -75,6 +73,7 @@ jobs:
         with:
           variant: hook
           save: 'false'
+          fast: ${{ needs.changes.outputs.fast_build }}
       - name: Resolve workspace
         run: flutter pub get
       - name: Analyze
@@ -140,11 +139,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    env:
-      # Only affects the native host hook that `flutter test --platform chrome` still runs;
-      # build_wasm.sh uses --release with full LTO.
-      CARGO_PROFILE_NATIVE_LTO: 'off'
-      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -159,6 +153,7 @@ jobs:
         with:
           variant: hook
           save: 'false'
+          fast: ${{ needs.changes.outputs.fast_build }}
       - name: Build the WebAssembly engine
         run: |
           rustup target add wasm32-unknown-unknown
@@ -184,29 +179,39 @@ jobs:
     if: needs.changes.outputs.desktop_macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
-    env:
-      CARGO_PROFILE_NATIVE_LTO: 'off'
-      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           pub-cache: true
-      - name: Install Rust target
-        # Build only the arm64 slice exercised on this runner; engine-release.yml builds universal.
-        run: rustup target add aarch64-apple-darwin
+      - name: Install Rust targets
+        # Pull requests build only arm64; pushes to main build and verify universal (arm64 + x86_64).
+        env:
+          FAST_BUILD: ${{ needs.changes.outputs.fast_build }}
+        run: |
+          if [[ "$FAST_BUILD" == "true" ]]; then
+            rustup target add aarch64-apple-darwin
+          else
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
       - uses: ./.github/actions/cache-engine
+        with:
+          fast: ${{ needs.changes.outputs.fast_build }}
       - uses: ./.github/actions/cache-xcode
         with:
-          variant: macos
+          variant: ${{ needs.changes.outputs.fast_build == 'true' && 'macos-arm64' || 'macos-universal' }}
           path: |
             packages/flutter_pdfview/example/build/macos/Build/Intermediates.noindex
             packages/flutter_pdfview/example/build/macos/ModuleCache.noindex
           touch-paths: packages/flutter_pdfview/example/macos
       - name: Configure and resolve workspace
+        env:
+          FAST_BUILD: ${{ needs.changes.outputs.fast_build }}
         run: |
-          flutter config --enable-macos-arm64-only
+          if [[ "$FAST_BUILD" == "true" ]]; then
+            flutter config --enable-macos-arm64-only
+          fi
           flutter pub get
       - name: Engine tests
         working-directory: packages/flutter_pdfview_rust
@@ -219,7 +224,21 @@ jobs:
         run: flutter build macos --release
       - name: Check that the engine is bundled
         working-directory: packages/flutter_pdfview/example
-        run: find build -path '*elease*' -name '*flutter_pdfview_engine*' | grep .
+        env:
+          FAST_BUILD: ${{ needs.changes.outputs.fast_build }}
+        run: |
+          find build -path '*elease*' -name '*flutter_pdfview_engine*' | grep .
+          if [[ "$FAST_BUILD" != "true" ]]; then
+            app="build/macos/Build/Products/Release/flutter_pdfview_example.app"
+            for bin in \
+              "$app/Contents/MacOS/flutter_pdfview_example" \
+              "$app/Contents/Frameworks/flutter_pdfview_engine.framework/Versions/A/flutter_pdfview_engine"; do
+              archs="$(lipo -archs "$bin")"
+              echo "$bin: $archs"
+              grep -qw arm64 <<< "$archs"
+              grep -qw x86_64 <<< "$archs"
+            done
+          fi
 
   desktop-linux:
     name: Desktop (linux)
@@ -227,9 +246,6 @@ jobs:
     if: needs.changes.outputs.desktop_linux == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      CARGO_PROFILE_NATIVE_LTO: 'off'
-      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -241,6 +257,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build libgtk-3-dev xvfb xdg-user-dirs
       - uses: ./.github/actions/cache-engine
+        with:
+          fast: ${{ needs.changes.outputs.fast_build }}
       - name: Resolve workspace
         run: flutter pub get
       - name: Engine tests
@@ -262,9 +280,6 @@ jobs:
     if: needs.changes.outputs.desktop_windows == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    env:
-      CARGO_PROFILE_NATIVE_LTO: 'off'
-      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     strategy:
       fail-fast: false
       matrix:
@@ -309,6 +324,8 @@ jobs:
             echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
           fi
       - uses: ./.github/actions/cache-engine
+        with:
+          fast: ${{ needs.changes.outputs.fast_build }}
       - name: Resolve workspace
         run: flutter pub get
       - name: Engine tests
@@ -331,9 +348,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android_matrix != '[]' && needs.changes.outputs.android_matrix != ''
     runs-on: ubuntu-latest
-    env:
-      CARGO_PROFILE_NATIVE_LTO: 'off'
-      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     strategy:
       fail-fast: false
       matrix:
@@ -362,6 +376,7 @@ jobs:
         if: matrix.engine == 'rust'
         with:
           variant: android
+          fast: ${{ needs.changes.outputs.fast_build }}
       - name: Opt the example into the engine
         if: matrix.engine != 'bundled'
         working-directory: packages/flutter_pdfview/example
@@ -409,9 +424,6 @@ jobs:
     if: needs.changes.outputs.emulator_matrix != '[]' && needs.changes.outputs.emulator_matrix != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      CARGO_PROFILE_NATIVE_LTO: 'off'
-      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     strategy:
       fail-fast: false
       matrix:
@@ -445,6 +457,7 @@ jobs:
         with:
           variant: emulator
           save: ${{ matrix.save_cache && 'true' || 'false' }}
+          fast: ${{ needs.changes.outputs.fast_build }}
       - name: Opt the example into the engine
         if: matrix.engine != 'androidx'
         working-directory: packages/flutter_pdfview/example
@@ -521,9 +534,6 @@ jobs:
     if: needs.changes.outputs.ios_rust == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
-    env:
-      CARGO_PROFILE_NATIVE_LTO: 'off'
-      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     strategy:
       fail-fast: false
       matrix:
@@ -532,12 +542,14 @@ jobs:
             shard: rust-1
             run_fonts: true
             build_device: false
-            save_cache: false
+            engine_cache_variant: ios-sim
+            save_xcode_cache: false
           - label: '2/2'
             shard: rust-2
             run_fonts: false
             build_device: true
-            save_cache: true
+            engine_cache_variant: ios
+            save_xcode_cache: true
     steps:
       - uses: actions/checkout@v4
       - name: Start booting an iPhone simulator
@@ -555,12 +567,12 @@ jobs:
           fi
       - uses: ./.github/actions/cache-engine
         with:
-          variant: ios
-          save: ${{ matrix.save_cache && 'true' || 'false' }}
+          variant: ${{ matrix.engine_cache_variant }}
+          fast: ${{ needs.changes.outputs.fast_build }}
       - uses: ./.github/actions/cache-xcode
         with:
           variant: ios-rust
-          save: ${{ matrix.save_cache && 'true' || 'false' }}
+          save: ${{ matrix.save_xcode_cache && 'true' || 'false' }}
       - name: Opt the example into the Rust engine
         working-directory: packages/flutter_pdfview/example
         run: dart pub add 'flutter_pdfview_ios_rust:{"path":"../../flutter_pdfview_ios_rust"}'
