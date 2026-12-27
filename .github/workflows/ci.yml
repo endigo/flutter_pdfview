@@ -10,21 +10,71 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pull-requests: read
+
 # A new commit replaces the run of the one before it, except on main.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    outputs:
+      dart: ${{ steps.detect.outputs.dart }}
+      engine: ${{ steps.detect.outputs.engine }}
+      web: ${{ steps.detect.outputs.web }}
+      desktop_macos: ${{ steps.detect.outputs.desktop_macos }}
+      desktop_windows: ${{ steps.detect.outputs.desktop_windows }}
+      desktop_linux: ${{ steps.detect.outputs.desktop_linux }}
+      android_bundled: ${{ steps.detect.outputs.android_bundled }}
+      android_pdfium: ${{ steps.detect.outputs.android_pdfium }}
+      android_rust: ${{ steps.detect.outputs.android_rust }}
+      ios_pdfkit: ${{ steps.detect.outputs.ios_pdfkit }}
+      ios_rust: ${{ steps.detect.outputs.ios_rust }}
+      scripts: ${{ steps.detect.outputs.scripts }}
+      android_matrix: ${{ steps.detect.outputs.android_matrix }}
+      emulator_matrix: ${{ steps.detect.outputs.emulator_matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/detect-changes
+      - id: detect
+        uses: ./.github/actions/detect-changes
+
+  # Runs the CI script tests on macOS (for darwin-specific process-group tests)
+  # when the iOS PDFKit job is skipped on a pull request.
+  scripts:
+    name: CI scripts
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true' && needs.changes.outputs.ios_pdfkit != 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the CI scripts
+        run: python3 -B -m unittest discover -s scripts/tests -v
+
   dart:
     name: Dart analyze + test
+    needs: changes
+    if: needs.changes.outputs.dart == 'true'
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_NATIVE_LTO: 'off'
+      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           pub-cache: true
+      - uses: ./.github/actions/cache-engine
+        with:
+          variant: hook
+          save: 'false'
       - name: Resolve workspace
         run: flutter pub get
       - name: Analyze
@@ -37,21 +87,21 @@ jobs:
       - name: Test
         run: |
           for pkg in packages/flutter_pdfview_platform_interface packages/flutter_pdfview packages/flutter_pdfview/example packages/flutter_pdfview_rust; do
-            (cd "$pkg" && flutter test)
+            (cd "$pkg" && flutter test --no-pub)
           done
 
   engine:
     name: Rust engine
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: packages/flutter_pdfview_rust/rust
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt
-          rustup default stable
+      - name: Ensure Rust components
+        run: rustup component add clippy rustfmt
       - uses: ./.github/actions/cache-engine
         with:
           path: packages/flutter_pdfview_rust/rust/target
@@ -61,16 +111,21 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
-        # Optimized: the fixtures are drawn in full.
+        # Optimized with full release LTO: exercises the release engine and draws fixtures in full.
         run: cargo test --locked --release
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Cache comparison Python wheels
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-compare-${{ runner.os }}-py3.13-pypdfium2-5.16.0-pillow-13.0.0-numpy-2.5.5
       - name: Compare rendering with PDFium
         working-directory: .
         run: |
           sudo apt-get update
-          sudo apt-get install -y fonts-dejavu-core fonts-noto-core fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core fonts-noto-cjk
           python -m venv build/compare-venv
           build/compare-venv/bin/python -m pip install pypdfium2==5.16.0 pillow==13.0.0 numpy==2.5.5
           build/compare-venv/bin/python scripts/compare/compare.py --build --check
@@ -82,7 +137,14 @@ jobs:
   web:
     # dart2js and dart2wasm, and the engine's WebAssembly module in Chrome.
     name: Web
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
+    env:
+      # Only affects the native host hook that `flutter test --platform chrome` still runs;
+      # build_wasm.sh uses --release with full LTO.
+      CARGO_PROFILE_NATIVE_LTO: 'off'
+      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -93,6 +155,10 @@ jobs:
         with:
           path: packages/flutter_pdfview_rust/rust/target
           variant: wasm
+      - uses: ./.github/actions/cache-engine
+        with:
+          variant: hook
+          save: 'false'
       - name: Build the WebAssembly engine
         run: |
           rustup target add wasm32-unknown-unknown
@@ -101,33 +167,111 @@ jobs:
         run: flutter pub get
       - name: Browser tests
         run: |
-          (cd packages/flutter_pdfview_rust && flutter test --platform chrome test/engine/web_engine_test.dart test/partial/inflate_test.dart)
-          (cd packages/flutter_pdfview_rust && flutter test --platform chrome --wasm test/engine/web_engine_test.dart)
-          (cd packages/flutter_pdfview && flutter test --platform chrome test/download_web_test.dart test/pdf_page_thumbnail_test.dart)
+          (cd packages/flutter_pdfview_rust && flutter test --no-pub --platform chrome test/engine/web_engine_test.dart test/partial/inflate_test.dart)
+          (cd packages/flutter_pdfview_rust && flutter test --no-pub --platform chrome --wasm test/engine/web_engine_test.dart)
+          (cd packages/flutter_pdfview && flutter test --no-pub --platform chrome test/download_web_test.dart test/pdf_page_thumbnail_test.dart)
       - name: Build example
         working-directory: packages/flutter_pdfview/example
         run: |
           flutter build web
           flutter build web --wasm
 
-  desktop:
-    name: Desktop (${{ matrix.platform }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }})
+  # Total concurrent macOS jobs across the workflow: at most 5
+  # (desktop-macos: 1, ios-pdfkit: 2, ios-rust: 2).
+  desktop-macos:
+    name: Desktop (macos)
+    needs: changes
+    if: needs.changes.outputs.desktop_macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_NATIVE_LTO: 'off'
+      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          pub-cache: true
+      - name: Install Rust target
+        # Build only the arm64 slice exercised on this runner; engine-release.yml builds universal.
+        run: rustup target add aarch64-apple-darwin
+      - uses: ./.github/actions/cache-engine
+      - uses: ./.github/actions/cache-xcode
+        with:
+          variant: macos
+          path: |
+            packages/flutter_pdfview/example/build/macos/Build/Intermediates.noindex
+            packages/flutter_pdfview/example/build/macos/ModuleCache.noindex
+          touch-paths: packages/flutter_pdfview/example/macos
+      - name: Configure and resolve workspace
+        run: |
+          flutter config --enable-macos-arm64-only
+          flutter pub get
+      - name: Engine tests
+        working-directory: packages/flutter_pdfview_rust
+        run: flutter test --no-pub test/engine test/hook
+      - name: Integration tests
+        working-directory: packages/flutter_pdfview/example
+        run: flutter test integration_test/all_suites.dart -d macos
+      - name: Build example
+        working-directory: packages/flutter_pdfview/example
+        run: flutter build macos --release
+      - name: Check that the engine is bundled
+        working-directory: packages/flutter_pdfview/example
+        run: find build -path '*elease*' -name '*flutter_pdfview_engine*' | grep .
+
+  desktop-linux:
+    name: Desktop (linux)
+    needs: changes
+    if: needs.changes.outputs.desktop_linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_NATIVE_LTO: 'off'
+      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          pub-cache: true
+      - name: Install Linux build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libgtk-3-dev xvfb xdg-user-dirs
+      - uses: ./.github/actions/cache-engine
+      - name: Resolve workspace
+        run: flutter pub get
+      - name: Engine tests
+        working-directory: packages/flutter_pdfview_rust
+        run: flutter test --no-pub test/engine test/hook
+      - name: Integration tests
+        working-directory: packages/flutter_pdfview/example
+        run: xvfb-run -a flutter test integration_test/all_suites.dart -d linux
+      - name: Build example
+        working-directory: packages/flutter_pdfview/example
+        run: flutter build linux --release
+      - name: Check that the engine is bundled
+        working-directory: packages/flutter_pdfview/example
+        run: find build -path '*elease*' -name '*flutter_pdfview_engine*' | grep .
+
+  desktop-windows:
+    name: Desktop (windows${{ matrix.arch && format(' {0}', matrix.arch) || '' }})
+    needs: changes
+    if: needs.changes.outputs.desktop_windows == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_NATIVE_LTO: 'off'
+      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos
-            os: macos-latest
-          - platform: windows
-            os: windows-latest
-          - platform: windows
-            arch: arm64
+          - os: windows-latest
+          - arch: arm64
             os: windows-11-arm
-          - platform: linux
-            os: ubuntu-latest
-            run_with: xvfb-run -a
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -135,24 +279,23 @@ jobs:
         with:
           channel: stable
           pub-cache: true
+      - name: Cache pub dependencies on Windows on Arm
+        if: matrix.arch == 'arm64'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/pub-cache
+          key: flutter-pub-windows-arm64-${{ hashFiles('pubspec.lock') }}
+          restore-keys: flutter-pub-windows-arm64-
       - name: Install Flutter
         # No Windows arm64 archive is published. A clone of stable downloads the
         # arm64 Dart SDK; it needs the tags to know its version.
         if: matrix.arch == 'arm64'
         shell: bash
         run: |
+          echo "PUB_CACHE=$RUNNER_TEMP/pub-cache" >> "$GITHUB_ENV"
           git clone --filter=blob:none --branch stable https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/flutter/bin/flutter" --version
-      - name: Install Linux build tools
-        if: matrix.platform == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build libgtk-3-dev xvfb xdg-user-dirs
-      - name: Install Rust target
-        # Flutter builds a universal macOS app.
-        if: matrix.platform == 'macos'
-        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - name: Install Rust
         # Inside the repository the engine is built from source, and the Windows on
         # Arm image may have no Rust.
@@ -170,14 +313,14 @@ jobs:
         run: flutter pub get
       - name: Engine tests
         working-directory: packages/flutter_pdfview_rust
-        run: flutter test test/engine test/hook
+        run: flutter test --no-pub test/engine test/hook
       - name: Integration tests
         working-directory: packages/flutter_pdfview/example
         shell: bash
-        run: ${{ matrix.run_with }} flutter test integration_test/all_suites.dart -d ${{ matrix.platform }}
+        run: flutter test integration_test/all_suites.dart -d windows
       - name: Build example
         working-directory: packages/flutter_pdfview/example
-        run: flutter build ${{ matrix.platform }} --release
+        run: flutter build windows --release
       - name: Check that the engine is bundled
         working-directory: packages/flutter_pdfview/example
         shell: bash
@@ -185,24 +328,16 @@ jobs:
 
   android:
     name: Android (${{ matrix.engine }} engine)
+    needs: changes
+    if: needs.changes.outputs.android_matrix != '[]' && needs.changes.outputs.android_matrix != ''
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_NATIVE_LTO: 'off'
+      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The engine bundled with flutter_pdfview.
-          - engine: bundled
-            module: packages/flutter_pdfview/android
-            plugin_class: io.endigo.plugins.pdfviewflutter.PDFViewFlutterPlugin
-          # The opt-in flutter_pdfview_android_pdfium package, which must
-          # replace the bundled engine when an app depends on it directly.
-          - engine: pdfium
-            module: packages/flutter_pdfview_android_pdfium/android
-            plugin_class: io.endigo.plugins.pdfviewflutter.pdfium.PDFViewFlutterPlugin
-          # The opt-in flutter_pdfview_android_rust package, likewise.
-          - engine: rust
-            module: packages/flutter_pdfview_android_rust/android
-            plugin_class: io.endigo.plugins.pdfviewflutter.rust.PDFViewFlutterPlugin
+        include: ${{ fromJson(needs.changes.outputs.android_matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -222,10 +357,7 @@ jobs:
           pub-cache: true
       - name: Install Rust for Android
         if: matrix.engine == 'rust'
-        run: |
-          rustup toolchain install stable --profile minimal \
-            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
-          rustup default stable
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
       - uses: ./.github/actions/cache-engine
         if: matrix.engine == 'rust'
         with:
@@ -273,44 +405,17 @@ jobs:
   emulator:
     # Drives example/integration_test against the real native viewer.
     name: Emulator (${{ matrix.engine }} engine, API ${{ matrix.api }})
+    needs: changes
+    if: needs.changes.outputs.emulator_matrix != '[]' && needs.changes.outputs.emulator_matrix != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      CARGO_PROFILE_NATIVE_LTO: 'off'
+      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # androidx.pdf's floor: Android 9, where it runs without the
-          # S Extensions 13 system update.
-          # text_layer / password_open: what the device should support.
-          # androidx.pdf renders on Android 9, but only searches and opens
-          # password-protected files from Android 15 (or 11+ with the PDF
-          # system update). The PDFium engine opens them, but never searches.
-          - engine: androidx
-            api: 28
-            target: google_apis
-            text_layer: false
-            password_open: false
-          - engine: androidx
-            api: 35
-            target: google_apis
-            text_layer: true
-            password_open: true
-          - engine: pdfium
-            api: 35
-            target: google_apis
-            text_layer: false
-            password_open: true
-          # Does everything on every version.
-          - engine: rust
-            api: 28
-            target: google_apis
-            text_layer: true
-            password_open: true
-          - engine: rust
-            api: 35
-            target: google_apis
-            text_layer: true
-            password_open: true
+        include: ${{ fromJson(needs.changes.outputs.emulator_matrix) }}
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM
@@ -334,13 +439,12 @@ jobs:
           pub-cache: true
       - name: Install Rust for Android
         if: matrix.engine == 'rust'
-        run: |
-          rustup toolchain install stable --profile minimal --target x86_64-linux-android
-          rustup default stable
+        run: rustup target add x86_64-linux-android
       - uses: ./.github/actions/cache-engine
         if: matrix.engine == 'rust'
         with:
           variant: emulator
+          save: ${{ matrix.save_cache && 'true' || 'false' }}
       - name: Opt the example into the engine
         if: matrix.engine != 'androidx'
         working-directory: packages/flutter_pdfview/example
@@ -348,88 +452,150 @@ jobs:
       - name: Resolve workspace
         run: flutter pub get
       - uses: ./.github/actions/install-ndk
-      - name: Pre-build the test APK
-        # Building outside the emulator step keeps the emulator's lifetime short.
-        working-directory: packages/flutter_pdfview/example
-        run: flutter build apk --debug --target-platform android-x64
-      - name: Run integration tests
-        uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ matrix.api }}
-          target: ${{ matrix.target }}
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          working-directory: packages/flutter_pdfview/example
-          script: >-
-            bash "$GITHUB_WORKSPACE/scripts/run_android_integration_tests.sh"
-            --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }}
-            --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }}
-            --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }}
+          ensure-emulator: 'true'
+          extra-packages: system-images;android-${{ matrix.api }};${{ matrix.target }};x86_64
+      - name: Boot emulator, pre-build test APK, and run integration tests
+        working-directory: packages/flutter_pdfview/example
+        env:
+          EMULATOR_API: ${{ matrix.api }}
+          EMULATOR_TARGET: ${{ matrix.target }}
+          EMULATOR_ARCH: x86_64
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/run_android_emulator.sh"
+          --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }}
+          --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=${{ matrix.text_layer }}
+          --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=${{ matrix.password_open }}
 
-  ios:
-    # Exercises PDFKit, and the opt-in Rust engine, on the simulator.
-    name: iOS simulator${{ matrix.engine == 'rust' && ' (Rust engine)' || '' }}
+  ios-pdfkit:
+    # Exercises PDFKit on the simulator across two balanced shards.
+    name: iOS simulator (${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.ios_pdfkit == 'true'
     runs-on: macos-latest
+    # Three attempts and two reboots for a half-length shard.
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        engine: [pdfkit, rust]
-    # Three attempts and two reboots can take 85 minutes.
-    timeout-minutes: 95
+        shard: ['1/2', '2/2']
     steps:
       - uses: actions/checkout@v4
+      - name: Start booting an iPhone simulator
+        run: bash scripts/run_ios_simulator_boot.sh start "$RUNNER_TEMP/ios-sim"
       - name: Test the CI scripts
+        if: matrix.shard == '1/2'
         run: python3 -B -m unittest discover -s scripts/tests -v
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           pub-cache: true
-      - name: Install Rust for iOS
-        if: matrix.engine == 'rust'
-        run: |
-          rustup toolchain install stable --profile minimal \
-            --target aarch64-apple-ios --target aarch64-apple-ios-sim --target x86_64-apple-ios
-          rustup default stable
-      - uses: ./.github/actions/cache-engine
-        if: matrix.engine == 'rust'
+      - uses: ./.github/actions/cache-xcode
         with:
-          variant: ios
-      - name: Opt the example into the Rust engine
-        if: matrix.engine == 'rust'
-        working-directory: packages/flutter_pdfview/example
-        run: dart pub add 'flutter_pdfview_ios_rust:{"path":"../../flutter_pdfview_ios_rust"}'
-      - name: Resolve workspace
-        run: flutter pub get
-      - name: Boot an iPhone simulator
+          variant: ios-pdfkit
+          save: ${{ matrix.shard == '1/2' && 'true' || 'false' }}
+      - name: Resolve workspace and precache iOS SDK
+        run: |
+          flutter pub get
+          flutter precache --ios
+      - name: Wait for the iPhone simulator
         timeout-minutes: 10
-        run: |
-          udid="$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          runtimes = sorted((r for r in devices if "iOS" in r), reverse=True)
-          print(next(d["udid"] for r in runtimes for d in devices[r] if d["name"].startswith("iPhone")))
-          ')"
-          echo "Booting $udid"
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: Find the fonts of iOS
-        if: matrix.engine == 'rust'
-        working-directory: packages/flutter_pdfview_rust/rust
-        env:
-          CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER: xcrun simctl spawn ${{ env.SIMULATOR }}
-        run: |
-          cargo test --release --lib --target aarch64-apple-ios-sim 'fonts::'
+        run: bash scripts/run_ios_simulator_boot.sh wait "$RUNNER_TEMP/ios-sim"
       - name: Run integration tests
         working-directory: packages/flutter_pdfview/example
+        env:
+          IOS_TEST_TIMEOUT: '900'
+          IOS_TEST_RETRY_TIMEOUT: '540'
         run: >-
           bash "$GITHUB_WORKSPACE/scripts/run_ios_integration_tests.sh"
           --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true
           --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true
-          --dart-define=PDFVIEW_ENGINE=${{ matrix.engine }}
+          --dart-define=PDFVIEW_ENGINE=pdfkit
+          --dart-define=PDFVIEW_SHARD=${{ matrix.shard }}
+
+  ios-rust:
+    # Exercises the opt-in Rust engine on iOS across two unbalanced shards so
+    # shard 1 runs the iOS font suite and shard 2 builds the iPhone release app.
+    name: iOS simulator (Rust engine, ${{ matrix.label }})
+    needs: changes
+    if: needs.changes.outputs.ios_rust == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_NATIVE_LTO: 'off'
+      CARGO_PROFILE_NATIVE_CODEGEN_UNITS: '16'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: '1/2'
+            shard: rust-1
+            run_fonts: true
+            build_device: false
+            save_cache: false
+          - label: '2/2'
+            shard: rust-2
+            run_fonts: false
+            build_device: true
+            save_cache: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start booting an iPhone simulator
+        run: bash scripts/run_ios_simulator_boot.sh start "$RUNNER_TEMP/ios-sim"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          pub-cache: true
+      - name: Install Rust for iOS
+        run: |
+          if [[ "${{ matrix.build_device }}" == "true" ]]; then
+            rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+          else
+            rustup target add aarch64-apple-ios-sim
+          fi
+      - uses: ./.github/actions/cache-engine
+        with:
+          variant: ios
+          save: ${{ matrix.save_cache && 'true' || 'false' }}
+      - uses: ./.github/actions/cache-xcode
+        with:
+          variant: ios-rust
+          save: ${{ matrix.save_cache && 'true' || 'false' }}
+      - name: Opt the example into the Rust engine
+        working-directory: packages/flutter_pdfview/example
+        run: dart pub add 'flutter_pdfview_ios_rust:{"path":"../../flutter_pdfview_ios_rust"}'
+      - name: Resolve workspace and precache iOS SDK
+        run: |
+          flutter pub get
+          flutter precache --ios
+      - name: Wait for the iPhone simulator
+        timeout-minutes: 10
+        run: bash scripts/run_ios_simulator_boot.sh wait "$RUNNER_TEMP/ios-sim"
+      - name: Find the fonts of iOS
+        if: matrix.run_fonts
+        working-directory: packages/flutter_pdfview_rust/rust
+        env:
+          CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER: xcrun simctl spawn ${{ env.SIMULATOR }}
+          IPHONEOS_DEPLOYMENT_TARGET: '15.0'
+          RUSTFLAGS: -C link-arg=-Wl,-headerpad_max_install_names
+        run: >-
+          cargo test --profile=native --locked --lib
+          --target aarch64-apple-ios-sim
+          --target-dir "$GITHUB_WORKSPACE/.dart_tool/hooks_runner/shared/flutter_pdfview_ios_rust/build/cargo"
+          'fonts::'
+      - name: Run integration tests
+        working-directory: packages/flutter_pdfview/example
+        env:
+          IOS_TEST_TIMEOUT: '900'
+          IOS_TEST_RETRY_TIMEOUT: '540'
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/run_ios_integration_tests.sh"
+          --dart-define=PDFVIEW_EXPECT_TEXT_LAYER=true
+          --dart-define=PDFVIEW_EXPECT_PASSWORD_OPEN=true
+          --dart-define=PDFVIEW_ENGINE=rust
+          --dart-define=PDFVIEW_SHARD=${{ matrix.shard }}
       - name: Build for an iPhone
-        if: matrix.engine == 'rust'
+        if: matrix.build_device
         working-directory: packages/flutter_pdfview/example
         run: |
           flutter build ios --release --no-codesign
@@ -438,3 +604,36 @@ jobs:
             echo "::error::PDFKit's plugin is registered as well"
             exit 1
           fi
+
+  ci:
+    name: CI
+    needs:
+      - changes
+      - scripts
+      - dart
+      - engine
+      - web
+      - desktop-macos
+      - desktop-linux
+      - desktop-windows
+      - android
+      - emulator
+      - ios-pdfkit
+      - ios-rust
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check job results
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          bad = {k: v["result"] for k, v in needs.items() if v["result"] not in ("success", "skipped")}
+          for k, v in sorted(needs.items()):
+              print(f"{k}: {v['result']}")
+          if bad:
+              print(f"::error::CI failed: {bad}")
+              sys.exit(1)
+          EOF
