@@ -16,6 +16,7 @@ pub(super) struct Paths {
     commands: Vec<Command>,
     verbs: Vec<Verb>,
     points: Vec<[i16; 2]>,
+    decimals: Vec<[i32; 2]>,
     precise: Vec<Point>,
 }
 
@@ -44,6 +45,14 @@ fn room<T>(items: &mut Vec<T>, extra: usize) -> Option<()> {
     Some(())
 }
 
+// PDF coordinates are decimal fractions. Use the compact form only when
+// reconstructing the number by division gives exactly Hayro's original f64.
+const UNITS: f64 = 1_000_000.;
+
+fn decimal([x, y]: [i32; 2]) -> Point {
+    Point::new(f64::from(x) / UNITS, f64::from(y) / UNITS)
+}
+
 impl Paths {
     // Most coordinates on technical drawings fit exactly in two shorts.
     // Escape other coordinates, including Hayro’s tiny offsets on zero-length lines.
@@ -52,9 +61,16 @@ impl Paths {
         if x != i16::MIN && f64::from(x) == p.x && f64::from(y) == p.y {
             self.points.push([x, y]);
         } else {
-            room(&mut self.precise, 1)?;
-            self.precise.push(p);
-            self.points.push([i16::MIN, 0]);
+            let pair = [(p.x * UNITS).round() as i32, (p.y * UNITS).round() as i32];
+            if decimal(pair) == p {
+                room(&mut self.decimals, 1)?;
+                self.decimals.push(pair);
+                self.points.push([i16::MIN, 1]);
+            } else {
+                room(&mut self.precise, 1)?;
+                self.precise.push(p);
+                self.points.push([i16::MIN, 0]);
+            }
         }
         Some(())
     }
@@ -125,6 +141,7 @@ impl Paths {
         if self.commands.capacity() * size_of::<Command>()
             + self.verbs.capacity()
             + self.points.capacity() * size_of::<[i16; 2]>()
+            + self.decimals.capacity() * size_of::<[i32; 2]>()
             + self.precise.capacity() * size_of::<Point>()
             > MAX_BYTES
         {
@@ -153,13 +170,12 @@ impl Paths {
         }
         let mut path = BezPath::new();
         let mut at = 0;
+        let mut decimals = self.decimals.iter().copied();
         let mut precise = self.precise.iter().copied();
-        let mut points = self.points.iter().map(|&[x, y]| {
-            if x == i16::MIN {
-                precise.next().unwrap()
-            } else {
-                Point::new(f64::from(x), f64::from(y))
-            }
+        let mut points = self.points.iter().map(|&[x, y]| match [x, y] {
+            [i16::MIN, 0] => precise.next().unwrap(),
+            [i16::MIN, _] => decimal(decimals.next().unwrap()),
+            _ => Point::new(f64::from(x), f64::from(y)),
         });
         let [a, b, c, d, _, _] = transform.as_coeffs();
         let factor = Vec2::new(a, b).length().max(Vec2::new(c, d).length()) as f32;
@@ -247,6 +263,15 @@ mod tests {
             content.len()
         );
         Pdf::new(bytes.into_bytes()).unwrap()
+    }
+
+    #[test]
+    fn decimal_coordinates_fit_without_rounding_the_exceptions() {
+        let commands = "1.5678 2.9374 m 3.051 2.4483 l 3.784 6.2416 l 2.1272 5.4309 l h f*\n";
+        let pdf = drawing(&(commands.repeat(12_000) + "0.12345678 1 m 32768 2 l S"));
+        let list = scan::record_paths(&pdf.pages()[0]).unwrap();
+        assert_eq!(list.decimals.len(), 48_000);
+        assert_eq!(list.precise.len(), 2);
     }
 
     #[test]
