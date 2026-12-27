@@ -43,6 +43,8 @@ runs:
     - name: Keep Xcode from rebuilding unchanged sources
       if: steps.cache.outputs.cache-hit == 'true' || steps.restore.outputs.cache-hit == 'true'
       shell: bash
+      env:
+        TOUCH_PATHS: ${{ inputs.touch-paths }}
       run: |
-        read -ra paths <<< "${{ inputs.touch-paths }}"
+        read -ra paths <<< "$TOUCH_PATHS"
         git ls-files -z -- "${paths[@]}" | xargs -0 touch -t 202001010000

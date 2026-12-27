@@ -11,6 +11,9 @@ runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        ENSURE_EMULATOR: ${{ inputs.ensure-emulator }}
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
       run: |
         set -euo pipefail
         gradle="$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin"
@@ -24,11 +27,11 @@ runs:
           packages+=("ndk;$version")
           need_ndk=true
         fi
-        if [[ "${{ inputs.ensure-emulator }}" == "true" && ! -x "$ANDROID_HOME/emulator/emulator" ]]; then
+        if [[ "$ENSURE_EMULATOR" == "true" && ! -x "$ANDROID_HOME/emulator/emulator" ]]; then
           packages+=("emulator")
         fi
-        if [[ -n "${{ inputs.extra-packages }}" ]]; then
-          read -ra extra <<< "${{ inputs.extra-packages }}"
+        if [[ -n "$EXTRA_PACKAGES" ]]; then
+          read -ra extra <<< "$EXTRA_PACKAGES"
           packages+=("${extra[@]}")
         fi
         if [[ "${#packages[@]}" -eq 0 ]]; then
@@ -36,7 +39,7 @@ runs:
           exit 0
         fi
 
-        if [[ -n "${{ inputs.extra-packages }}" ]]; then
+        if [[ -n "$EXTRA_PACKAGES" ]]; then
           (set +o pipefail; yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true)
         fi
         for attempt in 1 2 3; do

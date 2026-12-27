@@ -559,8 +559,10 @@ jobs:
           channel: stable
           pub-cache: true
       - name: Install Rust for iOS
+        env:
+          BUILD_DEVICE: ${{ matrix.build_device }}
         run: |
-          if [[ "${{ matrix.build_device }}" == "true" ]]; then
+          if [[ "$BUILD_DEVICE" == "true" ]]; then
             rustup target add aarch64-apple-ios-sim aarch64-apple-ios
           else
             rustup target add aarch64-apple-ios-sim
