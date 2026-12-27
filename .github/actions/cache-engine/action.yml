@@ -7,20 +7,39 @@ inputs:
   variant:
     description: What sets this build apart from others on the same runner.
     default: hook
+  save:
+    description: Whether to save the cache at the end of the job (false for restore-only).
+    default: 'true'
 runs:
   using: composite
   steps:
+    - id: rust
+      shell: bash
+      run: |
+        version="$(rustc -V 2>/dev/null | awk '{print $2}' || true)"
+        echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
     - id: cache
+      if: inputs.save != 'false'
       uses: actions/cache@v4
       with:
         path: |
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ${{ inputs.path }}
-        key: engine-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
-        restore-keys: engine-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-
+        key: engine-v2-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
+        restore-keys: engine-v2-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
+    - id: restore
+      if: inputs.save == 'false'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ inputs.path }}
+        key: engine-v2-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
+        restore-keys: engine-v2-${{ inputs.variant }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
     - name: Keep cargo from rebuilding unchanged sources
       # Cargo compares file times, and a checkout makes every file new.
-      if: steps.cache.outputs.cache-hit == 'true'
+      if: steps.cache.outputs.cache-hit == 'true' || steps.restore.outputs.cache-hit == 'true'
       shell: bash
       run: git ls-files -z packages/flutter_pdfview_rust/rust | xargs -0 touch -t 202001010000
