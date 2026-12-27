@@ -1,6 +1,7 @@
 //! Scoped helpers shared by rendering, image decoding and color conversion.
+use std::cell::OnceCell;
 use std::sync::{
-    Mutex,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -8,6 +9,29 @@ use std::sync::{
 // page or even the enclosing draw may already have both.
 const HELPERS: usize = 2;
 static AVAILABLE: AtomicUsize = AtomicUsize::new(HELPERS);
+
+/// Until the second page worker starts, the first can lend its thread slot to
+/// a tiled decoder. Each document has its own pair of persistent workers.
+#[derive(Clone, Default)]
+pub struct SecondWorker(Arc<Mutex<bool>>);
+
+thread_local! {
+    static SPARE: OnceCell<SecondWorker> = const { OnceCell::new() };
+}
+
+impl SecondWorker {
+    /// Called once on the primary worker thread.
+    pub fn lend(&self) {
+        SPARE.with(|slot| {
+            let _ = slot.set(self.clone());
+        });
+    }
+
+    /// Before spawning the second worker, wait for any current loan to end.
+    pub fn claim(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+}
 
 pub struct Permit(());
 
@@ -31,7 +55,15 @@ impl Drop for Permit {
 }
 
 fn run(task: &(dyn Fn() + Sync)) {
+    let spare = SPARE.with(|slot| slot.get().cloned());
+    let loan = spare
+        .as_ref()
+        .and_then(|s| s.0.try_lock().ok())
+        .filter(|used| !**used);
     std::thread::scope(|scope| {
+        if loan.is_some() {
+            let _ = std::thread::Builder::new().spawn_scoped(scope, task);
+        }
         for _ in 0..HELPERS {
             let Some(permit) = try_acquire() else { break };
             let helper = std::thread::Builder::new().spawn_scoped(scope, move || {
@@ -71,8 +103,29 @@ pub fn try_for_each<I: Iterator + Send, S: Default, E: Send>(
 mod tests {
     use super::*;
 
+    fn the_extra_decoder_finishes_before_the_second_worker_starts() {
+        let second = SecondWorker::default();
+        std::thread::scope(|scope| {
+            let (ready, started) = std::sync::mpsc::channel();
+            let lender = second.clone();
+            let first = scope.spawn(move || {
+                let second = lender;
+                second.lend();
+                run(&|| {
+                    assert!(second.0.try_lock().is_err());
+                    ready.send(()).unwrap();
+                });
+            });
+            started.recv().unwrap();
+            second.claim();
+            first.join().unwrap();
+            assert!(*second.0.lock().unwrap());
+        });
+    }
+
     #[test]
     fn helpers_are_bounded_and_return_permits_even_on_failure() {
+        the_extra_decoder_finishes_before_the_second_worker_starts();
         let first = try_acquire().unwrap();
         let second = try_acquire().unwrap();
         assert!(try_acquire().is_none());

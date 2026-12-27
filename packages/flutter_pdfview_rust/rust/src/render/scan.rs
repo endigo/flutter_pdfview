@@ -216,6 +216,18 @@ fn images<'a>(page: &'a Page<'_>) -> impl Iterator<Item = Stream<'a>> {
     objects.keys().filter_map(|name| objects.get(name))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn parallel_image(page: &Page<'_>) -> bool {
+    if page.resources().x_objects.len() != 1 {
+        return false;
+    }
+    images(page).next().is_some_and(|image| {
+        native_bytes(&image) >= LARGE_IMAGE
+            && (image.filters().contains(&Filter::JpxDecode)
+                || image.dict().get::<Name<'_>>(b"ColorSpace").as_deref() == Some(b"DeviceCMYK"))
+    })
+}
+
 /// The size of an image as RGBA.
 fn native_bytes(image: &Stream<'_>) -> usize {
     let number = |key: &[u8]| image.dict().get::<u32>(key).unwrap_or_default() as usize;

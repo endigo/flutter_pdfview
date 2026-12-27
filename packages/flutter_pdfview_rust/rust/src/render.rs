@@ -304,10 +304,21 @@ mod worker {
         thread: std::thread::JoinHandle<()>,
     }
 
-    fn start(pdf: Arc<Pdf>, scans: Arc<scan::Store>, slot: usize) -> Option<Worker> {
+    fn start(
+        pdf: Arc<Pdf>,
+        scans: Arc<scan::Store>,
+        slot: usize,
+        second: pdfview_parallel::SecondWorker,
+    ) -> Option<Worker> {
+        if slot == 1 {
+            second.claim();
+        }
         let (sender, rx) = mpsc::sync_channel::<Request>(1);
         let thread = thread()
             .spawn(move || {
+                if slot == 0 {
+                    second.lend();
+                }
                 let mut local = Local::default();
                 loop {
                     let request = if local.paths.is_some() {
@@ -356,7 +367,8 @@ mod worker {
     #[derive(Default)]
     pub(crate) struct Cache {
         workers: [OnceLock<Option<Worker>>; 2],
-        text: std::sync::Mutex<()>,
+        primary: std::sync::Mutex<()>,
+        second: pdfview_parallel::SecondWorker,
         scans: Arc<scan::Store>,
     }
 
@@ -385,28 +397,16 @@ mod worker {
         ) -> Result<(), i32> {
             let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
             let no_images = page.resources().x_objects.is_empty();
-            // Match PageRenderer's alternating 1024 px bands on phones.
-            // Keep pages with image resources on the worker that decoded them.
-            let band = if cfg!(any(target_os = "android", target_os = "ios"))
-                && tile.y >= 1024
-                && no_images
-            {
-                tile.y as usize / 1024
-            } else {
-                0
-            };
-            // Sequential text pages usually share their embedded fonts. Keep
-            // them on one warm cache, without serializing simultaneous draws.
-            let prose = no_images
-                && !page.resources().fonts.is_empty()
-                && page
-                    .page_stream()
-                    .is_some_and(|s| s.len() < PARALLEL_CONTENT);
-            let primary = prose.then(|| self.text.try_lock());
+            // Reuse fonts and command buffers across sequential pages.
+            // Concurrent phone bands can still run on separate workers.
+            let primary = no_images.then(|| self.primary.try_lock());
             let slot = match primary {
                 Some(Ok(_)) => 0,
                 Some(Err(_)) => 1,
-                None => (tile.index + band) % self.workers.len(),
+                // Run a decoder that can occupy all cores on one page at a
+                // time. Two simultaneous JPEG 2000 decodes also double peak RSS.
+                None if scan::parallel_image(page) => 0,
+                None => tile.index % self.workers.len(),
             };
             // A zoom can require a full JPEG 2000 decode even for a small tile.
             let (w, h) = page.render_dimensions();
@@ -420,7 +420,7 @@ mod worker {
                 let _ = other.sender.try_send(Request::Trim);
             }
             let worker = self.workers[slot]
-                .get_or_init(|| start(pdf.clone(), self.scans.clone(), slot))
+                .get_or_init(|| start(pdf.clone(), self.scans.clone(), slot, self.second.clone()))
                 .as_ref()
                 .ok_or(ERR_INTERNAL)?;
             let (tx, rx) = mpsc::sync_channel(1);
