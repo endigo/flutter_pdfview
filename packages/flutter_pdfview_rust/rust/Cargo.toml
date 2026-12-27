@@ -48,3 +48,4 @@ harfrust.opt-level = "z"
 
 [patch.crates-io]
 hayro-font = { path = "vendor/hayro-font" }
+hayro-cmap = { path = "vendor/hayro-cmap" }
