@@ -1,5 +1,7 @@
 //! Cache the images of one page by paint order. The same XObject can be
 //! painted with different colors, transfer functions and transforms.
+#[cfg(not(target_arch = "wasm32"))]
+mod cmyk;
 mod copy;
 mod photos;
 #[cfg(not(target_arch = "wasm32"))]
@@ -150,6 +152,10 @@ impl<'a> Scan<'a> {
             layers: &mut self.layers,
             photos: &self.photos,
             paths: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plain_photo: self.single_photo.is_some(),
+            #[cfg(target_arch = "wasm32")]
+            plain_photo: false,
             ctx: &mut ctx,
             target,
             next: 0,
@@ -219,6 +225,7 @@ impl<'a> Scan<'a> {
                 layers,
                 photos: &self.photos,
                 paths: None,
+                plain_photo: false,
                 ctx: &mut RenderContext::new(width, height),
                 target,
                 next: 0,
@@ -406,17 +413,32 @@ impl Layer {
         ctx.set_aliasing_threshold(None);
     }
 
-    fn decode(&mut self, image: Image<'_, '_>, target: (u32, u32)) -> Option<()> {
+    fn decode(
+        &mut self,
+        image: Image<'_, '_>,
+        target: (u32, u32),
+        plain_photo: bool,
+    ) -> Option<()> {
         let (w, h) = (image.width(), image.height());
         match image {
-            Image::Raster(r) => r.with_rgba(
-                |data, alpha| {
-                    if alpha.is_none() {
-                        self.samples = Some(data);
-                    }
-                },
-                Some(target),
-            ),
+            Image::Raster(r) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if plain_photo {
+                    self.samples = cmyk::convert(&r);
+                }
+                #[cfg(target_arch = "wasm32")]
+                let _ = plain_photo;
+                if self.samples.is_none() {
+                    r.with_rgba(
+                        |data, alpha| {
+                            if alpha.is_none() {
+                                self.samples = Some(data);
+                            }
+                        },
+                        Some(target),
+                    );
+                }
+            }
             Image::Stencil(s) => s.with_stencil(
                 |mask, paint| {
                     if let Paint::Color(color) = paint
@@ -444,7 +466,12 @@ impl Layer {
     }
 
     /// Makes the samples ready for `transform` and says where they go.
-    fn prepare(&mut self, image: Image<'_, '_>, transform: Affine) -> Option<Placement> {
+    fn prepare(
+        &mut self,
+        image: Image<'_, '_>,
+        transform: Affine,
+        plain_photo: bool,
+    ) -> Option<Placement> {
         let (w, h) = (image.width(), image.height());
         let stream = match &image {
             Image::Raster(r) => r.stream(),
@@ -474,7 +501,7 @@ impl Layer {
             };
         }
         if self.source.width == 0 {
-            self.decode(image, target)?;
+            self.decode(image, target, plain_photo)?;
             return self.scale(transform, w as usize * h as usize * 4);
         }
         let placement = self.place(transform);
@@ -486,7 +513,7 @@ impl Layer {
         }
         if self.samples.is_none() {
             (self.scaled, self.image) = (None, None);
-            self.decode(image, target)?;
+            self.decode(image, target, plain_photo)?;
         }
         self.scale(transform, w as usize * h as usize * 4)
     }
@@ -661,6 +688,7 @@ struct ImageDevice<'a> {
     layers: &'a mut Vec<Layer>,
     photos: &'a photos::Photos,
     paths: Option<&'a mut super::paths::Paths>,
+    plain_photo: bool,
     ctx: &'a mut RenderContext,
     target: Rect,
     next: usize,
@@ -696,6 +724,7 @@ pub(super) fn record_paths(page: &Page<'_>) -> Option<super::paths::Paths> {
     let target = page.intersected_crop_box().to_kurbo();
     let mut device = ImageDevice {
         paths: Some(&mut paths),
+        plain_photo: false,
         layers: &mut Vec::new(),
         photos: &photos::Photos::default(),
         ctx: &mut RenderContext::new(1, 1),
@@ -754,7 +783,7 @@ impl ImageDevice<'_> {
         if self.only_prepare.is_some_and(|turn| index % 2 != turn) {
             return Some(());
         }
-        let placement = layer.prepare(image, transform)?;
+        let placement = layer.prepare(image, transform, self.plain_photo)?;
         self.trim(index);
         if self.only_prepare.is_some() {
             return Some(());

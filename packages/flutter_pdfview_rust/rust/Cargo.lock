@@ -184,6 +184,7 @@ dependencies = [
  "libc",
  "memmap2",
  "miniz_oxide 0.8.9",
+ "moxcms",
  "pdfview-parallel",
  "pic-scale",
  "self_cell",

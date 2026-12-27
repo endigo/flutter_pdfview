@@ -483,7 +483,7 @@ fn identical_photos_share_a_pixmap_and_keep_their_own_transform() {
             ..tile(1., 0)
         },
     );
-    for row in pixels.chunks_exact(64 * 4) {
+    for row in pixels.as_chunks::<{ 64 * 4 }>().0 {
         assert_eq!(row[..128], row[128..]);
     }
     let layers = &local.scan.unwrap().layers;
@@ -555,4 +555,19 @@ fn only_identical_single_photos_can_move_between_workers() {
     assert!(first == draw(1, 2, true));
     assert!(first != draw(2, 3, false));
     assert!(first == draw(1, 4, true));
+}
+
+#[test]
+fn cmyk_chunks_and_custom_decode_match_hayro() {
+    for decode in ["", "/Decode [1 0 1 0 1 0 1 0]"] {
+        let image = (
+            format!(
+                "/Type /XObject /Subtype /Image /Width 513 /Height 513 \
+                     /Filter /DCTDecode /ColorSpace /DeviceCMYK /BitsPerComponent 8 {decode}"
+            ),
+            include_bytes!("inks.jpg").to_vec(),
+        );
+        let doc = images("q 64 0 0 48 0 0 cm /I0 Do Q", vec![image]);
+        compare(&doc, 1);
+    }
 }
