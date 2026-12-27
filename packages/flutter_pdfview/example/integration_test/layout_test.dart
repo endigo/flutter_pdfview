@@ -204,6 +204,7 @@ void main() {
     final Uint8List data = _coloredPages(List<Size>.filled(4, const Size(400, 600)));
     for (final PdfPageMode pageMode in <PdfPageMode>[PdfPageMode.single, PdfPageMode.double]) {
       PDFViewController? controller;
+      bool rendered = false;
       await tester.pumpWidget(
         MaterialApp(
           home: PDFView(
@@ -212,10 +213,11 @@ void main() {
             swipeHorizontal: true,
             pageMode: pageMode,
             onViewCreated: (PDFViewController c) => controller = c,
+            onRender: (_) => rendered = true,
           ),
         ),
       );
-      await until(tester, () async => controller != null);
+      await until(tester, () async => rendered && controller != null);
       await settleViewer(tester);
       for (final int page in <int>[0, 2]) {
         await controller!.setPage(page);
@@ -267,6 +269,7 @@ void main() {
   testWidgets('pages of different sizes are each fitted', (WidgetTester tester) async {
     for (final bool animate in <bool>[true, false]) {
       PDFViewController? controller;
+      bool rendered = false;
       await tester.pumpWidget(
         host(
           const Size(360, 500),
@@ -276,10 +279,11 @@ void main() {
             swipeHorizontal: true,
             animatePageChanges: animate,
             onViewCreated: (PDFViewController c) => controller = c,
+            onRender: (_) => rendered = true,
           ),
         ),
       );
-      await until(tester, () async => controller != null);
+      await until(tester, () async => rendered && controller != null);
       await settleViewer(tester);
       // Pages 3 and 4 are 600 and 300 points wide, the others 400.
       for (final (int page, double width) in <(int, double)>[(3, 600), (4, 300), (1, 400)]) {
@@ -433,6 +437,7 @@ void main() {
   testWidgets('a pair fits the view, and auto follows its width', (WidgetTester tester) async {
     for (final bool horizontal in <bool>[false, true]) {
       PDFViewController? controller;
+      bool rendered = false;
       // PDFKit's scale is in pixels per point, with 4 points around each page.
       Future<void> expectScale(double width, double pointsPerRow) async {
         await tester.pumpWidget(
@@ -444,10 +449,11 @@ void main() {
               swipeHorizontal: horizontal,
               pageMode: PdfPageMode.auto,
               onViewCreated: (PDFViewController c) => controller = c,
+              onRender: (_) => rendered = true,
             ),
           ),
         );
-        await until(tester, () async => controller != null);
+        await until(tester, () async => rendered && controller != null);
         await settleViewer(tester);
         expect(
           await controller!.getScale(),

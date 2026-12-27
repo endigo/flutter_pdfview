@@ -8,7 +8,6 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,8 +70,7 @@ void main() {
       final (Offset square, double pageWidth) = squares[page];
       taps.clear();
       await tester.tapAt(square * width / pageWidth);
-      await tester.pump(kDoubleTapTimeout);
-      await settleViewer(tester);
+      await settleViewer(tester, afterTap: true);
       final (int tapped, Offset position) = taps.single;
       expect(tapped, page);
       expect((position - square).distance, lessThan(0.5), reason: 'page $page: $position');
