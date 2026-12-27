@@ -76,10 +76,9 @@ class DocumentSearch extends ChangeNotifier {
     final int run = _start();
     final List<SearchMatch> found = <SearchMatch>[];
     final Map<int, List<int>> byPage = <int, List<int>>{};
-    if (_isHeld) {
-      await (_waiting = Completer<void>()).future;
-      if (run != _run) return null;
-    }
+    // Also when nothing holds it, so that a search replaced at once reads nothing.
+    await (_isHeld ? (_waiting = Completer<void>()).future : null);
+    if (run != _run) return null;
     final int count = pageCount();
     int remainingUnits = 8 << 20;
     int remainingRects = 250000;
