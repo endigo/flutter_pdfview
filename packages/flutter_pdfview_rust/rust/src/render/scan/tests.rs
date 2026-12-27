@@ -571,3 +571,27 @@ fn cmyk_chunks_and_custom_decode_match_hayro() {
         compare(&doc, 1);
     }
 }
+
+#[test]
+fn one_image_replays_only_an_unmodified_placement() {
+    let image = photo("");
+    let doc = images("q 64 0 0 48 0 0 cm /I0 Do Q", vec![image]);
+    let scan = Scan::new(&doc.pages()[0]).unwrap();
+    assert_eq!(
+        scan.image_transform,
+        Some(Affine::scale_non_uniform(64., 48.))
+    );
+    compare(&doc, 1);
+    for content in [
+        "q 0 0 10 12 re W n 64 0 0 48 0 0 cm /I0 Do Q",
+        "q 64 0 0 48 0 0 cm /I0 Do /I0 Do Q",
+    ] {
+        let doc = images(content, vec![photo("")]);
+        assert!(
+            Scan::new(&doc.pages()[0])
+                .unwrap()
+                .image_transform
+                .is_none()
+        );
+    }
+}

@@ -42,6 +42,7 @@ const PIXEL_BUDGET: usize = MAX_BYTES - MAX_LAYERS * size_of::<Layer>();
 pub(super) struct Scan<'a> {
     layers: Vec<Layer>,
     photos: photos::Photos,
+    image_transform: Option<Affine>,
     #[cfg(not(target_arch = "wasm32"))]
     single_photo: Option<hayro::hayro_syntax::object::ObjectIdentifier>,
     /// Whether the samples of all images fit in the cache.
@@ -61,11 +62,31 @@ impl<'a> Scan<'a> {
         let mut photos = photos::Photos::default();
         let mut previous = None;
         let mut images_seen = 0;
+        let mut simple = plain;
+        let mut image_transform = None;
+        let mut step = 0;
         let mut ops = page.typed_operations();
         let mut invisible = false;
         let mut saved = Vec::new();
         while let Some(op) = ops.next() {
             use TypedInstruction::*;
+            if simple {
+                match (step, &op) {
+                    (0, SaveState(_)) | (2, XObject(_)) | (3, RestoreState(_)) => {}
+                    (1, Transform(t)) => {
+                        image_transform = Some(Affine::new([
+                            t.0.as_f64(),
+                            t.1.as_f64(),
+                            t.2.as_f64(),
+                            t.3.as_f64(),
+                            t.4.as_f64(),
+                            t.5.as_f64(),
+                        ]));
+                    }
+                    _ => simple = false,
+                }
+                step += 1;
+            }
             match op {
                 MoveTo(_) | StrokePath(_) | FillPathEvenOdd(_) | FillPathNonZero(_)
                 | Shading(_) => return None,
@@ -75,6 +96,7 @@ impl<'a> Scan<'a> {
                         return None;
                     }
                     images_seen += 1;
+                    simple &= !object.dict().contains_key(b"OC");
                     if plain && images_seen <= MAX_LAYERS && photos::is_photo(&object) {
                         if let Some(last) = &previous {
                             photos.record(last, &object);
@@ -99,6 +121,7 @@ impl<'a> Scan<'a> {
         }
         Some(Self {
             photos,
+            image_transform: image_transform.filter(|_| simple && step == 4),
             #[cfg(not(target_arch = "wasm32"))]
             single_photo: previous
                 .filter(|_| plain && images_seen == 1)
@@ -163,7 +186,13 @@ impl<'a> Scan<'a> {
             supported: true,
             only_prepare: None,
         };
-        device.interpret(page, transform, &self.fonts_and_colors);
+        if self
+            .image_transform
+            .and_then(|matrix| device.replay(transform * matrix))
+            .is_none()
+        {
+            device.interpret(page, transform, &self.fonts_and_colors);
+        }
         let copied = device.copy_alone(clip, out);
         if !device.supported || device.next == 0 {
             return None;
@@ -279,6 +308,8 @@ struct Layer {
 /// The size of the decoded samples, which JPEG 2000 can halve repeatedly.
 #[derive(Clone, Copy, Default)]
 struct Source {
+    original: (u32, u32),
+    jpx: bool,
     halvings: u32,
     width: u32,
     height: u32,
@@ -336,6 +367,19 @@ fn size(samples: &ImageData) -> usize {
         ImageData::Rgb(rgb) => rgb.data.capacity(),
         ImageData::Luma(gray) => gray.data.capacity(),
     }
+}
+
+fn resolution(transform: Affine, w: u32, h: u32, jpx: bool) -> ((u32, u32), u32) {
+    let (x, y) = x_y_advances(&transform);
+    let shown = |n: u32, scale: f64| ((scale * f64::from(n)).ceil() as u32).max(1);
+    let target = (shown(w, x.length()), shown(h, y.length()));
+    let halvings = if jpx {
+        let levels = |n: u32, target: u32| (n / target).checked_ilog2().unwrap_or(0);
+        levels(w, target.0).min(levels(h, target.1))
+    } else {
+        0
+    };
+    (target, halvings)
 }
 
 impl Layer {
@@ -456,6 +500,7 @@ impl Layer {
             return None;
         }
         self.source = Source {
+            original: (w, h),
             width: data.width(),
             height: data.height(),
             scale: data.scale_factors(),
@@ -483,16 +528,8 @@ impl Layer {
         {
             return None;
         }
-        let (x, y) = x_y_advances(&transform);
-        let shown = |n: u32, scale: f64| ((scale * f64::from(n)).ceil() as u32).max(1);
-        let target = (shown(w, x.length()), shown(h, y.length()));
-        // The decoder skips resolutions that the target does not need.
-        let halvings = if stream.filters().contains(&Filter::JpxDecode) {
-            let halvings = |n: u32, target: u32| (n / target).checked_ilog2().unwrap_or(0);
-            halvings(w, target.0).min(halvings(h, target.1))
-        } else {
-            0
-        };
+        let jpx = stream.filters().contains(&Filter::JpxDecode);
+        let (target, halvings) = resolution(transform, w, h, jpx);
         if self.source.halvings != halvings {
             (self.samples, self.scaled, self.image) = (None, None, None);
             self.source = Source {
@@ -500,15 +537,12 @@ impl Layer {
                 ..Source::default()
             };
         }
+        self.source.jpx = jpx;
         if self.source.width == 0 {
             self.decode(image, target, plain_photo)?;
             return self.scale(transform, w as usize * h as usize * 4);
         }
-        let placement = self.place(transform);
-        let size = (placement.width, placement.height);
-        if self.image.as_ref().map(|i| (i.width(), i.height())) == Some(size)
-            || self.scaled.as_ref().is_some_and(|s| fits(s, placement))
-        {
+        if let Some(placement) = self.ready(transform) {
             return Some(placement);
         }
         if self.samples.is_none() {
@@ -516,6 +550,14 @@ impl Layer {
             self.decode(image, target, plain_photo)?;
         }
         self.scale(transform, w as usize * h as usize * 4)
+    }
+
+    fn ready(&self, transform: Affine) -> Option<Placement> {
+        let placement = self.place(transform);
+        let size = (placement.width, placement.height);
+        (self.image.as_ref().map(|i| (i.width(), i.height())) == Some(size)
+            || self.scaled.as_ref().is_some_and(|s| fits(s, placement)))
+        .then_some(placement)
     }
 
     fn place(&self, transform: Affine) -> Placement {
@@ -746,6 +788,35 @@ impl ImageDevice<'_> {
         let settings = crate::fonts::settings().clone();
         let mut state = Context::new(transform, self.target, cache, page.xref(), settings);
         interpret_page(page, &mut state, self);
+    }
+
+    // A single q / cm / Do / Q with its samples still resident. Concatenate
+    // the two transforms separately to preserve the interpreter’s rounding.
+    fn replay(&mut self, matrix: Affine) -> Option<()> {
+        let [layer] = self.layers.as_mut_slice() else {
+            return None;
+        };
+        let (w, h) = layer.source.original;
+        if !self.can_copy || w == 0 || h == 0 || layer.ink.is_some() {
+            return None;
+        }
+        let transform =
+            matrix * Affine::new([1. / f64::from(w), 0., 0., -1. / f64::from(h), 0., 1.]);
+        let placed = transform.transform_rect_bbox(Rect::new(0., 0., w.into(), h.into()));
+        if !inflate(placed).contains_rect(self.interior)
+            || (self.interior != self.target && placed.y1 > self.target.y1)
+            || resolution(transform, w, h, layer.source.jpx).1 != layer.source.halvings
+        {
+            return None;
+        }
+        let placement = layer.ready(transform).or_else(|| {
+            layer.samples.as_ref()?;
+            layer.scale(transform, w as usize * h as usize * 4)
+        })?;
+        self.next = 1;
+        self.alone = Some(placement);
+        self.trim(0);
+        Some(())
     }
 
     fn paint(&mut self, image: Image<'_, '_>, transform: Affine) -> Option<()> {
