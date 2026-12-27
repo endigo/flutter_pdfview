@@ -62,7 +62,7 @@ IOS_REPORT = re.compile(
 )
 
 
-def ios_diagnostics(bundle):
+def ios_diagnostics():
     def output(command, timeout):
         try:
             return subprocess.check_output(command, timeout=timeout, text=True, errors="replace")
@@ -70,22 +70,23 @@ def ios_diagnostics(bundle):
             print(f"--- diagnostic failed: {error}", flush=True)
             return ""
 
-    # simctl launch --console buffers its PID line until the app exits.
-    spawn = ["xcrun", "simctl", "spawn", os.environ["SIMULATOR"]]
-    services = output([*spawn, "launchctl", "list"], 10)
-    match = re.search(rf"^(\d+)\s+\S+\s+UIKitApplication:{re.escape(bundle)}\[", services, re.MULTILINE)
-    if not match:
-        print(f"--- no running simulator app for {bundle}", flush=True)
+    # simctl itself hangs when the Mac is overloaded, so look from outside the simulator.
+    device = os.environ["SIMULATOR"]
+    print(output(["sysctl", "vm.loadavg", "vm.swapusage"], 10), flush=True)
+    print("\n".join(output(["ps", "-Aro", "pid,pcpu,rss,time,comm"], 10).splitlines()[:10]), flush=True)
+    apps = output(["pgrep", "-f", f"{device}/data/Containers/Bundle/Application/"], 10).split()
+    if not apps:
+        print(f"--- no running app in simulator {device}", flush=True)
         return
-    pid = match[1]
+    pid = apps[0]
     sample = output(["sample", pid, "2", "10", "-file", "/dev/stdout"], 25)
     print(sample.partition("Binary Images:")[0], flush=True)
-    events = output([*spawn, "log", "show", "--last", "2m", "--style", "compact",
+    events = output(["xcrun", "simctl", "spawn", device, "log", "show", "--last", "2m", "--style", "compact",
                      "--predicate", f"processIdentifier == {pid}"], 15)
     print("\n".join(events.splitlines()[-80:]), flush=True)
 
 
-def wait_for_ios(process, timeout, log, *, installed=None):
+def wait_for_ios(process, timeout, log, *, installed=False):
     """Bound launch silence and stalled tests independently of the overall deadline."""
     start = time.monotonic()
     deadline = start + timeout
@@ -106,7 +107,7 @@ def wait_for_ios(process, timeout, log, *, installed=None):
             elapsed = now - progress
             if elapsed >= 60 and not sampled:
                 print(f"--- 60s without progress: {last_report.decode(errors='replace')}", flush=True)
-                ios_diagnostics(installed or "io.endigo.flutter.pdfview.example")
+                ios_diagnostics()
                 sampled = True
                 continue
             if elapsed >= 120:
@@ -130,7 +131,7 @@ def main():
     parser.add_argument("--timeout", type=positive_seconds, default=600)
     parser.add_argument("--kill-after", type=positive_seconds, default=30)
     parser.add_argument("--ios-launch-log", type=Path)
-    parser.add_argument("--ios-installed", metavar="BUNDLE_ID")
+    parser.add_argument("--ios-installed", action="store_true")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command

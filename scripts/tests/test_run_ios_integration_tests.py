@@ -102,7 +102,7 @@ class RetryTest(unittest.TestCase):
                 root / "python3",
                 'limit="$3"; shift 5\n'
                 'if [ "$1" = --ios-launch-log ]; then test -f "$2" || exit 1; shift 2; fi\n'
-                'if [ "$1" = --ios-installed ]; then test "$2" = example.bundle || exit 2; shift 2; fi\n'
+                'if [ "$1" = --ios-installed ]; then shift; fi\n'
                 'shift\n'
                 'if [ "$1" = xcrun ]; then name="$3"; else name="$1"; fi\n'
                 'echo "$limit $name" >> "$FAKES/commands"\n'
@@ -144,6 +144,7 @@ class RetryTest(unittest.TestCase):
                 if standalone:
                     self.assertIn("simctl launch --console udid example.bundle", run)
                     self.assertIn("--enable-checked-mode --verify-entry-points", run)
+                    self.assertIn("-PDFKit2_UsePageAnalyzerV2 NO", run)
                 else:
                     self.assertIn("-d udid", run)
                     self.assertIn("--dart-define=A=b", run)

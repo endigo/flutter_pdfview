@@ -305,9 +305,12 @@ if [[ -n "$app" ]]; then
   [[ "$engine" == rust || "$engine" == pdfkit ]] || exit 2
   [[ "$shard" == "" || "$shard" == 1/2 || "$shard" == 2/2 ]] || exit 2
   bundle="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" || exit 1
+  # PDFKit looks for form fields with text recognition on every page shown. Without
+  # the hardware for it that can overload a hosted Mac for minutes.
   command=(xcrun simctl launch --console "$SIMULATOR" "$bundle" --enable-dart-profiling
-    --disable-vm-service-publication --enable-checked-mode --verify-entry-points)
-  watchdog+=(--ios-installed "$bundle")
+    --disable-vm-service-publication --enable-checked-mode --verify-entry-points
+    -PDFKit2_UsePageAnalyzerV2 NO)
+  watchdog+=(--ios-installed)
 fi
 for attempt in 1 2 3; do
   echo "=== iOS integration tests (attempt $attempt)"

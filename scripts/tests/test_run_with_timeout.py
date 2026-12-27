@@ -60,7 +60,7 @@ class IOSWatchdogTest(unittest.TestCase):
         self.process.wait.side_effect = subprocess.TimeoutExpired("simctl", 1)
         with mock.patch("time.monotonic", side_effect=[0, 1, 119, 120]):
             with self.assertRaises(subprocess.TimeoutExpired) as raised:
-                self.wait(self.process, 900, self.log, installed="example.bundle")
+                self.wait(self.process, 900, self.log, installed=True)
         self.assertEqual(raised.exception.timeout, 120)
 
     def test_reporter_progress_does_not_extend_overall_deadline(self):
@@ -70,7 +70,7 @@ class IOSWatchdogTest(unittest.TestCase):
         self.process.wait.side_effect = subprocess.TimeoutExpired("simctl", 1)
         with mock.patch("time.monotonic", side_effect=[0, 30, 72, 114, 120]):
             with self.assertRaises(subprocess.TimeoutExpired) as raised:
-                self.wait(self.process, 120, self.log, installed="example.bundle")
+                self.wait(self.process, 120, self.log, installed=True)
         self.assertEqual(raised.exception.timeout, 120)
         self.assertEqual(self.process.wait.call_count, 3)
 
@@ -81,22 +81,20 @@ class IOSWatchdogTest(unittest.TestCase):
             report + b"Runner: still busy\n", report + b"03:28 +31: incom",
         ]
         self.process.wait.side_effect = subprocess.TimeoutExpired("simctl", 1)
-        services = ("101 0 UIKitApplication:example.bundle.extra[aaa]\n"
-                    "102 0 UIKitApplication:exampleXbundle[bbb]\n"
-                    "103 0 UIKitApplication:example.bundle[ccc][rb-legacy]\n")
         with mock.patch.dict(os.environ, SIMULATOR="phone"), \
                 mock.patch("time.monotonic", side_effect=[0, 88, 148, 151, 207, 208]), \
                 mock.patch("subprocess.check_output", side_effect=[
-                    services, "stack trace\nBinary Images: omitted", "Runner events",
+                    "load", "busiest processes", "103\n", "stack trace\nBinary Images: omitted", "Runner events",
                 ]) as run:
             with self.assertRaises(subprocess.TimeoutExpired) as raised:
-                self.wait(self.process, 900, self.log, installed="example.bundle")
+                self.wait(self.process, 900, self.log, installed=True)
         self.assertEqual(raised.exception.timeout, 120)
         commands = [call.args[0] for call in run.call_args_list]
-        self.assertEqual(commands[0], ["xcrun", "simctl", "spawn", "phone", "launchctl", "list"])
-        self.assertEqual(commands[1][:2], ["sample", "103"])
-        self.assertEqual(commands[2][:6], ["xcrun", "simctl", "spawn", "phone", "log", "show"])
-        self.assertIn("processIdentifier == 103", commands[2])
+        self.assertEqual([command[0] for command in commands], ["sysctl", "ps", "pgrep", "sample", "xcrun"])
+        self.assertTrue(commands[2][-1].startswith("phone/"))
+        self.assertEqual(commands[3][1], "103")
+        self.assertIn("processIdentifier == 103", commands[4])
+        self.assertIn("busiest processes", self.output.getvalue())
         self.assertTrue(all(call.kwargs["timeout"] > 0 for call in run.call_args_list))
         self.assertIn("stack trace", self.output.getvalue())
         self.assertIn("Runner events", self.output.getvalue())
@@ -112,7 +110,7 @@ class IOSWatchdogTest(unittest.TestCase):
                 mock.patch.dict(os.environ, SIMULATOR="phone"), \
                 mock.patch("subprocess.check_output", side_effect=OSError("unavailable")) as run:
             self.assertEqual(self.wait(self.process, 900, self.log), 0)
-        run.assert_called_once()
+        self.assertEqual([call.args[0][0] for call in run.call_args_list], ["sysctl", "ps", "pgrep"])
 
     def test_sample_timeout_still_collects_events_and_fails(self):
         self.log.read_bytes.return_value = b"00:00 +0: stuck\n"
@@ -120,13 +118,13 @@ class IOSWatchdogTest(unittest.TestCase):
         with mock.patch.dict(os.environ, SIMULATOR="phone"), \
                 mock.patch("time.monotonic", side_effect=[0, 1, 61, 121]), \
                 mock.patch("subprocess.check_output", side_effect=[
-                    "103 0 UIKitApplication:example.bundle[ccc]\n",
+                    "load", "busiest processes", "103\n",
                     subprocess.TimeoutExpired("sample", 25), "Runner events",
                 ]) as run:
             with self.assertRaises(subprocess.TimeoutExpired) as raised:
-                self.wait(self.process, 900, self.log, installed="example.bundle")
+                self.wait(self.process, 900, self.log, installed=True)
         self.assertEqual(raised.exception.timeout, 120)
-        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_count, 5)
         self.assertIn("Runner events", self.output.getvalue())
         self.assertIn("::error::iOS test stalled for 120s: 00:00 +0: stuck", self.output.getvalue())
 
