@@ -890,6 +890,8 @@ mod tests {
         for script in [Script::Latin, Script::Simplified, Script::Korean] {
             let loaded = candidates(script, Style::Sans)
                 .into_iter()
+                // Other tests supply fonts at the same time.
+                .filter(|&id| supplied::load(id).is_none())
                 .find_map(|id| Some((id, Face::load(id)?)));
             if let Some((id, face)) = loaded {
                 let again = Face::load(id).unwrap();
