@@ -1,5 +1,6 @@
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod budget_tests;
+mod paths;
 mod scan;
 
 use std::sync::Arc;
@@ -75,6 +76,7 @@ struct Local<'a> {
     page: usize,
     uses: u8,
     scan: Option<scan::Scan<'a>>,
+    paths: Option<paths::Paths>,
 }
 
 impl<'a> Local<'a> {
@@ -88,7 +90,9 @@ impl<'a> Local<'a> {
         let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
         let turned = self.page != tile.index;
         if turned || self.uses == 0 {
+            self.paths = None;
             self.scan = scan::Scan::new(page);
+            self.paths = scan::record_paths(page);
         }
         restore(self.scan.as_mut());
         if turned {
@@ -127,25 +131,26 @@ impl<'a> Local<'a> {
 
     #[cfg(target_arch = "wasm32")]
     fn draw_page(&self, page: &'a Page<'a>, tile: Tile, out: &mut [u8]) {
-        draw_whole(page, &self.cache, &tile, out);
+        draw_whole(page, &self.cache, &tile, out, self.paths.as_ref());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn draw_page(&self, page: &'a Page<'a>, tile: Tile, out: &mut [u8]) {
+        let paths = self.paths.as_ref();
         if tile.height < 8 || !is_worth_two_threads(page) {
-            return draw_whole(page, &self.cache, &tile, out);
+            return draw_whole(page, &self.cache, &tile, out, paths);
         }
         let (upper, lower) = tile.halves();
         let (upper_out, lower_out) = out.split_at_mut(upper.bytes());
         let Some(_permit) = pdfview_parallel::try_acquire() else {
-            draw_whole(page, &RenderCache::new(), &upper, upper_out);
-            return draw_whole(page, &self.cache, &lower, lower_out);
+            draw_whole(page, &RenderCache::new(), &upper, upper_out, paths);
+            return draw_whole(page, &self.cache, &lower, lower_out, paths);
         };
         std::thread::scope(|scope| {
             let helper = worker::thread().spawn_scoped(scope, || {
-                draw_whole(page, &RenderCache::new(), &upper, upper_out);
+                draw_whole(page, &RenderCache::new(), &upper, upper_out, paths);
             });
-            draw_whole(page, &self.cache, &lower, lower_out);
+            draw_whole(page, &self.cache, &lower, lower_out, paths);
             finish(helper);
         });
     }
@@ -220,7 +225,18 @@ impl Fonts {
     }
 }
 
-fn draw_whole<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, tile: &Tile, out: &mut [u8]) {
+fn draw_whole<'a>(
+    page: &'a Page<'a>,
+    cache: &RenderCache<'a>,
+    tile: &Tile,
+    out: &mut [u8],
+    paths: Option<&paths::Paths>,
+) {
+    if tile.scale >= 0.1
+        && let Some(paths) = paths
+    {
+        return paths.draw(page, tile, out);
+    }
     let mut context = RenderContext::new(tile.width, tile.height);
     render_into(
         page,
@@ -293,7 +309,21 @@ mod worker {
         let thread = thread()
             .spawn(move || {
                 let mut local = Local::default();
-                while let Ok(request) = rx.recv() {
+                loop {
+                    let request = if local.paths.is_some() {
+                        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                            Ok(request) => request,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                local.paths = None;
+                                continue;
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else if let Ok(request) = rx.recv() {
+                        request
+                    } else {
+                        break;
+                    };
                     let Request::Draw(tile, order, out, reply) = request else {
                         scans.clear(slot);
                         local = Local::default();
@@ -600,7 +630,7 @@ mod tests {
                 height,
             };
             let mut whole = vec![0; tile.bytes()];
-            draw_whole(page, &RenderCache::new(), &tile, &mut whole);
+            draw_whole(page, &RenderCache::new(), &tile, &mut whole, None);
             assert!(Local::default().pixels(&pdf, tile) == whole);
         }
     }

@@ -149,6 +149,7 @@ impl<'a> Scan<'a> {
             alone: None,
             layers: &mut self.layers,
             photos: &self.photos,
+            paths: None,
             ctx: &mut ctx,
             target,
             next: 0,
@@ -217,6 +218,7 @@ impl<'a> Scan<'a> {
             let mut device = ImageDevice {
                 layers,
                 photos: &self.photos,
+                paths: None,
                 ctx: &mut RenderContext::new(width, height),
                 target,
                 next: 0,
@@ -658,6 +660,7 @@ fn resize<const N: usize>(
 struct ImageDevice<'a> {
     layers: &'a mut Vec<Layer>,
     photos: &'a photos::Photos,
+    paths: Option<&'a mut super::paths::Paths>,
     ctx: &'a mut RenderContext,
     target: Rect,
     next: usize,
@@ -669,6 +672,44 @@ struct ImageDevice<'a> {
     alone: Option<Placement>,
     /// Whether to skip drawing, and to prepare only the even or the odd images.
     only_prepare: Option<usize>,
+}
+
+pub(super) fn record_paths(page: &Page<'_>) -> Option<super::paths::Paths> {
+    let resources = page.resources();
+    if !resources.x_objects.is_empty()
+        || !resources.ext_g_states.is_empty()
+        || !resources.patterns.is_empty()
+        || page.raw().contains_key(b"Annots")
+        || !(65536..=2_000_000).contains(&page.page_stream()?.len())
+    {
+        return None;
+    }
+    // Avoid a second pass through text, clipped artwork and dashed strokes.
+    if page
+        .page_stream()?
+        .windows(2)
+        .any(|op| matches!(op, b"BT" | b" W" | b"] " | b"cm"))
+    {
+        return None;
+    }
+    let mut paths = super::paths::Paths::default();
+    let target = page.intersected_crop_box().to_kurbo();
+    let mut device = ImageDevice {
+        paths: Some(&mut paths),
+        layers: &mut Vec::new(),
+        photos: &photos::Photos::default(),
+        ctx: &mut RenderContext::new(1, 1),
+        target,
+        next: 0,
+        keeps_samples: false,
+        supported: true,
+        can_copy: false,
+        interior: target,
+        alone: None,
+        only_prepare: None,
+    };
+    device.interpret(page, Affine::IDENTITY, &InterpreterCache::new());
+    device.supported.then_some(paths)
 }
 
 impl ImageDevice<'_> {
@@ -805,22 +846,31 @@ impl ImageDevice<'_> {
 impl<'a> Device<'a> for ImageDevice<'_> {
     fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
         self.supported = self.supported
+            && self.paths.is_none()
             && props.soft_mask.is_none()
             && props.blend_mode == BlendMode::Normal
             && self.paint(image, props.transform).is_some();
     }
 
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, mode: &DrawMode) {
+        self.supported = self.supported
+            && self
+                .paths
+                .as_mut()
+                .is_some_and(|paths| paths.record(path, props, mode).is_some());
+    }
+
+    fn draw_rect(&mut self, _: &Rect, _: DrawProps<'a>, _: &DrawMode) {
         self.supported = false;
     }
 
     fn draw_glyph_run(&mut self, _: &GlyphRun<'_, 'a>, _: DrawProps<'a>, mode: &DrawMode) {
-        self.supported &= matches!(mode, DrawMode::Invisible);
+        self.supported &= self.paths.is_none() && matches!(mode, DrawMode::Invisible);
     }
 
     fn push_clip_rect(&mut self, rect: &Rect) {
         self.can_copy = false;
-        self.supported = self.supported && self.paint_alone().is_some();
+        self.supported = self.supported && self.paths.is_none() && self.paint_alone().is_some();
         if self.supported {
             self.ctx.set_transform(Affine::IDENTITY);
             self.ctx.set_fill_rule(Fill::NonZero);
@@ -848,6 +898,7 @@ impl<'a> Device<'a> for ImageDevice<'_> {
     ) {
         self.can_copy &= opacity == 1.;
         self.supported = self.supported
+            && self.paths.is_none()
             && mask.is_none()
             && blend == BlendMode::Normal
             && self.paint_alone().is_some();
