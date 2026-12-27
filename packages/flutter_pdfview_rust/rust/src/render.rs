@@ -130,6 +130,10 @@ impl<'a> Local<'a> {
         }
         let (upper, lower) = tile.halves();
         let (upper_out, lower_out) = out.split_at_mut(upper.bytes());
+        let Some(_permit) = pdfview_parallel::try_acquire() else {
+            draw_whole(page, &RenderCache::new(), &upper, upper_out);
+            return draw_whole(page, &self.cache, &lower, lower_out);
+        };
         std::thread::scope(|scope| {
             let helper = worker::thread().spawn_scoped(scope, || {
                 draw_whole(page, &RenderCache::new(), &upper, upper_out);

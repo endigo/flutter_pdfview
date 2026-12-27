@@ -424,3 +424,35 @@ fn magnified_rgb_respects_clipping_and_opacity() {
         compare(&doc, 1);
     }
 }
+
+#[test]
+fn jpeg_2000_tiles_reconstruct_their_own_rows_and_columns() {
+    // Lossless RGB, 256-pixel tiles with a one-pixel last row and column.
+    let doc = document(&[
+        ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+        ("/Type /Pages /Kids [3 0 R] /Count 1".into(), vec![]),
+        (
+            "/Type /Page /Parent 2 0 R /MediaBox [0 0 1025 1025] /Contents 4 0 R \
+          /Resources << /XObject << /I 5 0 R >> >>"
+                .into(),
+            vec![],
+        ),
+        (String::new(), b"q 1025 0 0 1025 0 0 cm /I Do Q".to_vec()),
+        (
+            "/Type /XObject /Subtype /Image /Width 1025 /Height 1025 /Filter /JPXDecode".into(),
+            include_bytes!("tiled.jp2").to_vec(),
+        ),
+    ]);
+    let pixels = Local::default().pixels(
+        &doc,
+        Tile {
+            width: 1025,
+            height: 1025,
+            ..tile(1., 0)
+        },
+    );
+    for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = ((i % 1025 / 256) as u8, (i / 1025 / 256) as u8);
+        assert_eq!(*pixel, [37 * x, 29 * y, 255 - 19 * x - 32 * y, 255]);
+    }
+}

@@ -24,6 +24,7 @@ harfrust = { version = "0.16.2", default-features = false, features = ["std"] }
 self_cell = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pdfview-parallel = { path = "src/render/parallel" }
 memmap2 = "0.9.12"
 tempfile = "3.27"
 
@@ -45,3 +46,7 @@ pxfm.opt-level = "s"
 harfrust.opt-level = "z"
 
 [workspace]
+members = ["src/render/parallel"]
+
+[patch.crates-io]
+hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000" }

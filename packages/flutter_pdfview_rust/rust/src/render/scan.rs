@@ -91,7 +91,9 @@ impl<'a> Scan<'a> {
         out: &mut [u8],
     ) -> Option<()> {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.has_images_for_two_threads(page) {
+        if self.has_images_for_two_threads(page)
+            && let Some(_permit) = pdfview_parallel::try_acquire()
+        {
             self.prepare_on_two_threads(page, width, height, transform);
         }
         let mut ctx = RenderContext::new(width, height);

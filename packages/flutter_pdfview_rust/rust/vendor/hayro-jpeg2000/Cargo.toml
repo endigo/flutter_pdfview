@@ -1,0 +1,53 @@
+[package]
+edition = "2024"
+rust-version = "1.92"
+name = "hayro-jpeg2000"
+version = "0.6.0"
+build = false
+exclude = ["/tests/"]
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "A memory-safe, pure-Rust JPEG 2000 decoder."
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/LaurenzV/hayro"
+resolver = "2"
+
+[features]
+default = [
+    "std",
+    "simd",
+    "image",
+]
+image = [
+    "dep:image",
+    "dep:moxcms",
+    "std",
+]
+simd = [
+    "fearless_simd",
+    "std",
+]
+std = []
+
+[lib]
+name = "hayro_jpeg2000"
+path = "src/lib.rs"
+
+[dependencies.fearless_simd]
+version = "1.0.0"
+optional = true
+
+[dependencies.image]
+version = "0.25"
+optional = true
+default-features = false
+
+[dependencies.moxcms]
+version = "0.8.1"
+optional = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pdfview-parallel = { path = "../../src/render/parallel" }
