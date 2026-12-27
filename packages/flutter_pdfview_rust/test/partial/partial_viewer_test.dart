@@ -157,6 +157,37 @@ void main() {
     expect(old.debugDisposed, isTrue);
   });
 
+  testWidgets('searches the complete file', (WidgetTester tester) async {
+    final FakeEngine engine = FakeEngine(texts: <int, String>{0: 'draft', 2: 'final'});
+    download = _Download(await engine.open(Uint8List(1)) as FakeDocument);
+    viewer = ViewerTester(tester, engine: engine);
+    await viewer.pump(
+      params: PdfViewCreationParams(partialDocument: download, settings: PdfViewSettings()),
+    );
+    List<PdfTextMatch>? replaced;
+    List<PdfTextMatch>? matches;
+    final PdfViewPlatformController controller = viewer.controller!;
+    unawaited(controller.searchText('draft').then((List<PdfTextMatch> found) => replaced = found));
+    unawaited(controller.searchText('final').then((List<PdfTextMatch> found) => matches = found));
+    await tester.pumpAndSettle();
+    expect(matches, isNull);
+    download.finish();
+    await tester.pumpAndSettle();
+    expect(replaced, isEmpty);
+    expect(matches!.single.pageIndex, 2);
+  });
+
+  testWidgets('ends a search with the viewer', (WidgetTester tester) async {
+    await show(tester);
+    List<PdfTextMatch>? matches;
+    unawaited(
+      viewer.controller!.searchText('a').then((List<PdfTextMatch> found) => matches = found),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    expect(matches, isEmpty);
+  });
+
   testWidgets('shows no old page of another size either', (WidgetTester tester) async {
     await show(tester);
     final ui.Image old = viewer.decoder.images.single;

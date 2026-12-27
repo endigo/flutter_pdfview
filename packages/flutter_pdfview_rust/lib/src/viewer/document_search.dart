@@ -49,17 +49,19 @@ class DocumentSearch extends ChangeNotifier {
   Future<List<SearchMatch>?> find(
     String query, {
     required bool caseSensitive,
-    required int pageCount,
+    required FutureOr<int> pageCount,
     required Future<PdfTextPage> Function(int page) loadText,
   }) async {
     final int run = ++_run;
     final List<SearchMatch> found = <SearchMatch>[];
     final Map<int, List<int>> byPage = <int, List<int>>{};
+    final int count = await pageCount;
+    if (run != _run) return null;
     int remainingUnits = 8 << 20;
     int remainingRects = 250000;
     final Stopwatch slice = Stopwatch()..start();
     pages:
-    for (int page = 0; page < pageCount; page++) {
+    for (int page = 0; page < count; page++) {
       final PdfTextPage text = await loadText(page);
       if (run != _run) return null;
       for (final ({int start, int end}) match in findTextMatches(

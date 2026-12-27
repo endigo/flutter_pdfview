@@ -45,6 +45,9 @@ class TextLayer {
   /// The number of pages, or 0 while no document is open.
   int pageCount = 0;
 
+  /// Completes with the download of the document, if that goes on. A search waits for it.
+  Completer<void>? completion;
+
   bool _disposed = false;
 
   // ------------------------------------------------------------- selection
@@ -304,7 +307,7 @@ class TextLayer {
     final List<SearchMatch>? found = await search.find(
       query,
       caseSensitive: caseSensitive,
-      pageCount: pageCount,
+      pageCount: completion?.future.then((_) => pageCount) ?? pageCount,
       loadText: content.scanText,
     );
     if (found == null || _disposed) return const <PdfTextMatch>[];
