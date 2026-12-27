@@ -48,6 +48,7 @@ case "$mode" in
     rm -f "$state_dir/udid" "$state_dir/udid.tmp" "$state_dir/status" "$state_dir/status.tmp" "$state_dir/pid" "$state_dir/boot.log"
     nohup bash "$0" _worker "$state_dir" > "$state_dir/boot.log" 2>&1 </dev/null &
     printf '%s\n' "$!" > "$state_dir/pid"
+    disown
     ;;
   _worker)
     boot_worker

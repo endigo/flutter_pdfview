@@ -22,7 +22,8 @@ runs:
       shell: bash
       run: |
         xcode="$(xcodebuild -version | awk '{printf "%s-", $NF}' | sed 's/-$//')"
-        flutter="$(python3 -c 'import json, os; print(json.load(open(os.environ["FLUTTER_ROOT"] + "/bin/cache/flutter.version.json"))["flutterVersion"])' 2>/dev/null || echo unknown)"
+        flutter_root="${FLUTTER_ROOT:-$(dirname "$(dirname "$(command -v flutter)")")}"
+        flutter="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1] + "/bin/cache/flutter.version.json"))["flutterVersion"])' "$flutter_root" 2>/dev/null || echo unknown)"
         echo "xcode=${xcode:-unknown}" >> "$GITHUB_OUTPUT"
         echo "flutter=${flutter:-unknown}" >> "$GITHUB_OUTPUT"
     - id: cache

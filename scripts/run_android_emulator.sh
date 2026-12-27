@@ -68,6 +68,7 @@ if [[ -f "$avd_config" ]]; then
 fi
 
 echo "=== Starting Android emulator on $serial"
+run_limited 15 "$adb_bin" start-server >/dev/null 2>&1 || true
 "$emulator_bin" -port "$port" -avd "$avd_name" \
   -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim \
   -camera-back none -no-snapshot-save >"$emu_log" 2>&1 &
