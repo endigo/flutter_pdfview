@@ -26,8 +26,6 @@ class DetectChangesTest(unittest.TestCase):
                 "website/src/pages/index.astro",
                 ".github/workflows/docs.yml",
                 ".github/FUNDING.yml",
-                "scripts/bench/page_bench.py",
-                "scripts/make_text_pdf.py",
             ]),
             set(),
         )
@@ -97,19 +95,34 @@ class DetectChangesTest(unittest.TestCase):
             set(ALL_FLAGS) - {"engine", "scripts"},
         )
 
-    def test_compare_scripts_trigger_engine(self):
-        self.assertEqual(self.active(["scripts/compare/expected.json"]), {"engine"})
-
-    def test_ci_runner_scripts_trigger_scripts_and_their_platform(self):
-        self.assertEqual(
-            self.active(["scripts/run_ios_integration_tests.sh"]),
-            {"scripts", "ios_pdfkit", "ios_rust"},
-        )
-        self.assertEqual(
-            self.active(["scripts/run_android_emulator.sh"]),
-            {"scripts", "android_bundled", "android_pdfium", "android_rust"},
-        )
-        self.assertEqual(self.active(["scripts/release_notes.py"]), {"scripts"})
+    def test_ci_workflow_actions_and_scripts_run_all_jobs(self):
+        paths = [
+            ".github/workflows/ci.yml",
+            ".github/actions/detect-changes/action.yml",
+            ".github/actions/detect-changes/detect_changes.py",
+            ".github/actions/cache-engine/action.yml",
+            ".github/actions/cache-xcode/action.yml",
+            ".github/actions/install-ndk/action.yml",
+            ".github/gradle/maven-central-mirror.init.gradle",
+            "scripts/run_ios_integration_tests.sh",
+            "scripts/run_ios_simulator_boot.sh",
+            "scripts/run_android_emulator.sh",
+            "scripts/run_android_integration_tests.sh",
+            "scripts/run_android_unit_tests.sh",
+            "scripts/run_with_timeout.py",
+            "scripts/release_notes.py",
+            "scripts/compare/expected.json",
+            "scripts/tests/test_detect_changes.py",
+            "scripts/bench/page_bench.py",
+            "scripts/make_text_pdf.py",
+        ]
+        for path in paths:
+            with self.subTest(path):
+                flags = classify([path])
+                self.assertEqual({k for k, v in flags.items() if v}, set(ALL_FLAGS))
+                matrices = matrices_for(flags)
+                self.assertEqual(len(matrices["android_matrix"]), 3)
+                self.assertEqual(len(matrices["emulator_matrix"]), 5)
 
     def test_example_platform_files_trigger_only_their_platform(self):
         self.assertEqual(

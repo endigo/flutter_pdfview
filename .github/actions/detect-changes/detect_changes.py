@@ -43,7 +43,6 @@ IGNORED_PREFIXES = (
     "doc/",
     "website/",
     ".grok/",
-    "scripts/bench/",
 )
 
 
@@ -57,8 +56,6 @@ def is_ignored(path: str) -> bool:
         return True
     if any(path.startswith(prefix) for prefix in IGNORED_PREFIXES):
         return True
-    if path.startswith("scripts/make_") and posix.suffix == ".py":
-        return True
     return False
 
 
@@ -66,37 +63,14 @@ def flags_for_file(path: str) -> set[str]:
     if is_ignored(path):
         return set()
 
-    if path in ("pubspec.yaml", "pubspec.lock", ".github/workflows/ci.yml"):
+    if (
+        path in ("pubspec.yaml", "pubspec.lock", ".github/workflows/ci.yml")
+        or path.startswith((".github/actions/", ".github/gradle/", "scripts/"))
+    ):
         return set(ALL_FLAGS)
 
     if path == "analysis_options.yaml" or path.endswith("/analysis_options.yaml"):
         return {"dart"}
-
-    if path.startswith(".github/actions/detect-changes/"):
-        return {"scripts"}
-    if path.startswith(".github/actions/cache-engine/"):
-        return {"engine", *ALL_RUST_CONSUMERS}
-    if path.startswith(".github/actions/cache-xcode/"):
-        return {"desktop_macos", *ALL_IOS}
-    if path.startswith((".github/actions/install-ndk/", ".github/gradle/")):
-        return set(ALL_ANDROID)
-
-    if path.startswith("scripts/compare/"):
-        return {"engine"}
-    if path in (
-        "scripts/run_android_unit_tests.sh",
-        "scripts/run_android_integration_tests.sh",
-        "scripts/run_android_emulator.sh",
-    ):
-        return {"scripts", *ALL_ANDROID}
-    if path in (
-        "scripts/run_ios_integration_tests.sh",
-        "scripts/run_ios_simulator_boot.sh",
-        "scripts/run_with_timeout.py",
-    ):
-        return {"scripts", *ALL_IOS}
-    if path == "scripts/release_notes.py" or path.startswith("scripts/tests/"):
-        return {"scripts"}
 
     if path.startswith("packages/flutter_pdfview_platform_interface/"):
         return set(ALL_FLUTTER)
