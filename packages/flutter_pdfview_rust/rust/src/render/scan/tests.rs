@@ -456,3 +456,51 @@ fn jpeg_2000_tiles_reconstruct_their_own_rows_and_columns() {
         assert_eq!(*pixel, [37 * x, 29 * y, 255 - 19 * x - 32 * y, 255]);
     }
 }
+
+fn photo(extra: &str) -> (String, Vec<u8>) {
+    (
+        format!(
+            "/Type /XObject /Subtype /Image /Width 32 /Height 24 /ColorSpace /DeviceRGB \
+            /BitsPerComponent 8 /Filter /DCTDecode {extra}"
+        ),
+        include_bytes!("pattern.jpg").to_vec(),
+    )
+}
+
+#[test]
+fn identical_photos_share_a_pixmap_and_keep_their_own_transform() {
+    let doc = images(
+        "q 32 0 0 24 0 0 cm /I0 Do Q q 32 0 0 24 32 0 cm /I1 Do Q",
+        vec![photo(""), photo("")],
+    );
+    compare(&doc, 2);
+    let mut local = Local::default();
+    let pixels = local.pixels(
+        &doc,
+        Tile {
+            width: 64,
+            height: 48,
+            ..tile(1., 0)
+        },
+    );
+    for row in pixels.chunks_exact(64 * 4) {
+        assert_eq!(row[..128], row[128..]);
+    }
+    let layers = &local.scan.unwrap().layers;
+    assert!(layers[0].image.is_some());
+    assert_eq!(layers[1].bytes(), 0);
+}
+
+#[test]
+fn different_decodes_and_different_streams_do_not_alias() {
+    let mut different = photo("");
+    different.1.push(0);
+    for other in [photo("/Decode [1 0 1 0 1 0]"), different] {
+        let doc = images(
+            "q 32 0 0 24 0 0 cm /I0 Do Q q 32 0 0 24 32 0 cm /I1 Do Q",
+            vec![photo(""), other],
+        );
+        assert!(Scan::new(&doc.pages()[0]).unwrap().photos.is_empty());
+        compare(&doc, 2);
+    }
+}

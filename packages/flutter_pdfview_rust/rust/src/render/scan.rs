@@ -1,6 +1,7 @@
 //! Cache the images of one page by paint order. The same XObject can be
 //! painted with different colors, transfer functions and transforms.
 mod copy;
+mod photos;
 #[cfg(not(target_arch = "wasm32"))]
 mod store;
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,6 +38,7 @@ const PIXEL_BUDGET: usize = MAX_BYTES - MAX_LAYERS * size_of::<Layer>();
 #[derive(Default)]
 pub(super) struct Scan<'a> {
     layers: Vec<Layer>,
+    photos: photos::Photos,
     /// Whether the samples of all images fit in the cache.
     keeps_samples: bool,
     fonts_and_colors: InterpreterCache<'a>,
@@ -47,8 +49,13 @@ impl<'a> Scan<'a> {
         if page.resources().x_objects.is_empty() {
             return None;
         }
-        // Avoid a speculative interpretation of long text and path streams.
-        // The device checks the actual paint operations, including appearances.
+        // An external graphics state can apply a different transfer function
+        // each time the same image is painted, including inside an appearance.
+        let mut plain =
+            page.resources().ext_g_states.is_empty() && !page.raw().contains_key(b"Annots");
+        let mut photos = photos::Photos::default();
+        let mut previous = None;
+        let mut images_seen = 0;
         let mut ops = page.typed_operations();
         let mut invisible = false;
         let mut saved = Vec::new();
@@ -62,6 +69,17 @@ impl<'a> Scan<'a> {
                     if object.dict().get::<Name<'_>>(b"Subtype").as_deref() != Some(b"Image") {
                         return None;
                     }
+                    images_seen += 1;
+                    if plain && images_seen <= MAX_LAYERS && photos::is_photo(&object) {
+                        if let Some(last) = &previous {
+                            photos.record(last, &object);
+                        }
+                        previous = Some(object);
+                    }
+                }
+                InlineImage(_) => {
+                    plain = false;
+                    photos = photos::Photos::default();
                 }
                 SaveState(_) => saved.push(invisible),
                 RestoreState(_) => invisible = saved.pop().unwrap_or_default(),
@@ -75,6 +93,7 @@ impl<'a> Scan<'a> {
             }
         }
         Some(Self {
+            photos,
             keeps_samples: images(page).fold(0, |total: usize, image| {
                 total.saturating_add(native_bytes(&image))
             }) <= PIXEL_BUDGET,
@@ -122,6 +141,7 @@ impl<'a> Scan<'a> {
             interior,
             alone: None,
             layers: &mut self.layers,
+            photos: &self.photos,
             ctx: &mut ctx,
             target,
             next: 0,
@@ -163,6 +183,9 @@ fn native_bytes(image: &Stream<'_>) -> usize {
 #[cfg(not(target_arch = "wasm32"))]
 impl<'a> Scan<'a> {
     fn has_images_for_two_threads(&self, page: &Page<'_>) -> bool {
+        if !self.photos.is_empty() {
+            return false;
+        }
         let is_ready = |layer: &Layer| layer.bytes() > 0;
         if !self.layers.is_empty() && self.layers.iter().all(is_ready) {
             return false;
@@ -186,6 +209,7 @@ impl<'a> Scan<'a> {
             let target = Rect::new(0., 0., width.into(), height.into());
             let mut device = ImageDevice {
                 layers,
+                photos: &self.photos,
                 ctx: &mut RenderContext::new(width, height),
                 target,
                 next: 0,
@@ -626,6 +650,7 @@ fn resize<const N: usize>(
 
 struct ImageDevice<'a> {
     layers: &'a mut Vec<Layer>,
+    photos: &'a photos::Photos,
     ctx: &'a mut RenderContext,
     target: Rect,
     next: usize,
@@ -653,13 +678,22 @@ impl ImageDevice<'_> {
             u16::try_from(image.height()).ok()?,
         );
         let key = image.cache_key();
+        let original = self.photos.original(key);
+        let key = original.unwrap_or(key);
         if self.next == self.layers.len() {
             if self.next >= MAX_LAYERS {
                 return None;
             }
             self.layers.push(Layer::new(key));
         }
-        let index = self.next;
+        let index = if original.is_some() {
+            self.layers[..self.next]
+                .iter()
+                .position(|l| l.key == key)
+                .unwrap_or(self.next)
+        } else {
+            self.next
+        };
         let layer = &mut self.layers[index];
         self.next += 1;
         if layer.key != key {
@@ -686,7 +720,9 @@ impl ImageDevice<'_> {
             return Some(());
         }
         self.layers[index].draw(self.ctx, placement)?;
-        self.release(index, placed);
+        if original.is_none() {
+            self.release(index, placed);
+        }
         self.trim(self.next);
         Some(())
     }
