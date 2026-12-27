@@ -2,6 +2,7 @@
 """Compare real documents at their own aspect ratios, alternating native libraries.
 
 python3 scripts/bench/corpus_bench.py build/external build/base.dylib build/current.dylib --runs 7
+For the 90-file split, use fetch_corpus.py and run separately on dev and held.
 The pdfjs.sha256 manifest covers files under test/pdfs at mozilla/pdf.js commit
 b2da8b990042c965036c02cf3bca528b69fd158b. To reproduce that sample from a local checkout,
 copy only the files listed there to an empty build/external and verify the checksums there.
@@ -113,24 +114,37 @@ def main():
         run_file(args)
         return
     print("file library open first next jump zoom pan total peak_MiB")
-    totals = [0.] * len(args.libraries)
+    totals = [[] for _ in args.libraries]
+    failed = []
     for path in sorted(args.directory.glob("*.pdf")):
         command = [sys.executable, __file__, path]
-        samples = json.loads(subprocess.check_output(
-            [*command, *args.libraries, "--runs", str(args.runs)], timeout=180))
-        peaks = [[] for _ in args.libraries]
-        for run in range(args.peak_runs):
-            for offset in range(len(args.libraries)):
-                i = (run + offset) % len(args.libraries)
-                value = subprocess.check_output([*command, args.libraries[i], "--peak"], timeout=60)
-                peaks[i].append(float(value))
+        try:
+            samples = json.loads(subprocess.check_output(
+                [*command, *args.libraries, "--runs", str(args.runs)], timeout=180))
+            peaks = [[] for _ in args.libraries]
+            for run in range(args.peak_runs):
+                for offset in range(len(args.libraries)):
+                    i = (run + offset) % len(args.libraries)
+                    value = subprocess.check_output([*command, args.libraries[i], "--peak"], timeout=60)
+                    peaks[i].append(float(value))
+        except subprocess.SubprocessError as error:
+            print(path.name, error, file=sys.stderr, flush=True)
+            failed.append(path.name)
+            continue
         for i, (lib, steps) in enumerate(zip(args.libraries, samples)):
             peak = statistics.median(peaks[i])
-            totals[i] += sum(steps)
+            totals[i].append(sum(steps))
             print(path.stem, lib.stem, *(f"{n:.3f}" for n in steps), f"{sum(steps):.3f}",
                   f"{peak:.1f}", flush=True)
-    for library, total in zip(args.libraries, totals):
-        print(library.stem, f"{total:.3f} ms")
+    if not totals[0]:
+        raise SystemExit("No successful comparisons")
+    for library, times in zip(args.libraries, totals):
+        changes = [1 - new / old for old, new in zip(totals[0], times)]
+        print(library.stem, f"{sum(times):.3f} ms across {len(times)} documents,",
+              f"sum reduction {1 - sum(times) / sum(totals[0]):.2%},",
+              f"median reduction {statistics.median(changes):.2%}")
+    if failed:
+        raise SystemExit(f"Failed comparisons: {', '.join(failed)}")
 
 
 if __name__ == "__main__":
