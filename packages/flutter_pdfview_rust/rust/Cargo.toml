@@ -45,3 +45,6 @@ pxfm.opt-level = "s"
 harfrust.opt-level = "z"
 
 [workspace]
+
+[patch.crates-io]
+hayro-font = { path = "vendor/hayro-font" }

@@ -1,0 +1,8 @@
+Based on the crates.io release of hayro-font 0.6.0 (Apache-2.0 OR MIT).
+The maps from src/generated are in tables with their entries unchanged.
+Only their declarations changed to slices, read by build.rs and the tests.
+The build compiles the same perfect hashes over glyph names with 16-bit
+string IDs and values. Byte encodings use direct indexes and the reverse
+Unicode map uses sorted pairs. The conversion checks that every width and
+code fits exactly. src/generated.rs reads the tables, and standard_font.rs
+converts the widths back to f32. Font programs and licenses are unchanged.
