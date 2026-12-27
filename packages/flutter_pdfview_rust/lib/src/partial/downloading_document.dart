@@ -74,7 +74,11 @@ class DownloadingDocument extends ChangeNotifier
   List<Size> get pageSizes => _sizes;
 
   @override
-  bool isAvailable(int pageIndex) => whole != null || _open.containsKey(pageIndex);
+  bool isAvailable(int pageIndex) =>
+      !_closed &&
+      pageIndex >= 0 &&
+      pageIndex < _sizes.length &&
+      (whole != null || _open.containsKey(pageIndex));
 
   @override
   void request(int first, int last) {
@@ -187,8 +191,9 @@ class DownloadingDocument extends ChangeNotifier
   /// index there, as soon as there is one.
   Future<T> _use<T>(
     int pageIndex,
-    Future<T> Function(PdfEngineDocument document, int page) action,
-  ) async {
+    Future<T> Function(PdfEngineDocument document, int page) action, {
+    T Function()? ifMissing,
+  }) async {
     while (true) {
       if (_closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
       if (whole case final PdfEngineDocument document) return action(document, pageIndex);
@@ -200,6 +205,7 @@ class DownloadingDocument extends ChangeNotifier
           continue;
         }
       }
+      if (ifMissing != null) return ifMissing();
       if (failure case final String reason) {
         throw PdfEngineException(PdfEngineError.invalid, reason);
       }
@@ -265,7 +271,7 @@ class _Render implements PdfRenderTask {
   _Render(DownloadingDocument document, this._request) {
     unawaited(
       document
-          ._use(_request.pageIndex, _draw)
+          ._use(_request.pageIndex, _draw, ifMissing: _request.background ? () => null : null)
           .then(
             _finish,
             onError: (Object error, StackTrace stack) {
@@ -278,6 +284,7 @@ class _Render implements PdfRenderTask {
   final PdfRenderRequest _request;
   final Completer<Uint8List?> _pixels = Completer<Uint8List?>();
   PdfRenderTask? _task;
+  late bool _background = _request.background;
 
   @override
   Future<Uint8List?> get pixels => _pixels.future;
@@ -293,6 +300,7 @@ class _Render implements PdfRenderTask {
         width: _request.width,
         height: _request.height,
         dark: _request.dark,
+        background: _background,
         tint: _request.tint,
       ),
     )).pixels;
@@ -300,6 +308,12 @@ class _Render implements PdfRenderTask {
 
   void _finish(Uint8List? pixels) {
     if (!_pixels.isCompleted) _pixels.complete(pixels);
+  }
+
+  @override
+  void promote() {
+    _background = false;
+    _task?.promote();
   }
 
   @override

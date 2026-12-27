@@ -94,6 +94,26 @@ void main() {
     expect(whole.trims, 1);
   });
 
+  test('preparation on a partial file forwards priority and never waits for a page', () async {
+    final engine = _CacheEngine();
+    document = await DownloadingDocument.open(
+      MemoryFile(File(_short).readAsBytesSync()),
+      page: 0,
+      createEngine: () => engine,
+    );
+    addTearDown(document.close);
+    PdfRenderTask prepare(int page) => document.render(
+      PdfRenderRequest(pageIndex: page, scale: 1, width: 10, height: 10, background: true),
+    );
+    final task = prepare(0);
+    final inner = engine.document.tasks.single;
+    expect(inner.request.background, isTrue);
+    task.promote();
+    expect(inner.promoted, isTrue);
+    expect(await task.pixels, hasLength(400));
+    expect(await prepare(1).pixels.timeout(const Duration(seconds: 1)), isNull);
+  });
+
   test('opens with the page to show, or the last one', () async {
     await open(page: 2);
     expect(document.isAvailable(2), isTrue);

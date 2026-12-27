@@ -61,6 +61,9 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   bool _disposed = false;
   Timer? _idleTimer;
   _Job? _nextPage;
+  // At most one preparation can be draining after a jump. It never reserves
+  // the viewport's upload budget or admits another preparation until done.
+  _Job? _preparing;
   static const _slowFit = Duration(milliseconds: 150);
   final Map<int, Tile> _thumbnails = {};
 
@@ -121,12 +124,14 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       job.timer?.cancel();
       job.slow = false;
     }
-    _queue.removeWhere((job) => job.speculative);
-    _active.values.where((job) => job.speculative).toList().forEach(_cancel);
+    _queue.removeWhere((job) => !job.visible);
+    if (_preparing case final job? when !job.cancelled) _cancel(job);
     cache.removeWhere((key) => !cache.pinned.contains(key));
-    if (_document case final PdfRenderCache doc) {
+    final document = _document;
+    final target = document is PdfGrowingDocument ? document.whole ?? document : document;
+    if (target is PdfRenderCache) {
       // Closing a worker can race a memory warning.
-      doc.trimMemory().ignore();
+      target.trimMemory().ignore();
     }
   }
 
@@ -236,18 +241,29 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       remaining -= bytes;
       return false;
     });
-    cache.pinned = wanted.keys.toSet();
+    cache.pinned = {
+      for (final job in wanted.values)
+        if (job.visible) job.key,
+    };
     _failed.retainAll(cache.pinned);
-    for (final MapEntry<TileKey, _Job> entry in _active.entries.toList()) {
-      final _Job? next = wanted[entry.key];
-      if (next == null) {
-        _cancel(entry.value);
-      } else {
-        entry.value.visible = next.visible;
-        entry.value.fitted = next.fitted;
-        entry.value.speculative = false;
-        _watchFit(entry.value);
+    bool missing(TileKey key) => !cache.contains(key) || _stale.contains(key);
+    final needsWorker = cache.pinned.any(
+      (key) => missing(key) && !_active.containsKey(key) && !_failed.contains(key),
+    );
+    for (final job in _active.values.toList()) {
+      final next = wanted[job.key];
+      if (next == null || (!next.visible && needsWorker) || !_available(job.key.page)) {
+        _cancel(job);
+        continue;
       }
+      if (job == _preparing && next.visible) {
+        _preparing = null;
+        _pendingPixels += job.pixels;
+        job.task?.promote();
+      }
+      job.visible = next.visible;
+      job.fitted = next.fitted;
+      _watchFit(job);
     }
     wanted.keys.forEach(cache.touch);
     cache.trim();
@@ -259,7 +275,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     });
     _queue = <_Job>[
       for (final _Job job in wanted.values)
-        if ((!cache.contains(job.key) || _stale.contains(job.key)) &&
+        if (missing(job.key) &&
             !_active.containsKey(job.key) &&
             !_failed.contains(job.key) &&
             _available(job.key.page))
@@ -285,9 +301,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
             job.pixels <= _wholePagePixels &&
             !wanted.containsKey(job.key) &&
             !_failed.contains(job.key)) {
-          _nextPage = job
-            ..fitted = true
-            ..speculative = true;
+          _nextPage = job..fitted = true;
         }
       }
     }
@@ -310,7 +324,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   // Wait for both rendering and uploading. One page per pause is enough.
   void _whenIdle() {
     final _Job? job = _nextPage;
-    if (job == null || !isIdle || _pendingPixels != 0) return;
+    if (job == null || !isIdle || _pendingPixels != 0 || _preparing != null) return;
     _nextPage = null;
     _idleTimer = Timer(const Duration(milliseconds: 200), () {
       _idleTimer = null;
@@ -423,11 +437,15 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       final int index = _queue.indexWhere((job) => _rendering[job.worker] == null);
       if (index < 0) return;
       final _Job job = _queue[index];
-      if (!job.visible && (index != 0 || _pendingPixels != 0)) return;
+      if (!job.visible && (index != 0 || _pendingPixels != 0 || _preparing != null)) return;
       if (_pendingPixels + job.pixels > _maxPixels) return;
       _queue.removeAt(index);
       if (!_available(job.key.page)) continue;
-      _pendingPixels += job.pixels;
+      if (job.visible) {
+        _pendingPixels += job.pixels;
+      } else {
+        _preparing = job;
+      }
       _active[job.key] = _rendering[job.worker] = job;
       unawaited(_run(job));
     }
@@ -444,7 +462,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
           width: job.width,
           height: job.height,
           dark: job.key.dark,
-          background: job.speculative,
+          background: !job.visible,
         ),
       );
       return await task.pixels;
@@ -497,7 +515,12 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _watchFit(_Job job) {
-    if (!job.fitted || !job.visible || job.timer != null) return;
+    if (!job.fitted || !job.visible) {
+      job.timer?.cancel();
+      job.timer = null;
+      return;
+    }
+    if (job.timer != null) return;
     job.timer = Timer(_slowFit, () {
       if (!job.visible || !job.fitted) return;
       job.slow = true;
@@ -536,7 +559,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       if (job.slow && cache.contains(job.key)) _remember(job, image);
     } on Exception catch (error) {
       // Retry an off-screen failure when the page is actually requested.
-      if (!job.cancelled && !job.speculative) {
+      if (!job.cancelled && job != _preparing) {
         _failed.add(job.key);
         cache.removeWhere((TileKey key) => key.page == job.key.page && _stale.contains(key));
         if (job.fitted && job.pixels > 1) {
@@ -556,11 +579,16 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       pending?.dispose();
       if (job.temporary case final Tile tile) cache.removeIfUnpinned(tile);
       // Cancelling an upload cannot release its pixels until the decoder returns.
-      _pendingPixels -= job.pixels;
+      final prepared = job == _preparing;
+      if (prepared) {
+        _preparing = null;
+      } else {
+        _pendingPixels -= job.pixels;
+      }
       if (!job.cancelled) _active.remove(job.key);
       _pump();
       _whenIdle();
-      if (!job.cancelled && !job.speculative) notifyListeners();
+      if (!job.cancelled && !prepared) notifyListeners();
     }
   }
 
@@ -568,6 +596,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     job.cancelled = true;
     job.timer?.cancel();
     _active.remove(job.key);
+    if (job == _preparing && _rendering[job.worker] == job) _rendering[job.worker] = null;
     job.task?.cancel();
   }
 
@@ -614,7 +643,6 @@ class _Job {
   Tile? temporary;
   bool slow = false;
   bool fitted = false;
-  bool speculative = false;
   bool visible = false;
   bool cancelled = false;
 }

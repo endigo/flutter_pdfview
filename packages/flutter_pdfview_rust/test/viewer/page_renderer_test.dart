@@ -232,6 +232,56 @@ void main() {
     expect(rig.document.tasks.where((t) => t.request.pageIndex == 1), hasLength(1));
   });
 
+  testWidgets('a prepared page gains priority and a thumbnail timer when shown', (tester) async {
+    final rig = Rig();
+    rig.decoder.realSize = true;
+    rig.viewport.scrollTo(rig.viewport.pageOffset(1));
+    final gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await tester.pump(const Duration(milliseconds: 151));
+    gate.complete();
+    await tester.pump();
+    rig.renderer.cache.clear();
+    rig.viewport.scrollTo(rig.viewport.pageOffset(0));
+    rig.update();
+    await tester.pump();
+    rig.engine.renderGate = Completer<void>();
+    await tester.pump(const Duration(milliseconds: 201));
+    final task = rig.document.tasks.last;
+    expect(task.request.background, isTrue);
+    expect(task.request.pageIndex, 1);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(1));
+    rig.update();
+    expect(task.promoted, isTrue);
+    expect(task.cancelled, isFalse);
+    await tester.pump(const Duration(milliseconds: 151));
+    expect(rig.renderer.cache.tilesOf(1).single.image.height, 192);
+    rig.engine.renderGate!.complete();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(1).single.image.height, 1200);
+    expect(rig.document.tasks, hasLength(3));
+    rig.renderer.dispose();
+  });
+
+  testWidgets('a cancelled preparation immediately yields its slot to a jump', (tester) async {
+    final rig = Rig()..update();
+    await tester.pump();
+    final gate = rig.engine.renderGate = Completer<void>();
+    await tester.pump(const Duration(milliseconds: 201));
+    final pending = rig.document.tasks.last;
+    expect(pending.request.pageIndex, 1);
+    rig.engine.renderGate = null;
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    rig.update();
+    await tester.pump();
+    expect(pending.cancelled, isTrue);
+    expect(rig.renderer.cache.tilesOf(3), isNotEmpty);
+    gate.complete();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(1), isEmpty);
+    rig.renderer.dispose();
+  });
+
   test('a jump immediately cancels a speculative draw and skips its upload', () async {
     final rig = Rig()..update();
     addTearDown(rig.renderer.dispose);
