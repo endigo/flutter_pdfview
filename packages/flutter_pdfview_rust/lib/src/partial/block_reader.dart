@@ -51,6 +51,13 @@ class BlockReader {
     return bytes;
   }
 
+  /// Requests the bytes from [start] up to [end], which are read later.
+  void prefetch(int start, int end) {
+    for (int block = start ~/ blockSize; block * blockSize < math.min(end, length); block++) {
+      _block(block).ignore();
+    }
+  }
+
   Future<Uint8List> _block(int block) {
     final Completer<Uint8List> found = _blocks.remove(block) ?? _missing[block] ?? _request(block);
     _blocks[block] = found;

@@ -23,5 +23,9 @@ class SlowDownload {
 }
 
 /// What tells two versions of a document with the same length apart, if anything does.
-String? versionOf({required String? etag, required String? lastModified}) =>
-    etag == null || etag.startsWith('W/') ? lastModified : etag;
+///
+/// A weak [etag] alone does not: it can stay the same for other bytes.
+String? versionOf({required String? etag, required String? lastModified}) {
+  if (etag != null && !etag.startsWith('W/')) return etag;
+  return lastModified == null ? null : '$etag $lastModified';
+}

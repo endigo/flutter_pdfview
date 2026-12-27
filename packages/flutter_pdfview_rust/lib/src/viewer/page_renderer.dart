@@ -77,7 +77,10 @@ class PageRenderer extends ChangeNotifier {
 
   /// Renders everything again. The images there are stay until then.
   void redraw() {
+    _queue = <_Job>[];
     _active.values.toList().forEach(_cancel);
+    _failed.clear();
+    _reportedPages.clear();
     _stale.addAll(cache.keys);
   }
 
@@ -383,6 +386,9 @@ class PageRenderer extends ChangeNotifier {
     } on Exception catch (error) {
       if (!job.cancelled) {
         _failed.add(job.key);
+        if (_stale.contains(job.key)) {
+          cache.removeWhere((TileKey key) => key.page == job.key.page && _stale.contains(key));
+        }
         if (job.fitted && job.pixels > 1) {
           final fallback = _fallback(job)..visible = job.visible;
           if (cache.pinned.add(fallback.key) && !cache.contains(fallback.key)) {

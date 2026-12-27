@@ -148,6 +148,29 @@ void main() {
     expect(old.debugDisposed, isTrue);
   });
 
+  testWidgets('shows no old page if the complete file cannot draw it', (WidgetTester tester) async {
+    await show(tester);
+    final ui.Image old = viewer.decoder.images.single;
+    viewer.engine.brokenPages.add(0);
+    download.finish();
+    await tester.pumpAndSettle();
+    expect(old.debugDisposed, isTrue);
+  });
+
+  testWidgets('tries a page that failed again with the complete file', (WidgetTester tester) async {
+    final FakeEngine engine = FakeEngine()..brokenPages.add(0);
+    download = _Download(await engine.open(Uint8List(1)) as FakeDocument);
+    viewer = ViewerTester(tester, engine: engine);
+    await viewer.pump(
+      params: PdfViewCreationParams(partialDocument: download, settings: PdfViewSettings()),
+    );
+    expect(viewer.decoder.images, isEmpty);
+    engine.brokenPages.clear();
+    download.finish();
+    await tester.pumpAndSettle();
+    expect(viewer.decoder.images, hasLength(1));
+  });
+
   testWidgets('reports that the complete file does not open', (WidgetTester tester) async {
     await show(tester);
     download

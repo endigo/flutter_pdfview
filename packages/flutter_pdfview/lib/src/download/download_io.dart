@@ -108,7 +108,7 @@ Future<String?> _download(
         ? response.contentLength
         : null;
     Stream<List<int>> data = idleTimeout == null ? response : response.timeout(idleTimeout);
-    final String? version = _versionOf(response);
+    final String? version = onPartial == null ? null : _versionOf(response);
     final SlowDownload? slow =
         onPartial == null || total == null || version == null || status != HttpStatus.ok
         ? null
@@ -145,10 +145,16 @@ Future<String?> _download(
 }
 
 /// What the server calls the version of the document it sent.
-String? _versionOf(HttpClientResponse response) => versionOf(
-  etag: response.headers.value(HttpHeaders.etagHeader),
-  lastModified: response.headers.value(HttpHeaders.lastModifiedHeader),
-);
+String? _versionOf(HttpClientResponse response) {
+  String? single(String name) => switch (response.headers[name]) {
+    [final String value] => value,
+    _ => null,
+  };
+  return versionOf(
+    etag: single(HttpHeaders.etagHeader),
+    lastModified: single(HttpHeaders.lastModifiedHeader),
+  );
+}
 
 /// A download in progress. What has not arrived yet comes from requests of its own.
 class _PartialFile implements PdfPartialFile {

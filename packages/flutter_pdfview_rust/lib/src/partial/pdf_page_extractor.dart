@@ -32,6 +32,9 @@ class PdfPageExtractor {
   /// A page that needs more than this waits for the whole file.
   static const int _maxPageBytes = 16 << 20;
 
+  /// More than this is no part of the page tree.
+  static const int _maxNodeBytes = 2 << 20;
+
   static const List<String> _inherited = <String>['Resources', 'MediaBox', 'CropBox', 'Rotate'];
 
   final PdfCrossReferences _objects;
@@ -69,26 +72,41 @@ class PdfPageExtractor {
 
     final Set<int> seen = <int>{page.number};
     final Set<int> streams = <int>{};
-    int size = page.bytes.length;
+    int size = 0;
     void add(int bytes) {
       size += bytes;
       if (size > _maxPageBytes) throw const FormatException('The page is too large');
     }
 
+    void take(PdfIndirectObject? object, {required bool isAnnotation}) {
+      if (object == null || _isStructure(object.value)) return;
+      objects[object.number] = object;
+      isAnnotation ? links.addAnnotation(object.value) : links.addAll(object.value);
+    }
+
+    add(page.bytes.length);
     while (links.isNotEmpty) {
-      final List<(int, bool)> next = links.take(seen);
-      for (final (int number, _) in next) {
-        final int? stream = _objects.streamOf(number);
-        if (stream == null || streams.add(stream)) add(_objects.sizeOf(stream ?? number));
+      final List<(int, bool)> direct = <(int, bool)>[];
+      final Map<int, List<(int, bool)>> compressed = <int, List<(int, bool)>>{};
+      for (final (int, bool) link in links.take(seen)) {
+        final int? stream = _objects.streamOf(link.$1);
+        if (stream == null || streams.add(stream)) add(_objects.sizeOf(stream ?? link.$1));
+        (stream == null ? direct : compressed[stream] ??= <(int, bool)>[]).add(link);
       }
+      _objects.prefetch(compressed.keys);
       final List<PdfIndirectObject?> found = await Future.wait(<Future<PdfIndirectObject?>>[
-        for (final (int number, _) in next) _objects.object(number),
+        for (final (int number, _) in direct) _objects.object(number),
       ]);
       for (final (int i, PdfIndirectObject? object) in found.indexed) {
-        if (object == null || _isStructure(object.value)) continue;
-        if (_objects.streamOf(object.number) != null) add(object.bytes.length);
-        objects[object.number] = object;
-        next[i].$2 ? links.addAnnotation(object.value) : links.addAll(object.value);
+        take(object, isAnnotation: direct[i].$2);
+      }
+      // One after the other, as only now it shows how large they are.
+      for (final (int number, bool isAnnotation) in <(int, bool)>[
+        for (final List<(int, bool)> links in compressed.values) ...links,
+      ]) {
+        final PdfIndirectObject? object = await _objects.object(number);
+        add(object?.bytes.length ?? 0);
+        take(object, isAnnotation: isAnnotation);
       }
     }
     return _write(page, inherited, objects.values);
@@ -120,8 +138,12 @@ class PdfPageExtractor {
 
   /// The one of [kids] that page [index] is in, and how many pages are before it.
   Future<(PdfIndirectObject?, int)> _findKid(List<Object> kids, int index, int count) async {
-    Future<PdfIndirectObject?> read(Object kid) async =>
-        kid is PdfReference ? _objects.object(kid.number) : null;
+    Future<PdfIndirectObject?> read(Object kid) async {
+      if (kid is! PdfReference || _objects.sizeOf(kid.number) > _maxNodeBytes) return null;
+      final PdfIndirectObject? node = await _objects.object(kid.number);
+      return (node?.bytes.length ?? 0) > _maxNodeBytes ? null : node;
+    }
+
     // Usually these are all pages. An empty branch can make it look like that.
     if (count == kids.length && index < count) {
       final PdfIndirectObject? kid = await read(kids[index]);

@@ -181,6 +181,7 @@ class _PartialFile implements PdfPartialFile {
 
   /// Whether the server does not send parts of this document.
   bool _isRefused = false;
+  bool _isClosed = false;
 
   @override
   final int length;
@@ -191,8 +192,9 @@ class _PartialFile implements PdfPartialFile {
     _received += chunk.length;
   }
 
-  /// Ends the requests for parts.
+  /// Ends the requests for parts, and makes no more.
   void close() {
+    _isClosed = true;
     for (final web.AbortController request in _requests) {
       request.abort();
     }
@@ -202,17 +204,19 @@ class _PartialFile implements PdfPartialFile {
   Future<Uint8List> read(int start, int end) async {
     if (_received >= end) return _readReceived(start, end);
     if (_isRefused) throw Exception('The server does not send parts');
+    if (_isClosed) throw Exception('The download has ended');
     final web.AbortController request = web.AbortController();
     _requests.add(request);
+    final Timer patience = Timer(_patience, () => request.abort());
     try {
       return await _request(start, end, request);
     } finally {
+      patience.cancel();
       _requests.remove(request);
     }
   }
 
   Future<Uint8List> _request(int start, int end, web.AbortController request) async {
-    final Timer patience = Timer(_patience, () => request.abort());
     final web.Headers headers = web.Headers(_headers)..set('range', 'bytes=$start-${end - 1}');
     final web.Response response = await web.window
         .fetch(
@@ -220,11 +224,11 @@ class _PartialFile implements PdfPartialFile {
           // The cache would let this wait for the download.
           web.RequestInit(headers: headers, signal: request.signal, cache: 'no-store'),
         )
-        .toDart
-        .whenComplete(patience.cancel);
+        .toDart;
     final String? range = response.headers.get('content-range');
     if (response.status != 206 ||
-        (range != null && range != 'bytes $start-${end - 1}/$length') ||
+        // Other origins often do not let the browser tell.
+        (range == null ? response.type != 'cors' : range != 'bytes $start-${end - 1}/$length') ||
         _versionOf(response) != _version) {
       _isRefused = true;
       response.body?.cancel().toDart.ignore();

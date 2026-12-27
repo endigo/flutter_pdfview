@@ -35,18 +35,40 @@ class _Pdf {
   }
 }
 
+Matcher _refuses(String reason) => throwsA(
+  isA<FormatException>().having((FormatException e) => e.message, 'message', contains(reason)),
+);
+
 void main() {
-  for (final (String name, String dict, int length) in <(String, String, int)>[
-    ('entries without a size', '/W[0 0 0]/Index[0 400000]', 1),
-    ('entries that were never written', '/W[1 2 1]/Index[0 400000]', 4),
-    ('the same entries again and again', '/W[1 0 0]/Index[0 400000 0 400000]', 800000),
-    ('negative entries', '/W[1 2 1]/Index[-5 -1]', 4),
-  ]) {
+  for (final (String name, String dict, int length, String reason)
+      in <(String, String, int, String)>[
+        ('entries without a size', '/Size 400000/W[0 0 0]', 1, 'not valid'),
+        ('entries that were never written', '/Size 400000/W[1 2 1]', 4, 'missing'),
+        ('more entries than objects', '/Size 9/W[1 2 1]/Index[0 30]', 120, 'not valid'),
+        ('negative entries', '/Size 9/W[1 2 1]/Index[-5 -1]', 4, 'not valid'),
+        (
+          'the same entries again and again',
+          '/Size 400000/W[1 0 0]/Index[0 400000 0 400000]',
+          800000,
+          'Too many',
+        ),
+      ]) {
     test('refuses $name', () async {
-      final _Pdf pdf = _Pdf()..add(1, '/Type/XRef/Size 9/Root 2 0 R$dict', Uint8List(length));
-      await expectLater(pdf.open(), throwsFormatException);
+      final _Pdf pdf = _Pdf()
+        ..add(1, '/Type/Catalog/Pages 2 0 R')
+        ..add(2, '/Type/Pages/Count 1/Kids[3 0 R]')
+        ..add(3, '/Type/XRef/Root 1 0 R$dict', Uint8List(length));
+      await expectLater(pdf.open(), _refuses(reason));
     });
   }
+
+  test('refuses a table that lists the same entries again and again', () async {
+    final String part = '0 200000\n${'0000000009 00000 n \n' * 200000}';
+    final Uint8List file = latin1.encode(
+      '%PDF-1.4\nxref\n${part * 3}trailer\n<</Size 200000/Root 1 0 R>>\nstartxref\n9\n%%EOF\n',
+    );
+    await expectLater(PdfPageExtractor.open(BlockReader(MemoryFile(file))), _refuses('Too many'));
+  });
 
   test('refuses a page that grows too much when decompressed', () async {
     const int streams = 3;
@@ -69,15 +91,6 @@ void main() {
     pdf.add(29, '/Type/XRef/Size 30/W[1 4 1]/Root 1 0 R', rows.takeBytes());
     final PdfPageExtractor pages = await pdf.open();
     expect(pages.pageCount, 1);
-    await expectLater(
-      pages.extract(0),
-      throwsA(
-        isA<FormatException>().having(
-          (FormatException e) => e.message,
-          'message',
-          contains('too large'),
-        ),
-      ),
-    );
+    await expectLater(pages.extract(0), _refuses('too large'));
   });
 }

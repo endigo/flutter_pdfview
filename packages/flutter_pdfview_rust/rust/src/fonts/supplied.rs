@@ -146,7 +146,18 @@ pub(super) fn candidates(script: Script) -> Vec<FaceId> {
             .map(|(i, _)| FaceId(FIRST_ID + i as u16))
     };
     let own = bit(script);
-    with(own, 0).chain(with(users_of(script), own)).collect()
+    let others = substitutes(script, offered());
+    with(own, 0).chain(with(others, own)).collect()
+}
+
+/// The scripts whose fonts can draw `script` too. They would keep a font that is offered
+/// for `script` itself from being loaded.
+fn substitutes(script: Script, offered: u32) -> u32 {
+    if offered & bit(script) == 0 {
+        users_of(script)
+    } else {
+        0
+    }
 }
 
 pub(super) fn load(id: FaceId) -> Option<Face> {
@@ -282,6 +293,8 @@ pub(super) mod tests {
         let id = candidates(Script::Traditional)[0];
         assert!(simplified.contains(&id));
         assert!(!candidates(Script::Korean).contains(&id));
+        let own = bit(Script::Simplified);
+        assert_eq!(substitutes(Script::Simplified, own | traditional), 0);
     }
 
     #[test]

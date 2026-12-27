@@ -179,6 +179,27 @@ void main() {
     unawaited(messages.cancel());
   });
 
+  test('a cancelled download requests nothing more', () async {
+    final server = spawnHybridCode(_slowServer);
+    final StreamIterator<dynamic> messages = StreamIterator<dynamic>(server.stream);
+    await messages.moveNext();
+    final int port = (messages.current as num).toInt();
+    final Completer<PdfPartialFile> partial = Completer<PdfPartialFile>();
+    final PdfDownload download = startDownloadToTemporaryFile(
+      Uri.parse('http://127.0.0.1:$port/doc.pdf'),
+      onPartial: partial.complete,
+    );
+    final PdfPartialFile file = await partial.future;
+    download.cancel();
+    await expectLater(download.path, throwsA(anything));
+    await expectLater(
+      file.read(600000, 600100),
+      throwsA(predicate((Object? error) => '$error'.contains('has ended'))),
+    );
+    unawaited(server.sink.close());
+    unawaited(messages.cancel());
+  });
+
   test('a non-2xx response fails', () async {
     final Uri missing = Uri.base.resolve('/no-such-file-${DateTime.now().microsecond}.pdf');
     await expectLater(

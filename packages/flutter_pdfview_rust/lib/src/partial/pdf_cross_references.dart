@@ -136,12 +136,13 @@ class PdfCrossReferences {
 
   static (PdfDict, Map<int, int>) _parseTable(PdfSyntax syntax) {
     final Map<int, int> offsets = <int, int>{};
+    int entries = 0;
     while (!syntax.skipKeyword('trailer')) {
       final int first = syntax.readInteger();
       final int count = syntax.readInteger();
-      if (count < 0 || offsets.length + count > _maxObjects) {
-        throw const FormatException('Too many objects');
-      }
+      if (first < 0 || count < 0) throw const FormatException('Not a cross-reference');
+      entries += count;
+      if (entries > _maxObjects) throw const FormatException('Too many objects');
       syntax.skipSpace();
       final Uint8List data = syntax.data;
       final int start = syntax.position;
@@ -208,7 +209,7 @@ class PdfCrossReferences {
     for (int range = 0; range + 1 < ranges.length; range += 2) {
       final Object first = ranges[range];
       final Object count = ranges[range + 1];
-      if (first is! int || count is! int || first < 0 || count < 0) {
+      if (first is! int || count is! int || first < 0 || count < 0 || first + count > size) {
         throw const FormatException('The cross-reference stream is not valid');
       }
       _count(count);
@@ -340,17 +341,22 @@ class PdfCrossReferences {
     return object;
   }
 
+  /// Requests objects [numbers], which are read later.
+  void prefetch(Iterable<int> numbers) {
+    for (final int number in numbers) {
+      final int start = _offsets[number] ?? -1;
+      if (start >= 0) _file.prefetch(start, _endOf(start));
+    }
+  }
+
   /// [value], or the object it refers to.
   Future<Object?> resolve(Object? value) async =>
       value is PdfReference ? (await object(value.number))?.value : value;
 
   Future<_ObjectStream> _objectStream(int number) async {
-    final int start = _offsets[number] ?? -1;
-    if (start < 0 || sizeOf(number) > _maxDecoded) {
+    if (sizeOf(number) > _maxDecoded) {
       throw const FormatException('Not an object stream');
     }
-    // The requests need not wait for each other.
-    if (!_streams.containsKey(number)) _file.read(start, _endOf(start)).ignore();
     final Future<void> previous = _lastStream;
     final Completer<void> done = Completer<void>();
     _lastStream = done.future;
@@ -420,11 +426,12 @@ class _ObjectStream {
         : _numbers.indexOf(number);
     if (at < 0) return null;
     final PdfSyntax syntax = PdfSyntax(_data, _first + _offsets[at]);
-    final Object value = syntax.readObject();
+    syntax.readObject();
+    // Read again from a copy, which does not hold on to the whole stream.
     final BytesBuilder bytes = BytesBuilder(copy: false)
       ..add(latin1.encode('$number 0 obj\n'))
       ..add(Uint8List.sublistView(_data, _first + _offsets[at], syntax.position))
       ..add(latin1.encode('\nendobj\n'));
-    return PdfIndirectObject(number, 0, value, bytes: bytes.takeBytes());
+    return PdfCrossReferences._parseIndirect(bytes.takeBytes());
   }
 }

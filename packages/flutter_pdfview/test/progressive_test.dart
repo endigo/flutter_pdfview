@@ -80,6 +80,7 @@ void main() {
   late bool sendsParts;
   late bool breaks;
   late bool stalls;
+  late bool isDoubled;
   late String? version;
   final List<Object> errors = <Object>[];
 
@@ -101,6 +102,7 @@ void main() {
       return response.close();
     }
     if (version case final String version) response.headers.set('etag', version);
+    if (isDoubled) response.headers.add('etag', '"2"');
     response
       ..contentLength = _document.length
       ..bufferOutput = false;
@@ -130,7 +132,7 @@ void main() {
     rest = Completer<void>();
     partVersion = '"1"';
     sendsParts = true;
-    breaks = stalls = false;
+    breaks = stalls = isDoubled = false;
     version = '"1"';
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((HttpRequest request) => unawaited(answer(request)));
@@ -237,6 +239,15 @@ void main() {
       await wait(tester, () => shows('complete'));
     });
   }
+
+  testWidgets('accepts headers that are there twice', (WidgetTester tester) async {
+    isDoubled = true;
+    await show(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 700)));
+    expect(platform.opened, isEmpty);
+    rest.complete();
+    await wait(tester, () => shows('complete'));
+  });
 
   testWidgets('stops waiting for parts once the download is complete', (WidgetTester tester) async {
     stalls = true;
