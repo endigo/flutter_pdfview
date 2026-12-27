@@ -58,6 +58,8 @@ class PageRenderer extends ChangeNotifier {
   double _devicePixelRatio = 1;
   bool _dark = false;
   bool _disposed = false;
+  Timer? _idleTimer;
+  _Job? _nextPage;
 
   /// Renders from [document], whose pages have [pageSizes].
   void attach(PdfEngineDocument document, List<ui.Size> pageSizes) {
@@ -68,6 +70,7 @@ class PageRenderer extends ChangeNotifier {
   /// Drops the images of [pages], which look different now.
   void forget(Set<int> pages) {
     if (pages.isEmpty) return;
+    if (pages.contains(_nextPage?.key.page)) _stopIdle();
     for (final _Job job in _active.values.toList()) {
       if (pages.contains(job.key.page)) _cancel(job);
     }
@@ -77,6 +80,7 @@ class PageRenderer extends ChangeNotifier {
 
   /// Renders everything again. The images there are stay until then.
   void redraw() {
+    _stopIdle();
     _queue = <_Job>[];
     _active.values.toList().forEach(_cancel);
     _failed.clear();
@@ -109,6 +113,7 @@ class PageRenderer extends ChangeNotifier {
     bool opening = false,
   }) {
     if (_document == null || viewport.layout == null || _disposed) return;
+    _stopIdle();
     if (dark != _dark) {
       _dark = dark;
       cache.removeWhere((TileKey key) => key.dark != dark);
@@ -203,6 +208,7 @@ class PageRenderer extends ChangeNotifier {
       } else {
         entry.value.visible = next.visible;
         entry.value.fitted = next.fitted;
+        entry.value.speculative = false;
       }
     }
     wanted.keys.forEach(cache.touch);
@@ -233,8 +239,47 @@ class PageRenderer extends ChangeNotifier {
         _queue.every((job) => job.key.isPreview)) {
       _queue = _queue.reversed.toList();
     }
+    if (settled && _zoom == 1 && !_prefetch) {
+      final int next = viewport.visiblePages().last + 1;
+      if (next < _pageSizes.length &&
+          (document is! PdfGrowingDocument || document.isAvailable(next))) {
+        final job = _pageImage(next, targetScale(viewport, next));
+        if (job.width <= _maxEdge &&
+            job.height <= _maxEdge &&
+            job.pixels <= _wholePagePixels &&
+            !wanted.containsKey(job.key) &&
+            !_failed.contains(job.key)) {
+          _nextPage = job..speculative = true;
+        }
+      }
+    }
     _pump();
     if (settled) _dropStaleScales(viewport);
+    _whenIdle();
+  }
+
+  void _stopIdle() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    _nextPage = null;
+  }
+
+  // Wait for both rendering and uploading. One page per pause is enough.
+  void _whenIdle() {
+    final _Job? job = _nextPage;
+    if (job == null || !isIdle || _pendingPixels != 0) return;
+    _nextPage = null;
+    _idleTimer = Timer(const Duration(milliseconds: 200), () {
+      _idleTimer = null;
+      if (!isIdle ||
+          _pendingPixels != 0 ||
+          cache.contains(job.key) ||
+          job.pixels * 4 > cache.maxBytes - cache.bytes) {
+        return;
+      }
+      _queue.add(job);
+      _pump();
+    });
   }
 
   // A short jump can leave one missing page between two cached stretches.
@@ -353,6 +398,7 @@ class PageRenderer extends ChangeNotifier {
           width: job.width,
           height: job.height,
           dark: job.key.dark,
+          background: job.speculative,
         ),
       );
       return await task.pixels;
@@ -384,7 +430,8 @@ class PageRenderer extends ChangeNotifier {
         }
       }
     } on Exception catch (error) {
-      if (!job.cancelled) {
+      // Retry an off-screen failure when the page is actually requested.
+      if (!job.cancelled && !job.speculative) {
         _failed.add(job.key);
         cache.removeWhere((TileKey key) => key.page == job.key.page && _stale.contains(key));
         if (job.fitted && job.pixels > 1) {
@@ -404,7 +451,8 @@ class PageRenderer extends ChangeNotifier {
       _pendingPixels -= job.pixels;
       if (!job.cancelled) _active.remove(job.key);
       _pump();
-      if (!job.cancelled) notifyListeners();
+      _whenIdle();
+      if (!job.cancelled && !job.speculative) notifyListeners();
     }
   }
 
@@ -416,6 +464,7 @@ class PageRenderer extends ChangeNotifier {
 
   /// Drops every image and pending render, and forgets failures.
   void reset() {
+    _stopIdle();
     _queue = <_Job>[];
     _rendering.fillRange(0, _workers, null);
     _active.values.toList().forEach(_cancel);
@@ -452,6 +501,7 @@ class _Job {
   int get pixels => width * height;
   PdfRenderTask? task;
   bool fitted = false;
+  bool speculative = false;
   bool visible = false;
   bool cancelled = false;
 }

@@ -128,6 +128,7 @@ final class PdfRenderRequest {
     this.x = 0,
     this.y = 0,
     this.dark = false,
+    this.background = false,
     this.tint,
   });
 
@@ -151,6 +152,9 @@ final class PdfRenderRequest {
 
   /// Whether to invert luminance and keep hue, as in `PdfColorMode.dark`.
   final bool dark;
+
+  /// Whether this speculative draw can wait behind other requests.
+  final bool background;
 
   /// Multiplied with every pixel, as in `PdfColorMode.sepia`.
   final Color? tint;

@@ -169,17 +169,18 @@ final class _FfiRenderTask implements PdfRenderTask {
   _FfiRenderTask(_FfiDocument document, PdfRenderRequest request)
     : _task = document._submit(
         RenderJob(document._handle, request, document._renders++),
-        urgent: true,
+        urgent: !request.background,
       ) {
     pixels = _task.result.then((int? address) {
       if (address == null) {
         return null;
       }
-      // Always adopted, even when cancelled meanwhile: the finalizer frees it.
-      final Uint8List bytes = Pointer<Uint8>.fromAddress(
-        address,
-      ).asTypedList(request.width * request.height * 4, finalizer: malloc.nativeFree);
-      return _cancelled ? null : bytes;
+      final Pointer<Uint8> pixels = Pointer<Uint8>.fromAddress(address);
+      if (_cancelled) {
+        malloc.free(pixels);
+        return null;
+      }
+      return pixels.asTypedList(request.width * request.height * 4, finalizer: malloc.nativeFree);
     });
   }
 

@@ -76,6 +76,37 @@ void main() {
     rig.renderer.dispose();
   });
 
+  test('a pause prepares one page and turning reuses it', () async {
+    final rig = Rig()..update();
+    addTearDown(rig.renderer.dispose);
+    await rig.finish();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await rig.finish();
+    expect(rig.document.tasks.map((task) => task.request.pageIndex), [0, 1]);
+    expect(rig.document.tasks.last.request.background, isTrue);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(1));
+    rig.update();
+    await rig.finish();
+    expect(rig.document.tasks.where((t) => t.request.pageIndex == 1), hasLength(1));
+  });
+
+  test('a jump immediately cancels a speculative draw and skips its upload', () async {
+    final rig = Rig()..update();
+    addTearDown(rig.renderer.dispose);
+    await rig.finish();
+    final gate = rig.engine.renderGate = Completer<void>();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    final pending = rig.document.tasks.last;
+    expect(pending.request.background, isTrue);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(4));
+    rig.update();
+    expect(pending.cancelled, isTrue);
+    gate.complete();
+    await rig.finish();
+    expect(rig.renderer.cache.tilesOf(1), isEmpty);
+    expect(rig.errors, isEmpty);
+  });
+
   test('a jump waits for scrolling before prefetching', () async {
     final Rig rig = Rig(ratio: 2.7)..update();
     await rig.finish();
