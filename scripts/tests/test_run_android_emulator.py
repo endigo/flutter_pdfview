@@ -26,7 +26,7 @@ class AndroidEmulatorRunnerTest(unittest.TestCase):
             'dir="${ANDROID_AVD_HOME:-$XDG_CONFIG_HOME/.android/avd}"\n'
             'mkdir -p "$dir/test.avd"\n'
             'echo "path=$dir/test.avd" > "$dir/test.ini"\n'
-            'echo "hw.ramSize=2048" > "$dir/test.avd/config.ini"\n',
+            'printf "hw.ramSize=2048\\nhw.cpu.ncore=4\\n" > "$dir/test.avd/config.ini"\n',
         )
         emu_body = (
             'dir="${ANDROID_AVD_HOME:-$HOME/.android/avd}"\n'
@@ -110,6 +110,8 @@ class AndroidEmulatorRunnerTest(unittest.TestCase):
 
             config = (root / "home" / ".android" / "avd" / "test.avd" / "config.ini").read_text()
             self.assertIn("hw.cpu.ncore=2", config)
+            self.assertEqual(config.count("hw.cpu.ncore="), 1)
+            self.assertIn("hw.ramSize=2048", config)
 
             adb_log = (root / "adb.log").read_text()
             self.assertIn("window_animation_scale 0.0", adb_log)

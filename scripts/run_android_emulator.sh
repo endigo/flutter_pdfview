@@ -78,7 +78,8 @@ if [[ ! -f "$ANDROID_AVD_HOME/$avd_name.ini" || ! -f "$avd_config" ]]; then
   echo "::error::avdmanager did not create $avd_name in $ANDROID_AVD_HOME" >&2
   exit 1
 fi
-printf 'hw.cpu.ncore=2\n' >> "$avd_config"
+awk '!/^hw\.cpu\.ncore[[:space:]]*=/; END { print "hw.cpu.ncore=2" }' "$avd_config" > "$avd_config.tmp"
+mv "$avd_config.tmp" "$avd_config"
 
 echo "=== Starting Android emulator on $serial"
 run_limited 15 "$adb_bin" start-server >/dev/null 2>&1 || true
