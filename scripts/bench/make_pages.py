@@ -136,9 +136,9 @@ def jpeg2000(data):
     ], input=bytes(data), check=True, capture_output=True).stdout
 
 
-def gray_jpeg(data):
+def converted_jpeg(data, mode):
     out = io.BytesIO()
-    Image.frombytes("RGB", (WIDTH, HEIGHT), bytes(data)).convert("L").save(out, "JPEG", quality=80)
+    Image.frombytes("RGB", (WIDTH, HEIGHT), bytes(data)).convert(mode).save(out, "JPEG", quality=80)
     return out.getvalue()
 
 
@@ -156,7 +156,8 @@ def scans(seed):
     bilevel = b"/ColorSpace /DeviceGray /BitsPerComponent 1 "
     return {
         "jpeg": raster(jpeg(paper, WIDTH, HEIGHT)),
-        "gray": raster(gray_jpeg(paper), space=b"/DeviceGray"),
+        "gray": raster(converted_jpeg(paper, "L"), space=b"/DeviceGray"),
+        "cmyk": raster(converted_jpeg(paper, "CMYK"), space=b"/DeviceCMYK"),
         "jpx": image(WIDTH, HEIGHT, b"/Filter /JPXDecode", jpeg2000(paper)),
         "ccitt": image(WIDTH, HEIGHT, bilevel + b"/Filter /CCITTFaxDecode /DecodeParms << /K -1 /BlackIs1 true "
                        b"/Columns %d /Rows %d >>" % (WIDTH, HEIGHT), group4(mask)),
