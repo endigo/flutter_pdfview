@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -56,17 +57,23 @@ def positive_seconds(value):
     return seconds
 
 
-def wait_for_ios_launch(process, timeout, log, launch_timeout=180):
-    """Bound a silent wait for the debug connection, never a build or a test."""
-    deadline = time.monotonic() + timeout
-    launch_deadline = None
+def wait_for_ios_launch(process, timeout, log, *, installed=False):
+    """Bound a silent launch, never the build or the tests."""
+    start = time.monotonic()
+    deadline = start + timeout
+    launch_timeout = 120 if installed else 180
+    launch_deadline = start + launch_timeout if installed else None
     while True:
         now = time.monotonic()
         if now >= deadline:
             raise subprocess.TimeoutExpired(process.args, timeout)
         output = log.read_bytes().rstrip()
-        if b"Xcode build done." in output:
-            if not output.splitlines()[-1].startswith(b"Xcode build done."):
+        if installed or b"Xcode build done." in output:
+            if installed:
+                started = re.search(rb"^\d+:\d+ \+\d+", output, re.MULTILINE)
+            else:
+                started = not output.splitlines()[-1].startswith(b"Xcode build done.")
+            if started:
                 try:
                     return process.wait(timeout=deadline - now)
                 except subprocess.TimeoutExpired:
@@ -74,7 +81,8 @@ def wait_for_ios_launch(process, timeout, log, launch_timeout=180):
             if launch_deadline is None:
                 launch_deadline = now + launch_timeout
             if now >= launch_deadline:
-                print(f"--- no output for {launch_timeout}s after Xcode build", flush=True)
+                phase = "app install" if installed else "Xcode build"
+                print(f"--- no output for {launch_timeout}s after {phase}", flush=True)
                 raise subprocess.TimeoutExpired(process.args, launch_timeout)
         try:
             return process.wait(timeout=min(1, deadline - now))
@@ -87,6 +95,7 @@ def main():
     parser.add_argument("--timeout", type=positive_seconds, default=600)
     parser.add_argument("--kill-after", type=positive_seconds, default=30)
     parser.add_argument("--ios-launch-log", type=Path)
+    parser.add_argument("--ios-installed", action="store_true")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command
@@ -123,7 +132,9 @@ def main():
             raise SystemExit(128 + pending_signal)
         try:
             if args.ios_launch_log:
-                result = wait_for_ios_launch(process, args.timeout, args.ios_launch_log)
+                result = wait_for_ios_launch(
+                    process, args.timeout, args.ios_launch_log, installed=args.ios_installed,
+                )
             else:
                 result = process.wait(timeout=args.timeout)
         except subprocess.TimeoutExpired as error:

@@ -50,6 +50,21 @@ class IOSLaunchTest(unittest.TestCase):
                 self.wait(self.process, 540, self.log)
         self.assertEqual(raised.exception.timeout, 540)
 
+    def test_installed_app_waits_two_minutes_for_reporter_not_system_logs(self):
+        self.log.read_bytes.return_value = b"Runner: startup warning\n"
+        self.process.wait.side_effect = subprocess.TimeoutExpired("simctl", 1)
+        with mock.patch("time.monotonic", side_effect=[0, 1, 119, 120]):
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                self.wait(self.process, 900, self.log, installed=True)
+        self.assertEqual(raised.exception.timeout, 120)
+
+    def test_installed_app_keeps_original_timeout_after_first_report(self):
+        self.log.read_bytes.return_value = b"Runner: warning\n00:00 +0: (setUpAll)\n"
+        self.process.wait.return_value = 0
+        with mock.patch("time.monotonic", side_effect=[0, 30]):
+            self.assertEqual(self.wait(self.process, 900, self.log, installed=True), 0)
+        self.process.wait.assert_called_with(timeout=870)
+
 
 class TimeoutTest(unittest.TestCase):
     def start(self, code, timeout=2):

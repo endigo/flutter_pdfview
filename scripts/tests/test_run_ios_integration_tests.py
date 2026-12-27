@@ -34,7 +34,7 @@ ALL_SUITES = [
     "text layer",
     "zoom",
 ]
-SHARD_1_SUITES = ["password", "layout", "outline", "paging", "pdf document", "progressive"]
+SHARD_1_SUITES = [name for name in ALL_SUITES if name not in ("page places on iOS", "zoom")]
 RUST_1_SUITES = ["layout", "page places on iOS"]
 
 CLOSE_HANG_TAIL = (
@@ -96,24 +96,33 @@ class RetryTest(unittest.TestCase):
             for index, (output, code) in enumerate(attempts, start=1):
                 (root / f"output{index}").write_text(output)
                 (root / f"code{index}").write_text(str(code))
-            # Only flutter needs the post-build launch watchdog.
+            (root / "tmp").mkdir()
+            self.write_tool(root / "plutil", "echo example.bundle\n")
             self.write_tool(
                 root / "python3",
                 'limit="$3"; shift 5\n'
                 'if [ "$1" = --ios-launch-log ]; then test -f "$2" || exit 1; shift 2; fi\n'
+                'if [ "$1" = --ios-installed ]; then shift; fi\n'
                 'shift\n'
                 'if [ "$1" = xcrun ]; then name="$3"; else name="$1"; fi\n'
                 'echo "$limit $name" >> "$FAKES/commands"\n'
                 'exec "$@"\n',
             )
-            self.write_tool(
-                root / "flutter",
+            report = (
                 'echo "$@" >> "$FAKES/runs"\n'
                 'run=$(($(wc -l < "$FAKES/runs")))\n'
                 'cat "$FAKES/output$run"\n'
-                'exit "$(cat "$FAKES/code$run")"\n',
+                'exit "$(cat "$FAKES/code$run")"\n'
             )
-            self.write_tool(root / "xcrun", '[ "$2" != "$BROKEN" ]\n')
+            self.write_tool(root / "flutter", report)
+            self.write_tool(
+                root / "xcrun",
+                '[ "$2" != "$BROKEN" ] || exit 1\n'
+                'case "$2" in\n'
+                '  get_app_container) echo "$FAKES";;\n'
+                '  launch) test "$(cat "$FAKES/tmp/pdfview-shard")" = "$IOS_TEST_SHARD" || exit 2\n'
+                + report + '  ;;\nesac\n',
+            )
             env = {
                 **os.environ,
                 "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
@@ -123,7 +132,8 @@ class RetryTest(unittest.TestCase):
             }
             if extra_env:
                 env.update(extra_env)
-            args = [str(SCRIPT), "--dart-define=A=b", *extra_args]
+            standalone = bool(env.get("IOS_TEST_APP"))
+            args = [str(SCRIPT)] if standalone else [str(SCRIPT), "--dart-define=A=b", *extra_args]
             result = subprocess.run(
                 args,
                 env=env,
@@ -131,8 +141,12 @@ class RetryTest(unittest.TestCase):
                 text=True,
             )
             for run in (root / "runs").read_text().splitlines():
-                self.assertIn("-d udid", run)
-                self.assertIn("--dart-define=A=b", run)
+                if standalone:
+                    self.assertIn("simctl launch --console udid example.bundle", run)
+                    self.assertIn("--enable-checked-mode --verify-entry-points", run)
+                else:
+                    self.assertIn("-d udid", run)
+                    self.assertIn("--dart-define=A=b", run)
             return result.returncode, (root / "commands").read_text().splitlines(), result.stdout
 
     @staticmethod
@@ -150,6 +164,49 @@ class RetryTest(unittest.TestCase):
 
     def test_success_runs_once(self):
         self.assert_runs_once(PASSED, 0)
+
+    def run_app(self, *attempts):
+        return self.run_attempts(*attempts, extra_env={
+            "IOS_TEST_APP": "Runner.app", "IOS_TEST_ENGINE": "rust", "IOS_TEST_SHARD": "2/2",
+        })
+
+    @staticmethod
+    def app_report():
+        # The standalone reporter counts hooks. One PDFKit-only case is skipped.
+        return (
+            "00:00 +0: (setUpAll)\n"
+            + "".join(f"00:02 +{i}: page places on iOS case {i}\n" for i in range(1, 22))
+            + "00:03 +21 ~1: zoom first\n00:04 +22 ~1: zoom second\n"
+            + "00:05 +23 ~1: (tearDownAll)\n00:05 +24 ~1: All tests passed!\n"
+            + "Integration binding passed: rust\n"
+        )
+
+    def test_prebuilt_app_requires_both_reports_and_every_suite(self):
+        report = self.app_report()
+        self.assertEqual(self.run_app((report, 0))[0], 0)
+        for incomplete in (
+            "", report.split("00:05")[0], report.split("Integration binding")[0],
+            report.replace("All tests passed!", "Some tests failed."),
+            report.replace("rust", "pdfkit"), report.replace("zoom", "other"),
+            report.replace("00:04 +22 ~1: zoom second\n", ""),
+            report.replace("00:05 +23 ~1", "00:05 +22 ~2").replace("+24 ~1", "+23 ~2"),
+            report.replace("(tearDownAll)", "zoom third"),
+            "Uncaught error: bad shard\n" + report, FAILED + report,
+        ):
+            with self.subTest(tail=incomplete[-140:]):
+                rc, commands, _ = self.run_app((incomplete, 0))
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(commands.count("1200 launch"), 1)
+        self.assertNotEqual(self.run_app((report, 1))[0], 0)
+
+    def test_prebuilt_retries_silent_launch_only(self):
+        hang = "--- no output for 120s after app install\n" + STOPPED
+        rc, commands, _ = self.run_app((hang, 124), (self.app_report(), 0))
+        self.assertEqual(rc, 0)
+        prepare = ["180 install", "60 get_app_container"]
+        self.assertEqual(commands, [*prepare, "1200 launch", *REBOOT, *prepare, "780 launch"])
+        for output in (FAILED + hang, STARTED + STOPPED, "Uncaught error: bad shard\n" + hang):
+            self.assertEqual(self.run_app((output, 124))[:2], (124, [*prepare, "1200 launch"]))
 
     def test_hang_while_closing_without_complete_suites_is_retried(self):
         self.assert_retried(
