@@ -202,13 +202,6 @@ jobs:
       - uses: ./.github/actions/setup-native
         with:
           target: aarch64-apple-darwin
-      - uses: ./.github/actions/cache-xcode
-        with:
-          variant: ${{ needs.changes.outputs.fast_build == 'true' && 'macos-arm64' || 'macos-universal' }}
-          path: |
-            packages/flutter_pdfview/example/build/macos/Build/Intermediates.noindex
-            packages/flutter_pdfview/example/build/macos/ModuleCache.noindex
-          touch-paths: packages/flutter_pdfview/example/macos
       - name: Configure and resolve workspace
         env:
           FAST_BUILD: ${{ needs.changes.outputs.fast_build }}
@@ -357,17 +350,10 @@ jobs:
         include: ${{ fromJson(needs.changes.outputs.android_matrix) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: ./.github/actions/setup-android
         with:
-          distribution: temurin
-          # The unit tests need Java 18 or newer, as androidx.pdf does off device.
+          # Robolectric skips the layout tests below Java 18.
           java-version: '21'
-          # Caches ~/.gradle so dependencies are not downloaded on every run.
-          cache: gradle
-      - name: Use the Maven Central mirror
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cp .github/gradle/maven-central-mirror.init.gradle ~/.gradle/init.d/
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -438,16 +424,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: actions/setup-java@v4
+      - uses: ./.github/actions/setup-android
         with:
-          distribution: temurin
           java-version: '17'
-          # Caches ~/.gradle so dependencies are not downloaded on every run.
-          cache: gradle
-      - name: Use the Maven Central mirror
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cp .github/gradle/maven-central-mirror.init.gradle ~/.gradle/init.d/
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -458,8 +437,9 @@ jobs:
       - uses: ./.github/actions/cache-engine
         if: matrix.engine == 'rust'
         with:
-          variant: emulator
-          save: ${{ matrix.save_cache && 'true' || 'false' }}
+          # The three-ABI APK job already caches the x86_64 target.
+          variant: android
+          save: 'false'
           fast: ${{ needs.changes.outputs.fast_build }}
       - name: Opt the example into the engine
         if: matrix.engine != 'androidx'

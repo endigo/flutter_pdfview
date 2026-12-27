@@ -16,12 +16,35 @@ inputs:
 runs:
   using: composite
   steps:
-    - id: rust
+    - id: keys
       shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        VARIANT: ${{ inputs.variant }}
+        FAST: ${{ inputs.fast }}
+        SAVE: ${{ inputs.save }}
+        PLATFORM: ${{ runner.os }}-${{ runner.arch }}
       run: |
-        version="$(rustc -V 2>/dev/null | awk '{print $2}' || true)"
-        echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
-    # On pull requests (fast=true), reuse main's exact release cache when Rust sources match.
+        rust=packages/flutter_pdfview_rust/rust
+        version="$(rustc -V | awk '{print $2}')"
+        base="engine-v3-$VARIANT-$PLATFORM-$version"
+        sources="$(git rev-parse "HEAD:$rust")"
+        if [[ "$VARIANT" == tests ]]; then
+          sources="$sources-$(git rev-parse HEAD:packages/flutter_pdfview/example/assets)"
+        fi
+        echo "sources=$sources" >> "$GITHUB_OUTPUT"
+        echo "release=$base-release-$sources" >> "$GITHUB_OUTPUT"
+        if [[ "$FAST" == true ]]; then
+          # Keep one PR cache while editing the engine. Cargo rechecks changed sources.
+          deps="$(git ls-tree HEAD -- "$rust/Cargo.lock" "$rust/Cargo.toml" "$rust/vendor" | git hash-object --stdin)"
+          echo "key=$base-fast-$deps" >> "$GITHUB_OUTPUT"
+          echo "prefix=$base-fast-" >> "$GITHUB_OUTPUT"
+        else
+          echo "key=$base-release-$sources" >> "$GITHUB_OUTPUT"
+          echo "prefix=$base-release-" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then SAVE=false; fi
+        fi
+        echo "save=$SAVE" >> "$GITHUB_OUTPUT"
     - id: release_exact
       if: inputs.fast == 'true'
       uses: actions/cache/restore@v4
@@ -30,35 +53,55 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ${{ inputs.path }}
-        key: engine-v2-${{ inputs.variant }}-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
+          build/engine-${{ inputs.variant }}.revision
+        key: ${{ steps.keys.outputs.release }}
     - id: cache
-      if: inputs.save != 'false' && steps.release_exact.outputs.cache-hit != 'true'
+      if: steps.keys.outputs.save == 'true' && steps.release_exact.outputs.cache-hit != 'true'
       uses: actions/cache@v4
       with:
         path: |
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ${{ inputs.path }}
-        key: engine-v2-${{ inputs.variant }}-${{ inputs.fast == 'true' && 'fast' || 'release' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
-        restore-keys: engine-v2-${{ inputs.variant }}-${{ inputs.fast == 'true' && 'fast' || 'release' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
+          build/engine-${{ inputs.variant }}.revision
+        key: ${{ steps.keys.outputs.key }}
+        restore-keys: ${{ steps.keys.outputs.prefix }}
     - id: restore
-      if: inputs.save == 'false' && steps.release_exact.outputs.cache-hit != 'true'
+      if: steps.keys.outputs.save != 'true' && steps.release_exact.outputs.cache-hit != 'true'
       uses: actions/cache/restore@v4
       with:
         path: |
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ${{ inputs.path }}
-        key: engine-v2-${{ inputs.variant }}-${{ inputs.fast == 'true' && 'fast' || 'release' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/flutter_pdfview_rust/rust/**', '!packages/flutter_pdfview_rust/rust/target/**') }}
-        restore-keys: engine-v2-${{ inputs.variant }}-${{ inputs.fast == 'true' && 'fast' || 'release' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
+          build/engine-${{ inputs.variant }}.revision
+        key: ${{ steps.keys.outputs.key }}
+        restore-keys: ${{ steps.keys.outputs.prefix }}
     - name: Configure fast native profile on pull-request builds
       if: inputs.fast == 'true' && steps.release_exact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         echo "CARGO_PROFILE_NATIVE_LTO=off" >> "$GITHUB_ENV"
         echo "CARGO_PROFILE_NATIVE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
-    - name: Keep cargo from rebuilding unchanged sources
-      # Cargo compares file times, and a checkout makes every file new.
-      if: steps.release_exact.outputs.cache-hit == 'true' || steps.cache.outputs.cache-hit == 'true' || steps.restore.outputs.cache-hit == 'true'
+    - name: Restore timestamps only for matching Cargo inputs
       shell: bash
-      run: git ls-files -z packages/flutter_pdfview_rust/rust | xargs -0 touch -t 202001010000
+      working-directory: ${{ github.workspace }}
+      env:
+        VARIANT: ${{ inputs.variant }}
+        SOURCES: ${{ steps.keys.outputs.sources }}
+        EXACT: ${{ steps.release_exact.outputs.cache-hit == 'true' || steps.cache.outputs.cache-hit == 'true' || steps.restore.outputs.cache-hit == 'true' }}
+      run: |
+        rust=packages/flutter_pdfview_rust/rust
+        revision="build/engine-$VARIANT.revision"
+        if [[ "$EXACT" == true ]]; then
+          paths=("$rust/vendor")
+          if [[ -f "$revision" && "$(cat "$revision")" == "$SOURCES" ]]; then
+            paths=("$rust")
+            if [[ "$VARIANT" == tests ]]; then paths+=(packages/flutter_pdfview/example/assets); fi
+          fi
+          git ls-files -z -- "${paths[@]}" | xargs -0 touch -t 202001010000
+          # hayro-font watches the directory itself with rerun-if-changed.
+          touch -t 202001010000 "$rust/vendor/hayro-font/tables"
+        fi
+        mkdir -p build
+        echo "$SOURCES" > "$revision"

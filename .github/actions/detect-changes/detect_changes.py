@@ -191,7 +191,6 @@ EMULATOR_ENTRIES = (
             "target": "google_apis",
             "text_layer": False,
             "password_open": False,
-            "save_cache": False,
         },
     ),
     (
@@ -202,7 +201,6 @@ EMULATOR_ENTRIES = (
             "target": "google_apis",
             "text_layer": True,
             "password_open": True,
-            "save_cache": False,
         },
     ),
     (
@@ -213,7 +211,6 @@ EMULATOR_ENTRIES = (
             "target": "google_apis",
             "text_layer": False,
             "password_open": True,
-            "save_cache": False,
         },
     ),
     (
@@ -224,7 +221,6 @@ EMULATOR_ENTRIES = (
             "target": "google_apis",
             "text_layer": True,
             "password_open": True,
-            "save_cache": True,
         },
     ),
     (
@@ -235,7 +231,6 @@ EMULATOR_ENTRIES = (
             "target": "google_apis",
             "text_layer": True,
             "password_open": True,
-            "save_cache": False,
         },
     ),
 )

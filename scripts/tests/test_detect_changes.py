@@ -103,7 +103,8 @@ class DetectChangesTest(unittest.TestCase):
             ".github/actions/detect-changes/action.yml",
             ".github/actions/detect-changes/detect_changes.py",
             ".github/actions/cache-engine/action.yml",
-            ".github/actions/cache-xcode/action.yml",
+            ".github/actions/build-ios-simulator/action.yml",
+            ".github/actions/ios-simulator/action.yml",
             ".github/actions/install-ndk/action.yml",
             ".github/gradle/maven-central-mirror.init.gradle",
             "scripts/run_ios_integration_tests.sh",
@@ -154,8 +155,8 @@ class DetectChangesTest(unittest.TestCase):
         rust = matrices_for(classify(["packages/flutter_pdfview_rust/rust/src/lib.rs"]))
         self.assertEqual([e["engine"] for e in rust["android_matrix"]], ["rust"])
         self.assertEqual(
-            [(e["engine"], e["api"], e["save_cache"]) for e in rust["emulator_matrix"]],
-            [("rust", 28, True), ("rust", 35, False)],
+            [(e["engine"], e["api"]) for e in rust["emulator_matrix"]],
+            [("rust", 28), ("rust", 35)],
         )
 
         all_m = matrices_for(classify(None))
