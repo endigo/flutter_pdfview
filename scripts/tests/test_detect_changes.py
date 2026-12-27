@@ -170,12 +170,20 @@ class DetectChangesTest(unittest.TestCase):
         self.assertIn("/runs/100/jobs?", query.call_args_list[1].args[0][2])
         self.assertIn("/runs/102/jobs?", query.call_args_list[2].args[0][2])
         query.side_effect = OSError("no API")
-        self.assertEqual(busy_macs("owner/repo", "101"), 1)
+        with mock.patch("sys.stderr"):
+            self.assertEqual(busy_macs("owner/repo", "101"), 1)
 
     def test_one_busy_mac_combines_pdfkit_and_keeps_both_rust_shards(self):
         matrices = matrices_for(classify(None), busy=1)
         self.assertEqual(matrices["ios_pdfkit_matrix"], [{"label": "all", "shard": ""}])
         self.assertEqual([m["shard"] for m in matrices["ios_rust_matrix"]], ["rust-1", "rust-2"])
+
+    def test_spare_mac_builds_for_a_device_without_booting_a_simulator(self):
+        flags = classify(["packages/flutter_pdfview_rust/rust/src/render.rs"])
+        jobs = matrices_for(flags)["ios_rust_matrix"]
+        self.assertEqual([j["shard"] for j in jobs if j["simulator"]], ["1/2", "2/2"])
+        self.assertEqual([j["label"] for j in jobs if j["build_device"]], ["iPhone"])
+        self.assertFalse(jobs[-1]["simulator"])
 
     def test_mac_capacity_never_drops_a_suite_or_a_device_check(self):
         for desktop, pdfkit, rust, scripts in product((False, True), repeat=4):
@@ -186,12 +194,16 @@ class DetectChangesTest(unittest.TestCase):
                 pdf = matrices["ios_pdfkit_matrix"]
                 rs = matrices["ios_rust_matrix"]
                 self.assertIn([m["shard"] for m in pdf], [[""], ["1/2", "2/2"]] if pdfkit else [[]])
-                self.assertIn([m["shard"] for m in rs], [[""], ["rust-1", "rust-2"]] if rust else [[]])
+                self.assertIn(
+                    [m["shard"] for m in rs if m["simulator"]],
+                    [[""], ["rust-1", "rust-2"], ["1/2", "2/2"]] if rust else [[]],
+                )
+                self.assertTrue(all(m["simulator"] for m in rs if m["run_fonts"]))
                 self.assertEqual(sum(m["run_fonts"] for m in rs), int(rust))
                 self.assertEqual(sum(m["build_device"] for m in rs), int(rust))
                 fixed = int(desktop) + int(scripts and not pdfkit)
                 minimum = fixed + int(pdfkit) + int(rust)
-                maximum = fixed + 2 * (int(pdfkit) + int(rust))
+                maximum = fixed + 2 * int(pdfkit) + 3 * int(rust)
                 self.assertEqual(fixed + len(pdf) + len(rs), min(maximum, max(minimum, 5 - busy)))
 
 

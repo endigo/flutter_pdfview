@@ -11,7 +11,7 @@ def build(target):
     # Match engine_library.dart. The hook still runs and Cargo rechecks its inputs.
     package = "flutter_pdfview_rust"
     env = os.environ.copy()
-    if target == "aarch64-apple-ios-sim":
+    if target in ("aarch64-apple-ios", "aarch64-apple-ios-sim"):
         package = "flutter_pdfview_ios_rust"
         env["IPHONEOS_DEPLOYMENT_TARGET"] = "15.0"
     elif target == "aarch64-apple-darwin":

@@ -165,7 +165,12 @@ class RetryTest(unittest.TestCase):
         self.assertIn("simctl terminate", stdout)
 
     def test_hang_during_simctl_terminate_on_sharded_run_passes_with_warning(self):
-        for shard, suites in (("1/2", SHARD_1_SUITES), ("rust-1", RUST_1_SUITES)):
+        for shard, suites in (
+            ("1/2", SHARD_1_SUITES),
+            ("2/2", [name for name in ALL_SUITES if name not in SHARD_1_SUITES]),
+            ("rust-1", RUST_1_SUITES),
+            ("rust-2", [name for name in ALL_SUITES if name not in RUST_1_SUITES]),
+        ):
             with self.subTest(shard):
                 shard_log = build_suite_log(suites) + CLOSE_HANG_TAIL
                 rc, cmds, stdout = self.run_attempts(
