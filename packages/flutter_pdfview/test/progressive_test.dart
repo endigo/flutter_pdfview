@@ -102,7 +102,12 @@ void main() {
       return response.close();
     }
     if (version case final String version) response.headers.set('etag', version);
-    if (isDoubled) response.headers.add('etag', '"2"');
+    if (isDoubled) {
+      response.headers
+        ..noFolding('last-modified')
+        ..add('last-modified', 'Sun, 27 Dec 2026 08:00:00 GMT')
+        ..add('last-modified', 'Sun, 27 Dec 2026 09:00:00 GMT');
+    }
     response
       ..contentLength = _document.length
       ..bufferOutput = false;
@@ -242,6 +247,7 @@ void main() {
 
   testWidgets('accepts headers that are there twice', (WidgetTester tester) async {
     isDoubled = true;
+    version = null;
     await show(tester);
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 700)));
     expect(platform.opened, isEmpty);

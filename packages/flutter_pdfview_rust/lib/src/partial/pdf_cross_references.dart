@@ -340,9 +340,7 @@ class PdfCrossReferences {
 
     check(sizeOf(number));
     if (_compressed[number] case (:final int stream, :final int index)) {
-      final PdfIndirectObject? object = (await _objectStream(stream)).object(number, index);
-      check(object?.bytes.length ?? 0);
-      return object;
+      return (await _objectStream(stream)).object(number, index, check);
     }
     final int start = _offsets[number] ?? -1;
     if (start < 0) return null;
@@ -431,13 +429,15 @@ class _ObjectStream {
   static int _lastInteger(PdfSyntax header) =>
       int.parse(latin1.decode(Uint8List.sublistView(header.data, header.position)).trim());
 
-  PdfIndirectObject? object(int number, int index) {
+  /// Object [number], once [check] accepted its size.
+  PdfIndirectObject? object(int number, int index, void Function(int size) check) {
     final int at = index < _numbers.length && _numbers[index] == number
         ? index
         : _numbers.indexOf(number);
     if (at < 0) return null;
     final PdfSyntax syntax = PdfSyntax(_data, _first + _offsets[at]);
     syntax.readObject();
+    check(syntax.position - _first - _offsets[at]);
     // Read again from a copy, which does not hold on to the whole stream.
     final BytesBuilder bytes = BytesBuilder(copy: false)
       ..add(latin1.encode('$number 0 obj\n'))

@@ -234,7 +234,8 @@ class _PartialFile implements PdfPartialFile {
     if (response.status != 206 ||
         // Other origins often do not let the browser tell.
         (range == null ? response.type != 'cors' : range != 'bytes $start-${end - 1}/$length') ||
-        _versionOf(response) != _version) {
+        _versionOf(response) != _version ||
+        (_version == null && !_hidesVersion(response))) {
       _isRefused = true;
       response.body?.cancel().toDart.ignore();
       throw Exception('The server did not send the part');

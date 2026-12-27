@@ -138,8 +138,15 @@ class PdfPageExtractor {
 
   /// The one of [kids] that page [index] is in, and how many pages are before it.
   Future<(PdfIndirectObject?, int)> _findKid(List<Object> kids, int index, int count) async {
-    Future<PdfIndirectObject?> read(Object kid) async =>
-        kid is PdfReference ? _objects.object(kid.number, limit: _maxNodeBytes) : null;
+    Future<PdfIndirectObject?> read(Object kid) async {
+      if (kid is! PdfReference) return null;
+      try {
+        return await _objects.object(kid.number, limit: _maxNodeBytes);
+      } on FormatException {
+        // It matters only if the page is not before it.
+        return null;
+      }
+    }
 
     // Usually these are all pages. An empty branch can make it look like that.
     if (count == kids.length && index < count) {
@@ -198,7 +205,6 @@ class PdfPageExtractor {
     add('>>\nendobj\n');
 
     final int references = out.length;
-    if (references > _maxPageBytes) throw const FormatException('The page is too large');
     table.sort(((int, int, int) a, (int, int, int) b) => a.$1.compareTo(b.$1));
     add('xref\n0 1\n0000000000 65535 f \n');
     for (final (int number, int generation, int offset) in table) {
@@ -206,6 +212,7 @@ class PdfPageExtractor {
       add('$number 1\n$at ${'$generation'.padLeft(5, '0')} n \n');
     }
     add('trailer\n<</Size ${pages + 1}/Root $root 0 R>>\nstartxref\n$references\n%%EOF\n');
+    if (out.length > _maxPageBytes) throw const FormatException('The page is too large');
     return out.takeBytes();
   }
 }

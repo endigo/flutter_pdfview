@@ -147,7 +147,10 @@ Future<String?> _download(
 /// What the server calls the version of the document it sent.
 String? _versionOf(HttpClientResponse response) => versionOf(
   etag: response.headers[HttpHeaders.etagHeader]?.join(', '),
-  lastModified: response.headers[HttpHeaders.lastModifiedHeader]?.join(', '),
+  lastModified: switch (response.headers[HttpHeaders.lastModifiedHeader]) {
+    [final String date] => date,
+    _ => null,
+  },
 );
 
 /// A download in progress. What has not arrived yet comes from requests of its own.

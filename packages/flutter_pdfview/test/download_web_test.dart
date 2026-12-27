@@ -56,8 +56,14 @@ Future<void> hybridMain(StreamChannel<dynamic> channel) async {
       ..headers.set('access-control-allow-origin', '*');
     final String? range = request.headers.value('range');
     if (range == 'bytes=300000-300099') return;
-    if (range != null) {
+    if (range == 'bytes=400000-400099') {
+      response.headers
+        ..set('etag', 'W/"b"')
+        ..set('access-control-expose-headers', 'etag');
+    } else if (range != null) {
       ranges.add(range);
+    }
+    if (range != null) {
       final List<int> ends = range.split('=').last.split('-').map(int.parse).toList();
       response
         ..statusCode = 206
@@ -168,6 +174,11 @@ void main() {
     expect(await file.read(900, 1100), expected(900, 1100));
     final Future<void> stalled = expectLater(file.read(300000, 300100), throwsA(anything));
     await pumpEventQueue();
+    await expectLater(
+      file.read(400000, 400100),
+      throwsA(predicate((Object? error) => '$error'.contains('did not send'))),
+      reason: 'a weak tag does not show that the part belongs to the document',
+    );
     server.sink.add('rest');
     final String path = (await download.path)!;
     await stalled;

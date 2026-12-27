@@ -284,6 +284,7 @@ fn face_for(missing: &[char], standard: &super::text::Standard) -> Option<FaceId
         };
         let covered = missing.iter().filter(|&&c| face.glyph(c).is_some()).count();
         if covered == missing.len() && covered > 0 {
+            fonts::supplied::note_use(id, script);
             return Some(id);
         }
         if covered > best.map_or(0, |(count, _)| count) {
@@ -291,6 +292,9 @@ fn face_for(missing: &[char], standard: &super::text::Standard) -> Option<FaceId
         }
     }
     let best = best.map(|(_, id)| id);
+    if let Some(id) = best {
+        fonts::supplied::note_use(id, script);
+    }
     let face = best.and_then(Face::load);
     for &c in missing {
         if face.as_ref().is_none_or(|face| face.glyph(c).is_none()) {

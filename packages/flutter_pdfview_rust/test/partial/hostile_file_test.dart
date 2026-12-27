@@ -97,6 +97,23 @@ void main() {
     });
   }
 
+  test('finds a page before one that is too large', () async {
+    final _Pdf pdf = _Pdf()
+      ..add(1, '/Type/Catalog/Pages 2 0 R')
+      ..add(2, '/Type/Pages/Count 3/Kids[3 0 R 4 0 R]')
+      ..add(3, '/Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]')
+      ..add(4, '/Type/Pages/Parent 2 0 R/Count 2/Kids[]/A(${'a' * (3 << 20)})');
+    final BytesBuilder rows = BytesBuilder();
+    for (int number = 0; number < 5; number++) {
+      final int at = pdf.offsets[number] ?? 0;
+      rows.add(<int>[1, at >> 24, at >> 16 & 255, at >> 8 & 255, at & 255, 0]);
+    }
+    pdf.add(5, '/Type/XRef/Size 5/W[1 4 1]/Root 1 0 R', rows.takeBytes());
+    final PdfPageExtractor pages = await pdf.open();
+    expect(await pages.extract(0), isNotEmpty);
+    await expectLater(pages.extract(1), _refuses('missing'));
+  });
+
   test('refuses a page that grows too much when decompressed', () async {
     const int streams = 3;
     final _Pdf pdf = _Pdf()
