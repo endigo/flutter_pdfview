@@ -76,6 +76,32 @@ void main() {
     rig.renderer.dispose();
   });
 
+  test('after a slow fitted render the next visible page gets a preview first', () async {
+    final rig = Rig();
+    addTearDown(rig.renderer.dispose);
+    final gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await Future<void>.delayed(const Duration(milliseconds: 70));
+    gate.complete();
+    await rig.finish();
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    rig.update();
+    await rig.finish();
+    rig.update();
+    await rig.finish();
+    final draws = rig.document.tasks.map((task) => task.request).where((r) => r.pageIndex == 3);
+    expect(draws.map((r) => r.height), [768, 1200]);
+  });
+
+  test('discarding a changed page cancels the pending idle timer', () async {
+    final rig = Rig()..update();
+    addTearDown(rig.renderer.dispose);
+    await rig.finish();
+    rig.renderer.forget({1});
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(rig.document.tasks, hasLength(1));
+  });
+
   test('a pause prepares one page and turning reuses it', () async {
     final rig = Rig()..update();
     addTearDown(rig.renderer.dispose);

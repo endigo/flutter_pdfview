@@ -54,7 +54,7 @@ fn can_parallelize(tiles: &[Tile<'_>], header: &Header) -> bool {
     // Keep additional scratch small relative to the output planes. Subsampled
     // tiles can write overlapping pixels at the edge of the reference grid.
     tiles.len() >= 16
-        && u64::from(size.image_width()) * u64::from(size.image_height()) >= 1 << 20
+        && u64::from(size.image_width()) * u64::from(size.image_height()) >= 256 << 10
         && size.tile_width <= 256
         && size.tile_height <= 256
         && header.component_infos.len() <= 4

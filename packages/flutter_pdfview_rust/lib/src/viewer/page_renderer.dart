@@ -60,9 +60,14 @@ class PageRenderer extends ChangeNotifier {
   bool _disposed = false;
   Timer? _idleTimer;
   _Job? _nextPage;
+  bool _slow = false;
 
   /// Renders from [document], whose pages have [pageSizes].
   void attach(PdfEngineDocument document, List<ui.Size> pageSizes) {
+    _stopIdle();
+    if (document != _document) {
+      _slow = document is PdfRenderHints && document.preferPreview;
+    }
     _document = document;
     _pageSizes = pageSizes;
   }
@@ -70,7 +75,8 @@ class PageRenderer extends ChangeNotifier {
   /// Drops the images of [pages], which look different now.
   void forget(Set<int> pages) {
     if (pages.isEmpty) return;
-    if (pages.contains(_nextPage?.key.page)) _stopIdle();
+    _stopIdle();
+    _queue.removeWhere((job) => pages.contains(job.key.page));
     for (final _Job job in _active.values.toList()) {
       if (pages.contains(job.key.page)) _cancel(job);
     }
@@ -160,6 +166,10 @@ class PageRenderer extends ChangeNotifier {
         final bool whole =
             width <= _maxEdge && height <= _maxEdge && width * height <= _wholePagePixels;
         if (!settled || (opening && kIsWeb) || !whole) {
+          _addPreview(wanted, page, scale);
+        } else if (_slow && extra == 0 && math.max(width, height) > previewSize) {
+          // Both jobs go to the same worker. Upload the preview as soon as
+          // it finishes while the worker starts the sharp draw.
           _addPreview(wanted, page, scale);
         }
         if (!settled) return;
@@ -401,7 +411,12 @@ class PageRenderer extends ChangeNotifier {
           background: job.speculative,
         ),
       );
-      return await task.pixels;
+      final watch = job.fitted ? (Stopwatch()..start()) : null;
+      final pixels = await task.pixels;
+      if (watch != null && !job.cancelled && pixels != null) {
+        _slow = watch.elapsed > const Duration(milliseconds: 50);
+      }
+      return pixels;
     } finally {
       if (_rendering[job.worker] == job) {
         _rendering[job.worker] = null;

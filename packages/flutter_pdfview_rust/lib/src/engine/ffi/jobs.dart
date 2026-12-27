@@ -59,7 +59,7 @@ void checkLibrary() {
 }
 
 /// Reads a file into a private native snapshot.
-final class SnapshotJob extends WorkerJob<int> {
+final class SnapshotJob extends WorkerJob<({int handle, int bytes})> {
   /// Reads a snapshot from [path].
   const SnapshotJob(this.path, {required this.temporary});
 
@@ -70,8 +70,10 @@ final class SnapshotJob extends WorkerJob<int> {
   final String path;
 
   @override
-  int run() {
+  ({int handle, int bytes}) run() {
     checkLibrary();
+    // A temporary source can be unlinked as soon as the engine maps it.
+    final int bytes = FileStat.statSync(path).size;
     return using((Arena arena) {
       final Uint8List name = utf8.encode(path);
       final Pointer<Uint8> data = arena<Uint8>(name.length)
@@ -93,7 +95,7 @@ final class SnapshotJob extends WorkerJob<int> {
           'cannot create document: File is not readable at $path.',
         );
       }
-      return _check(result);
+      return (handle: _check(result), bytes: bytes);
     });
   }
 }

@@ -60,6 +60,12 @@ abstract interface class PdfEngineDocument {
   Future<void> close();
 }
 
+/// An estimate for the first paint, before the viewer has measured a page.
+abstract interface class PdfRenderHints implements PdfEngineDocument {
+  /// Whether to show a smaller image while waiting for a fitted page.
+  bool get preferPreview;
+}
+
 /// A document that can draw with fonts that the app supplies.
 ///
 /// Scripts are bits: `1 << index` of a [PdfScript].
