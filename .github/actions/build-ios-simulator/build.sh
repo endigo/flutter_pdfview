@@ -45,4 +45,15 @@ fi
 )
 
 mv "$example/build/ios/iphonesimulator/Runner.app" build/
+registrant="$example/ios/Runner/GeneratedPluginRegistrant.m"
+test -s "$registrant"
+if [[ "$ENGINE" == rust ]]; then
+  test -s build/Runner.app/Frameworks/flutter_pdfview_engine.framework/flutter_pdfview_engine
+  if grep -q FLTPDFViewFlutterPlugin "$registrant"; then
+    echo "::error::PDFKit's plugin is registered as well"
+    exit 1
+  fi
+else
+  grep -q FLTPDFViewFlutterPlugin "$registrant"
+fi
 COPYFILE_DISABLE=1 tar -cf - -C build "${files[@]}" | zstd -T2 -f -o build/simulator.tar.zst

@@ -488,6 +488,7 @@ jobs:
         run: |
           flutter build ios --no-pub --release --no-codesign
           test -f build/ios/iphoneos/Runner.app/Frameworks/flutter_pdfview_engine.framework/flutter_pdfview_engine
+          test -s ios/Runner/GeneratedPluginRegistrant.m
           if grep FLTPDFViewFlutterPlugin ios/Runner/GeneratedPluginRegistrant.m; then
             echo "::error::PDFKit's plugin is registered as well"
             exit 1
