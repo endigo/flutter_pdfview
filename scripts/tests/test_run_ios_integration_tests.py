@@ -102,7 +102,7 @@ class RetryTest(unittest.TestCase):
                 root / "python3",
                 'limit="$3"; shift 5\n'
                 'if [ "$1" = --ios-launch-log ]; then test -f "$2" || exit 1; shift 2; fi\n'
-                'if [ "$1" = --ios-installed ]; then shift; fi\n'
+                'if [ "$1" = --ios-installed ]; then test "$2" = example.bundle || exit 2; shift 2; fi\n'
                 'shift\n'
                 'if [ "$1" = xcrun ]; then name="$3"; else name="$1"; fi\n'
                 'echo "$limit $name" >> "$FAKES/commands"\n'
@@ -205,11 +205,12 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         prepare = ["180 install", "60 get_app_container"]
         self.assertEqual(commands, [*prepare, "1200 launch", *REBOOT, *prepare, "780 launch"])
-        for output in (FAILED + hang, STARTED + STOPPED, "Uncaught error: bad shard\n" + hang):
+        for output in (FAILED + hang, STARTED + STOPPED, STARTED + hang,
+                       "Uncaught error: bad shard\n" + hang):
             self.assertEqual(self.run_app((output, 124))[:2], (124, [*prepare, "1200 launch"]))
 
-    def test_hang_while_closing_without_complete_suites_is_retried(self):
-        self.assert_retried(
+    def test_hang_while_closing_without_complete_suites_fails(self):
+        self.assert_runs_once(
             PASSED + STOPPED + "00:44 +32 ~4 -1: loading all_suites.dart [E]\n", 124,
         )
 
@@ -259,7 +260,7 @@ class RetryTest(unittest.TestCase):
             ("unknown shard", wrong_shard, ("--dart-define=PDFVIEW_SHARD=bogus",)),
         ):
             with self.subTest(name):
-                self.assert_retried(log, 124, extra_args=args)
+                self.assert_runs_once(log, 124, extra_args=args)
 
     def test_failed_test_cannot_count_as_passed_on_close_hang(self):
         with_e = (
@@ -286,11 +287,11 @@ class RetryTest(unittest.TestCase):
 
         # Device disconnect before timeout.
         disconnected = build_suite_log(ALL_SUITES) + "Lost connection to device.\n" + CLOSE_HANG_TAIL
-        self.assert_retried(disconnected, 124)
+        self.assert_runs_once(disconnected, 124)
 
         # Missing final top-level (tearDownAll) (e.g. hung inside the last test).
         no_final_teardown = build_suite_log(ALL_SUITES, final_teardown=False) + CLOSE_HANG_TAIL
-        self.assert_retried(no_final_teardown, 124)
+        self.assert_runs_once(no_final_teardown, 124)
 
         # A test was still running when timeout fired ("did not complete [E]").
         did_not_complete = (
@@ -298,7 +299,7 @@ class RetryTest(unittest.TestCase):
             + CLOSE_HANG_TAIL
             + "09:09 +84 ~6 -1: zoom a resize - did not complete [E]\n"
         )
-        self.assert_retried(did_not_complete, 124)
+        self.assert_runs_once(did_not_complete, 124)
 
         # Top-level (tearDownAll) itself failed after timeout.
         teardown_failed = (
@@ -306,26 +307,26 @@ class RetryTest(unittest.TestCase):
             + CLOSE_HANG_TAIL
             + "09:09 +84 ~6 -1: (tearDownAll) [E]\n"
         )
-        self.assert_retried(teardown_failed, 124)
+        self.assert_runs_once(teardown_failed, 124)
 
         # Hung after (tearDownAll) without the `Unable to terminate ... simctl terminate` signature.
         no_terminate_error = build_suite_log(ALL_SUITES) + STOPPED + "09:09 +84 ~6 -1: loading all_suites.dart [E]\n"
-        self.assert_retried(no_terminate_error, 124)
+        self.assert_runs_once(no_terminate_error, 124)
 
         # Suite ran (setUpAll) without its matching (tearDownAll).
         missing_suite_teardown = build_suite_log(ALL_SUITES, skip_hooks=("sources",)) + CLOSE_HANG_TAIL
-        self.assert_retried(missing_suite_teardown, 124)
+        self.assert_runs_once(missing_suite_teardown, 124)
 
         # All tests skipped (+0 ~13).
         all_skipped = build_suite_log(ALL_SUITES, all_skipped=True) + CLOSE_HANG_TAIL
-        self.assert_retried(all_skipped, 124)
+        self.assert_runs_once(all_skipped, 124)
 
         # Last test started but never incremented the count before (tearDownAll).
         stalled_last = build_suite_log(ALL_SUITES, stall_last=True) + CLOSE_HANG_TAIL
-        self.assert_retried(stalled_last, 124)
+        self.assert_runs_once(stalled_last, 124)
 
-    def test_running_out_of_time_is_retried(self):
-        self.assert_retried(STARTED + CUT_OFF, 124)
+    def test_running_out_of_time_during_a_test_fails(self):
+        self.assert_runs_once(STARTED + CUT_OFF, 124)
 
     def test_app_that_never_starts_is_retried_twice(self):
         commands = ["1200 flutter", *REBOOT, "780 flutter", *REBOOT, "780 flutter"]

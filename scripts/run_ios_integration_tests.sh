@@ -307,7 +307,7 @@ if [[ -n "$app" ]]; then
   bundle="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" || exit 1
   command=(xcrun simctl launch --console "$SIMULATOR" "$bundle" --enable-dart-profiling
     --disable-vm-service-publication --enable-checked-mode --verify-entry-points)
-  watchdog+=(--ios-installed)
+  watchdog+=(--ios-installed "$bundle")
 fi
 for attempt in 1 2 3; do
   echo "=== iOS integration tests (attempt $attempt)"
@@ -334,27 +334,24 @@ for attempt in 1 2 3; do
     exit 0
   fi
 
+  if [[ "$attempt" -eq 3 ]] || tests_started; then
+    exit "$rc"
+  fi
+
   retry=false
   if [[ -n "$app" ]]; then
-    if [[ "$rc" -eq 124 ]] && ! tests_started &&
+    if [[ "$rc" -eq 124 ]] &&
       grep -qF -- '--- no output for 120s after app install' "$test_log" &&
       ! grep -qE 'Uncaught error:|Unhandled Exception:|\[E\]|EXCEPTION CAUGHT BY' "$test_log"; then
       retry=true
     fi
-  elif ! tests_started &&
-    # Flutter gives Xcode a minute to list the build settings, and tries twice.
-    grep -qE 'No Xcode build settings have been found|No tests ran\.|Connecting to the VM Service timed out|Failed to start Dart Development Service' "$test_log"; then
+  elif grep -qE 'No Xcode build settings have been found|No tests ran\.|Connecting to the VM Service timed out|Failed to start Dart Development Service' "$test_log"; then
     retry=true
   elif [[ "$rc" -eq 124 ]] &&
-    # The simulator can hang while the app starts or, with every test passed,
-    # while it closes. Stopping the run fails the test it was in, so only
-    # failures from before that count: a test marked [E], or the exception that
-    # flutter_test prints before it. One awk, not a pipe: under pipefail a
-    # reader that stops early would make a failed test look like none.
-    awk '/--- command exceeded / { exit } /\[E\]|EXCEPTION CAUGHT BY/ { failed = 1; exit } END { exit failed }' "$test_log"; then
+    ! grep -qE '\[E\]|EXCEPTION CAUGHT BY' "$test_log"; then
     retry=true
   fi
-  if [[ "$attempt" -eq 3 || "$retry" == false ]]; then
+  if [[ "$retry" == false ]]; then
     exit "$rc"
   fi
 

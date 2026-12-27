@@ -57,27 +57,62 @@ def positive_seconds(value):
     return seconds
 
 
-def wait_for_ios_launch(process, timeout, log, *, installed=False):
-    """Bound a silent launch, never the build or the tests."""
+IOS_REPORT = re.compile(
+    rb"^(?:\d+:)+\d+ \+\d+(?: ~\d+)?(?: -\d+)?: (?!loading )[^\r\n]+(?=\r?\n)", re.MULTILINE,
+)
+
+
+def ios_diagnostics(bundle):
+    def output(command, timeout):
+        try:
+            return subprocess.check_output(command, timeout=timeout, text=True, errors="replace")
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"--- diagnostic failed: {error}", flush=True)
+            return ""
+
+    # simctl launch --console buffers its PID line until the app exits.
+    spawn = ["xcrun", "simctl", "spawn", os.environ["SIMULATOR"]]
+    services = output([*spawn, "launchctl", "list"], 10)
+    match = re.search(rf"^(\d+)\s+\S+\s+UIKitApplication:{re.escape(bundle)}\[", services, re.MULTILINE)
+    if not match:
+        print(f"--- no running simulator app for {bundle}", flush=True)
+        return
+    pid = match[1]
+    sample = output(["sample", pid, "2", "10", "-file", "/dev/stdout"], 25)
+    print(sample.partition("Binary Images:")[0], flush=True)
+    events = output([*spawn, "log", "show", "--last", "2m", "--style", "compact",
+                     "--predicate", f"processIdentifier == {pid}"], 15)
+    print("\n".join(events.splitlines()[-80:]), flush=True)
+
+
+def wait_for_ios(process, timeout, log, *, installed=None):
+    """Bound launch silence and stalled tests independently of the overall deadline."""
     start = time.monotonic()
     deadline = start + timeout
     launch_timeout = 120 if installed else 180
     launch_deadline = start + launch_timeout if installed else None
+    last_report = None
     while True:
         now = time.monotonic()
         if now >= deadline:
             raise subprocess.TimeoutExpired(process.args, timeout)
-        output = log.read_bytes().rstrip()
-        if installed or b"Xcode build done." in output:
-            if installed:
-                started = re.search(rb"^\d+:\d+ \+\d+", output, re.MULTILINE)
-            else:
-                started = not output.splitlines()[-1].startswith(b"Xcode build done.")
-            if started:
-                try:
-                    return process.wait(timeout=deadline - now)
-                except subprocess.TimeoutExpired:
-                    raise subprocess.TimeoutExpired(process.args, timeout) from None
+        output = log.read_bytes()
+        reports = IOS_REPORT.findall(output)
+        if reports:
+            if reports[-1] != last_report:
+                last_report = reports[-1]
+                progress = now
+                sampled = False
+            elapsed = now - progress
+            if elapsed >= 60 and not sampled:
+                print(f"--- 60s without progress: {last_report.decode(errors='replace')}", flush=True)
+                ios_diagnostics(installed or "io.endigo.flutter.pdfview.example")
+                sampled = True
+                continue
+            if elapsed >= 120:
+                print(f"::error::iOS test stalled for 120s: {last_report.decode(errors='replace')}", flush=True)
+                raise subprocess.TimeoutExpired(process.args, 120)
+        elif installed or output.rstrip().split(b"\n")[-1].startswith(b"Xcode build done."):
             if launch_deadline is None:
                 launch_deadline = now + launch_timeout
             if now >= launch_deadline:
@@ -95,7 +130,7 @@ def main():
     parser.add_argument("--timeout", type=positive_seconds, default=600)
     parser.add_argument("--kill-after", type=positive_seconds, default=30)
     parser.add_argument("--ios-launch-log", type=Path)
-    parser.add_argument("--ios-installed", action="store_true")
+    parser.add_argument("--ios-installed", metavar="BUNDLE_ID")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command
@@ -132,7 +167,7 @@ def main():
             raise SystemExit(128 + pending_signal)
         try:
             if args.ios_launch_log:
-                result = wait_for_ios_launch(
+                result = wait_for_ios(
                     process, args.timeout, args.ios_launch_log, installed=args.ios_installed,
                 )
             else:
