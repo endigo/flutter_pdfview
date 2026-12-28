@@ -43,7 +43,7 @@ const documents: Demo[] = [
   {tab: 'Stress', title: 'Open and close', source: outlineSource},
 ];
 
-function contents(items: PdfOutline[], depth = 0): Array<{item: PdfOutline; depth: number}> {
+function contents(items: PdfOutline[], depth = 0): {item: PdfOutline; depth: number}[] {
   return items.flatMap(item => [{item, depth}, ...contents(item.children ?? [], depth + 1)]);
 }
 
@@ -259,8 +259,8 @@ function Reader({document}: {document: (typeof documents)[number]}) {
 
 function Stress() {
   const [step, setStep] = useState(0);
-  const loaded = useRef(0);
-  const errors = useRef(0);
+  const [loaded, setLoaded] = useState(0);
+  const [errors, setErrors] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setStep(value => {
       if (value === 899) clearInterval(timer);
@@ -276,9 +276,9 @@ function Stress() {
       </View>
       {step < 900 && step % 3 < 2 ? (
         <PdfView style={s.fill} source={step % 3 === 0 ? outlineSource : 'asset:///demo.pdf'}
-          onLoad={() => loaded.current++} onError={() => errors.current++} />
+          onLoad={() => setLoaded(n => n + 1)} onError={() => setErrors(n => n + 1)} />
       ) : <View style={s.fill} />}
-      <Text testID="stress-result" style={s.hint}>{loaded.current} loads · {errors.current} errors</Text>
+      <Text testID="stress-result" style={s.hint}>{loaded} loads · {errors} errors</Text>
     </View>
   );
 }
