@@ -9,9 +9,17 @@ struct NetworkSource: Decodable {
     let cache: Bool
 }
 
+func sameOrigin(_ from: URL, _ to: URL) -> Bool {
+    func port(_ url: URL) -> Int { url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80) }
+    return from.scheme?.lowercased() == to.scheme?.lowercased()
+        && from.host?.lowercased() == to.host?.lowercased() && port(from) == port(to)
+}
+
 private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let progress: DownloadProgress
     private let limit: Int64 = 1 << 30
+    private let lock = NSLock()
+    private var trusted = true
     private var continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>?
     private var lastUpdate = DispatchTime.now().uptimeNanoseconds
     private var tooLarge = false
@@ -20,7 +28,9 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
     init(progress: @escaping DownloadProgress) { self.progress = progress }
 
     func run(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
+        try Task.checkCancellation()
         let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCache = nil
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
@@ -28,24 +38,26 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
         defer { session.finishTasksAndInvalidate() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { callback in
-                continuation = callback
-                task.resume()
+                lock.withLock { continuation = callback }
+                if Task.isCancelled { task.cancel() } else { task.resume() }
             }
-        } onCancel: { task.cancel() }
+        } onCancel: {
+            if self.lock.withLock({ self.continuation != nil }) { task.cancel() }
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         guard let from = response.url, let to = request.url,
-              to.scheme == "https" || (from.scheme == "http" && to.scheme == "http") else {
+              to.scheme?.lowercased() == "https" ||
+                (from.scheme?.lowercased() == "http" && to.scheme?.lowercased() == "http") else {
             return completionHandler(nil)
         }
-        if from.scheme == to.scheme && from.host == to.host && from.port == to.port {
-            completionHandler(request)
-        } else {
-            completionHandler(URLRequest(url: to))
-        }
+        trusted = trusted && sameOrigin(from, to)
+        var next = URLRequest(url: to, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        if trusted { next.allHTTPHeaderFields = task.originalRequest?.allHTTPHeaderFields }
+        completionHandler(next)
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytes: Int64,
@@ -72,14 +84,22 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        defer { continuation = nil }
+        let callback = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
         if let http = task.response as? HTTPURLResponse, error == nil, !tooLarge, let downloaded {
-            continuation?.resume(with: downloaded.map { ($0, http) })
+            if http.statusCode == 304 && !trusted {
+                if let file = try? downloaded.get() { try? FileManager.default.removeItem(at: file) }
+                callback?.resume(throwing: PdfFailure("network", "Cross-origin validation"))
+            } else {
+                callback?.resume(with: downloaded.map { ($0, http) })
+            }
         } else {
             if let file = try? downloaded?.get() { try? FileManager.default.removeItem(at: file) }
             let failure = tooLarge ? PdfFailure("tooLarge", "PDF exceeds 1 GiB") :
                 error ?? PdfFailure("network", "Missing response")
-            continuation?.resume(throwing: failure)
+            callback?.resume(throwing: failure)
         }
     }
 }
@@ -103,6 +123,8 @@ private struct DiskCache {
     }
 
     func validate(_ request: inout URLRequest) {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
         guard FileManager.default.fileExists(atPath: file.path), let data = try? Data(contentsOf: index),
               let saved = try? JSONDecoder().decode(Validators.self, from: data) else { return }
         request.setValue(saved.etag, forHTTPHeaderField: "If-None-Match")
@@ -125,24 +147,37 @@ private struct DiskCache {
         Self.lock.lock()
         defer { Self.lock.unlock() }
         let fm = FileManager.default
-        try? fm.removeItem(at: index)
-        try? fm.removeItem(at: file)
         let policy = response.value(forHTTPHeaderField: "Cache-Control")?.lowercased()
-        guard length <= Self.budget, policy?.contains("no-store") != true else { return }
+        guard length <= Self.budget, policy?.contains("no-store") != true else {
+            try? fm.removeItem(at: index)
+            try? fm.removeItem(at: file)
+            return
+        }
         let validators = Validators(etag: response.value(forHTTPHeaderField: "ETag"),
                                     modified: response.value(forHTTPHeaderField: "Last-Modified"))
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        try fm.moveItem(at: temp, to: file)
-        try JSONEncoder().encode(validators).write(to: index, options: .atomic)
+        if fm.fileExists(atPath: file.path) {
+            _ = try fm.replaceItemAt(file, withItemAt: temp, options: .usingNewMetadataOnly)
+        } else {
+            try fm.moveItem(at: temp, to: file)
+        }
+        do {
+            try JSONEncoder().encode(validators).write(to: index, options: .atomic)
+        } catch {
+            try? fm.removeItem(at: index)
+            try? fm.removeItem(at: file)
+            throw error
+        }
+        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         let entries = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
-            .filter { $0.pathExtension == "pdf" }
+            .filter { $0.pathExtension == "pdf" && $0.lastPathComponent != file.lastPathComponent }
             .map { ($0, try $0.resourceValues(forKeys: keys)) }
             .sorted { ($0.1.contentModificationDate ?? .distantPast) > ($1.1.contentModificationDate ?? .distantPast) }
-        var total = 0
+        var total = length
         for (i, entry) in entries.enumerated() {
             total += entry.1.fileSize ?? 0
-            if i >= 16 || total > Self.budget {
+            if i >= 15 || total > Self.budget {
                 try? fm.removeItem(at: entry.0.deletingPathExtension().appendingPathExtension("json"))
                 try? fm.removeItem(at: entry.0)
             }

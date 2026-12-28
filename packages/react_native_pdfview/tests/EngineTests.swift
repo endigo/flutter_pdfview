@@ -164,11 +164,14 @@ private final class ProgressLog: @unchecked Sendable {
 }
 
 func testNetwork(_ url: String) async throws {
+    precondition(sameOrigin(URL(string: "http://Example.org:80")!, URL(string: "http://example.org/path")!))
+    precondition(sameOrigin(URL(string: "https://example.org:443")!, URL(string: "https://EXAMPLE.org")!))
+    precondition(!sameOrigin(URL(string: "http://example.org:443")!, URL(string: "https://example.org")!))
     func network(_ path: String, log: ProgressLog) -> PdfSource {
-        let json = #"{"kind":"http","uri":"\#(url)/\#(path)","headers":{"X-PDF-Test":"reader"},"cache":true}"#
+        let json = #"{"kind":"http","uri":"\#(url)/\#(path)","headers":{"X-PDF-Test":"reader","Authorization":"explicit"},"cache":true}"#
         return PdfSource(json) { _, _, status in log.append(status) }
     }
-    for (path, status) in [("normal", "validated"), ("offline", "offline"), ("private", "downloaded")] {
+    for (path, status) in [("normal", "validated"), ("same", "validated"), ("bounce", "downloaded"), ("offline", "offline"), ("private", "downloaded")] {
         for expected in ["downloaded", status] {
             let log = ProgressLog()
             let doc = try await network(path, log: log).open(password: nil)
@@ -182,6 +185,13 @@ func testNetwork(_ url: String) async throws {
     } catch let failure as PdfFailure {
         precondition(failure.code == "network")
     }
+    _ = try await network("cross", log: ProgressLog()).open(password: nil)
+    do {
+        _ = try await network("cross", log: ProgressLog()).open(password: nil)
+        fatalError("Cross-origin 304 accepted")
+    } catch let failure as PdfFailure {
+        precondition(failure.code == "network")
+    }
     let slow = network("slow", log: ProgressLog())
     try await Task.sleep(nanoseconds: 100_000_000)
     slow.cancel()
@@ -189,5 +199,40 @@ func testNetwork(_ url: String) async throws {
         _ = try await slow.open(password: nil)
         fatalError("Cancelled request opened")
     } catch is CancellationError {}
-    print("Header, revalidation, offline, no-store, HTTP error and cancellation checks passed")
+    let concurrent = NetworkSource(uri: url + "/race", headers: ["X-PDF-Test": "reader"], cache: true)
+    @Sendable func refresh() async throws {
+        _ = try await downloadPDF(concurrent, identity: "race", progress: { _, _, _ in }) { _, _ in 1 }
+    }
+    try await refresh()
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for _ in 0..<24 {
+            group.addTask { for _ in 0..<5 { try await refresh() } }
+        }
+        try await group.waitForAll()
+    }
+    let fm = FileManager.default
+    let folder = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("fpv-downloads")
+    for index in 0..<16 {
+        _ = try await network("entry/\(index)", log: ProgressLog()).open(password: nil)
+    }
+    for file in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where file.pathExtension == "pdf" {
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: file.path)
+    }
+    let newest = ProgressLog()
+    for _ in 0..<2 { _ = try await network("newest", log: newest).open(password: nil) }
+    precondition(newest.last == "validated")
+    let entries = try fm.contentsOfDirectory(atPath: folder.path)
+    precondition(entries.filter { $0.hasSuffix(".pdf") }.count == 16)
+    let cancelled = (0..<200).map { _ in
+        Task.detached {
+            while !Task.isCancelled { await Task.yield() }
+            do {
+                try await refresh()
+                fatalError("Cancelled task opened a PDF")
+            } catch is CancellationError {}
+        }
+    }
+    for task in cancelled { task.cancel() }
+    for task in cancelled { try await task.value }
+    print("Redirect, cache, error, cancellation and 200 pre-cancelled opens passed")
 }
