@@ -53,11 +53,12 @@ internal class DiskCache(private val folder: File, identity: String) {
         } finally {
             temp.delete()
         }
-        var total = 0L
-        folder.listFiles { f -> f.extension == "pdf" }?.sortedByDescending { it.lastModified() }
+        data.setLastModified(System.currentTimeMillis())
+        var total = data.length()
+        folder.listFiles { f -> f.extension == "pdf" && f != data }?.sortedByDescending { it.lastModified() }
             ?.forEachIndexed { i, item ->
                 total += item.length()
-                if (i >= 16 || total > MAX_BYTES) {
+                if (i >= 15 || total > MAX_BYTES) {
                     File(folder, item.nameWithoutExtension + ".properties").delete()
                     item.delete()
                 }

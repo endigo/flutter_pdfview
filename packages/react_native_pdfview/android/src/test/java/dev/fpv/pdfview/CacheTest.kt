@@ -21,6 +21,9 @@ class CacheTest {
             entry("alice").remove()
             assertNull(entry("alice").etag)
             repeat(22) { entry(it.toString()).store(input(), null, null) }
+            dir.listFiles()!!.forEach { it.setLastModified(System.currentTimeMillis() + 60_000) }
+            entry("latest").store(input(), "new", null)
+            assertEquals("contents", entry("latest").read { it.readText() })
             assertEquals(16, dir.listFiles()!!.count { it.extension == "pdf" })
         } finally {
             root.deleteRecursively()

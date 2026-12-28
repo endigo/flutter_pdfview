@@ -1,0 +1,144 @@
+package dev.fpv.pdfview
+
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import okhttp3.Call
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+
+internal fun sameOrigin(a: HttpUrl, b: HttpUrl) =
+    a.scheme == b.scheme && a.host == b.host && a.port == b.port
+
+internal class Transfer(
+    private val folder: () -> File,
+    private val maxBytes: Long,
+    private val progress: (Long, Long, String) -> Unit,
+    private val snapshot: (File, Boolean) -> Int,
+) {
+    @Volatile private var cancelled = false
+    @Volatile private var call: Call? = null
+    @Volatile private var stream: InputStream? = null
+
+    fun cancel() {
+        cancelled = true
+        val active = call
+        val reading = stream
+        if (active != null || reading != null) cancellations.execute {
+            active?.cancel()
+            runCatching { reading?.close() }
+        }
+    }
+
+    private fun cached(cache: DiskCache?, status: String): Int? = cache?.read { file ->
+        check(!cancelled)
+        val result = snapshot(file, false)
+        progress(file.length(), file.length(), status)
+        result
+    }
+
+    fun download(source: SourceSpec): Int {
+        val cache = if (source.options?.optBoolean("cache") == true)
+            DiskCache(File(folder(), "fpv-downloads"), source.encoded) else null
+        val headers = source.options?.optJSONObject("headers")
+        var target = source.name.toHttpUrl()
+        var trusted = true
+        try {
+            repeat(6) {
+                val request = Request.Builder().url(target)
+                if (trusted) {
+                    headers?.keys()?.forEach { key -> request.header(key, headers.getString(key)) }
+                    cache?.etag?.let { request.header("If-None-Match", it) }
+                    cache?.modified?.let { request.header("If-Modified-Since", it) }
+                }
+                val next = client.newCall(request.header("Accept-Encoding", "identity").build())
+                call = next
+                check(!cancelled)
+                next.execute().use { response ->
+                    when (response.code) {
+                        301, 302, 303, 307, 308 -> {
+                            val url = response.header("Location")?.let(target::resolve)
+                                ?: throw PdfFailure("network", "Invalid redirect")
+                            if (target.isHttps && !url.isHttps) throw PdfFailure("network", "Unsafe redirect")
+                            trusted = trusted && sameOrigin(target, url)
+                            target = url
+                        }
+                        304 -> {
+                            if (!trusted) throw PdfFailure("network", "Cross-origin validation")
+                            return cached(cache, "validated") ?: throw PdfFailure("network", "Missing cached PDF")
+                        }
+                        200 -> {
+                            val body = response.body ?: throw PdfFailure("network", "Missing PDF")
+                            val noStore = response.cacheControl.noStore
+                            if (noStore) cache?.remove()
+                            return copy(body.byteStream(), response, if (noStore) null else cache)
+                        }
+                        else -> throw PdfFailure("network", "HTTP ${response.code}")
+                    }
+                }
+            }
+            throw PdfFailure("network", "Too many redirects")
+        } catch (_: IOException) {
+            return cached(cache, "offline") ?: throw PdfFailure("network", "Could not download PDF")
+        } finally {
+            call = null
+        }
+    }
+
+    fun copy(input: InputStream, response: Response? = null, cache: DiskCache? = null): Int = input.use {
+        val total = response?.body?.contentLength() ?: -1
+        if (total > maxBytes) checked(-6)
+        val file = File.createTempFile("pdf-", ".tmp", folder())
+        stream = input
+        try {
+            var length = 0L
+            var lastUpdate = 0L
+            file.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (!cancelled) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    length += n
+                    if (length > maxBytes) checked(-6)
+                    output.write(buffer, 0, n)
+                    val now = System.nanoTime()
+                    if (response != null && now - lastUpdate > 80_000_000) {
+                        progress(length, total, "downloading")
+                        lastUpdate = now
+                    }
+                }
+            }
+            check(!cancelled)
+            if (total >= 0 && length != total) throw IOException("Incomplete PDF")
+            val result = snapshot(file, cache == null)
+            if (response != null) {
+                if (!cancelled) runCatching {
+                    cache?.store(file, response.header("ETag"), response.header("Last-Modified"))
+                }
+                progress(length, length, "downloaded")
+            }
+            result
+        } finally {
+            stream = null
+            file.delete()
+        }
+    }
+
+    private companion object {
+        val cancellations = Executors.newSingleThreadExecutor()
+        val client by lazy {
+            OkHttpClient.Builder()
+                .cookieJar(CookieJar.NO_COOKIES)
+                .followRedirects(false)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build()
+        }
+    }
+}

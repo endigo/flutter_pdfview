@@ -8,9 +8,10 @@ import com.facebook.react.module.annotations.ReactModule
 internal class PdfTextModule(context: ReactApplicationContext) : NativePdfTextSpec(context) {
     override fun read(source: String, page: Double, password: String, hasPassword: Boolean,
                       operation: String, width: Double, promise: Promise) {
-        ioWorkers.execute {
+        val sourceFile = PdfSource(reactApplicationContext, source)
+        sourceFile.execute {
             try {
-                val result = PdfSource(reactApplicationContext, source).use { input ->
+                val result = sourceFile.use { input ->
                     input.open(if (hasPassword) password else null).use { it.query(operation, page.toInt(), width.toInt()) }
                 }
                 promise.resolve(result)

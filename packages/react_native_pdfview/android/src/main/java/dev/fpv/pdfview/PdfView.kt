@@ -136,7 +136,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     private fun open(next: PdfSource, secret: String?) {
         clear()
         val ticket = generation
-        ioWorkers.execute {
+        next.execute {
             val result = runCatching { next.open(secret) }
             main.post {
                 if (ticket != generation) {

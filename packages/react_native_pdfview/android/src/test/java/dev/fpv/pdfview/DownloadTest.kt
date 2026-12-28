@@ -1,0 +1,149 @@
+package dev.fpv.pdfview
+
+import java.net.CookieHandler
+import java.net.CookieManager
+import java.net.HttpCookie
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+
+class DownloadTest {
+    private val root = Files.createTempDirectory("download").toFile()
+    private val statuses = CopyOnWriteArrayList<String>()
+    private val origin = MockWebServer().apply { start() }
+    private val other = MockWebServer().apply { start() }
+    private val url = origin.url("/book")
+
+    private fun document() = MockResponse().setBody("pdf").setHeader("ETag", "\"edition\"")
+        .setHeader("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")
+    private fun redirect(to: Any) = MockResponse().setResponseCode(302).setHeader("Location", to)
+    private fun source(token: String = "A") = SourceSpec(
+        """{"kind":"http","uri":"$url","headers":{"Authorization":"$token","X-Test":"yes"},"cache":true}"""
+    )
+    private fun transfer() = Transfer({ root }, 1024, { _, _, status -> statuses.add(status) }) { file, _ ->
+        assertEquals("pdf", file.readText())
+        1
+    }
+
+    @After fun tearDown() {
+        origin.shutdown()
+        other.shutdown()
+        root.deleteRecursively()
+    }
+
+    @Test fun redirectsCannotValidateOrRecoverCredentials() {
+        origin.enqueue(document())
+        transfer().download(source())
+        origin.takeRequest()
+        origin.enqueue(redirect(other.url("/return")))
+        other.enqueue(redirect(url))
+        origin.enqueue(MockResponse().setResponseCode(304))
+        assertEquals("network", assertThrows(PdfFailure::class.java) { transfer().download(source()) }.code)
+        assertEquals("\"edition\"", origin.takeRequest().getHeader("If-None-Match"))
+        assertFalse("validated" in statuses)
+        for (request in listOf(other.takeRequest(), origin.takeRequest())) {
+            for (name in listOf("If-None-Match", "If-Modified-Since", "Authorization", "X-Test")) {
+                assertNull(name, request.getHeader(name))
+            }
+        }
+        origin.enqueue(redirect(other.url("/304")))
+        other.enqueue(MockResponse().setResponseCode(304))
+        assertThrows(PdfFailure::class.java) { transfer().download(source()) }
+    }
+
+    @Test fun sameOriginKeepsHeadersAndUsersHaveSeparateEntries() {
+        origin.enqueue(document())
+        transfer().download(source())
+        origin.takeRequest()
+        origin.enqueue(redirect("/final"))
+        origin.enqueue(MockResponse().setResponseCode(304))
+        transfer().download(source())
+        assertEquals("validated", statuses.last())
+        origin.takeRequest()
+        val final = origin.takeRequest()
+        assertEquals("A", final.getHeader("Authorization"))
+        assertNotNull(final.getHeader("If-Modified-Since"))
+        origin.enqueue(document())
+        transfer().download(source("B"))
+        assertNull(origin.takeRequest().getHeader("If-None-Match"))
+        assertEquals("downloaded", statuses.last())
+        assertTrue(sameOrigin("https://Example.org:443".toHttpUrl(), "https://example.org/doc".toHttpUrl()))
+        assertTrue(sameOrigin("http://Example.org:80".toHttpUrl(), "http://example.org".toHttpUrl()))
+        assertFalse(sameOrigin("http://example.org:443".toHttpUrl(), "https://example.org".toHttpUrl()))
+    }
+
+    @Test fun noStoreOnAnyLineRemovesAnOlderEntry() {
+        origin.enqueue(document())
+        transfer().download(source())
+        assertTrue(root.walk().any { it.extension == "pdf" })
+        origin.enqueue(document().addHeader("Cache-Control", "no-store").addHeader("Cache-Control", "private"))
+        transfer().download(source())
+        assertFalse(root.walk().any { it.extension == "pdf" })
+    }
+
+    @Test fun noAmbientCookiesOnEitherOrigin() {
+        val previous = CookieHandler.getDefault()
+        try {
+            val manager = CookieManager()
+            manager.cookieStore.add(url.toUri(), HttpCookie("session", "ambient").apply {
+                version = 0
+                domain = url.host
+                path = "/"
+            })
+            CookieHandler.setDefault(manager)
+            assertTrue(manager.get(url.toUri(), emptyMap())["Cookie"]!!.isNotEmpty())
+            origin.enqueue(redirect(other.url("/book")))
+            other.enqueue(document())
+            transfer().download(source())
+            assertNull(origin.takeRequest().getHeader("Cookie"))
+            assertNull(other.takeRequest().getHeader("Cookie"))
+        } finally {
+            CookieHandler.setDefault(previous)
+        }
+    }
+
+    @Test fun onlyTransportFailuresMayUseOfflineCopies() {
+        origin.enqueue(document())
+        transfer().download(source())
+        origin.enqueue(MockResponse().setResponseCode(403))
+        assertThrows(PdfFailure::class.java) { transfer().download(source()) }
+        origin.shutdown()
+        transfer().download(source())
+        assertEquals("offline", statuses.last())
+    }
+
+    @Test fun aBlockedTransferDoesNotOccupyTheLocalWorkers() {
+        origin.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val transfer = transfer()
+        val finished = CountDownLatch(1)
+        val local = CountDownLatch(2)
+        val slow = source()
+        executeSource(lazyOf(Result.success(slow))) {
+            runCatching { transfer.download(slow) }
+            finished.countDown()
+        }
+        assertNotNull(origin.takeRequest(5, TimeUnit.SECONDS))
+        val release = CountDownLatch(1)
+        try {
+            repeat(2) {
+                ioWorkers.execute {
+                    local.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+            }
+            assertTrue(local.await(2, TimeUnit.SECONDS))
+            transfer.cancel()
+            assertTrue(finished.await(2, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
+    }
+}

@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
-internal class SourceSpec(encoded: String) {
+internal class SourceSpec(val encoded: String) {
     private val data = JSONObject(encoded)
     val name = data.getString("uri")
     val protocol = scheme.find(name)?.value?.dropLast(1)?.lowercase()
