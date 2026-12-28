@@ -15,9 +15,9 @@ Pod::Spec.new do |s|
     'SWIFT_INCLUDE_PATHS' => '"$(PODS_TARGET_SRCROOT)/ios/EngineABI"',
     'ENABLE_USER_SCRIPT_SANDBOXING' => 'NO'
   }
+  s.resource_bundles = { 'RNPdfViewPrivacy' => 'ios/PrivacyInfo.xcprivacy' }
   if ENV['PDFVIEW_BUILD_FROM_SOURCE'] == '1'
     s.libraries = 'flutter_pdfview_engine'
-    s.resource_bundles = { 'RNPdfViewPrivacy' => 'ios/PrivacyInfo.xcprivacy' }
     s.script_phase = {
       :name => 'Build PDF engine',
       :script => 'bash "$PODS_TARGET_SRCROOT/ios/build-engine.sh"',
@@ -28,7 +28,19 @@ Pod::Spec.new do |s|
   else
     script = File.join(__dir__, 'ios/framework.cjs')
     raise 'Failed to prepare FpvEngine' unless system('node', script)
-    s.vendored_frameworks = 'ios/Engine/FpvEngine.xcframework'
+    require 'digest'
+    framework = 'ios/Engine/FpvEngine.xcframework'
+    s.vendored_frameworks = framework
+    checks = %w[ios-arm64 ios-arm64_x86_64-simulator].map do |slice|
+      binary = "#{framework}/#{slice}/FpvEngine.framework/FpvEngine"
+      "#{Digest::SHA256.file(File.join(__dir__, binary)).hexdigest}  #{binary}"
+    end
+    s.script_phase = {
+      :name => 'Verify PDF engine slices',
+      :execution_position => :before_compile,
+      :always_out_of_date => '1',
+      :script => "set -e\ncd \"$PODS_TARGET_SRCROOT\"\n/usr/bin/shasum -a 256 -c <<'EOF'\n#{checks.join("\n")}\nEOF"
+    }
   end
   install_modules_dependencies(s)
 end

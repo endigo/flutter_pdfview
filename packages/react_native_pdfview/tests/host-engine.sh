@@ -8,6 +8,6 @@ mkdir -p "$dir"
 arch=$(uname -m)
 if [[ "$arch" == arm64 ]]; then arch=aarch64; fi
 lib="$dir/libflutter_pdfview_engine.dylib"
-node engine/fetch.cjs "$arch-apple-darwin" "$dir" "$lib"
+node engine/fetch.cjs "$arch-apple-darwin" "$lib"
 install_name_tool -id "$lib" "$lib"
 codesign --force -s - "$lib"

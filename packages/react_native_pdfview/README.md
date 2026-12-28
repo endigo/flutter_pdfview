@@ -10,6 +10,8 @@ The app build needs Node, curl, and the platform tools. Android requires API 24 
 
 Gradle and CocoaPods download the [engine 0.5.0 release](https://github.com/endigo/flutter_pdfview/releases/tag/flutter_pdfview_rust-engine-v0.5.0) and verify SHA-256 against `engine/prebuilt.json`. The included header and manifest allow a packed install outside the Flutter checkout. Gradle compiles a small JNI adapter. Pod installation assembles the device arm64 and simulator arm64/x86_64 frameworks, sets their install names and adds the privacy manifest. CocoaPods embeds the correct framework and signs it as part of a signed app build.
 
+Both platforms share a versioned download cache under `~/.cache/react-native-pdfview`. Set `PDFVIEW_CACHE_DIR` to change its root. After warming it once for the requested targets, use Gradle `--offline` or `PDFVIEW_OFFLINE=1` for the engine. npm, Gradle and CocoaPods also need their own dependencies available offline. Set `reactNativeArchitectures` to the Android ABIs your app needs, for example `arm64-v8a`. With AGP 9 the library follows the app's `android.builtInKotlin` setting.
+
 For a local source build set `PDFVIEW_BUILD_FROM_SOURCE=1` before Gradle or pod installation. By default this uses the adjacent `../flutter_pdfview_rust/rust` crate. Set `PDFVIEW_RUST_DIR` to its absolute path for an external checkout, also passing the path as an Xcode build setting for iOS. Install the matching Rust targets for all three Android architectures or the requested Apple architectures. Reinstall pods when switching modes. The released binaries use ABI 5.
 
 ## Reader
@@ -59,7 +61,7 @@ Pages start at **0**. Coordinates are PDF points measured from the top left of t
 | Memory | `source={bytes}` for a Uint8Array, `source={{bytes}}`, `source={{base64}}` or a PDF base64 data URI |
 | HTTP(S) GET | `source={{uri, headers: {Authorization: token}, cache: true}}` |
 
-Put assets in Android's `src/main/assets` and Xcode's Copy Bundle Resources. The host needs read permission for content URIs. Prefer a file to large byte arrays because bytes cross the React Native boundary as base64. HTTP depends on the host's transport policy.
+Put assets in Android's `src/main/assets` and Xcode's Copy Bundle Resources. The host needs read permission for content URIs. Prefer a file to large byte arrays because bytes cross the React Native boundary as base64. HTTP depends on the host's transport policy. For HTTP(S) sources on Android add `<uses-permission android:name="android.permission.INTERNET" />` inside the app manifest's `<manifest>` element. Local sources need no internet permission.
 
 The disk cache is opt-in. A digest of the URL and canonical request headers partitions entries. ETag and Last-Modified validators are sent on subsequent opens. A 304 reuses the file, a 200 replaces it, and a transport failure can use a previous copy. HTTP failures such as 401 and 403 surface as errors. Responses marked `no-store` are excluded. Up to 16 downloads and 128 MiB are kept in the app cache, which the OS may purge. Cached PDFs are ordinary files. Leave caching off for documents that must not persist or be available offline.
 
