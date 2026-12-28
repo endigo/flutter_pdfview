@@ -38,6 +38,9 @@ static NSString *stringFromUTF8(const std::string &value) {
                 events->onPdfResult({(int)request, value.UTF8String, code.UTF8String, message.UTF8String});
             }
         };
+        _reader.onSelect = ^(NSString *action, NSInteger page, double x, double y) {
+            if (auto events = [weakSelf pdfEvents]) events->onPdfSelect({action.UTF8String, (int)page, x, y});
+        };
         _reader.onProgress = ^(double loaded, double total, NSString *status) {
             if (auto events = [weakSelf pdfEvents]) events->onPdfProgress({loaded, total, status.UTF8String});
         };
@@ -58,6 +61,10 @@ static NSString *stringFromUTF8(const std::string &value) {
 }
 
 - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps {
+    const auto &before = static_cast<const RNEnginePdfViewProps &>(*_props);
+    const auto &next = static_cast<const RNEnginePdfViewProps &>(*props);
+    NSString *highlights = before.highlights == next.highlights ? nil : stringFromUTF8(next.highlights);
+    NSString *handles = before.handles == next.handles ? nil : stringFromUTF8(next.handles);
     [super updateProps:props oldProps:oldProps];
     const auto &pdf = static_cast<const RNEnginePdfViewProps &>(*props);
     [_reader configure:stringFromUTF8(pdf.source)
@@ -71,12 +78,14 @@ static NSString *stringFromUTF8(const std::string &value) {
                    rtl:pdf.rtl
                    fit:stringFromUTF8(pdf.fitPolicy)
              doubleTap:!pdf.disableDoubleTapZoom];
+    [_reader setHighlights:highlights active:pdf.activeMatch handles:handles enabled:!pdf.disableSelection];
 }
 
 - (void)handleCommand:(const NSString *)name args:(const NSArray *)args {
     RCTRNEnginePdfViewHandleCommand(self, name, args);
 }
 
+- (void)copyText:(NSString *)text { UIPasteboard.generalPasteboard.string = text; }
 - (void)query:(NSInteger)requestId operation:(NSString *)operation page:(NSInteger)page width:(NSInteger)width {
     [_reader query:requestId operation:operation page:page width:width];
 }

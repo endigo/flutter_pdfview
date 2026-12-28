@@ -1,5 +1,7 @@
 package dev.fpv.pdfview
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +29,9 @@ private class PdfEvent(
 }
 
 internal class PdfView(private val react: ThemedReactContext) : View(react) {
+    val marks = TextMarks(resources.displayMetrics.density)
+    var selectionEnabled = true
+    private var dragging: String? = null
     var options = LayoutOptions()
     var doubleTap = true
     private var dragPage = 0
@@ -145,6 +150,8 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
 
     private fun clear() {
         generation++
+        dragging = null
+        marks.clear()
         touching = false
         pinching = false
         stopMotion()
@@ -278,7 +285,23 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         canvas.save()
         canvas.clipRect(0, 0, width, height)
         renderer.draw(canvas, frames, isMoving)
+        marks.draw(canvas, frames, width, height)
         canvas.restore()
+    }
+
+    fun copyText(text: String) {
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("PDF", text))
+    }
+
+    private fun selection(action: String, x: Float, y: Float) {
+        val hit = viewport?.hit(x.toDouble(), y.toDouble())
+        if (action != "copy" && hit == null) return
+        emit("Select") {
+            putString("action", action)
+            putInt("page", hit?.page ?: 0)
+            putDouble("x", hit?.x ?: 0.0)
+            putDouble("y", hit?.y ?: 0.0)
+        }
     }
 
     private fun snap(velocity: Double) {
@@ -293,6 +316,10 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
+
+        override fun onLongPress(e: MotionEvent) {
+            if (selectionEnabled && !pinching && lastPinch < e.downTime) selection("word", e.x, e.y)
+        }
 
         override fun onFling(start: MotionEvent?, e: MotionEvent, vx: Float, vy: Float): Boolean {
             val view = viewport ?: return false
@@ -328,7 +355,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             }
             return true
         }
-    }).apply { setIsLongpressEnabled(false) }
+    })
 
     private fun track(event: MotionEvent) {
         val view = viewport ?: return
@@ -356,6 +383,24 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            dragging = if (selectionEnabled) marks.hit(event.x, event.y) else null
+        }
+        dragging?.let { action ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    stopMotion()
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> if (action != "copy") selection(action, event.x, event.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (action == "copy" && event.actionMasked == MotionEvent.ACTION_UP &&
+                        marks.hit(event.x, event.y) == "copy") selection(action, event.x, event.y)
+                    dragging = null
+                }
+            }
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 stopMotion()

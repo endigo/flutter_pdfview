@@ -12,6 +12,16 @@ internal class PdfViewManager : SimpleViewManager<PdfView>(), RNEnginePdfViewMan
     override fun getName() = "RNEnginePdfView"
     override fun createViewInstance(context: ThemedReactContext) = PdfView(context)
 
+    @ReactProp(name = "highlights")
+    override fun setHighlights(view: PdfView, value: String?) { view.marks.highlight(value); view.invalidate() }
+    @ReactProp(name = "activeMatch")
+    override fun setActiveMatch(view: PdfView, value: Int) { view.marks.active = value; view.invalidate() }
+    @ReactProp(name = "handles")
+    override fun setHandles(view: PdfView, value: String?) { view.marks.select(value); view.invalidate() }
+    @ReactProp(name = "disableSelection")
+    override fun setDisableSelection(view: PdfView, value: Boolean) { view.selectionEnabled = !value }
+    override fun copyText(view: PdfView, text: String?) = view.copyText(text.orEmpty())
+
     @ReactProp(name = "horizontal")
     override fun setHorizontal(view: PdfView, value: Boolean) { view.options = view.options.copy(horizontal = value) }
     @ReactProp(name = "enablePaging")
@@ -56,7 +66,7 @@ internal class PdfViewManager : SimpleViewManager<PdfView>(), RNEnginePdfViewMan
 
     override fun getExportedCustomDirectEventTypeConstants(): MutableMap<String, Any> {
         val events = super.getExportedCustomDirectEventTypeConstants() ?: mutableMapOf()
-        for (event in listOf("PdfLoad", "PdfPageChanged", "PdfError", "PdfTap", "PdfResult", "PdfProgress")) {
+        for (event in listOf("PdfLoad", "PdfPageChanged", "PdfError", "PdfTap", "PdfResult", "PdfProgress", "PdfSelect")) {
             events["top$event"] = mapOf("registrationName" to "on$event")
         }
         return events

@@ -1,6 +1,8 @@
 import React, {forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Linking, type ColorValue, type ViewProps} from 'react-native';
 import NativePdfView, {Commands} from './RNEnginePdfViewNativeComponent';
+import {useText, type TextMethods, type TextProps} from './useText';
+import type {PdfTextPage} from './text';
 import {encodeSource, type PdfSource} from './source';
 import NativePdfText from './NativePdfText';
 import {
@@ -10,6 +12,7 @@ import {
 
 export type {PdfDestination, PdfError, PdfLink, PdfOutline, PdfPoint, PdfRect} from './reader';
 
+export type {PdfSelection, PdfSearchOptions, PdfSearchResult, PdfTextPage} from './text';
 export type {PdfSource} from './source';
 export type PdfProgress = {
   loaded: number;
@@ -17,7 +20,7 @@ export type PdfProgress = {
   status: 'downloading' | 'downloaded' | 'validated' | 'offline';
 };
 
-export interface PdfViewProps extends ViewProps {
+export interface PdfViewProps extends ViewProps, TextProps {
   source: PdfSource;
   onLoadProgress?: (event: PdfProgress) => void;
   onPasswordRequired?: (event: {incorrect: boolean}) => void;
@@ -40,7 +43,7 @@ export interface PdfViewProps extends ViewProps {
   onPressLink?: (link: PdfDestination) => boolean | void | Promise<boolean | void>;
 }
 
-export interface PdfViewRef {
+export interface PdfViewRef extends TextMethods {
   unlock(password: string): void;
   setPage(page: number): void;
   setZoom(zoom: number): void;
@@ -52,6 +55,7 @@ export interface PdfViewRef {
 
 export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
   {source, initialPage = 0, page, password, backgroundColor, style, onLoad, onPageChanged, onError,
+    enableSelection = true, enableCopy = true, onTextSelectionChanged, onSearchResultChanged,
     onTap, onLoadProgress, onPasswordRequired, onPressLink, enableDoubleTapZoom = true, ...props},
   ref,
 ) {
@@ -71,6 +75,17 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
     });
   }, [requests]);
 
+  const text = useText({
+    enableSelection, enableCopy, onTextSelectionChanged, onSearchResultChanged, onError,
+    load: index => query<PdfTextPage>('text', index),
+    show: point => {
+      if (view.current) Commands.goToPoint(view.current, point.page, point.x, point.y);
+    },
+    copy: value => {
+      if (view.current) Commands.copyText(view.current, value);
+    },
+  }, encoded, secret);
+
   const followLink = useCallback(async (link: PdfDestination) => {
     const version = requests.version;
     if (await onPressLink?.(link) === false || version !== requests.version || !view.current) return;
@@ -87,6 +102,7 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
   }, [onPressLink, requests]);
 
   useImperativeHandle(ref, () => ({
+    ...text.methods,
     unlock(value) {
       if (value === secret) onPasswordRequired?.({incorrect: true});
       else setRetry({document: encoded, original: password, password: value});
@@ -103,9 +119,10 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
     getOutline: () => query<PdfOutline[]>('outline'),
     getPageLinks: index => query<PdfLink[]>('links', index),
     followLink,
-  }), [followLink, query, encoded, password, secret, onPasswordRequired]);
+  }), [text.methods, followLink, query, encoded, password, secret, onPasswordRequired]);
 
   async function tap(point: PdfPoint) {
+    text.methods.clearSelection();
     onTap?.(point);
     try {
       const link = linkAt(await query<PdfLink[]>('links', point.page), point);
@@ -121,12 +138,17 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
       {...props}
       ref={view}
       source={encoded}
+      disableSelection={!enableSelection}
+      highlights={text.highlights}
+      activeMatch={text.current}
+      handles={text.handles}
+      onPdfSelect={e => void text.gesture(e.nativeEvent)}
       requestedPage={page ?? initialPage}
       disableDoubleTapZoom={!enableDoubleTapZoom}
       password={secret ?? ''}
       hasPassword={secret != null}
       style={[{backgroundColor: '#e5e7eb'}, style, backgroundColor != null && {backgroundColor}]}
-      onPdfLoad={e => onLoad?.(e.nativeEvent)}
+      onPdfLoad={e => {text.count.current = e.nativeEvent.pageCount; onLoad?.(e.nativeEvent);}}
       onPdfPageChanged={e => onPageChanged?.(e.nativeEvent)}
       onPdfProgress={({nativeEvent: e}) => onLoadProgress?.({
         loaded: e.loaded, total: e.total < 0 ? null : e.total, status: e.status as PdfProgress['status'],

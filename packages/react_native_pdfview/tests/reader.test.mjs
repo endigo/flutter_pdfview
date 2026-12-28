@@ -43,3 +43,59 @@ test('headers are canonical for cache keys and credentials partition the cache',
   assert.notEqual(a, encodeSource({uri, cache: true, headers: {Z: 'z', Authorization: 'b'}}));
   assert.equal(encodeSource({uri: 'content://files/1'}), 'content://files/1');
 });
+
+import {advance, findMatches, selectAt} from '../src/text.ts';
+
+function page(text) {
+  let line = 0;
+  const boxes = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\n') { line++; boxes.push(0, 0, 0, 0); }
+    else boxes.push(i * 8, line * 15, i * 8 + 8, line * 15 + 12);
+  }
+  return {text, boxes};
+}
+
+test('full folds, ligatures and multiline matches keep original UTF-16 offsets', async () => {
+  const pages = ['📕 Straße\n   ﬃnal', 'STRASSE final', 'Straße ﬃnal'];
+  const find = (q, caseSensitive = false) => findMatches(pages.length, q, {caseSensitive},
+    async i => page(pages[i]), () => {});
+  const result = await find('strasse ffinal');
+  assert.equal(result.matches.length, 2);
+  const first = result.matches[0];
+  assert.equal(first.start, 3);
+  assert.equal(first.text, 'Straße\n   ﬃnal');
+  assert.equal(first.rects.length, 2);
+  assert.equal(advance(result, -1).current, 1);
+  assert.equal(advance(advance(result, 1), 1).current, 0);
+  assert.equal((await find('strasse', true)).current, -1);
+  assert.equal((await find('')).matches.length, 0);
+  assert.equal((await find('s')).matches.filter(m => m.text === 'ß').length, 2);
+});
+
+test('selection ignores empty paper, expands words and drags either handle', () => {
+  const data = page('Alpha Beta\nGamma');
+  const at = (x, y = 6) => ({page: 4, x, y});
+  assert.equal(selectAt(data, at(25, 200), 'word'), undefined);
+  const word = selectAt(data, at(60), 'word');
+  assert.equal(word.text, 'Beta');
+  assert.deepEqual(word.rects, [[48, 0, 80, 12]]);
+  const earlier = selectAt(data, at(4), 'start', word);
+  assert.equal(earlier.text, 'Alpha Beta');
+  const later = selectAt(data, at(128, 24), 'end', earlier);
+  assert.equal(later.text, data.text);
+  assert.equal(later.rects.length, 2);
+  const emoji = selectAt(page('A 📕'), at(19), 'word');
+  assert.equal(emoji.text, '📕');
+});
+
+test('replaced searches stop before fetching another page', async () => {
+  let cancelled = false;
+  let reads = 0;
+  await assert.rejects(findMatches(100, 'a', {}, async () => {
+    reads++;
+    cancelled = true;
+    return page('a');
+  }, () => { if (cancelled) throw new Error('cancelled'); }), /cancelled/);
+  assert.equal(reads, 1);
+});

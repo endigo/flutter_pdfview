@@ -128,7 +128,8 @@ internal class Viewport(
         val target = page.coerceIn(pages.indices)
         val f = frame(target)
         val left = x + f.left + (point?.let { it.x * f.scale - width / 2 } ?: ((f.width - width) / 2))
-        val top = y + f.top + (point?.y ?: 0.0) * f.scale
+        val targetY = ((point?.y ?: 0.0) * f.scale - height / 4).coerceIn(0.0, max(0.0, f.height - height))
+        val top = y + f.top + targetY
         if (horizontal) move(rest(target, if (point == null) x + f.left else left), top)
         else move(left, if (options.paging) rest(target, top) else top)
         pinned = target

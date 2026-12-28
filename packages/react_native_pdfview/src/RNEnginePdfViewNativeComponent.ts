@@ -12,6 +12,16 @@ type Tap = Readonly<{
 
 export interface NativeProps extends ViewProps {
   source: string;
+  highlights?: string;
+  handles?: string;
+  activeMatch?: CodegenTypes.WithDefault<CodegenTypes.Int32, -1>;
+  disableSelection?: boolean;
+  onPdfSelect?: CodegenTypes.DirectEventHandler<Readonly<{
+    action: string;
+    page: CodegenTypes.Int32;
+    x: CodegenTypes.Double;
+    y: CodegenTypes.Double;
+  }>>;
   horizontal?: boolean;
   enablePaging?: boolean;
   rtl?: boolean;
@@ -41,6 +51,7 @@ export interface NativeProps extends ViewProps {
 }
 
 interface NativeCommands {
+  copyText: (viewRef: React.ElementRef<HostComponent<NativeProps>>, text: string) => void;
   query: (
     viewRef: React.ElementRef<HostComponent<NativeProps>>,
     requestId: CodegenTypes.Int32,
@@ -65,7 +76,7 @@ interface NativeCommands {
 }
 
 export const Commands = codegenNativeCommands<NativeCommands>({
-  supportedCommands: ['setPage', 'setZoom', 'query', 'goToPoint'],
+  supportedCommands: ['setPage', 'setZoom', 'query', 'goToPoint', 'copyText'],
 });
 
 export default codegenNativeComponent<NativeProps>(

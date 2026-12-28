@@ -35,6 +35,9 @@ const documents: Demo[] = [
   ...(Platform.OS === 'android' ? [{tab: 'Content', title: 'Content URI', source: 'content://dev.fpvtest.rnpdf.documents/samples/demo-text.pdf'}] : []),
   {tab: 'Cache', title: 'Network and cache', source: {cache: true, headers: {Accept: 'application/pdf'},
     uri: 'https://raw.githubusercontent.com/endigo/flutter_pdfview/d9fbdfb7b566efcf27ebe71900d79df99acec905/packages/flutter_pdfview/example/assets/demo.pdf'}},
+  {tab: 'Search', title: 'Find in document', source: {asset: 'demo-text.pdf'}},
+  {tab: 'Selection', title: 'Select and copy', source: {asset: 'demo-text.pdf'}, hint: 'Hold a word, drag a handle, then tap Copy.'},
+  {tab: 'Positions', title: 'Text positions', source: {asset: 'demo-text.pdf'}},
   {tab: 'Stress', title: 'Open and close', source: outlineSource},
 ];
 
@@ -72,6 +75,9 @@ function Reader({document}: {document: (typeof documents)[number]}) {
   const [outline, setOutline] = useState<PdfOutline[]>([]);
   const [fit, setFit] = useState<PdfViewProps['fitPolicy']>('width');
   const [gap, setGap] = useState(12);
+  const [query, setQuery] = useState('searchable');
+  const [matches, setMatches] = useState('');
+  const [copy, setCopy] = useState(true);
   const [reading, setReading] = useState(false);
 
   async function showText() {
@@ -92,6 +98,23 @@ function Reader({document}: {document: (typeof documents)[number]}) {
         <Text numberOfLines={1} style={s.title}>{document.title}</Text>
         <Text testID="count" style={s.count}>{count ? `${page + 1} / ${count}` : '…'}</Text>
       </View>
+      {document.tab === 'Search' && (
+        <View style={s.actions}>
+          <TextInput testID="query" style={s.search} value={query} onChangeText={setQuery}
+            onSubmitEditing={() => void view.current?.searchText(query).catch(e => setTap(e.message))} />
+          <Button label="Find" press={() => void view.current?.searchText(query).catch(e => setTap(e.message))} />
+          <Button label="‹" press={() => view.current?.previousMatch()} />
+          <Button label="›" press={() => view.current?.nextMatch()} />
+          <Text testID="matches" style={s.count}>{matches}</Text>
+        </View>
+      )}
+      {document.tab === 'Selection' && (
+        <View style={s.actions}>
+          <Button label={copy ? 'Disable copy' : 'Enable copy'} press={() => setCopy(!copy)} />
+          <Button label="Clear" press={() => view.current?.clearSelection()} />
+          <TextInput testID="paste" style={s.search} placeholder="Paste here" />
+        </View>
+      )}
       <View style={s.paper}>
         <PdfView
           testID="pdf"
@@ -105,6 +128,9 @@ function Reader({document}: {document: (typeof documents)[number]}) {
           maxZoom={6}
           backgroundColor="#d8deda"
           {...document.options}
+          enableCopy={copy}
+          onTextSelectionChanged={selection => setTap(selection?.text ?? '')}
+          onSearchResultChanged={e => setMatches(e.matches.length ? `${e.current + 1} of ${e.matches.length}` : 'No matches')}
           onLoadProgress={e => setProgress(`${e.status} · ${e.loaded.toLocaleString()} bytes`)}
           onPasswordRequired={e => setLocked(e.incorrect ? 'Incorrect password. Try again.' : 'Enter the document password')}
           onPressLink={link => {
@@ -126,7 +152,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
         />
         {!!locked && (
           <View style={s.failure}>
-            <Text style={s.title}>{locked}</Text>
+            <Text style={s.menuTitle}>{locked}</Text>
             <Text style={s.hint}>The sample password is hunter2</Text>
             <TextInput style={s.field} testID="password" secureTextEntry placeholder="Password"
               value={password} onChangeText={setPassword} onSubmitEditing={() => view.current?.unlock(password)} />
@@ -164,6 +190,15 @@ function Reader({document}: {document: (typeof documents)[number]}) {
       <Text testID="hint" style={s.hint} numberOfLines={1}>
         {tap || progress || document.hint || 'Tap for coordinates  ·  Double tap to zoom'}
       </Text>
+      {document.tab === 'Positions' && (
+        <Button label="Show boxes" press={async () => {
+          const result = await view.current?.getPageText(page);
+          if (!result) return;
+          const lines = result.text.split('').slice(0, 12).map((c, i) =>
+            c + '    ' + result.boxes.slice(4 * i, 4 * i + 4).map(n => n.toFixed(1)).join(', '));
+          Alert.alert('Left, top, right, bottom (pt)', lines.join('\n'));
+        }} />
+      )}
       {document.tab === 'Cache' && (
         <Button label="Check server" press={() => {setError(''); setCount(0); setProgress('Checking…'); setAttempt(attempt + 1);}} />
       )}
@@ -249,6 +284,8 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  search: {flex: 1, minWidth: 65, marginHorizontal: 12, borderRadius: 8, backgroundColor: '#e7ece7',
+    padding: 9, fontSize: 15, color: '#182e25'},
   field: {fontSize: 17, color: '#182e25', borderWidth: 1, borderColor: '#bdd0c5',
     borderRadius: 8, padding: 12, width: '85%', marginTop: 20},
   list: {padding: 20},

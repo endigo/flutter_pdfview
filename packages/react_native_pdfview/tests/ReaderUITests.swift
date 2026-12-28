@@ -169,6 +169,52 @@ final class ReaderUITests: XCTestCase {
         capture("Cache")
     }
 
+    func testText() {
+        demo("Search")
+        count("1 / 3")
+        action("Find")
+        wait("matches", "label == %@", "1 of 3")
+        capture("Search")
+        action("›")
+        count("3 / 3")
+        wait("matches", "label == %@", "2 of 3")
+        capture("Next")
+        action("‹")
+        count("1 / 3")
+        capture("Previous")
+        demo("Positions")
+        count("1 / 3")
+        action("Show boxes")
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        capture("Positions")
+        app.alerts.buttons.firstMatch.tap()
+    }
+
+    func testSelect() {
+        demo("Selection")
+        count("1 / 3")
+        point(90, 62).press(forDuration: 0.8)
+        hint("Alpha")
+        capture("Selection")
+        let end = element("Selection end")
+        XCTAssertTrue(end.waitForExistence(timeout: 5))
+        end.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: point(282, 66))
+        hint("searchable")
+        capture("Handles")
+        element("pdf-copy").tap()
+        let paste = element("paste")
+        paste.tap()
+        paste.press(forDuration: 1)
+        let item = app.menuItems["Paste"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        item.tap()
+        XCTAssertTrue((paste.value as? String)?.contains("searchable") == true, app.debugDescription)
+        capture("Copied")
+        action("Disable copy")
+        XCTAssertFalse(element("pdf-copy").exists)
+        capture("NoCopy")
+    }
+
     func testCycles() {
         demo("Stress")
         capture("Running")

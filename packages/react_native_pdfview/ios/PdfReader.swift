@@ -27,6 +27,9 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     private var options = LayoutOptions()
     private var dragPage = 0
     private let double = UITapGestureRecognizer()
+    @objc public var onSelect: ((String, Int, Double, Double) -> Void)?
+    private let marks = TextMarks()
+    private let longPress = UILongPressGestureRecognizer()
     private let scroll = UIScrollView()
     private let surface = UIView()
     private let canvas = PageCanvas()
@@ -76,10 +79,15 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         canvas.paint = { [weak self] in self?.paint() }
         renderer.onImage = { [weak self] in self?.canvas.setNeedsDisplay() }
         renderer.onFailure = { [weak self] in self?.onError?($0.code, $0.message) }
+        marks.attach(to: self)
+        marks.action = { [weak self] action, position in self?.select(action, at: position) }
+        longPress.addTarget(self, action: #selector(pressed(_:)))
+        scroll.addGestureRecognizer(longPress)
         let single = UITapGestureRecognizer(target: self, action: #selector(tap(_:)))
         double.addTarget(self, action: #selector(doubleTap(_:)))
         double.numberOfTapsRequired = 2
         single.require(toFail: double)
+        single.require(toFail: longPress)
         scroll.addGestureRecognizer(single)
         scroll.addGestureRecognizer(double)
     }
@@ -145,6 +153,33 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         }
     }
 
+    @objc public func setHighlights(_ highlights: String?, active: Int, handles: String?, enabled: Bool) {
+        longPress.isEnabled = enabled
+        marks.update(highlights: highlights, active: active, handles: handles)
+        positionHandles()
+        canvas.setNeedsDisplay()
+    }
+
+    private func positionHandles() {
+        guard let layout, let document = renderer.document else { return marks.hideHandles() }
+        marks.position(visible: visible, bounds: bounds) { page, point in
+            let frame = layout.frames[page]
+            let scale = frame.width / document.pages[page].width
+            return surface.convert(CGPoint(x: frame.minX + point.x * scale, y: frame.minY + point.y * scale), to: self)
+        }
+    }
+
+    @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began { select("word", at: gesture.location(in: self)) }
+    }
+
+    private func select(_ action: String, at position: CGPoint) {
+        if action == "copy" { return onSelect?(action, 0, 0, 0) ?? () }
+        guard let document = renderer.document,
+              let (page, point) = layout?.point(surface.convert(position, from: self), pages: document.pages) else { return }
+        onSelect?(action, page, Double(point.x), Double(point.y))
+    }
+
     @objc public func reset() {
         input?.cancel()
         sourceID = UUID()
@@ -158,6 +193,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         opening?.cancel()
         opening = nil
         renderer.reset(nil)
+        marks.update(highlights: "", active: -1, handles: "")
         layout = nil
         visible = []
         lastPage = nil
@@ -283,7 +319,8 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         let frame = layout.frames[page]
         let fit = frame.width / document.pages[page].width
         let zoom = scroll.zoomScale
-        var point = CGPoint(x: frame.minX + x * fit - bounds.midX / zoom, y: frame.minY + y * fit)
+        let offset = min(max(0, y * fit - bounds.height / zoom / 4), max(0, frame.height - bounds.height / zoom))
+        var point = CGPoint(x: frame.minX + x * fit - bounds.midX / zoom, y: frame.minY + offset)
         if options.horizontal {
             point.x = layout.rest(page, point.x * zoom, zoom: zoom) / zoom
         } else if options.paging {
@@ -397,6 +434,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         guard !changing, let layout, let document = renderer.document, window != nil else { return }
         let area = viewport
         visible = layout.visible(in: area)
+        positionHandles()
         let current = pinnedPage ?? visible.max {
             let a = layout.frames[$0].intersection(area)
             let b = layout.frames[$1].intersection(area)
@@ -455,6 +493,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
                     width: CGFloat(tile.width) * ratio, height: CGFloat(tile.height) * ratio)
                 UIImage(cgImage: image).draw(in: dest)
             }
+            marks.draw(in: context, page: page, rect: rect, scale: scale)
             context.restoreGState()
         }
     }
