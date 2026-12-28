@@ -8,7 +8,7 @@ const TAPS: usize = 8;
 
 pub(super) fn decode(
     image: &RasterImage<'_>,
-    target: (u32, u32),
+    target: Option<(u32, u32)>,
     scaler: &Scaler,
     transform: Affine,
     target_rect: Rect,
@@ -18,16 +18,20 @@ pub(super) fn decode(
         u16::try_from(image.height()).ok()?,
     );
     let (width, height) = (usize::from(w), usize::from(h));
+    if width * height < 10 << 20 || !image.plain_rgb_jpeg() {
+        return None;
+    }
+    let Some(target) = target else {
+        return image.stream().decode_opaque_rgba(w, h);
+    };
     let (cols, rows) = (target.0 as usize, target.1 as usize);
     // Limit this to near-uniform reductions where the normal plan filters
     // columns first, and at most eight rows contribute to any output row.
-    if width * height < 10 << 20
-        || cols >= width
+    if cols >= width
         || rows >= height
         || height > rows * 4
         || height * 10 < rows * 11
         || (width * rows).abs_diff(height * cols) > height * cols / 64
-        || !image.plain_rgb_jpeg()
     {
         return None;
     }

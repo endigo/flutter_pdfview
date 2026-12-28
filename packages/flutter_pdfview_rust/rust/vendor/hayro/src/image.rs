@@ -108,11 +108,11 @@ impl Renderer<'_> {
                 #[cfg(target_arch = "aarch64")]
                 if !self.global.settings.force_image_interpolation && !self.in_type3_glyph {
                     let size = (r.width(), r.height());
-                    if let Some(target) = self.resize_target(size)
-                        && let Some(rgba) =
-                            bands::decode(&r, target, &self.global.scaler, transform, self.target())
+                    let target = self.resize_target(size);
+                    if let Some(rgba) =
+                        bands::decode(&r, target, &self.global.scaler, transform, self.target())
                     {
-                        self.draw_premultiplied(rgba, size, Some(target), false, false);
+                        self.draw_premultiplied(rgba, size, target, false, false);
                         self.ctx
                             .set_aliasing_threshold(self.global.settings.aliasing_threshold);
                         return;

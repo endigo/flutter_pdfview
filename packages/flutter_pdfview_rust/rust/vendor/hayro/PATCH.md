@@ -30,3 +30,5 @@ feed the vertical Hermite filter in strips. Keep the same Q15 rounding and
 horizontal pic-scale pass. Retain the original sampling coordinates for
 tiles and compare the result against the full-image path when updating
 pic-scale or zune-jpeg.
+Without a reduction, the same opaque photographs decode directly to
+four channels to avoid a second full-resolution buffer during expansion.

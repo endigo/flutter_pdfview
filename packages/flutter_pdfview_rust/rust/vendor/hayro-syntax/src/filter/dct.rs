@@ -200,6 +200,18 @@ impl crate::object::Stream<'_> {
         (decoder.decoded_output_bytes()? == out.len()).then_some(())
     }
 
+    /// Decode full-size RGB imagery straight into the renderer's opaque pixels.
+    #[doc(hidden)]
+    #[cfg(target_arch = "aarch64")]
+    pub fn decode_opaque_rgba(&self, width: u16, height: u16) -> Option<Vec<u8>> {
+        let bytes = self.raw_data();
+        let mut decoder = rgb_decoder(&bytes, width, height)?;
+        decoder.set_options(DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA));
+        let rgba = decoder.decode().ok()?;
+        let len = usize::from(width) * usize::from(height) * 4;
+        (rgba.len() == len && decoder.decoded_output_bytes()? == len).then_some(rgba)
+    }
+
     /// Supply consecutive RGB rows of a sequential JPEG.
     #[doc(hidden)]
     #[cfg(target_arch = "aarch64")]

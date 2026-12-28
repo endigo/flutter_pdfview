@@ -686,4 +686,14 @@ fn scanlines_match_the_full_jpeg_including_the_short_final_strip() {
         .unwrap();
     assert_eq!(actual.as_slice(), expected.as_ref());
     assert!(stream.with_rgb_rows(32, 25, |_| Some(())).is_none());
+    let rgba = stream.decode_opaque_rgba(32, 24).unwrap();
+    assert_eq!(rgba.len(), 32 * 24 * 4);
+    for (pixel, &[r, g, b]) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<3>().0)
+    {
+        assert_eq!(*pixel, [r, g, b, 255]);
+    }
 }
