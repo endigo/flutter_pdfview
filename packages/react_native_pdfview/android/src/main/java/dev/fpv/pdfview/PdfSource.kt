@@ -6,6 +6,7 @@ import android.os.CancellationSignal
 import android.os.Process
 import android.util.Base64
 import android.util.Base64InputStream
+import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -15,9 +16,9 @@ import java.util.concurrent.atomic.AtomicInteger
 private val downloads = Executors.newFixedThreadPool(4)
 private val providers = Executors.newFixedThreadPool(2)
 
-internal fun executeSource(source: Lazy<Result<SourceSpec>>, snapshotReady: Boolean = false, block: () -> Unit) {
+internal fun executeSource(source: Lazy<Result<SourceSpec>>?, block: () -> Unit) {
     ioWorkers.execute {
-        val spec = if (snapshotReady) null else source.value.getOrNull()
+        val spec = source?.value?.getOrNull()
         when {
             spec?.network == true -> downloads.execute(block)
             spec?.protocol == "content" -> providers.execute(block)
@@ -31,17 +32,17 @@ internal class PdfSource(
     val source: String,
     progress: (Long, Long, String) -> Unit = { _, _, _ -> },
 ) : Closeable {
-    private val spec = lazy { runCatching { SourceSpec(source) } }
+    @Volatile private var pending: Lazy<Result<SourceSpec>>? = lazy { runCatching { SourceSpec(source) } }
     private val transfer = Transfer({ context.cacheDir }, maxBytes, progress, ::snapshot)
     private val snapshot = AtomicInteger()
     @Volatile private var closed = false
 
-    fun execute(block: () -> Unit) = executeSource(spec, snapshot.get() != 0, block)
+    fun execute(block: () -> Unit) = executeSource(pending, block)
 
     @Synchronized
     fun open(password: String?): Document {
         check(!closed)
-        val input = snapshot.getAndSet(0).takeIf { it != 0 } ?: readSnapshot()
+        val input = snapshot.getAndSet(0).takeIf { it != 0 } ?: readSnapshot().also { pending = null }
         try {
             check(!closed)
             return Document.open(input, password)
@@ -63,7 +64,7 @@ internal class PdfSource(
     }
 
     private fun readSnapshot(): Int {
-        val input = spec.value.getOrElse { throw PdfFailure("argument", "Invalid PDF source") }
+        val input = checkNotNull(pending).value.getOrElse { throw PdfFailure("argument", "Invalid PDF source") }
         val name = input.name
         val uri = Uri.parse(name)
         try {
@@ -77,7 +78,9 @@ internal class PdfSource(
                 "content" -> readContent(uri)
                 "data" -> {
                     if (!name.startsWith(DATA)) checked(-5)
-                    transfer.copy(Base64InputStream(name.substring(DATA.length).byteInputStream(), Base64.DEFAULT))
+                    val bytes = name.encodeToByteArray()
+                    val payload = ByteArrayInputStream(bytes, DATA.length, bytes.size - DATA.length)
+                    transfer.copy(Base64InputStream(payload, Base64.DEFAULT))
                 }
                 "http", "https" -> transfer.download(input)
                 else -> checked(-5)

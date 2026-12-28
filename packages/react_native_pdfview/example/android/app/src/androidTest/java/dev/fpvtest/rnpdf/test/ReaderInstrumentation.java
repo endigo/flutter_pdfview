@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -22,16 +23,21 @@ import android.view.WindowManager;
 import android.widget.TextView;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.views.text.PreparedLayoutTextView;
+import dev.fpv.pdfview.Document;
 import dev.fpv.pdfview.Frame;
 import dev.fpv.pdfview.PageSize;
-import dev.fpv.pdfview.PdfViewManager;
+import dev.fpv.pdfview.PdfFailure;
+import dev.fpv.pdfview.PdfSource;
 import dev.fpv.pdfview.PdfView;
+import dev.fpv.pdfview.PdfViewManager;
 import dev.fpvtest.rnpdf.MainActivity;
 
-import java.nio.ByteBuffer;
-import java.security.MessageDigest;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -132,6 +138,29 @@ public final class ReaderInstrumentation extends Instrumentation {
         pixels("fit");
         measure("3x-again", 3, () -> press("action-3×"));
         pixels("zoom");
+        retryBase64Source();
+    }
+
+    private void retryBase64Source() throws Exception {
+        ByteArrayOutputStream pdf = new ByteArrayOutputStream();
+        try (InputStream in = getTargetContext().getAssets().open("demo-protected.pdf")) {
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = in.read(buffer)) != -1) pdf.write(buffer, 0, n);
+        }
+        String data = "data:application/pdf;base64," + Base64.encodeToString(pdf.toByteArray(), Base64.NO_WRAP);
+        String json = new org.json.JSONObject().put("kind", "raw").put("uri", data).toString();
+        try (PdfSource source = new PdfSource(getTargetContext(), json, (n, total, status) -> kotlin.Unit.INSTANCE)) {
+            try (Document ignored = source.open("wrong")) {
+                throw new AssertionError("Wrong password opened a PDF");
+            } catch (Exception error) {
+                check(error instanceof PdfFailure && "passwordIncorrect".equals(((PdfFailure) error).getCode()),
+                    "Expected password error, got " + error);
+            }
+            try (Document document = source.open("hunter2")) {
+                check(document.getPages().size() == 2, "Failed to reopen base64 snapshot");
+            }
+        }
     }
 
     private void metric(String value) {
@@ -164,7 +193,7 @@ public final class ReaderInstrumentation extends Instrumentation {
                 row.asIntBuffer().put(colors);
                 hash.update(row.array());
             }
-            metric(name + "ArgbSha256=" + android.util.Base64.encodeToString(hash.digest(), android.util.Base64.NO_WRAP));
+            metric(name + "ArgbSha256=" + Base64.encodeToString(hash.digest(), Base64.NO_WRAP));
         } finally {
             image.recycle();
         }
