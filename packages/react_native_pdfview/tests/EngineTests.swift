@@ -79,6 +79,15 @@ struct EngineTests {
         precondition(book.snapped(from: 0, proposed: 580, zoom: 1) == 420)
         precondition(book.point(CGPoint(x: 1040, y: 100), pages: doc.pages)?.0 == 0)
         precondition(book.visible(in: CGRect(x: 420, y: 0, width: 400, height: 800)) == [1])
+        for horizontal in [false, true] {
+            let pages = Array(repeating: CGSize(width: 400, height: 400), count: 2)
+            let spread = PageLayout(pages: pages, width: 400, spacing: 20, height: 400,
+                                    options: LayoutOptions(horizontal: horizontal, paging: true))
+            precondition(spread.snapped(from: 0, proposed: 1, zoom: 0.5) == 0)
+            precondition(spread.snapped(from: 1, proposed: 9, zoom: 0.5) == 10)
+            precondition(spread.rest(0, -5, zoom: 0.25) == -97.5)
+            precondition(spread.rest(1, 400, zoom: 0.75) == 215)
+        }
         let png = try doc.thumbnail(page: 0, width: 306, dark: false)
         let inverted = try doc.thumbnail(page: 0, width: 306, dark: true)
         precondition(png.contains("data:image/png;base64,iVBOR") && png != inverted)

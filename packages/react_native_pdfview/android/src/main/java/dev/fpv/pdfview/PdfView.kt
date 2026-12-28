@@ -57,6 +57,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     private var frames = emptyList<Frame>()
     private var lastPage = -1
     private var targetPage = 0
+    private var pendingPoint: PagePoint? = null
     private var targetZoom = 1.0
     private var flingX = 0.0
     private var flingY = 0.0
@@ -78,9 +79,9 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     val isMoving get() = touching || motion != null || !scroller.isFinished
     val isSharp get() = !isMoving && renderer.sharp
 
-    private val gap get() = max(0f, spacing) * resources.displayMetrics.density.toDouble()
-    private val minimum get() = max(0.1, minZoom)
-    private val maximum get() = max(minimum, maxZoom)
+    private val gap get() = (if (spacing.isFinite()) max(0f, spacing) else 8f) * resources.displayMetrics.density.toDouble()
+    private val minimum get() = max(0.1, if (minZoom.isFinite()) minZoom else 1.0)
+    private val maximum get() = max(minimum, if (maxZoom.isFinite()) maxZoom else 4.0)
     private fun clamp(value: Double) = value.coerceIn(minimum, maximum)
 
     private fun emit(name: String, fill: WritableMap.() -> Unit) {
@@ -119,12 +120,16 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
                 targetZoom = 1.0
             }
             openedVersion = sourceVersion
+            pendingPoint = null
             targetPage = requestedPage
             open(checkNotNull(input), secret)
         } else {
             if (viewport?.spacing != gap || viewport?.options != options) layoutPages()
             else if (colorChanged) refresh()
-            if (!touching && motion == null && zoomLevel != clamp(zoomLevel)) zoom(zoomLevel)
+            if (!touching && viewport != null) {
+                val goal = if (motion == null) zoomLevel else targetZoom
+                if (goal != clamp(goal)) zoom(goal)
+            }
         }
     }
 
@@ -181,7 +186,8 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         val view = Viewport(pages, width.toDouble(), height.toDouble(), gap, options)
         if (previous == null) {
             view.zoomAt(clamp(targetZoom), 0.0, 0.0)
-            view.jump(targetPage)
+            view.jump(targetPage, pendingPoint)
+            pendingPoint = null
         } else {
             view.restore(previous)
         }
@@ -213,9 +219,15 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     }
 
     fun jump(page: Int, point: PagePoint? = null) {
+        if (point?.finite == false) return
         stopMotion()
         targetPage = page
-        viewport?.jump(page, point)
+        val view = viewport
+        if (view == null) {
+            pendingPoint = point
+            return
+        }
+        view.jump(page, point)
         refresh()
     }
 
@@ -248,8 +260,10 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             val view = viewport ?: return
             val animation = motion ?: return
             if (startNanos == 0L) startNanos = time
-            if (animation.step(view, (time - startNanos) / 1e6)) motion = null
-            else Choreographer.getInstance().postFrameCallback(this)
+            if (animation.step(view, (time - startNanos) / 1e6)) {
+                motion = null
+                if (options.paging && animation.spring) snap(0.0)
+            } else Choreographer.getInstance().postFrameCallback(this)
             refresh()
         }
     }
@@ -426,8 +440,8 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             }
         }
         gestures.onTouchEvent(event)
-        if (options.paging && event.actionMasked == MotionEvent.ACTION_UP && scroller.isFinished &&
-            motion == null && lastPinch == 0L) snap(0.0)
+        val released = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
+        if (options.paging && released && scroller.isFinished && motion == null) snap(0.0)
         return true
     }
 

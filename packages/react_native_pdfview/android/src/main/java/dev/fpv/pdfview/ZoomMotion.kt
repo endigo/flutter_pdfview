@@ -70,7 +70,7 @@ internal class ZoomMotion(
     private val to: Double,
     private val x: Double,
     private val y: Double,
-    private val spring: Boolean = false,
+    val spring: Boolean = false,
 ) {
     fun step(view: Viewport, elapsedMs: Double): Boolean {
         val t = (elapsedMs / if (spring) 260 else 200).coerceIn(0.0, 1.0)

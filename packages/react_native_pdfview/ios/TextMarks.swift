@@ -83,8 +83,8 @@ final class TextMarks {
         end.isHidden = false
         let x = project(selection.page, CGPoint(x: (a[0] + a[2]) / 2, y: 0)).x
         let y = first.y >= 56 ? first.y - 36 : last.y + 36
-        copy.center = CGPoint(x: min(bounds.width - 36, max(36, x)), y: y)
-        copy.isHidden = !selection.copy || !bounds.contains(copy.center)
+        copy.center = CGPoint(x: min(bounds.width - 36, max(36, x)), y: min(bounds.height - 18, max(18, y)))
+        copy.isHidden = !selection.copy || last.y < 0 || first.y >= bounds.height || !bounds.contains(copy.center)
     }
 
     func draw(in context: CGContext, page: Int, rect: CGRect, scale: CGFloat) {

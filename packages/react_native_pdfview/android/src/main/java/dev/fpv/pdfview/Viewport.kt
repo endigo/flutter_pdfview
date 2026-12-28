@@ -4,7 +4,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 internal data class PageSize(val width: Double, val height: Double)
-internal data class PagePoint(val page: Int, val x: Double, val y: Double)
+internal data class PagePoint(val page: Int, val x: Double, val y: Double) {
+    val finite get() = x.isFinite() && y.isFinite()
+}
 internal data class Frame(
     val page: Int, val size: PageSize, val left: Double, val top: Double, val scale: Double
 ) {
@@ -125,6 +127,7 @@ internal class Viewport(
     }
 
     fun jump(page: Int, point: PagePoint? = null) {
+        if (point?.finite == false) return
         val target = page.coerceIn(pages.indices)
         val f = frame(target)
         val left = x + f.left + (point?.let { it.x * f.scale - width / 2 } ?: ((f.width - width) / 2))

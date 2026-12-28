@@ -8,6 +8,16 @@ class ViewportTest {
     private val pages = listOf(PageSize(600.0, 800.0), PageSize(900.0, 600.0), PageSize(300.0, 400.0))
     private val view = Viewport(pages, 900.0, 1000.0, 24.0)
 
+    @Test fun invalidPointsCannotPoisonTheViewport() {
+        val before = view.visible()
+        for (bad in listOf(Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY)) {
+            view.jump(1, PagePoint(1, bad, 200.0))
+            view.jump(1, PagePoint(1, 100.0, bad))
+            assertEquals(before, view.visible())
+            assertEquals(0, view.current(before))
+        }
+    }
+
     @Test fun horizontalPagesSnapInBothReadingDirections() {
         for (rtl in listOf(false, true)) {
             val view = Viewport(pages, 600.0, 800.0, 20.0, LayoutOptions(true, true, rtl, "page"))

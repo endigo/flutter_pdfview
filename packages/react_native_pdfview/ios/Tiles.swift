@@ -83,8 +83,11 @@ struct PageLayout {
         let frame = frames[page]
         let start = (options.horizontal ? frame.minX : frame.minY) * zoom
         let length = (options.horizontal ? frame.width : frame.height) * zoom
-        let extra = length - (options.horizontal ? viewport.width : viewport.height)
-        return extra <= 0 ? start + extra / 2 : max(start, min(start + extra, proposed))
+        let extent = options.horizontal ? viewport.width : viewport.height
+        let extra = length - extent
+        let position = extra <= 0 ? start + extra / 2 : max(start, min(start + extra, proposed))
+        let overflow = (options.horizontal ? size.width : size.height) * zoom - extent
+        return overflow < 0 ? overflow / 2 : min(overflow, max(0, position))
     }
 
     func snapped(from page: Int, proposed: CGFloat, zoom: CGFloat) -> CGFloat {

@@ -44,6 +44,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     private var maximum: CGFloat = 4
     private var targetZoom: CGFloat = 1
     private var pendingPage = 0
+    private var pendingPoint: CGPoint?
     private var lastPage: Int?
     private var pinnedPage: Int?
     private var changing = false
@@ -100,10 +101,11 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         options = LayoutOptions(horizontal: horizontal, paging: paging, rtl: rtl, fit: fit)
         double.isEnabled = doubleTap
         scroll.decelerationRate = paging ? .fast : .normal
-        let gapChanged = self.spacing != max(0, spacing)
-        self.spacing = max(0, spacing)
-        self.minimum = max(0.1, minimum)
-        self.maximum = max(self.minimum, maximum)
+        let gap = spacing.isFinite ? max(0, spacing) : 8
+        let gapChanged = self.spacing != gap
+        self.spacing = gap
+        self.minimum = max(0.1, minimum.isFinite ? minimum : 1)
+        self.maximum = max(self.minimum, maximum.isFinite ? maximum : 4)
         let different = input?.name != source
         if different || sourceVersion != version {
             sourceVersion = version
@@ -197,6 +199,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         renderer.reset(nil)
         marks.update(highlights: "", active: -1, handles: "")
         layout = nil
+        pendingPoint = nil
         visible = []
         lastPage = nil
         pinnedPage = nil
@@ -257,7 +260,11 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
                 place(CGPoint(x: centerX, y: atTop ? 0 : centerY),
                       at: CGPoint(x: bounds.midX, y: atTop ? 0 : bounds.midY))
             }
+        } else if let point = pendingPoint, next.frames.indices.contains(pendingPage) {
+            pendingPoint = nil
+            goToPoint(pendingPage, x: point.x, y: point.y)
         } else {
+            pendingPoint = nil
             position(page: pendingPage)
         }
         changing = false
@@ -315,7 +322,13 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     }
 
     @objc public func goToPoint(_ page: Int, x: CGFloat, y: CGFloat) {
-        guard let layout, let document = renderer.document, layout.frames.indices.contains(page) else { return }
+        guard x.isFinite, y.isFinite else { return }
+        guard let layout, let document = renderer.document else {
+            pendingPage = page
+            pendingPoint = CGPoint(x: x, y: y)
+            return
+        }
+        guard layout.frames.indices.contains(page) else { return }
         stopZoom()
         pinnedPage = page
         let frame = layout.frames[page]
@@ -336,6 +349,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     public func go(to page: Int) {
         stopZoom()
         pendingPage = page
+        pendingPoint = nil
         position(page: page)
         refresh()
     }

@@ -89,9 +89,10 @@ internal class TextMarks(private val density: Float) {
             canvas.drawLine(b.right, b.top, b.right, b.bottom, paint)
             canvas.drawCircle(a.left, a.top - 5 * density, 6 * density, paint)
             canvas.drawCircle(b.right, b.bottom + 5 * density, 6 * density, paint)
-            if (!allowCopy || a.bottom < 0 || a.top >= height) continue
+            if (!allowCopy || b.bottom < 0 || a.top >= height) continue
             val left = (a.centerX() - 34 * density).coerceIn(0f, maxOf(0f, width - 68 * density))
-            val top = if (a.top >= 54 * density) a.top - 54 * density else b.bottom + 16 * density
+            val preferred = if (a.top >= 54 * density) a.top - 54 * density else b.bottom + 16 * density
+            val top = preferred.coerceIn(0f, maxOf(0f, height - 36 * density))
             button.set(left, top, left + 68 * density, top + 36 * density)
             paint.color = 0xff212b38.toInt()
             canvas.drawRoundRect(button, 8 * density, 8 * density, paint)
