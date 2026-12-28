@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -159,6 +160,15 @@ public final class ReaderInstrumentation extends Instrumentation {
             }
             try (Document document = source.open("hunter2")) {
                 check(document.getPages().size() == 2, "Failed to reopen base64 snapshot");
+                org.json.JSONObject result = new org.json.JSONObject(document.query("image", 0, 306));
+                String uri = result.getString("uri");
+                String prefix = "data:image/png;base64,";
+                check(uri.startsWith(prefix), "Expected a PNG data URI");
+                byte[] bytes = Base64.decode(uri.substring(prefix.length()), Base64.NO_WRAP);
+                Bitmap image = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                check(image != null && image.getWidth() == 306 && image.getHeight() == result.getInt("height"),
+                    "Invalid thumbnail");
+                image.recycle();
             }
         }
     }
