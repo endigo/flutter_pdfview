@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "start": "react-native start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit --strict",
+    "lint": "cd .. && example/node_modules/.bin/eslint --config example/eslint.config.mjs src example/App.tsx"
   },
   "dependencies": {
     "react": "19.3.0",
@@ -15,12 +16,16 @@
   "devDependencies": {
     "@babel/core": "^7.25.2",
     "@babel/runtime": "^7.25.0",
+    "@eslint/js": "^10.0.1",
     "@react-native-community/cli": "21.1.2",
     "@react-native/babel-preset": "0.89.1",
     "@react-native/community-cli-plugin": "0.89.1",
     "@react-native/metro-config": "0.89.1",
     "@react-native/typescript-config": "0.89.1",
     "@types/react": "^19.2.0",
-    "typescript": "^6.0.3"
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0"
   }
 }

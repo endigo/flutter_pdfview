@@ -6,9 +6,14 @@
   "main": "./src/index.tsx",
   "react-native": "./src/index.tsx",
   "types": "./src/index.tsx",
+  "files": [
+    "src", "engine", "RNPdfView.podspec",
+    "ios/*.swift", "ios/*.mm", "ios/*.sh", "ios/*.cjs", "ios/*.xcprivacy", "ios/EngineABI",
+    "android/src/main", "android/build.gradle", "android/build-engine.sh", "android/consumer-rules.pro"
+  ],
   "peerDependencies": {
     "react": ">=19.3.0",
-    "react-native": ">=0.89.0"
+    "react-native": ">=0.88.0"
   },
   "codegenConfig": {
     "name": "PdfViewSpec",

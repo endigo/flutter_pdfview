@@ -1,8 +1,12 @@
 # react-native-pdfview
 
-Private React Native 0.89.1 package for the New Architecture. Both views use the Rust engine 0.5.0 through ABI v5. Gradle and CocoaPods download the released binaries and verify their SHA-256 digests against `engine/prebuilt.json`. The example consumes this directory through a local npm dependency.
+Private React Native 0.88+ package for the New Architecture. Both views use the Rust engine 0.5.0 through ABI v5. Gradle and CocoaPods download the released binaries and verify their SHA-256 digests against `engine/prebuilt.json`. The example consumes this directory through a local npm dependency.
 
 For source builds set `PDFVIEW_BUILD_FROM_SOURCE=1` for Gradle or before pod install, install the matching Rust targets and set `PDFVIEW_RUST_DIR` to the absolute path of the engine crate if outside this checkout.
+
+## Install in another app
+
+Run `npm pack` here and install the resulting tarball in the app with `npm install /path/to/react-native-pdfview-0.0.1.tgz`. Run `pod install` in the app's iOS folder. For Expo SDK 58, run `npx expo prebuild` and compile a native build. Autolinking handles the component and module without a config plugin. Expo Go does not contain this renderer. Builds need Node, curl, the Android NDK and, on macOS, Xcode.
 
 ## API
 
