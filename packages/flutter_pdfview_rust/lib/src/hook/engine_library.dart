@@ -182,6 +182,9 @@ Future<File> _cargoBuild(
         // Flutter rewrites the install name to a longer one.
         if (code.targetOS == OS.macOS || code.targetOS == OS.iOS)
           'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names -Cforce-unwind-tables=no',
+        if (code.targetOS == OS.linux)
+          'RUSTFLAGS': '-Cforce-unwind-tables=no ${Platform.environment['RUSTFLAGS'] ?? ''}'
+              .trimRight(),
         if (code.targetOS == OS.android) ...androidCargoEnvironment(code, target),
       },
     );

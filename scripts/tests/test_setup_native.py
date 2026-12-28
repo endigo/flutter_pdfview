@@ -59,3 +59,9 @@ class NativeBuildTest(unittest.TestCase):
         self.assertIn("macos=13.0", output)
         self.assertIn("lto=\n", output)
         self.assertIn("-Wl,-headerpad_max_install_names -Cforce-unwind-tables=no", output)
+
+    def test_linux_preserves_extra_flags_and_windows_requires_unwind_tables(self):
+        output = self.run_build("x86_64-unknown-linux-gnu", 0, RUSTFLAGS="-Cdebuginfo=0")
+        self.assertIn("rustflags=-Cforce-unwind-tables=no -Cdebuginfo=0", output)
+        output = self.run_build("aarch64-pc-windows-msvc", 0)
+        self.assertIn("rustflags=\n", output)

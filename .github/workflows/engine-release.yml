@@ -93,6 +93,8 @@ jobs:
             if [[ "$target" == aarch64-linux-android ]]; then
               RUSTFLAGS+=" -Cforce-unwind-tables=no"
             fi
+          elif [[ "$target" == *-linux-gnu ]]; then
+            export RUSTFLAGS="-Cforce-unwind-tables=no"
           fi
           # An rlib alongside the cdylib disables release LTO. Limit inlining in
           # the final crate only, so the decoders keep their speed optimizations.
