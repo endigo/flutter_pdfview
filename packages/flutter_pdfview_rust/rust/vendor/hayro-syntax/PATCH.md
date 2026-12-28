@@ -21,3 +21,9 @@ the engine's CMYK and custom Decode paths at every zoom.
 Resolve the effective media box, crop box and rotation once at page-tree
 construction. The page then owns only the resolved values and resources.
 Layout, rendering, links and text all use the same geometry.
+
+Fill the raw Flate recovery dictionary in small blocks so a 32 KiB array
+of zeros need not ship in read-only data.
+
+Use one stable sort for dictionary offsets, with a comparator for the
+abbreviation pass and another for key order. Equal keys retain input order.

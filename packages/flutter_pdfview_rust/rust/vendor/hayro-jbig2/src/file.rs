@@ -30,13 +30,24 @@ pub(crate) fn parse_file(data: &[u8], strict: bool) -> Result<File<'_>> {
     let header = parse_file_header(&mut reader)?;
     let mut segments = parse_segments(&mut reader, header.organization, strict)?;
 
-    // The spec requires sorted segments; sort anyway since lookups binary-search them.
-    segments.sort_by_key(|seg| seg.header.segment_number);
+    sort_segments(&mut segments);
 
     Ok(File { header, segments })
 }
 
-pub(crate) fn parse_segments_sequential<'a>(
+pub(crate) fn parse_embedded(data: &[u8], strict: bool) -> Result<Vec<Segment<'_>>> {
+    let mut segments = Vec::new();
+    parse_segments_sequential(&mut Reader::new(data), &mut segments, strict)?;
+    sort_segments(&mut segments);
+    Ok(segments)
+}
+
+fn sort_segments(segments: &mut [Segment<'_>]) {
+    // The spec requires sorted segments; sort anyway since lookups binary-search them.
+    segments.sort_by_key(|seg| seg.header.segment_number);
+}
+
+fn parse_segments_sequential<'a>(
     reader: &mut Reader<'a>,
     segments: &mut Vec<Segment<'a>>,
     strict: bool,

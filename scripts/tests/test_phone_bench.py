@@ -11,6 +11,18 @@ import phone
 
 
 class PhoneBenchTest(unittest.TestCase):
+    @patch.object(phone, "run")
+    def test_only_the_candidate_uses_the_new_release_flags(self, run):
+        for tree in (Path("old"), phone.ROOT / phone.ENGINE):
+            phone.build(tree, Path("target"), Path("clang"))
+        old, new = run.call_args_list
+        self.assertNotIn("--icf", old.kwargs["env"]["RUSTFLAGS"])
+        self.assertNotIn("-Cllvm-args=--enable-machine-outliner=always", old.args)
+        self.assertIn("--icf=all", new.kwargs["env"]["RUSTFLAGS"])
+        self.assertIn("-Cllvm-args=--enable-machine-outliner=always", new.args)
+        self.assertIn("-Cllvm-args=--outliner-benefit-threshold=192", new.args)
+        self.assertNotIn("panic=abort", new.kwargs["env"]["RUSTFLAGS"])
+
     def test_each_file_runs_in_both_orders(self):
         lines = list(phone.commands(5, 2, True))
         for index in range(5):

@@ -15,7 +15,7 @@ files=(Runner.app)
 if [[ "$ENGINE" == rust ]]; then
   (
     cd packages/flutter_pdfview_rust/rust
-    export IPHONEOS_DEPLOYMENT_TARGET=15.0 RUSTFLAGS='-C link-arg=-Wl,-headerpad_max_install_names'
+    export IPHONEOS_DEPLOYMENT_TARGET=15.0 RUSTFLAGS='-C link-arg=-Wl,-headerpad_max_install_names -Cforce-unwind-tables=no'
     binary="$(cargo test --profile=native --locked --lib --target aarch64-apple-ios-sim \
       --target-dir "$GITHUB_WORKSPACE/.dart_tool/hooks_runner/shared/flutter_pdfview_ios_rust/build/cargo" \
       --no-run --message-format=json-render-diagnostics |

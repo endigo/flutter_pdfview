@@ -70,7 +70,7 @@ fn decode_mmr(
         bits_per_pixel,
         budget,
         cancel,
-        |_, bitplane| {
+        &mut |_, bitplane| {
             offset += decode_bitmap_mmr(bitplane, &data[offset..], params.strict, cancel)?;
 
             Ok(())
@@ -112,7 +112,7 @@ fn decode_arithmetic(
             bits_per_pixel,
             ctx.budget,
             cancel,
-            |_, bitplane| {
+            &mut |_, bitplane| {
                 decode_bitmap_arithmetic_coding(
                     bitplane,
                     &mut decoder,
@@ -136,7 +136,7 @@ fn decode_arithmetic(
                 bits_per_pixel,
                 &mut ctx.budget,
                 cancel,
-                |_, bitplane| {
+                &mut |_, bitplane| {
                     let mut gatherer = ContextGatherer::new(template, &at_pixels);
 
                     for y in 0..height {
@@ -189,17 +189,14 @@ fn decode_arithmetic(
 }
 
 #[inline(never)]
-fn decode_bitplanes<F>(
+fn decode_bitplanes(
     width: u32,
     height: u32,
     bits_per_pixel: u32,
     budget: &mut MemoryBudget,
     cancel: Cancel<'_>,
-    mut decode_next: F,
-) -> Result<GrayScaleImage>
-where
-    F: FnMut(u32, &mut Bitmap) -> Result<()>,
-{
+    decode_next: &mut dyn FnMut(u32, &mut Bitmap) -> Result<()>,
+) -> Result<GrayScaleImage> {
     let mut planes: Vec<Bitmap> = Vec::with_capacity(bits_per_pixel as usize);
 
     simd::dispatch!(Level::new(), simd => {

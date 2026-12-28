@@ -320,7 +320,7 @@ fn component_position_resolution_layer_progression<'a>(
 
 fn position_progression_common<'a>(
     input: IteratorInput<'a>,
-    sort: impl FnMut(&PrecinctStore, &PrecinctStore) -> Ordering,
+    sort: fn(&PrecinctStore, &PrecinctStore) -> Ordering,
 ) -> Option<impl Iterator<Item = ProgressionData> + 'a> {
     let component_tiles = input.component_tiles();
     let mut elements = vec![];

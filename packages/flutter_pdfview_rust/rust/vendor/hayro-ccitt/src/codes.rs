@@ -1,6 +1,6 @@
 use crate::bit_reader::BitReader;
 use crate::context::Color;
-use crate::tables::{BLACK_LOOKUP, LOOKUP_BITS, LOOKUP_INVALID, WHITE_LOOKUP};
+use crate::tables::{BLACK_LOOKUP, LOOKUP_INVALID, RunTable, WHITE_LOOKUP};
 use crate::{DecodeError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,11 +89,11 @@ impl BitReader<'_> {
     }
 
     #[inline(always)]
-    fn decode_run_inner(&mut self, lookup: &[u16; 1 << LOOKUP_BITS]) -> Result<u32> {
+    fn decode_run_inner(&mut self, lookup: &RunTable) -> Result<u32> {
         let mut total: u32 = 0;
 
         loop {
-            let entry = lookup[(self.peek_u32() >> (32 - LOOKUP_BITS)) as usize];
+            let entry = lookup.get(self.peek_u32());
             self.consume((entry >> 12) as usize)?;
 
             let len = entry & 0xFFF;

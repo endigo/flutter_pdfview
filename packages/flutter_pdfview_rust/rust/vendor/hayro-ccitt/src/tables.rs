@@ -211,10 +211,35 @@ const COMMON_MAKEUP: [(u16, u8, u16); 13] = [
     (2560, 12, 0b000000011111),
 ];
 
-pub(crate) static WHITE_LOOKUP: [u16; 1 << LOOKUP_BITS] =
-    build_lookup(&WHITE_TERMINATING, &WHITE_MAKEUP);
-pub(crate) static BLACK_LOOKUP: [u16; 1 << LOOKUP_BITS] =
-    build_lookup(&BLACK_TERMINATING, &BLACK_MAKEUP);
+pub(crate) static WHITE_LOOKUP: RunTable =
+    RunTable::new(build_lookup(&WHITE_TERMINATING, &WHITE_MAKEUP));
+pub(crate) static BLACK_LOOKUP: RunTable =
+    RunTable::new(build_lookup(&BLACK_TERMINATING, &BLACK_MAKEUP));
+
+// All codes longer than nine bits start with four zero bits.
+const SHORT_BITS: u32 = 9;
+const HALF: usize = 1 << SHORT_BITS;
+pub(crate) struct RunTable([u16; 2 * HALF]);
+
+impl RunTable {
+    const fn new(full: [u16; 1 << LOOKUP_BITS]) -> Self {
+        let mut entries = [0; 2 * HALF];
+        let mut i = 0;
+        while i < HALF {
+            entries[i] = full[i << (LOOKUP_BITS - SHORT_BITS)];
+            entries[HALF + i] = full[i];
+            i += 1;
+        }
+        Self(entries)
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, bits: u32) -> u16 {
+        let long = (bits >> (32 - LOOKUP_BITS)) as usize;
+        let short = (bits >> (32 - SHORT_BITS)) as usize;
+        self.0[if long < HALF { HALF + long } else { short }]
+    }
+}
 
 // Entry: code length in the upper 4 bits, run length (or LOOKUP_INVALID) in the lower 12.
 const fn build_lookup(
@@ -279,4 +304,29 @@ const fn build_lookup(
     }
 
     table
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_tables_preserve_every_prefix() {
+        for (table, full) in [
+            (
+                &WHITE_LOOKUP,
+                build_lookup(&WHITE_TERMINATING, &WHITE_MAKEUP),
+            ),
+            (
+                &BLACK_LOOKUP,
+                build_lookup(&BLACK_TERMINATING, &BLACK_MAKEUP),
+            ),
+        ] {
+            assert!(size_of_val(table) <= 2048);
+            for (prefix, expected) in full.into_iter().enumerate() {
+                let bits = (prefix as u32) << (32 - LOOKUP_BITS);
+                assert_eq!(table.get(bits), expected, "prefix {prefix:013b}");
+            }
+        }
+    }
 }

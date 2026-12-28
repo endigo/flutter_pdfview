@@ -92,18 +92,18 @@ jobs:
         working-directory: packages/flutter_pdfview_rust
         run: python3 tool/check_prebuilt.py
 
-      - name: Build the WebAssembly engine
-        if: steps.package.outputs.dir == 'packages/flutter_pdfview_rust'
-        run: |
-          rustup target add wasm32-unknown-unknown
-          packages/flutter_pdfview_rust/tool/build_wasm.sh
-
       # The packages need the Flutter SDK to resolve, so Flutter does the
       # publishing itself.
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           pub-cache: true
+
+      - name: Build the WebAssembly engine
+        if: steps.package.outputs.dir == 'packages/flutter_pdfview_rust'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          packages/flutter_pdfview_rust/tool/build_wasm.sh
 
       - name: Resolve workspace
         run: flutter pub get

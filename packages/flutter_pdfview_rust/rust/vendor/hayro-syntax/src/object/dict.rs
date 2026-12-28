@@ -16,6 +16,13 @@ pub mod names;
 
 const MAX_UNSORTED_LEN: usize = 16;
 
+fn sort_offsets(
+    offsets: &mut [(Name<'_>, usize)],
+    compare: fn(&Name<'_>, &Name<'_>) -> core::cmp::Ordering,
+) {
+    offsets.sort_by(|(a, _), (b, _)| compare(a, b));
+}
+
 /// A PDF dictionary.
 #[derive(Clone, Default)]
 pub struct Dict<'a>(Option<Arc<Repr<'a>>>);
@@ -106,7 +113,9 @@ impl<'a> Dict<'a> {
         let mut offsets = Self::read_offsets(r, Origin::Content, start, b"ID")?;
 
         // Abbreviated keys take precedence over full ones.
-        offsets.sort_by_key(|(name, _)| expand_key(name).is_none());
+        sort_offsets(&mut offsets, |a, b| {
+            expand_key(a).is_none().cmp(&expand_key(b).is_none())
+        });
 
         for (name, _) in &mut offsets {
             if let Some(key) = expand_key(name) {
@@ -142,7 +151,7 @@ impl<'a> Dict<'a> {
 
     fn new(data: &'a [u8], mut offsets: Vec<(Name<'a>, usize)>, origin: Origin<'a>) -> Self {
         if offsets.len() > MAX_UNSORTED_LEN {
-            offsets.sort_by(|(a, _), (b, _)| a.as_ref().cmp(b.as_ref()));
+            sort_offsets(&mut offsets, |a, b| a.as_ref().cmp(b.as_ref()));
             offsets.dedup_by(|(a, _), (b, _)| a.as_ref() == b.as_ref());
         }
 
