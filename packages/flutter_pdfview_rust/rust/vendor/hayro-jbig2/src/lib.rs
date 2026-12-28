@@ -51,7 +51,7 @@ pub use error::{
     Result, SegmentError, SymbolError, TemplateError,
 };
 
-use crate::file::parse_segments_sequential;
+use crate::file::parse_embedded;
 use bitmap::Bitmap;
 use cancel::{Cancel, copy_work, row_mask};
 pub use cancel::{CancelCheck, CancelHandle};
@@ -246,10 +246,7 @@ pub struct Globals {
 impl Globals {
     /// Parse and decode embedded global segments.
     pub fn new(data: &[u8], settings: &DecodeSettings) -> Result<Self> {
-        let mut segments = Vec::new();
-        let mut reader = Reader::new(data);
-        parse_segments_sequential(&mut reader, &mut segments, settings.strict)?;
-        segments.sort_by_key(|seg| seg.header.segment_number);
+        let segments = parse_embedded(data, settings.strict)?;
 
         Self::from_segments(&segments, settings)
     }
@@ -291,11 +288,7 @@ impl<'a> Page<'a> {
         globals: Option<&'a Globals>,
         settings: &DecodeSettings,
     ) -> Result<Self> {
-        let mut segments = Vec::new();
-        let mut reader = Reader::new(data);
-        parse_segments_sequential(&mut reader, &mut segments, settings.strict)?;
-
-        segments.sort_by_key(|seg| seg.header.segment_number);
+        let segments = parse_embedded(data, settings.strict)?;
 
         let size = PageSize::new(&segments)?;
         let number = segments
