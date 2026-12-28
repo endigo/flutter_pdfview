@@ -2,7 +2,7 @@ use super::{Layer, MAX_BYTES, Scan, photos};
 use hayro::hayro_interpret::CacheKey;
 use hayro::hayro_syntax::{
     Pdf,
-    object::{ObjectIdentifier, Stream},
+    object::{Name, ObjectIdentifier, Stream},
 };
 use std::sync::Mutex;
 
@@ -28,7 +28,14 @@ impl Entry {
 }
 
 impl Store {
-    pub(crate) fn restore(&self, slot: usize, page: usize, pdf: &Pdf, scan: &mut Scan<'_>) {
+    pub(crate) fn restore(
+        &self,
+        slot: usize,
+        page: usize,
+        order: u32,
+        pdf: &Pdf,
+        scan: &mut Scan<'_>,
+    ) {
         let mut stored = self.0.lock().unwrap();
         let found = stored.iter().position(|entry| entry.page == page);
         if let Some(i) = found {
@@ -38,10 +45,20 @@ impl Store {
             // can need I/O and can fail if the mapping has been revoked.
             let candidate = stored.iter().find_map(|e| e.photo);
             drop(stored);
+            let mut incoming = 0;
             let matching = candidate.and_then(|previous| {
                 let current = pdf.xref().get::<Stream<'_>>(id)?;
                 let old = pdf.xref().get::<Stream<'_>>(previous)?;
-                photos::same_photo(&old, &current).then(|| (previous, current.cache_key()))
+                if photos::same_photo(&old, &current) {
+                    return Some((previous, current.cache_key()));
+                }
+                if scan.keeps_samples
+                    && current.dict().get::<Name<'_>>(b"ColorSpace").as_deref()
+                        == Some(b"DeviceRGB")
+                {
+                    incoming = super::native_bytes(&current) / 4 * 3;
+                }
+                None
             });
             stored = self.0.lock().unwrap();
             if let Some((previous, key)) = matching
@@ -49,6 +66,12 @@ impl Store {
             {
                 scan.layers = stored.swap_remove(i).layers;
                 scan.layers[0].key = key;
+            } else if incoming > 0 {
+                // Release an older scan before decoding its replacement when the
+                // two sets of native samples cannot coexist in the cache.
+                stored.retain(|e| {
+                    e.order >= order || bytes(&e.layers) <= MAX_BYTES.saturating_sub(incoming)
+                });
             }
         }
         stored.retain(|e| e.slot != slot || e.is_fit());
@@ -119,6 +142,40 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn only_a_newer_photo_that_needs_the_space_evicts_before_decoding() {
+        let photo = |width| {
+            (
+                format!(
+                    "/Subtype /Image /Width {width} /Height 3000 /ColorSpace /DeviceRGB /Filter /DCTDecode"
+                ),
+                vec![width as u8],
+            )
+        };
+        let pdf = crate::render::tests::document(&[
+            ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+            ("/Type /Pages /Kids [] /Count 0".into(), vec![]),
+            photo(2500),
+            photo(200),
+            photo(2600),
+        ]);
+        let store = Store::default();
+        let mut layer = Layer::new(1);
+        layer.image = Some(Arc::new(Pixmap::new(2500, 2000)));
+        let mut scan = Scan {
+            single_photo: Some(ObjectIdentifier::new(3, 0)),
+            layers: vec![layer],
+            keeps_samples: true,
+            ..Scan::default()
+        };
+        store.retain(0, 0, 2, &mut scan);
+        for (id, order, keep) in [(4, 3, true), (5, 1, true), (5, 3, false)] {
+            scan.single_photo = Some(ObjectIdentifier::new(id, 0));
+            store.restore(1, 1, order, &pdf, &mut scan);
+            assert_eq!(store.sizes()[0] > 0, keep);
+        }
+    }
+
+    #[test]
     fn going_back_can_claim_a_fit_until_it_is_evicted() {
         use hayro::hayro_interpret::{ImageData, LumaData};
 
@@ -127,7 +184,7 @@ mod tests {
         let store = Store::default();
         let mut scan = Scan::default();
         for page in 0..4 {
-            store.restore(page % 2, page, &pdf, &mut scan);
+            store.restore(page % 2, page, page as u32, &pdf, &mut scan);
             assert!(scan.layers.is_empty());
             let mut layer = Layer::new(page as u128);
             layer.scaled = Some(ImageData::Luma(LumaData {
@@ -140,11 +197,11 @@ mod tests {
             scan.layers.push(layer);
             store.retain(page % 2, page, page as u32, &mut scan);
         }
-        store.restore(0, 0, &pdf, &mut scan);
+        store.restore(0, 0, 4, &pdf, &mut scan);
         assert!(scan.layers.is_empty());
         store.discard_other_fits(1);
         assert_eq!(store.sizes()[0], 0);
-        store.restore(1, 1, &pdf, &mut scan);
+        store.restore(1, 1, 5, &pdf, &mut scan);
         assert_eq!(scan.layers[0].key, 1);
         assert!(scan.layers[0].scaled.is_some());
     }

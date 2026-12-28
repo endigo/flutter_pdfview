@@ -301,7 +301,7 @@ mod worker {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let index = tile.index;
                         let result = local.draw(&pdf, tile, out, |scan| match scan {
-                            Some(scan) => scans.restore(slot, index, &pdf, scan),
+                            Some(scan) => scans.restore(slot, index, order, &pdf, scan),
                             // Text pages share the primary font cache. Keep the
                             // opposite page's scan for a turn back to its cover.
                             None => scans.clear(index % 2),

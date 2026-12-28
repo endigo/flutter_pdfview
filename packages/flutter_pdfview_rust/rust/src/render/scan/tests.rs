@@ -556,7 +556,7 @@ fn only_identical_single_photos_can_move_between_workers() {
         local
             .draw(&pdf, tile, &mut pixels, |scan| {
                 let scan = scan.unwrap();
-                store.restore(index % 2, index, &pdf, scan);
+                store.restore(index % 2, index, order, &pdf, scan);
                 assert_eq!(!scan.layers.is_empty(), reused);
             })
             .unwrap();
