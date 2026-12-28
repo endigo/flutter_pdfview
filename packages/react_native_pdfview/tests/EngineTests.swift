@@ -170,11 +170,20 @@ private func testTileHistory(_ doc: Document) async throws {
     precondition(renderer.bytes == one * 3)
     renderer.update([tiles[2]], historyBytes: limited)
     precondition(renderer.bytes == one * 2 && renderer.image(for: tiles[0]) == nil)
-    renderer.update([tiles[2]], historyBytes: 0)
+    let current = renderer.image(for: tiles[2])
+    renderer.discardHistory()
     precondition(renderer.bytes == one && renderer.layers == [tiles[2]])
+    renderer.suspend()
+    renderer.suspend()
+    precondition(renderer.bytes == one && renderer.document === doc)
+    renderer.update([tiles[2]], historyBytes: regular)
+    precondition(renderer.image(for: tiles[2]) === current)
     renderer.update(tiles, historyBytes: 0)
-    precondition(renderer.layers == [tiles[2]])
+    renderer.suspend()
+    try await Task.sleep(nanoseconds: 50_000_000)
+    precondition(renderer.layers == [tiles[2]] && renderer.bytes == one)
     renderer.reset(nil)
+    precondition(renderer.document == nil && renderer.layers.isEmpty && renderer.bytes == 0)
 }
 
 private final class ProgressLog: @unchecked Sendable {

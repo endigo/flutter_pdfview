@@ -77,6 +77,19 @@ final class PageRenderer {
         order = 0
     }
 
+    func discardHistory() {
+        budget = 0
+        trim()
+    }
+
+    func suspend() {
+        for work in jobs.values { work.cancel() }
+        wanted.removeAll()
+        pinned.removeAll()
+        failed.removeAll()
+        discardHistory()
+    }
+
     func update(_ tiles: [Tile], zooming: Bool = false, historyBytes: Int = Tile.budget) {
         budget = min(Tile.budget, historyBytes + tiles.reduce(0) { $0 + $1.bytes })
         self.zooming = zooming

@@ -48,6 +48,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     private var pendingPoint: CGPoint?
     private var lastPage: Int?
     private var pinnedPage: Int?
+    private var backgrounded = false
     private var changing = false
     private var pinching = false
     private var animation: CADisplayLink?
@@ -91,6 +92,13 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         single.require(toFail: longPress)
         scroll.addGestureRecognizer(single)
         scroll.addGestureRecognizer(double)
+        let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(memoryWarning),
+                                  name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(enterBackground),
+                                  name: UIApplication.didEnterBackgroundNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(enterForeground),
+                                  name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
     public required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
@@ -218,11 +226,28 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
-            stopZoom()
-            renderer.update([])
+            suspendRendering()
         } else {
             refresh()
         }
+    }
+
+    @objc private func memoryWarning() { renderer.discardHistory() }
+
+    @objc private func enterBackground() {
+        backgrounded = true
+        suspendRendering()
+    }
+
+    @objc private func enterForeground() {
+        backgrounded = false
+        refresh()
+    }
+
+    private func suspendRendering() {
+        stopZoom()
+        pinching = false
+        renderer.suspend()
     }
 
     private var viewport: CGRect { surface.convert(scroll.bounds, from: scroll) }
@@ -466,7 +491,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     }
 
     private func refresh() {
-        guard !changing, let layout, let document = renderer.document, window != nil else { return }
+        guard !changing, !backgrounded, let layout, let document = renderer.document, window != nil else { return }
         let area = viewport
         visible = layout.visible(in: area)
         positionHandles()
