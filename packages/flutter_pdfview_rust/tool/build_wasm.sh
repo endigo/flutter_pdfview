@@ -39,7 +39,18 @@ if [ ! -f "$BUILT" ]; then
 fi
 
 mkdir -p "$OUT_DIR"
-cp "$BUILT" "$OUT_FILE"
+
+# Flutter ships Binaryen with Dart. Keep the Cargo-only build usable without it.
+FLUTTER_BIN="$(command -v flutter || true)"
+SDK="${FLUTTER_ROOT:-${FLUTTER_BIN%/*}/..}"
+OPT="$SDK/bin/cache/dart-sdk/bin/utils/wasm-opt"
+if [ -x "$OPT" ]; then
+  "$OPT" -O3 --enable-bulk-memory --enable-nontrapping-float-to-int \
+    --enable-sign-ext --enable-reference-types --enable-multivalue \
+    "$BUILT" -o "$OUT_FILE"
+else
+  cp "$BUILT" "$OUT_FILE"
+fi
 
 SIZE="$(wc -c < "$OUT_FILE" | tr -d ' ')"
 echo "Built $OUT_FILE ($SIZE bytes)"
