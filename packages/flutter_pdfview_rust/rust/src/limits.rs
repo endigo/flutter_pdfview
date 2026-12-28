@@ -54,7 +54,7 @@ pub(super) fn content(page: &Page<'_>, decoded: &AtomicUsize) -> Result<(), i32>
             .try_for_each(|s| check_size(&s))?,
         _ => {}
     }
-    let stream = page.page_stream().unwrap_or_default();
+    let stream = page.content();
     decoded.fetch_add(stream.len(), Ordering::Relaxed);
     let mut forms = Forms::default();
     let mut total = 0u64;

@@ -1,20 +1,17 @@
 use crate::GlyphId;
 use crate::ProgramLoader;
 use crate::generated::{glyph_names, metrics, standard, symbol, zapf_dings};
+use crate::glyph_name::{glyph_name_to_unicode, normalized_glyph_name};
+use crate::outline::OutlineSource;
 use crate::program::FontProgram;
-use crate::true_type::{Width, read_encoding, read_widths};
-use crate::{
-    Encoding, FontQuery, glyph_name_to_unicode, normalized_glyph_name, stretch_factor,
-    strip_subset_prefix,
-};
+use crate::simple::{SimpleEncoding, Widths};
+use crate::{FallbackFontQuery, FontQuery, stretch_factor, strip_subset_prefix};
 use hayro_cmap::BfString;
-use hayro_syntax::object::Dict;
-use hayro_syntax::object::Name;
-use hayro_syntax::object::dict::keys::{BASE_FONT, FONT_DESC, FONT_WEIGHT, ITALIC_ANGLE};
-use rustc_hash::FxHashMap;
+use hayro_syntax::object::dict::keys::{BASE_FONT, FONT_DESC, FONT_WEIGHT, ITALIC_ANGLE, WIDTHS};
+use hayro_syntax::object::{Array, Dict, Name};
 
 /// The 14 standard fonts of PDF.
-#[derive(Copy, Clone, Debug, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum StandardFont {
     /// Helvetica.
     Helvetica,
@@ -69,7 +66,7 @@ impl StandardFont {
 
     /// Return the embedded substitute font data and its collection index for the standard font.
     #[cfg(feature = "embed-fonts")]
-    pub fn get_font_data(&self) -> (crate::FontData, u32) {
+    pub fn font_data(&self) -> (crate::FontData, u32) {
         use std::sync::Arc;
 
         let data = match self {
@@ -94,15 +91,7 @@ impl StandardFont {
         (Arc::new(data), 0)
     }
 
-    pub(crate) fn code_to_name(&self, code: u8) -> Option<&'static str> {
-        match self {
-            Self::Symbol => symbol::get(code),
-            Self::ZapfDingBats => zapf_dings::get(code),
-            _ => standard::get(code),
-        }
-    }
-
-    pub(crate) fn get_width(&self, mut name: &str) -> Option<f32> {
+    pub(crate) fn width(&self, mut name: &str) -> Option<f32> {
         // <https://github.com/apache/pdfbox/blob/129aafe26548c1ff935af9c55cb40a996186c35f/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/font/PDSimpleFont.java#L340>
         if name == ".notdef" {
             return Some(250.0);
@@ -111,73 +100,74 @@ impl StandardFont {
         name = normalized_glyph_name(name);
 
         match self {
-            Self::Helvetica => metrics::HELVETICA.get(name),
-            Self::HelveticaBold => metrics::HELVETICA_BOLD.get(name),
-            Self::HelveticaOblique => metrics::HELVETICA_OBLIQUE.get(name),
-            Self::HelveticaBoldOblique => metrics::HELVETICA_BOLD_OBLIQUE.get(name),
-            Self::Courier => metrics::COURIER.get(name),
-            Self::CourierBold => metrics::COURIER_BOLD.get(name),
-            Self::CourierOblique => metrics::COURIER_OBLIQUE.get(name),
-            Self::CourierBoldOblique => metrics::COURIER_BOLD_OBLIQUE.get(name),
-            Self::TimesRoman => metrics::TIMES_ROMAN.get(name),
-            Self::TimesBold => metrics::TIMES_BOLD.get(name),
-            Self::TimesItalic => metrics::TIMES_ITALIC.get(name),
-            Self::TimesBoldItalic => metrics::TIMES_BOLD_ITALIC.get(name),
-            Self::ZapfDingBats => metrics::ZAPF_DING_BATS.get(name),
-            Self::Symbol => metrics::SYMBOL.get(name),
+            Self::Helvetica => metrics::HELVETICA.get(name).copied(),
+            Self::HelveticaBold => metrics::HELVETICA_BOLD.get(name).copied(),
+            Self::HelveticaOblique => metrics::HELVETICA_OBLIQUE.get(name).copied(),
+            Self::HelveticaBoldOblique => metrics::HELVETICA_BOLD_OBLIQUE.get(name).copied(),
+            Self::Courier => metrics::COURIER.get(name).copied(),
+            Self::CourierBold => metrics::COURIER_BOLD.get(name).copied(),
+            Self::CourierOblique => metrics::COURIER_OBLIQUE.get(name).copied(),
+            Self::CourierBoldOblique => metrics::COURIER_BOLD_OBLIQUE.get(name).copied(),
+            Self::TimesRoman => metrics::TIMES_ROMAN.get(name).copied(),
+            Self::TimesBold => metrics::TIMES_BOLD.get(name).copied(),
+            Self::TimesItalic => metrics::TIMES_ITALIC.get(name).copied(),
+            Self::TimesBoldItalic => metrics::TIMES_BOLD_ITALIC.get(name).copied(),
+            Self::ZapfDingBats => metrics::ZAPF_DING_BATS.get(name).copied(),
+            Self::Symbol => metrics::SYMBOL.get(name).copied(),
         }
-        .map(f32::from)
     }
 
-    pub(crate) fn is_bold(&self) -> bool {
-        matches!(
-            self,
-            Self::HelveticaBold
-                | Self::HelveticaBoldOblique
-                | Self::CourierBold
-                | Self::CourierBoldOblique
-                | Self::TimesBold
-                | Self::TimesBoldItalic
-        )
+    pub(crate) fn from_style(family: StandardFontFamily, is_bold: bool, is_italic: bool) -> Self {
+        match (family, is_bold, is_italic) {
+            (StandardFontFamily::Helvetica, false, false) => Self::Helvetica,
+            (StandardFontFamily::Helvetica, true, false) => Self::HelveticaBold,
+            (StandardFontFamily::Helvetica, false, true) => Self::HelveticaOblique,
+            (StandardFontFamily::Helvetica, true, true) => Self::HelveticaBoldOblique,
+            (StandardFontFamily::Courier, false, false) => Self::Courier,
+            (StandardFontFamily::Courier, true, false) => Self::CourierBold,
+            (StandardFontFamily::Courier, false, true) => Self::CourierOblique,
+            (StandardFontFamily::Courier, true, true) => Self::CourierBoldOblique,
+            (StandardFontFamily::Times, false, false) => Self::TimesRoman,
+            (StandardFontFamily::Times, true, false) => Self::TimesBold,
+            (StandardFontFamily::Times, false, true) => Self::TimesItalic,
+            (StandardFontFamily::Times, true, true) => Self::TimesBoldItalic,
+        }
     }
 
-    pub(crate) fn is_italic(&self) -> bool {
-        matches!(
-            self,
-            Self::HelveticaOblique
-                | Self::HelveticaBoldOblique
-                | Self::CourierOblique
-                | Self::CourierBoldOblique
-                | Self::TimesItalic
-                | Self::TimesBoldItalic
-        )
-    }
+    const ALL: [Self; 14] = [
+        Self::Helvetica,
+        Self::HelveticaBold,
+        Self::HelveticaOblique,
+        Self::HelveticaBoldOblique,
+        Self::Courier,
+        Self::CourierBold,
+        Self::CourierOblique,
+        Self::CourierBoldOblique,
+        Self::TimesRoman,
+        Self::TimesBold,
+        Self::TimesItalic,
+        Self::TimesBoldItalic,
+        Self::ZapfDingBats,
+        Self::Symbol,
+    ];
 
-    pub(crate) fn is_serif(&self) -> bool {
-        matches!(
-            self,
-            Self::TimesRoman | Self::TimesBold | Self::TimesItalic | Self::TimesBoldItalic
-        )
-    }
-
-    pub(crate) fn is_monospace(&self) -> bool {
-        matches!(
-            self,
-            Self::Courier | Self::CourierBold | Self::CourierOblique | Self::CourierBoldOblique
-        )
+    fn code_to_name(&self, code: u8) -> Option<&'static str> {
+        match self {
+            Self::Symbol => symbol::get(code),
+            Self::ZapfDingBats => zapf_dings::get(code),
+            _ => standard::get(code),
+        }
     }
 }
 
 #[derive(Debug)]
 pub(crate) struct StandardKind {
     base_font: StandardFont,
-    pub(crate) program: FontProgram,
-    encoding: Encoding,
-    widths: Vec<Width>,
-    missing_width: f32,
+    program: Option<FontProgram>,
+    encoding: SimpleEncoding,
+    widths: Widths,
     fallback: bool,
     code_to_glyph: Box<[GlyphId; 256]>,
-    encodings: FxHashMap<u8, String>,
 }
 
 impl StandardKind {
@@ -187,6 +177,20 @@ impl StandardKind {
         Self::new_with_standard(dict, font, kind != StandardMatch::Exact, loader)
     }
 
+    pub(crate) fn substitute(dict: &Dict<'_>, loader: &ProgramLoader<'_>) -> Option<Self> {
+        // TODO: Actually use fallback fonts
+        let descriptor = dict.get::<Dict<'_>>(FONT_DESC).unwrap_or_default();
+        let widths = dict.get::<Array<'_>>(WIDTHS);
+        let query = FallbackFontQuery::new(
+            dict,
+            &descriptor,
+            widths.iter().flat_map(|w| w.iter::<f32>()),
+            None,
+        );
+
+        Self::new_with_standard(dict, query.pick_standard_font(), true, loader)
+    }
+
     pub(crate) fn new_with_standard(
         dict: &Dict<'_>,
         base_font: StandardFont,
@@ -194,23 +198,21 @@ impl StandardKind {
         loader: &ProgramLoader<'_>,
     ) -> Option<Self> {
         let descriptor = dict.get::<Dict<'_>>(FONT_DESC).unwrap_or_default();
-        let (widths, missing_width) = read_widths(dict, &descriptor)?;
+        let widths = Widths::new(dict, &descriptor)?;
 
-        let (mut encoding, encoding_map) = read_encoding(dict);
+        let mut encoding = SimpleEncoding::new(dict);
 
         // See PDFJS-16464: Ignore encodings for non-embedded Type1 symbol fonts.
         if matches!(base_font, StandardFont::Symbol | StandardFont::ZapfDingBats) {
-            encoding = Encoding::BuiltIn;
+            encoding = encoding.with_builtin_base();
         }
 
-        let program = loader.resolve(&FontQuery::Standard(base_font))?;
+        let program = loader.resolve(&FontQuery::Standard(base_font));
 
         let mut kind = Self {
             base_font,
             program,
             widths,
-            missing_width,
-            encodings: encoding_map,
             code_to_glyph: Box::new([GlyphId::NOTDEF; 256]),
             fallback,
             encoding,
@@ -220,67 +222,45 @@ impl StandardKind {
         Some(kind)
     }
 
-    fn code_to_ps_name(&self, code: u8) -> Option<&str> {
-        let bf = self.base_font;
-
-        self.encodings
-            .get(&code)
-            .map(String::as_str)
-            .or_else(|| match self.encoding {
-                Encoding::BuiltIn => bf.code_to_name(code),
-                _ => self.encoding.map_code(code),
-            })
+    pub(crate) fn source(&self) -> OutlineSource {
+        self.program.clone().map_or(
+            OutlineSource::Standard(self.base_font),
+            OutlineSource::Program,
+        )
     }
 
     pub(crate) fn map_code(&self, code: u8) -> GlyphId {
         self.code_to_glyph[code as usize]
     }
 
-    fn lookup_glyph(&self, code: u8) -> GlyphId {
-        self.code_to_ps_name(code)
-            .and_then(|c| {
-                self.program
-                    .glyph_by_name(c)
-                    .or_else(|| {
-                        glyph_names::get(c)
-                            .and_then(|c| c.chars().next())
-                            .and_then(|c| self.program.cmap_glyph(c))
-                    })
-                    .or_else(|| self.program.glyph_by_name(normalized_glyph_name(c)))
-            })
-            .unwrap_or(GlyphId::NOTDEF)
-    }
-
     pub(crate) fn glyph_stretch(&self, glyph: GlyphId, code: u8) -> f64 {
         let standard_width = || {
             self.code_to_ps_name(code)
-                .and_then(|name| self.base_font.get_width(name))
+                .and_then(|name| self.base_font.width(name))
         };
-        // Without a program advance, an exact match uses the same standard
-        // width on both sides. Only substitutes take a width from the PDF.
-        if self.fallback {
-            let Some(Width::Value(expected)) = self.widths.get(code as usize).copied() else {
-                return 1.0;
-            };
-            self.program
-                .advance_width(glyph)
-                .or_else(standard_width)
-                .map_or(1.0, |actual| stretch_factor(expected, actual))
-        } else if let Some(actual) = self.program.advance_width(glyph) {
-            standard_width().map_or(1.0, |expected| stretch_factor(expected, actual))
+        let actual = self
+            .program
+            .as_ref()
+            .and_then(|p| p.advance_width(glyph))
+            .or_else(standard_width);
+        // Viewers ignore `Widths` for recognised standard fonts, so only substitutes use it.
+        let expected = if self.fallback {
+            self.widths.explicit(code)
         } else {
-            1.0
+            standard_width()
+        };
+
+        match (expected, actual) {
+            (Some(expected), Some(actual)) => stretch_factor(expected, actual),
+            _ => 1.0,
         }
     }
 
     pub(crate) fn glyph_width(&self, code: u8) -> Option<f32> {
-        match self.widths.get(code as usize).copied() {
-            Some(Width::Value(w)) => Some(w),
-            Some(Width::Missing) => Some(self.missing_width),
-            None => self
-                .code_to_ps_name(code)
-                .and_then(|c| self.base_font.get_width(c)),
-        }
+        self.widths.get(code).or_else(|| {
+            self.code_to_ps_name(code)
+                .and_then(|c| self.base_font.width(c))
+        })
     }
 
     pub(crate) fn char_code_to_unicode(&self, code: u8) -> Option<BfString> {
@@ -289,20 +269,28 @@ impl StandardKind {
             .and_then(|name| glyph_name_to_unicode(name, is_zapf_dingbats))
     }
 
-    pub(crate) fn is_italic(&self) -> bool {
-        self.base_font.is_italic()
+    fn lookup_glyph(&self, code: u8) -> GlyphId {
+        let Some(program) = &self.program else {
+            return GlyphId::NOTDEF;
+        };
+
+        self.code_to_ps_name(code)
+            .and_then(|c| {
+                program
+                    .glyph_by_name(c)
+                    .or_else(|| {
+                        glyph_names::get(c)
+                            .and_then(|c| c.chars().next())
+                            .and_then(|c| program.cmap_glyph(c))
+                    })
+                    .or_else(|| program.glyph_by_name(normalized_glyph_name(c)))
+            })
+            .unwrap_or(GlyphId::NOTDEF)
     }
 
-    pub(crate) fn is_bold(&self) -> bool {
-        self.base_font.is_bold()
-    }
-
-    pub(crate) fn is_serif(&self) -> bool {
-        self.base_font.is_serif()
-    }
-
-    pub(crate) fn is_monospace(&self) -> bool {
-        self.base_font.is_monospace()
+    fn code_to_ps_name(&self, code: u8) -> Option<&str> {
+        self.encoding
+            .glyph_name(code, || self.base_font.code_to_name(code))
     }
 }
 
@@ -313,6 +301,12 @@ pub(crate) enum StandardMatch {
     Generic,
 }
 
+pub(crate) enum StandardFontFamily {
+    Helvetica,
+    Courier,
+    Times,
+}
+
 pub(crate) fn select_standard_font(
     dict: &Dict<'_>,
     descriptor: &Dict<'_>,
@@ -320,26 +314,11 @@ pub(crate) fn select_standard_font(
     let base_font = dict.get::<Name<'_>>(BASE_FONT)?;
     let name = strip_subset_prefix(base_font.as_str());
 
-    match name {
-        "Helvetica" => return Some((StandardFont::Helvetica, StandardMatch::Exact)),
-        "Helvetica-Bold" => return Some((StandardFont::HelveticaBold, StandardMatch::Exact)),
-        "Helvetica-Oblique" => return Some((StandardFont::HelveticaOblique, StandardMatch::Exact)),
-        "Helvetica-BoldOblique" => {
-            return Some((StandardFont::HelveticaBoldOblique, StandardMatch::Exact));
-        }
-        "Courier" => return Some((StandardFont::Courier, StandardMatch::Exact)),
-        "Courier-Bold" => return Some((StandardFont::CourierBold, StandardMatch::Exact)),
-        "Courier-Oblique" => return Some((StandardFont::CourierOblique, StandardMatch::Exact)),
-        "Courier-BoldOblique" => {
-            return Some((StandardFont::CourierBoldOblique, StandardMatch::Exact));
-        }
-        "Times-Roman" => return Some((StandardFont::TimesRoman, StandardMatch::Exact)),
-        "Times-Bold" => return Some((StandardFont::TimesBold, StandardMatch::Exact)),
-        "Times-Italic" => return Some((StandardFont::TimesItalic, StandardMatch::Exact)),
-        "Times-BoldItalic" => return Some((StandardFont::TimesBoldItalic, StandardMatch::Exact)),
-        "Symbol" => return Some((StandardFont::Symbol, StandardMatch::Exact)),
-        "ZapfDingbats" => return Some((StandardFont::ZapfDingBats, StandardMatch::Exact)),
-        _ => {}
+    if let Some(font) = StandardFont::ALL
+        .into_iter()
+        .find(|font| font.postscript_name() == name)
+    {
+        return Some((font, StandardMatch::Exact));
     }
 
     let lower = name.to_ascii_lowercase();
@@ -349,12 +328,12 @@ pub(crate) fn select_standard_font(
         (Some(StandardFontFamily::Helvetica), StandardMatch::Exact)
     } else if lower.contains("arial") {
         (Some(StandardFontFamily::Helvetica), StandardMatch::Family)
-    } else if lower.contains("sans") {
-        (Some(StandardFontFamily::Helvetica), StandardMatch::Generic)
     } else if lower.contains("courier") {
         (Some(StandardFontFamily::Courier), StandardMatch::Exact)
     } else if lower.contains("mono") {
         (Some(StandardFontFamily::Courier), StandardMatch::Generic)
+    } else if lower.contains("sans") {
+        (Some(StandardFontFamily::Helvetica), StandardMatch::Generic)
     } else if lower.contains("times") {
         (Some(StandardFontFamily::Times), StandardMatch::Exact)
     } else if lower.contains("serif") {
@@ -365,22 +344,7 @@ pub(crate) fn select_standard_font(
         (None, StandardMatch::Generic)
     };
 
-    let font = match (family?, is_bold, is_italic) {
-        (StandardFontFamily::Helvetica, false, false) => StandardFont::Helvetica,
-        (StandardFontFamily::Helvetica, true, false) => StandardFont::HelveticaBold,
-        (StandardFontFamily::Helvetica, false, true) => StandardFont::HelveticaOblique,
-        (StandardFontFamily::Helvetica, true, true) => StandardFont::HelveticaBoldOblique,
-        (StandardFontFamily::Courier, false, false) => StandardFont::Courier,
-        (StandardFontFamily::Courier, true, false) => StandardFont::CourierBold,
-        (StandardFontFamily::Courier, false, true) => StandardFont::CourierOblique,
-        (StandardFontFamily::Courier, true, true) => StandardFont::CourierBoldOblique,
-        (StandardFontFamily::Times, false, false) => StandardFont::TimesRoman,
-        (StandardFontFamily::Times, true, false) => StandardFont::TimesBold,
-        (StandardFontFamily::Times, false, true) => StandardFont::TimesItalic,
-        (StandardFontFamily::Times, true, true) => StandardFont::TimesBoldItalic,
-    };
-
-    Some((font, kind))
+    Some((StandardFont::from_style(family?, is_bold, is_italic), kind))
 }
 
 pub(crate) fn style_from_name_and_descriptor(name: &str, descriptor: &Dict<'_>) -> (bool, bool) {
@@ -396,10 +360,4 @@ pub(crate) fn style_from_name_and_descriptor(name: &str, descriptor: &Dict<'_>) 
         || lower.contains("oblique");
 
     (is_bold, is_italic)
-}
-
-enum StandardFontFamily {
-    Helvetica,
-    Courier,
-    Times,
 }

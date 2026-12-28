@@ -147,7 +147,7 @@ fn in_place_conversion_handles_partial_blocks() {
 
 fn page_with_slow_hidden_font() -> Pdf {
     let mut font = StandardFont::Helvetica
-        .get_font_data()
+        .font_data()
         .0
         .as_ref()
         .as_ref()

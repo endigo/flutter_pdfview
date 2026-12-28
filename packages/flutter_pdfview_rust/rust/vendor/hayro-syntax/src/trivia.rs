@@ -1,0 +1,55 @@
+const WHITE_SPACE_CHARACTER_TABLE: [bool; 256] = build_white_space_table();
+
+#[inline(always)]
+pub(crate) fn is_white_space_character(char: u8) -> bool {
+    WHITE_SPACE_CHARACTER_TABLE[char as usize]
+}
+
+const REGULAR_CHARACTER_TABLE: [bool; 256] = build_regular_character_table();
+
+#[inline(always)]
+pub(crate) fn is_regular_character(char: u8) -> bool {
+    REGULAR_CHARACTER_TABLE[char as usize]
+}
+
+#[inline(always)]
+pub(crate) fn is_eol_character(char: u8) -> bool {
+    matches!(char, 0x0a | 0x0d)
+}
+
+const fn build_white_space_table() -> [bool; 256] {
+    let mut table = [false; 256];
+
+    table[0x00] = true;
+    table[0x09] = true;
+    table[0x0a] = true;
+    table[0x0c] = true;
+    table[0x0d] = true;
+    table[0x20] = true;
+
+    table
+}
+
+const fn build_regular_character_table() -> [bool; 256] {
+    let mut table = [true; 256];
+
+    table[0x00] = false;
+    table[0x09] = false;
+    table[0x0a] = false;
+    table[0x0c] = false;
+    table[0x0d] = false;
+    table[0x20] = false;
+
+    table[b'(' as usize] = false;
+    table[b')' as usize] = false;
+    table[b'<' as usize] = false;
+    table[b'>' as usize] = false;
+    table[b'[' as usize] = false;
+    table[b']' as usize] = false;
+    table[b'{' as usize] = false;
+    table[b'}' as usize] = false;
+    table[b'/' as usize] = false;
+    table[b'%' as usize] = false;
+
+    table
+}

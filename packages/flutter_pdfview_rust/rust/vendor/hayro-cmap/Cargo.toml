@@ -1,40 +1,21 @@
 [package]
-edition = "2024"
-rust-version = "1.92"
 name = "hayro-cmap"
 version = "0.1.2"
-build = false
-autolib = false
-autobins = false
-autoexamples = false
-autotests = false
-autobenches = false
 description = "A parser for CMap files."
-license = "Apache-2.0 OR MIT"
+edition = "2024"
+rust-version = "1.92"
 repository = "https://github.com/LaurenzV/hayro"
-resolver = "2"
+license = "Apache-2.0 OR MIT"
 
 [features]
 default = ["embed-cmaps"]
-embed-cmaps = [
-    "std",
-    "dep:zlib-rs",
-]
 std = []
+# Embed the 61 predefined cmaps into the binary. Adds about ~250KB of brotli-encoded data.
+embed-cmaps = ["std", "dep:brotli-decompressor"]
 
-[lib]
-name = "hayro_cmap"
-path = "src/lib.rs"
-
-[dependencies.zlib-rs]
-version = "0.6.8"
-features = ["rust-allocator"]
-optional = true
-default-features = false
-
-[dependencies.hayro-postscript]
-version = "0.2.0"
-default-features = false
+[dependencies]
+hayro-postscript = { version = "0.2.0", default-features = false }
+brotli-decompressor = { version = "6.2", default-features = false, optional = true, features = ["std"] }
 
 [lints.clippy]
 collection_is_never_read = "warn"

@@ -3,7 +3,7 @@
 use super::{interpret_page, path::paint_path};
 use crate::font::{Glyph, GlyphRun, PositionedGlyph};
 use crate::x_object::ImageXObject;
-use crate::{BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, FillRule, Paint};
+use crate::{BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, FillRule, Paint, Path};
 use hayro_cmap::WritingMode;
 use hayro_syntax::page::Page;
 use kurbo::{Affine, BezPath, Rect, Shape as _};
@@ -38,10 +38,10 @@ impl<'a> PageCache<'a> {
                     Command::Restore => ctx.restore_state(device),
                     Command::Concat(matrix) => ctx.pre_concat_affine(*matrix),
                     Command::Clip(path, rule) => {
-                        ctx.push_clip_path(ctx.ctm() * path.clone(), *rule, device)
+                        ctx.push_clip_path((ctx.ctm() * path.clone()).into(), *rule, device)
                     }
                     Command::Form(bounds) => device.push_clip_path(&ClipPath {
-                        path: ctx.ctm() * bounds.to_path(0.1),
+                        path: (ctx.ctm() * bounds.to_path(0.1)).into(),
                         fill: FillRule::NonZero,
                     }),
                     Command::EndForm => device.pop_clip(),
@@ -104,7 +104,7 @@ pub(crate) struct Drawing<'a> {
 }
 
 enum Shape<'a> {
-    Path(BezPath),
+    Path(Path),
     Run(Box<[PositionedGlyph<'a>]>, WritingMode),
 }
 
@@ -162,7 +162,7 @@ impl<'a> Recording<'a> {
         });
     }
 
-    pub(crate) fn path(&mut self, path: &BezPath, props: &DrawProps<'a>, mode: &DrawMode) {
+    pub(crate) fn path(&mut self, path: &Path, props: &DrawProps<'a>, mode: &DrawMode) {
         if self.0.is_some() {
             self.draw(props, mode, size_of_val(path.elements()), || {
                 Shape::Path(path.clone())
@@ -186,7 +186,7 @@ impl<'a> Recording<'a> {
         let Some(list) = &mut self.0 else { return };
         if !image.can_replay()
             || !ctx.ocg_state.is_visible()
-            || ctx.fill_paint().alpha != 1.0
+            || ctx.paint(super::state::PaintTarget::Fill).alpha != 1.0
             || ctx.compositing().soft_mask.is_some()
             || ctx.compositing().blend_mode != BlendMode::Normal
         {

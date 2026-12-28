@@ -1,0 +1,124 @@
+use crate::bit_reader::BitReader;
+use crate::context::{DecoderContext, decode_1d_line, decode_2d_line};
+use crate::{DecodeError, EncodingMode, Result, RowSink};
+
+pub(crate) fn decode(
+    ctx: &mut DecoderContext<'_>,
+    reader: &mut BitReader<'_>,
+    sink: &mut impl RowSink,
+) -> Result<()> {
+    let two_d = ctx.settings.encoding == EncodingMode::Group3_2D;
+    // PDF producers often set `end_of_line` wrongly, so always look for an EOL.
+    ctx.has_eols = reader.skip_eols() > 0 || ctx.settings.end_of_line;
+
+    loop {
+        ctx.check_cancelled()?;
+
+        let line_start = reader.clone();
+
+        let result = if two_d {
+            reader.read_bit().and_then(|tag_bit| {
+                if tag_bit == 1 {
+                    decode_1d_line(ctx, reader)
+                } else {
+                    decode_2d_line(ctx, reader)
+                }
+            })
+        } else {
+            decode_1d_line(ctx, reader)
+        };
+
+        if let Err(e) = result {
+            recover(ctx, reader, line_start, e)?;
+        }
+
+        ctx.next_line(sink);
+
+        if finish_line(ctx, reader)? {
+            break;
+        }
+    }
+
+    Ok(())
+}
+
+#[cold]
+fn recover<'a>(
+    ctx: &mut DecoderContext<'_>,
+    reader: &mut BitReader<'a>,
+    line_start: BitReader<'a>,
+    error: DecodeError,
+) -> Result<()> {
+    if !ctx.has_eols || ctx.settings.strict {
+        return Err(error);
+    }
+
+    // The first EOL after the line start terminates the line, and `finish_line` skips to it.
+    *reader = line_start;
+    ctx.fill_line_white();
+
+    Ok(())
+}
+
+fn finish_line(ctx: &mut DecoderContext<'_>, reader: &mut BitReader<'_>) -> Result<bool> {
+    // Without EOLs, alignment padding plus the next line's leading zeros could look like an EOL.
+    if ctx.settings.rows_are_byte_aligned && !ctx.has_eols {
+        reader.align();
+    }
+
+    let mut eol_count = skip_eols_and_tags(ctx, reader);
+    let rows_done = ctx.all_rows_decoded();
+
+    if eol_count == 0 && ctx.has_eols && !rows_done && !reader.at_end() {
+        if ctx.settings.strict {
+            return Err(DecodeError::InvalidCode);
+        }
+
+        if reader.skip_to_eol() {
+            eol_count = skip_eols_and_tags(ctx, reader);
+        } else {
+            ctx.has_eols = false;
+        }
+    }
+
+    // PDFBOX-2778 has 7 EOLs instead of 6.
+    if ctx.settings.end_of_block && eol_count >= 6 {
+        return Ok(true);
+    }
+
+    Ok(rows_done || reader.at_end())
+}
+
+// In 2D data an RTC is six EOL+1 sequences, so tag bits between EOLs are consumed too.
+fn skip_eols_and_tags(ctx: &DecoderContext<'_>, reader: &mut BitReader<'_>) -> usize {
+    let mut eol_count = reader.skip_eols();
+
+    if ctx.settings.encoding != EncodingMode::Group3_2D {
+        return eol_count;
+    }
+
+    while eol_count > 0 {
+        let mut next = reader.clone();
+
+        if next.read_bit() != Ok(1) {
+            break;
+        }
+
+        match next.skip_eols() {
+            0 => {
+                // Unless this is the last tag bit of an RTC, it belongs to the next line.
+                if eol_count >= 6 {
+                    *reader = next;
+                }
+
+                break;
+            }
+            count => {
+                *reader = next;
+                eol_count += count;
+            }
+        }
+    }
+
+    eol_count
+}

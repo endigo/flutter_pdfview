@@ -1,15 +1,6 @@
-Based on hayro 0.10.0 from crates.io (Apache-2.0 OR MIT). The render
-example is omitted.
+LaurenzV/hayro at `670292085ab2c33b8e568b285e3cdc9f87a54e25`
+(`hayro`, Apache-2.0 OR MIT). Workspace fields are expanded for
+the engine. Only library sources, runtime assets and licenses are packaged.
 
-Reject offscreen glyphs before allocating a raster or recording a textured
-rectangle. A miss uses the outline's control box with a pixel of slack for
-subpixel snapping. A cache hit has exact integer bounds. No change to
-hinting, glyph cache keys or the rasterizer.
-
-RenderCache::cache_page opts into hayro-interpret's one-page recording.
-The caller clears it on eviction and when interpreter settings change.
-RenderCache forwards the interpreter’s decoded font byte count for eviction.
-
-The packaged copy omits registry metadata, Cargo.lock, Cargo.toml.orig,
-README files and CHANGELOG. The manifest drops the generated header, authors
-and readme fields.
+RenderCache forwards decoded font bytes and opts into one page of
+hayro-interpret recording. The engine evicts this on page and settings changes.

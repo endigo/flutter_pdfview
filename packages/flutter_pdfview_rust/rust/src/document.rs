@@ -218,10 +218,7 @@ mod tests {
             first.pdf.data().as_ref(),
             second.pdf.data().as_ref()
         ));
-        assert_eq!(
-            page.page_stream(),
-            second.checked_page(0).unwrap().page_stream()
-        );
+        assert_eq!(page.content(), second.checked_page(0).unwrap().content());
         second.checked_page(1).unwrap();
     }
 

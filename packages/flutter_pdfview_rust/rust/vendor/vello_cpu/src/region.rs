@@ -136,7 +136,7 @@ impl<'a> Region<'a> {
 
 /// Split a pixmap into an array of regions.
 pub(crate) struct Regions<'a> {
-    pub(crate) regions: Vec<Region<'a>>,
+    regions: Vec<Region<'a>>,
 }
 
 impl<'a> Regions<'a> {

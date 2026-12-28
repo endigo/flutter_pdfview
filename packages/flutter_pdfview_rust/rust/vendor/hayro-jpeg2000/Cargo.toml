@@ -1,56 +1,28 @@
 [package]
-edition = "2024"
-rust-version = "1.92"
 name = "hayro-jpeg2000"
 version = "0.6.0"
-build = false
-exclude = ["/tests/"]
-autolib = false
-autobins = false
-autoexamples = false
-autotests = false
-autobenches = false
 description = "A memory-safe, pure-Rust JPEG 2000 decoder."
-license = "Apache-2.0 OR MIT"
+edition = "2024"
+rust-version = "1.92"
 repository = "https://github.com/LaurenzV/hayro"
-resolver = "2"
+license = "Apache-2.0 OR MIT"
+
+[dependencies]
+fearless_simd = { version = "1.0.0", optional = true }
+image = { version = "0.25", default-features = false, optional = true }
+jxl_simd = { version = "0.8.0", features = ["all-simd"], optional = true }
+moxcms = { version = "0.9.3", optional = true }
 
 [features]
-default = [
-    "std",
-    "simd",
-    "image",
-]
-image = [
-    "dep:image",
-    "dep:moxcms",
-    "std",
-]
-simd = [
-    "fearless_simd",
-    "std",
-]
+default = ["std", "simd", "image"]
+# Enable std library support. Disable for no_std environments.
 std = []
-
-[lib]
-name = "hayro_jpeg2000"
-path = "src/lib.rs"
-
-[dependencies.fearless_simd]
-version = "1.0.0"
-optional = true
-
-[dependencies.image]
-version = "0.25"
-optional = true
-default-features = false
-
-[dependencies.moxcms]
-version = "0.8.1"
-optional = true
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-pdfview-parallel = { path = "../../src/render/parallel" }
+# Enable SIMD via `fearless_simd`.
+simd = ["fearless_simd", "std"]
+# Enable SIMD via `jxl_simd`.
+jxl-simd = ["dep:jxl_simd", "std"]
+# Integration with the `image` crate.
+image = ["dep:image", "dep:moxcms", "std"]
 
 [lints.clippy]
 collection_is_never_read = "warn"

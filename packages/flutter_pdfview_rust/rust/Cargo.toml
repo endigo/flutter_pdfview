@@ -53,9 +53,13 @@ harfrust.opt-level = "z"
 members = ["src/render/parallel"]
 
 [patch.crates-io]
-vello_cpu = { path = "vendor/vello_cpu" }
 hayro = { path = "vendor/hayro" }
-hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000" }
-hayro-font = { path = "vendor/hayro-font" }
+hayro-ccitt = { path = "vendor/hayro-ccitt" }
 hayro-cmap = { path = "vendor/hayro-cmap" }
+hayro-font = { path = "vendor/hayro-font" }
 hayro-interpret = { path = "vendor/hayro-interpret" }
+hayro-jbig2 = { path = "vendor/hayro-jbig2" }
+hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000" }
+hayro-postscript = { path = "vendor/hayro-postscript" }
+hayro-syntax = { path = "vendor/hayro-syntax" }
+vello_cpu = { path = "vendor/vello_cpu" }

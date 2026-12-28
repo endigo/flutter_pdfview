@@ -6,25 +6,8 @@ use moxcms::{
 use std::fmt::{Debug, Formatter};
 use std::sync::{Arc, OnceLock};
 
-struct ICCColorRepr {
-    number_components: usize,
-    is_srgb: bool,
-    is_lab: bool,
-    src_profile: Option<ColorProfile>,
-    src_layout: Layout,
-    transform_u8: OnceLock<Option<Arc<Transform8BitExecutor>>>,
-    transform_in_place_u8: Option<Arc<dyn InPlaceTransformExecutor<u8> + Send + Sync>>,
-    transform_in_place_luma_u8: Option<Arc<dyn InPlaceTransformExecutor<u8> + Send + Sync>>,
-}
-
 #[derive(Clone)]
 pub(crate) struct ICCProfile(Arc<ICCColorRepr>);
-
-impl Debug for ICCProfile {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "ICCColor {{..}}")
-    }
-}
 
 impl ICCProfile {
     pub(super) fn new(profile: &[u8], number_components: usize) -> Option<Self> {
@@ -142,41 +125,22 @@ impl ICCProfile {
     }
 }
 
+impl Debug for ICCProfile {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ICCColor {{..}}")
+    }
+}
+
 impl ToRgb for ICCProfile {
     fn convert(&self, input: &[u8], output: &mut [u8]) -> Option<()> {
-        let transform = self.transform_u8()?;
-        #[cfg(not(target_arch = "wasm32"))]
-        if matches!(self.number_components(), 3 | 4)
-            && input.len() >= 1 << 20
-            && input.len().is_multiple_of(self.number_components())
-            && output.len() == input.len() / self.number_components() * 3
-        {
-            const PIXELS: usize = 64 << 10;
-            let chunks = input
-                .chunks(self.number_components() * PIXELS)
-                .zip(output.chunks_mut(3 * PIXELS));
-            return pdfview_parallel::try_for_each(chunks, |_: &mut (), (src, dst)| {
-                transform.transform(src, dst)
-            })
-            .ok();
-        }
-        transform.transform(input, output).ok()?;
+        self.transform_u8()?.transform(input, output).ok()?;
 
         Some(())
     }
 
     fn convert_in_place(&self, input: &mut [u8]) -> Option<()> {
         if !self.is_srgb() {
-            let transform = self.transform_in_place_u8()?;
-            #[cfg(not(target_arch = "wasm32"))]
-            if input.len() >= 1 << 20 && input.len().is_multiple_of(3) {
-                return pdfview_parallel::try_for_each(
-                    input.chunks_mut(3 * (64 << 10)),
-                    |_: &mut (), chunk| transform.transform(chunk),
-                )
-                .ok();
-            }
-            transform.transform(input).ok()?;
+            self.transform_in_place_u8()?.transform(input).ok()?;
         }
 
         Some(())
@@ -197,4 +161,15 @@ impl ToLuma for ICCProfile {
 
         Some(())
     }
+}
+
+struct ICCColorRepr {
+    number_components: usize,
+    is_srgb: bool,
+    is_lab: bool,
+    src_profile: Option<ColorProfile>,
+    src_layout: Layout,
+    transform_u8: OnceLock<Option<Arc<Transform8BitExecutor>>>,
+    transform_in_place_u8: Option<Arc<dyn InPlaceTransformExecutor<u8> + Send + Sync>>,
+    transform_in_place_luma_u8: Option<Arc<dyn InPlaceTransformExecutor<u8> + Send + Sync>>,
 }

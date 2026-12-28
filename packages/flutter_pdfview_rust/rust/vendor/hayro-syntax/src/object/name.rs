@@ -1,0 +1,278 @@
+use crate::filter::ascii_hex::decode_hex_digit;
+use crate::reader::Reader;
+use crate::trivia::is_regular_character;
+use core::borrow::Borrow;
+use core::fmt::{self, Debug, Display, Formatter};
+use core::hash::{Hash, Hasher};
+use core::ops::Deref;
+use smallvec::SmallVec;
+
+/// A PDF name object.
+#[derive(Clone)]
+pub struct Name<'a>(NameInner<'a>);
+
+impl<'a> Name<'a> {
+    /// Create a new name from a sequence of bytes.
+    #[inline]
+    pub fn new(data: &'a [u8]) -> Option<Self> {
+        if !data.contains(&b'#') {
+            Some(Self::new_unescaped(data))
+        } else {
+            Self::new_escaped(data)
+        }
+    }
+
+    /// Create a new name from an unescaped byte sequence.
+    #[inline]
+    pub fn new_unescaped(data: &'a [u8]) -> Self {
+        Self(NameInner::Borrowed(data))
+    }
+
+    /// Create a new name from bytes that may contain escape sequences.
+    #[inline]
+    pub fn new_escaped(data: &'a [u8]) -> Option<Self> {
+        let mut result = SmallVec::new();
+        let mut r = Reader::new(data);
+
+        while let Some(b) = r.read_byte() {
+            // Before PDF 1.2, `#` was a regular character in names.
+            if b == b'#'
+                && let Some(hex) = r.peek_bytes(2)
+                && let (Some(high), Some(low)) =
+                    (decode_hex_digit(hex[0]), decode_hex_digit(hex[1]))
+            {
+                r.skip_bytes(2)?;
+                result.push(high << 4 | low);
+            } else {
+                result.push(b);
+            }
+        }
+
+        Some(Self(NameInner::Owned(result)))
+    }
+
+    /// Return the name as a string, or a placeholder if it isn't UTF-8.
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(self.as_ref()).unwrap_or("{non-ascii key}")
+    }
+
+    pub(crate) fn read(r: &mut Reader<'a>) -> Option<Self> {
+        let data = r.span(|r| skip_name_like(r, true))?;
+
+        Self::new(&data[1..])
+    }
+}
+
+impl<'a> Deref for Name<'a> {
+    type Target = [u8];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_ref()
+    }
+}
+
+impl AsRef<[u8]> for Name<'_> {
+    fn as_ref(&self) -> &[u8] {
+        match &self.0 {
+            NameInner::Borrowed(data) => data,
+            NameInner::Owned(data) => data,
+        }
+    }
+}
+
+impl Borrow<[u8]> for Name<'_> {
+    fn borrow(&self) -> &[u8] {
+        self.as_ref()
+    }
+}
+
+impl PartialEq for Name<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_ref() == other.as_ref()
+    }
+}
+
+impl Eq for Name<'_> {}
+
+impl Hash for Name<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_ref().hash(state);
+    }
+}
+
+impl PartialOrd for Name<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Name<'_> {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.as_ref().cmp(other.as_ref())
+    }
+}
+
+impl Debug for Name<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match core::str::from_utf8(self.as_ref()) {
+            Ok(s) => <str as Debug>::fmt(s, f),
+            Err(_) => <[u8] as Debug>::fmt(self.as_ref(), f),
+        }
+    }
+}
+
+impl Display for Name<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "/{}", self.as_str())
+    }
+}
+
+pub(crate) fn skip_name_like(r: &mut Reader<'_>, solidus: bool) -> Option<()> {
+    // Escapes aren't validated here; reading validates them.
+    if solidus {
+        r.forward_tag(b"/")?;
+        r.forward_while(is_regular_character);
+    } else {
+        r.forward_while_1(is_regular_character)?;
+    }
+
+    Some(())
+}
+
+#[derive(Clone)]
+enum NameInner<'a> {
+    Borrowed(&'a [u8]),
+    Owned(SmallVec<[u8; 23]>),
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::object::{FromBytes, Name};
+    use std::ops::Deref;
+
+    #[test]
+    fn display() {
+        let name = Name::from_bytes(b"/Test").unwrap();
+
+        assert_eq!(format!("{name}"), "/Test");
+    }
+
+    #[test]
+    fn name_1() {
+        assert_eq!(Name::from_bytes(b"/").unwrap().deref(), b"");
+    }
+
+    #[test]
+    fn name_2() {
+        assert!(Name::from_bytes(b"dfg").is_none());
+    }
+
+    #[test]
+    fn name_3() {
+        assert_eq!(Name::from_bytes(b"/AB#FG").unwrap().deref(), b"AB#FG");
+    }
+
+    #[test]
+    fn name_4() {
+        assert_eq!(Name::from_bytes(b"/Name1").unwrap().deref(), b"Name1");
+    }
+
+    #[test]
+    fn name_5() {
+        assert_eq!(
+            Name::from_bytes(b"/ASomewhatLongerName").unwrap().deref(),
+            b"ASomewhatLongerName"
+        );
+    }
+
+    #[test]
+    fn name_6() {
+        assert_eq!(
+            Name::from_bytes(b"/A;Name_With-Various***Characters?")
+                .unwrap()
+                .deref(),
+            b"A;Name_With-Various***Characters?"
+        );
+    }
+
+    #[test]
+    fn name_7() {
+        assert_eq!(Name::from_bytes(b"/1.2").unwrap().deref(), b"1.2");
+    }
+
+    #[test]
+    fn name_8() {
+        assert_eq!(Name::from_bytes(b"/$$").unwrap().deref(), b"$$");
+    }
+
+    #[test]
+    fn name_9() {
+        assert_eq!(Name::from_bytes(b"/@pattern").unwrap().deref(), b"@pattern");
+    }
+
+    #[test]
+    fn name_10() {
+        assert_eq!(Name::from_bytes(b"/.notdef").unwrap().deref(), b".notdef");
+    }
+
+    #[test]
+    fn name_11() {
+        assert_eq!(
+            Name::from_bytes(b"/lime#20Green").unwrap().deref(),
+            b"lime Green"
+        );
+    }
+
+    #[test]
+    fn name_12() {
+        assert_eq!(
+            Name::from_bytes(b"/paired#28#29parentheses")
+                .unwrap()
+                .deref(),
+            b"paired()parentheses"
+        );
+    }
+
+    #[test]
+    fn name_13() {
+        assert_eq!(
+            Name::from_bytes(b"/The_Key_of_F#23_Minor").unwrap().deref(),
+            b"The_Key_of_F#_Minor"
+        );
+    }
+
+    #[test]
+    fn name_14() {
+        assert_eq!(Name::from_bytes(b"/A#42").unwrap().deref(), b"AB");
+    }
+
+    #[test]
+    fn name_15() {
+        assert_eq!(Name::from_bytes(b"/A#3b").unwrap().deref(), b"A;");
+    }
+
+    #[test]
+    fn name_16() {
+        assert_eq!(Name::from_bytes(b"/A#3B").unwrap().deref(), b"A;");
+    }
+
+    #[test]
+    fn name_17() {
+        assert_eq!(Name::from_bytes(b"/k1  ").unwrap().deref(), b"k1");
+    }
+
+    #[test]
+    fn name_18() {
+        assert_eq!(Name::from_bytes(b"/#").unwrap().deref(), b"#");
+    }
+
+    #[test]
+    fn name_19() {
+        assert_eq!(Name::from_bytes(b"/A#4").unwrap().deref(), b"A#4");
+    }
+
+    #[test]
+    fn name_20() {
+        assert_eq!(Name::from_bytes(b"/#2#23").unwrap().deref(), b"#2#");
+    }
+}

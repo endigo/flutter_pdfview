@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use hayro::hayro_interpret::{
     BlendMode, CacheKey, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageData,
-    ImageDrawProps, InterpreterCache, LumaData, Paint, RectExt, RgbData, SoftMask, font::GlyphRun,
-    interpret_page, util::x_y_advances,
+    ImageDrawProps, InterpreterCache, LumaData, Paint, Path, RectExt, RgbData, TransparencyGroup,
+    font::GlyphRun, interpret_page, util::x_y_advances,
 };
 use hayro::hayro_syntax::{
     Filter,
@@ -20,7 +20,7 @@ use hayro::hayro_syntax::{
     object::{Name, Stream},
     page::Page,
 };
-use hayro::kurbo::{Affine, BezPath, Rect};
+use hayro::kurbo::{Affine, Rect};
 use hayro::vello_cpu::{
     ImageSource, PixelMetadata, Pixmap, RenderContext,
     peniko::{Extend, Fill, ImageQuality, ImageSampler},
@@ -63,7 +63,7 @@ impl<'a> Scan<'a> {
         let mut simple = plain;
         let mut image_transform = None;
         let mut step = 0;
-        let mut ops = page.typed_operations();
+        let mut ops = hayro::hayro_syntax::content::TypedIter::new(page.content());
         let mut invisible = false;
         let mut saved = Vec::new();
         while let Some(op) = ops.next() {
@@ -749,13 +749,13 @@ pub(super) fn record_paths(page: &Page<'_>) -> Option<super::paths::Paths> {
         || !resources.ext_g_states.is_empty()
         || !resources.patterns.is_empty()
         || page.raw().contains_key(b"Annots")
-        || !(65536..=2_000_000).contains(&page.page_stream()?.len())
+        || !(65536..=2_000_000).contains(&page.content().len())
     {
         return None;
     }
     // Avoid a second pass through text, clipped artwork and dashed strokes.
     if page
-        .page_stream()?
+        .content()
         .windows(2)
         .any(|op| matches!(op, b"BT" | b" W" | b"] " | b"cm"))
     {
@@ -958,34 +958,31 @@ impl<'a> Device<'a> for ImageDevice<'_> {
             && self.paint(image, props.transform).is_some();
     }
 
-    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, mode: &DrawMode) {
+    fn draw_path(&mut self, path: &Path, props: DrawProps<'a>, mode: &DrawMode) {
         self.supported = self.supported
+            && path.as_rect().is_none()
             && self
                 .paths
                 .as_mut()
                 .is_some_and(|paths| paths.record(path, props, mode).is_some());
     }
 
-    fn draw_rect(&mut self, _: &Rect, _: DrawProps<'a>, _: &DrawMode) {
-        self.supported = false;
-    }
-
     fn draw_glyph_run(&mut self, _: &GlyphRun<'_, 'a>, _: DrawProps<'a>, mode: &DrawMode) {
         self.supported &= self.paths.is_none() && matches!(mode, DrawMode::Invisible);
     }
 
-    fn push_clip_rect(&mut self, rect: &Rect) {
+    fn push_clip_path(&mut self, clip: &ClipPath) {
+        let Some(rect) = clip.path.as_rect() else {
+            self.supported = false;
+            return;
+        };
         self.can_copy = false;
         self.supported = self.supported && self.paths.is_none() && self.paint_alone().is_some();
         if self.supported {
             self.ctx.set_transform(Affine::IDENTITY);
             self.ctx.set_fill_rule(Fill::NonZero);
-            self.ctx.push_clip_rect(rect);
+            self.ctx.push_clip_rect(&rect);
         }
-    }
-
-    fn push_clip_path(&mut self, _: &ClipPath) {
-        self.supported = false;
     }
 
     fn pop_clip(&mut self) {
@@ -994,14 +991,13 @@ impl<'a> Device<'a> for ImageDevice<'_> {
         }
     }
 
-    fn push_transparency_group(
-        &mut self,
-        opacity: f32,
-        mask: Option<SoftMask<'a>>,
-        blend: BlendMode,
-        _: bool,
-        _: bool,
-    ) {
+    fn push_transparency_group(&mut self, group: TransparencyGroup<'a>) {
+        let TransparencyGroup {
+            opacity,
+            soft_mask: mask,
+            blend_mode: blend,
+            ..
+        } = group;
         self.can_copy &= opacity == 1.;
         self.supported = self.supported
             && self.paths.is_none()

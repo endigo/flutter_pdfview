@@ -2,7 +2,7 @@
 edition = "2024"
 rust-version = "1.89"
 name = "vello_cpu"
-version = "0.4.0"
+version = "0.5.0"
 build = false
 autolib = false
 autobins = false
@@ -80,7 +80,7 @@ default-features = false
 version = "0.1.0"
 
 [dependencies.glifo]
-version = "0.5.0"
+version = "0.6.0"
 optional = true
 default-features = false
 
@@ -110,12 +110,8 @@ version = "1.1.9"
 optional = true
 
 [dependencies.vello_common]
-version = "0.4.0"
+version = "0.5.0"
 default-features = false
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-pdfview-parallel = { path = "../../src/render/parallel" }
-vello_common = { version = "0.4.0", default-features = false, features = ["multithreading"] }
 
 [lints.clippy]
 allow_attributes_without_reason = "warn"

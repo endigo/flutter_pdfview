@@ -1,70 +1,28 @@
 [package]
+name = "hayro"
+version = "0.10.0"
+description = "A rasterizer for PDF files."
 edition = "2024"
 rust-version = "1.92"
-name = "hayro"
-version = "0.10.0"
-build = false
-autolib = false
-autobins = false
-autoexamples = false
-autotests = false
-autobenches = false
-description = "A rasterizer for PDF files."
-license = "Apache-2.0 OR MIT"
 repository = "https://github.com/LaurenzV/hayro"
-resolver = "2"
+license = "Apache-2.0 OR MIT"
+
+[dependencies]
+ab_glyph_rasterizer = { version = "0.1.10", default-features = false, features = ["std"] }
+hayro-interpret = { version = "0.10.0", default-features = false }
+kurbo = { version = "0.13.2" }
+bytemuck = { version = "1", features = ["bytemuck_derive"] }
+vello_cpu = { version = "0.5", default-features = false, features = ["std", "png", "u8_pipeline"] }
+# We don't use `rdm` because it causes larger discrepancies between platforms.
+pic-scale = { version = "0.7.12", default-features = false, features = ["neon", "sse", "avx"] }
+rustc-hash = { version = "2" }
+fearless_simd = { version = "1.0.0" }
 
 [features]
-default = [
-    "embed-fonts",
-    "embed-cmaps",
-]
-embed-cmaps = ["hayro-interpret/embed-cmaps"]
+default = ["embed-fonts", "embed-cmaps"]
 embed-fonts = ["hayro-interpret/embed-fonts"]
-
-[lib]
-name = "hayro"
-path = "src/lib.rs"
-
-[dependencies.ab_glyph_rasterizer]
-version = "0.1.10"
-features = ["std"]
-default-features = false
-
-[dependencies.bytemuck]
-version = "1"
-features = ["bytemuck_derive"]
-
-[dependencies.fearless_simd]
-version = "1.0.0"
-
-[dependencies.hayro-interpret]
-version = "0.10.0"
-default-features = false
-
-[dependencies.kurbo]
-version = "0.13.0"
-
-[dependencies.pic-scale]
-version = "0.7.12"
-features = [
-    "neon",
-    "sse",
-    "avx",
-]
-default-features = false
-
-[dependencies.rustc-hash]
-version = "2"
-
-[dependencies.vello_cpu]
-version = "0.4"
-features = [
-    "std",
-    "png",
-    "u8_pipeline",
-]
-default-features = false
+# Embed the 61 predefined cmaps into the binary. Adds about ~250KB of brotli-encoded data.
+embed-cmaps = ["hayro-interpret/embed-cmaps"]
 
 [lints.clippy]
 collection_is_never_read = "warn"

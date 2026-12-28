@@ -163,7 +163,7 @@ fn finish(helper: std::io::Result<std::thread::ScopedJoinHandle<'_, ()>>) {
 /// Both threads decode an image that crosses the middle, so only small ones may.
 #[cfg(not(target_arch = "wasm32"))]
 fn is_worth_two_threads(page: &Page<'_>) -> bool {
-    let mut content = page.page_stream().unwrap_or_default().len();
+    let mut content = page.content().len();
     let mut pixels = 0usize;
     let objects = &page.resources().x_objects;
     for object in objects
