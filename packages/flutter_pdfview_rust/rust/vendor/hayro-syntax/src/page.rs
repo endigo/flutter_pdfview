@@ -82,7 +82,9 @@ pub struct Page<'a> {
     inner: Dict<'a>,
     content: OnceLock<Box<[u8]>>,
     resources: Resources<'a>,
-    inherited: Inherited<'a>,
+    media_box: Rect,
+    crop_box: Rect,
+    rotation: Rotation,
     xref: &'a XRef,
 }
 
@@ -119,34 +121,17 @@ impl<'a> Page<'a> {
 
     /// Get the media box of the page.
     pub fn media_box(&self) -> Rect {
-        self.inner
-            .get::<Rect>(MEDIA_BOX)
-            .or(self.inherited.media_box)
-            .unwrap_or(A4)
+        self.media_box
     }
 
     /// Get the rotation of the page.
     pub fn rotation(&self) -> Rotation {
-        let degrees = self
-            .inner
-            .get::<i32>(ROTATE)
-            .or(self.inherited.rotate)
-            .unwrap_or(0);
-
-        match degrees.rem_euclid(360) {
-            90 => Rotation::Horizontal,
-            180 => Rotation::Flipped,
-            270 => Rotation::FlippedHorizontal,
-            _ => Rotation::None,
-        }
+        self.rotation
     }
 
     /// Get the crop box of the page.
     pub fn crop_box(&self) -> Rect {
-        self.inner
-            .get::<Rect>(CROP_BOX)
-            .or(self.inherited.crop_box)
-            .unwrap_or_else(|| self.media_box())
+        self.crop_box
     }
 
     /// Return the intersection of crop box and media box.
@@ -236,14 +221,28 @@ impl<'a> Page<'a> {
     }
 
     fn new(dict: Dict<'a>, inherited: Inherited<'a>, xref: &'a XRef) -> Self {
+        let media_box = dict
+            .get::<Rect>(MEDIA_BOX)
+            .or(inherited.media_box)
+            .unwrap_or(A4);
+        let crop_box = dict
+            .get::<Rect>(CROP_BOX)
+            .or(inherited.crop_box)
+            .unwrap_or(media_box);
+        let degrees = dict.get::<i32>(ROTATE).or(inherited.rotate).unwrap_or(0);
+        let rotation = match degrees.rem_euclid(360) {
+            90 => Rotation::Horizontal,
+            180 => Rotation::Flipped,
+            270 => Rotation::FlippedHorizontal,
+            _ => Rotation::None,
+        };
         Self {
-            resources: Resources::new(
-                dict.get(RESOURCES)
-                    .unwrap_or_else(|| inherited.resources.clone()),
-            ),
+            resources: Resources::new(dict.get(RESOURCES).unwrap_or(inherited.resources)),
             inner: dict,
             content: OnceLock::new(),
-            inherited,
+            media_box,
+            crop_box,
+            rotation,
             xref,
         }
     }

@@ -13,3 +13,7 @@ the predefined CMaps on std builds.
 Back out scaled DCT decoding (13bdb8a7) and the corresponding zune-jpeg
 feature. Full-resolution samples preserve thin scan detail and agree with
 the engine's CMYK and custom Decode paths at every zoom.
+
+Resolve the effective media box, crop box and rotation once at page-tree
+construction. The page then owns only the resolved values and resources.
+Layout, rendering, links and text all use the same geometry.
