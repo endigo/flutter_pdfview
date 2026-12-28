@@ -25,7 +25,7 @@ static void *read_text(void *handle) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 3 && fpv_abi_version() == 4);
+    assert(argc == 3 && fpv_abi_version() == 5);
     char copy[] = "sample.XXXXXX";
     int fd = mkstemp(copy);
     assert(fd >= 0);

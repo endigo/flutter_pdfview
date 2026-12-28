@@ -1,6 +1,8 @@
 # react-native-pdfview
 
-Private React Native 0.89.1 prototype for the New Architecture. Both native views call the adjacent [Rust engine](../flutter_pdfview_rust/rust) through ABI v4. Keep the monorepo layout. The example consumes this directory through a local npm dependency.
+Private React Native 0.89.1 package for the New Architecture. Both views use the Rust engine 0.5.0 through ABI v5. Gradle and CocoaPods download the released binaries and verify their SHA-256 digests against `engine/prebuilt.json`. The example consumes this directory through a local npm dependency.
+
+For source builds set `PDFVIEW_BUILD_FROM_SOURCE=1` for Gradle or before pod install, install the matching Rust targets and set `PDFVIEW_RUST_DIR` to the absolute path of the engine crate if outside this checkout.
 
 ## API
 
@@ -39,7 +41,7 @@ function Reader({source}: {source: string}) {
 
 ## Build and check Android
 
-Use Node 22.13+ on the 22 line, Java 17, Rust 1.92+ with the `aarch64-linux-android` target, Android SDK platform 37.0, build tools 37.0.0, CMake 3.22.1 and NDK 28.2.13676358. The build targets arm64-v8a. The Gradle task builds the engine with Cargo and the JNI bridge with the NDK compiler. The APK bundles Hermes bytecode and uses the local debug signing key for testing.
+Use Node 22.13+ on the 22 line, Java 17, Android SDK platform 37.0, build tools 37.0.0, CMake 3.22.1 and NDK 28.2.13676358. The example targets arm64-v8a. The library also supports armeabi-v7a and x86_64. Gradle compiles the JNI bridge with the NDK. The APK bundles Hermes bytecode and uses the local debug signing key for testing.
 
 From this package on the prepared Mac, run the following in one shell.
 
@@ -84,7 +86,7 @@ Both readers reuse earlier sharp tiles above the fitted preview while zoom chang
 
 The Swift engine, tiling and scheduling tests can run on macOS with the standalone Command Line Tools via `bash tests/swift.sh`. An optional first argument supplies a URL to the six-page outline fixture.
 
-The following simulator build needs a licensed Xcode, an installed simulator runtime, CocoaPods and the matching Rust target in a local toolchain. Use `aarch64-apple-ios-sim` on Apple silicon. The pod's build phase compiles the Rust archive for each requested architecture. Use `aarch64-apple-ios` for a physical device.
+The following simulator build needs a licensed Xcode, an installed simulator runtime, and CocoaPods. Pod installation prepares an XCFramework with a device arm64 slice and a universal simulator framework. Run `bash tests/framework.sh` to check the bundles.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

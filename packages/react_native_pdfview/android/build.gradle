@@ -13,12 +13,15 @@ android {
     sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir("engine").get().asFile
 }
 
-def engine = file("../../flutter_pdfview_rust/rust")
+def engine = file(System.getenv("PDFVIEW_RUST_DIR") ?: "../../flutter_pdfview_rust/rust")
 def buildEngine = tasks.register("buildEngine", Exec) {
-    inputs.files(fileTree(engine) { include "src/**", "include/**", "Cargo.*" },
-                 fileTree("src/main/cpp"), "build-engine.sh")
+    def source = System.getenv("PDFVIEW_BUILD_FROM_SOURCE") == "1"
+    inputs.property("source", source)
+    inputs.property("ndk", android.ndkVersion)
+    if (source) inputs.files(fileTree(engine) { include "src/**", "include/**", "Cargo.*" })
+    inputs.files(fileTree("../engine"), fileTree("src/main/cpp"), "build-engine.sh")
     outputs.dir(layout.buildDirectory.dir("engine"))
-    commandLine "bash", "build-engine.sh", android.ndkVersion
+    commandLine "bash", "build-engine.sh", android.ndkDirectory, layout.buildDirectory.dir("engine").get().asFile
 }
 preBuild.dependsOn buildEngine
 

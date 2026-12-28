@@ -6,7 +6,7 @@
 
 JNIEXPORT jint JNICALL BRIDGE(snapshot)(JNIEnv *env, jobject self, jbyteArray path,
                                          jbyteArray cache, jboolean temporary) {
-    if (fpv_abi_version() != 4) return FPV_ERR_INTERNAL;
+    if (fpv_abi_version() != 5) return FPV_ERR_INTERNAL;
     jbyte *p = (*env)->GetByteArrayElements(env, path, NULL);
     if (!p) return FPV_ERR_INTERNAL;
     jbyte *c = (*env)->GetByteArrayElements(env, cache, NULL);

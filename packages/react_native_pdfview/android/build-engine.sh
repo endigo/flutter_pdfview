@@ -1,19 +1,35 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-engine=../../flutter_pdfview_rust/rust
-out=build/engine/arm64-v8a
 case "$(uname -s)" in
   Darwin) host=darwin-x86_64 ;;
   Linux) host=linux-x86_64 ;;
   *) echo "Unsupported NDK host" >&2; exit 1 ;;
 esac
+bin="$1/toolchains/llvm/prebuilt/$host/bin"
+dest=$2
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/build/cargo}"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/$1/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android24-clang"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-cargo build -j4 --locked --profile native --target aarch64-linux-android --manifest-path "$engine/Cargo.toml"
-mkdir -p "$out"
-cp "$CARGO_TARGET_DIR/aarch64-linux-android/native/libflutter_pdfview_engine.so" "$out/"
-"$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER" -O2 -Wall -Werror -fPIC -shared \
-  -Wl,-z,max-page-size=16384,-z,defs -I"$engine/include" src/main/cpp/engine.c \
-  -L"$out" -lflutter_pdfview_engine -ljnigraphics -o "$out/libpdfview_jni.so"
+for abi in arm64-v8a armeabi-v7a x86_64; do
+  case "$abi" in
+    arm64-v8a) target=aarch64-linux-android ;;
+    armeabi-v7a) target=armv7-linux-androideabi ;;
+    x86_64) target=x86_64-linux-android ;;
+  esac
+  out="$dest/$abi"
+  mkdir -p "$out"
+  cc="$bin/${target/armv7-/armv7a-}24-clang"
+  lib=libflutter_pdfview_engine.so
+  if [[ ${PDFVIEW_BUILD_FROM_SOURCE:-0} == 1 ]]; then
+    key=$(echo "$target" | tr '[:lower:]-' '[:upper:]_')
+    export "CARGO_TARGET_${key}_LINKER=$cc"
+    export "CARGO_TARGET_${key}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
+    cargo build -j4 --locked --profile native --target "$target" \
+      --manifest-path "${PDFVIEW_RUST_DIR:-../../flutter_pdfview_rust/rust}/Cargo.toml"
+    cp "$CARGO_TARGET_DIR/$target/native/$lib" "$out/"
+  else
+    node ../engine/fetch.cjs "$target" "$dest/../downloads" "$out/$lib"
+  fi
+  "$cc" -O2 -Wall -Werror -fPIC -shared -Wl,-z,max-page-size=16384,-z,defs \
+    -I../engine src/main/cpp/engine.c -L"$out" -lflutter_pdfview_engine -ljnigraphics \
+    -o "$out/libpdfview_jni.so"
+done

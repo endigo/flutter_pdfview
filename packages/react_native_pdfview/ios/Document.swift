@@ -50,7 +50,7 @@ final class PdfSource {
     init(_ name: String) {
         self.name = name
         snapshot = Task.detached(priority: .userInitiated) {
-            guard fpv_abi_version() == 4 else { throw PdfFailure("internal", "Unexpected engine ABI") }
+            guard fpv_abi_version() == 5 else { throw PdfFailure("internal", "Unexpected engine ABI") }
             return try await Self.read(name)
         }
     }

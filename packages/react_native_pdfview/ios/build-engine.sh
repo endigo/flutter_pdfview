@@ -12,7 +12,7 @@ for arch in $ARCHS; do
     *) echo "Unsupported platform: $PLATFORM_NAME/$arch" >&2; exit 1 ;;
   esac
   cargo rustc --locked --lib --profile native -j4 --target "$target" \
-    --manifest-path ../../flutter_pdfview_rust/rust/Cargo.toml --crate-type staticlib
+    --manifest-path "${PDFVIEW_RUST_DIR:-../../flutter_pdfview_rust/rust}/Cargo.toml" --crate-type staticlib
   archives+=("$CARGO_TARGET_DIR/$target/native/libflutter_pdfview_engine.a")
 done
 xcrun lipo -create "${archives[@]}" -output "$BUILT_PRODUCTS_DIR/libflutter_pdfview_engine.a"
