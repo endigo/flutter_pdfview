@@ -5,19 +5,25 @@ import java.security.MessageDigest
 import java.util.Properties
 import java.util.UUID
 
+private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.encodeToByteArray())
+    .joinToString("") { "%02x".format(it) }
+
 internal class DiskCache(private val folder: File, identity: String) {
-    private val key = MessageDigest.getInstance("SHA-256").digest(identity.encodeToByteArray())
-        .joinToString("") { "%02x".format(it) }
+    private val key = digest(identity)
     private val index = File(folder, "$key.properties")
     private val data = File(folder, "$key.pdf")
-    data class Validators(val generation: String, val etag: String?, val modified: String?)
+
+    data class Validators(val generation: String, val resource: String, val etag: String?, val modified: String?) {
+        fun matches(url: String) = resource == digest(url)
+    }
 
     val validators = synchronized(lock) {
         metadata()?.let { info ->
             val etag = info.getProperty("etag")
             val modified = info.getProperty("modified")
             val generation = info.getProperty("generation") ?: return@let null
-            if (etag == null && modified == null) null else Validators(generation, etag, modified)
+            val resource = info.getProperty("resource") ?: return@let null
+            if (etag == null && modified == null) null else Validators(generation, resource, etag, modified)
         }
     }
 
@@ -40,13 +46,14 @@ internal class DiskCache(private val folder: File, identity: String) {
         index.delete()
     }
 
-    fun store(file: File, etag: String?, modified: String?): Unit = synchronized(lock) {
+    fun store(file: File, url: String, etag: String?, modified: String?): Unit = synchronized(lock) {
         if (file.length() > MAX_BYTES) {
             remove()
             return
         }
         folder.mkdirs()
         val info = Properties().apply {
+            put("resource", digest(url))
             put("generation", UUID.randomUUID().toString())
             put("length", file.length().toString())
             if (etag != null) put("etag", etag)

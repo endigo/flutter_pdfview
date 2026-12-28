@@ -100,15 +100,33 @@ class DownloadTest {
         assertThrows(PdfFailure::class.java) { transfer().download(source()) }
     }
 
+    @Test fun aRedirectedEditionCannotValidateTheOriginalUrl() {
+        for (target in listOf(origin, other)) {
+            val spec = source(target.port.toString())
+            origin.enqueue(redirect(target.url("/book?edition=2")))
+            target.enqueue(document())
+            transfer().download(spec)
+            origin.takeRequest()
+            target.takeRequest()
+            origin.enqueue(MockResponse().setResponseCode(304))
+            assertThrows(PdfFailure::class.java) { transfer().download(spec) }
+            val request = origin.takeRequest()
+            assertNull(request.getHeader("If-None-Match"))
+            assertNull(request.getHeader("If-Modified-Since"))
+        }
+        assertFalse("validated" in statuses)
+    }
+
     @Test fun sameOriginKeepsHeadersAndUsersHaveSeparateEntries() {
+        origin.enqueue(redirect("/final"))
         origin.enqueue(document())
         transfer().download(source())
-        origin.takeRequest()
+        repeat(2) { origin.takeRequest() }
         origin.enqueue(redirect("/final"))
         origin.enqueue(MockResponse().setResponseCode(304))
         transfer().download(source())
         assertEquals("validated", statuses.last())
-        origin.takeRequest()
+        assertNull(origin.takeRequest().getHeader("If-None-Match"))
         val final = origin.takeRequest()
         assertEquals("A", final.getHeader("Authorization"))
         assertNotNull(final.getHeader("If-Modified-Since"))

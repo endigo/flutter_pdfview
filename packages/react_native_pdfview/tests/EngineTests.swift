@@ -221,6 +221,13 @@ func testNetwork(_ url: String) async throws {
             precondition(doc.pages.count == 3 && log.last == expected, "\(path) \(log.last ?? "nil")")
         }
     }
+    _ = try await network("switch", log: ProgressLog()).open(password: nil)
+    do {
+        _ = try await network("switch", log: ProgressLog()).open(password: nil)
+        fatalError("The original URL validated a redirected PDF")
+    } catch let failure as PdfFailure {
+        precondition(failure.code == "network")
+    }
     _ = try await network("reject", log: ProgressLog()).open(password: nil)
     do {
         _ = try await network("reject", log: ProgressLog()).open(password: nil)

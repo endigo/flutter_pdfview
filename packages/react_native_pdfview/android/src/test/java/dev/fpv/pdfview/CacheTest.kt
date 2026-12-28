@@ -11,7 +11,7 @@ class CacheTest {
         try {
             val pending = DiskCache(root, "book")
             val input = File(root, "response").apply { writeText("new") }
-            DiskCache(root, "book").store(input, "v1", null)
+            DiskCache(root, "book").store(input, "https://example.com", "v1", null)
             assertEquals("new", pending.read { it.readText() })
             root.listFiles()!!.single { it.extension == "properties" }.delete()
             assertNull(pending.read { it.readText() })
@@ -27,7 +27,7 @@ class CacheTest {
             val dir = File(root, "downloads")
             fun entry(id: String) = DiskCache(dir, "https://example.com/file|Authorization: $id")
             fun input() = File.createTempFile("pdf", ".tmp", root).apply { writeText("contents") }
-            entry("alice").store(input(), "version", "date")
+            entry("alice").store(input(), "https://example.com/file?token=alice", "version", "date")
             assertEquals("version", entry("alice").validators?.etag)
             assertEquals("date", entry("alice").validators?.modified)
             assertEquals("contents", entry("alice").read { it.readText() })
@@ -35,9 +35,9 @@ class CacheTest {
             assertTrue(dir.listFiles()!!.all { "alice" !in it.name && "alice" !in it.readText() })
             entry("alice").remove()
             assertNull(entry("alice").validators?.etag)
-            repeat(22) { entry(it.toString()).store(input(), null, null) }
+            repeat(22) { entry(it.toString()).store(input(), "https://example.com/file?token=alice", null, null) }
             dir.listFiles()!!.forEach { it.setLastModified(System.currentTimeMillis() + 60_000) }
-            entry("latest").store(input(), "new", null)
+            entry("latest").store(input(), "https://example.com/file?token=alice", "new", null)
             assertEquals("contents", entry("latest").read { it.readText() })
             assertEquals(16, dir.listFiles()!!.count { it.extension == "pdf" })
         } finally {

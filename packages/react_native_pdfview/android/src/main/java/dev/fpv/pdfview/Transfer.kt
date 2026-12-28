@@ -54,12 +54,13 @@ internal class Transfer(
         try {
             while (true) {
                 val request = Request.Builder().url(target)
+                val sent = validators?.takeIf { trusted && it.matches(target.toString()) }
                 if (trusted) {
                     headers?.keys()?.forEach { key -> request.header(key, headers.getString(key)) }
                     if (cache != null) {
                         request.removeHeader("If-None-Match").removeHeader("If-Modified-Since")
-                        validators?.etag?.let { request.header("If-None-Match", it) }
-                        validators?.modified?.let { request.header("If-Modified-Since", it) }
+                        sent?.etag?.let { request.header("If-None-Match", it) }
+                        sent?.modified?.let { request.header("If-Modified-Since", it) }
                     }
                 }
                 val next = client.newCall(request.header("Accept-Encoding", "identity").build())
@@ -76,8 +77,7 @@ internal class Transfer(
                             target = url
                         }
                         304 -> {
-                            if (!trusted) throw PdfFailure("network", "Cross-origin validation")
-                            val sent = validators ?: throw PdfFailure("network", "Unexpected validation")
+                            if (sent == null) throw PdfFailure("network", "Unexpected validation")
                             cached(cache, sent.generation)?.let { return it }
                             validators = null
                         }
@@ -137,7 +137,8 @@ internal class Transfer(
             val result = snapshot(file, cache == null)
             if (response != null) {
                 if (!cancelled) runCatching {
-                    cache?.store(file, response.header("ETag"), response.header("Last-Modified"))
+                    cache?.store(file, response.request.url.toString(), response.header("ETag"),
+                        response.header("Last-Modified"))
                 }
                 progress(length, length, "downloaded")
             }

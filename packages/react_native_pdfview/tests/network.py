@@ -14,6 +14,7 @@ errors = []
 race = []
 replacements = []
 delayed = []
+switched = []
 release = threading.Event()
 
 
@@ -75,7 +76,15 @@ class Fixture(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(value.encode())
             return
-        if self.path == "/same":
+        if self.path in ("/same", "/switch"):
+            if tag or self.headers.get("If-Modified-Since"):
+                errors.append((self.path, "validators for a different URL"))
+            if self.path == "/switch":
+                switched.append(tag)
+                if len(switched) > 1:
+                    self.send_response(304)
+                    self.end_headers()
+                    return
             return self.redirect(origin, "/normal")
         if self.path == "/bounce" and tag:
             return self.redirect(other, "/foreign")

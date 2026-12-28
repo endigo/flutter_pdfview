@@ -15,7 +15,13 @@ func sameOrigin(_ from: URL, _ to: URL) -> Bool {
         && from.host?.lowercased() == to.host?.lowercased() && port(from) == port(to)
 }
 
+private func digest(_ value: String) -> String {
+    SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+}
+
 private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let source: NetworkSource
+    private let validators: CacheEntry?
     private let progress: DownloadProgress
     private let limit: Int64 = 1 << 30
     private let lock = NSLock()
@@ -25,16 +31,32 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
     private var tooLarge = false
     private var downloaded: Result<URL, Error>?
 
-    init(progress: @escaping DownloadProgress) { self.progress = progress }
+    init(_ source: NetworkSource, validators: CacheEntry?, progress: @escaping DownloadProgress) {
+        self.source = source
+        self.validators = validators
+        self.progress = progress
+    }
 
-    func run(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
+    private func request(for url: URL) -> URLRequest {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        guard trusted else { return request }
+        for (name, value) in source.headers { request.setValue(value, forHTTPHeaderField: name) }
+        if source.cache {
+            let sent = validators?.resource == digest(url.absoluteString) ? validators : nil
+            request.setValue(sent?.etag, forHTTPHeaderField: "If-None-Match")
+            request.setValue(sent?.modified, forHTTPHeaderField: "If-Modified-Since")
+        }
+        return request
+    }
+
+    func run(_ url: URL) async throws -> (URL, HTTPURLResponse) {
         try Task.checkCancellation()
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCache = nil
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-        let task = session.downloadTask(with: request)
+        let task = session.downloadTask(with: request(for: url))
         defer { session.finishTasksAndInvalidate() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { callback in
@@ -55,9 +77,7 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
             return completionHandler(nil)
         }
         trusted = trusted && sameOrigin(from, to)
-        var next = URLRequest(url: to, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        if trusted { next.allHTTPHeaderFields = task.originalRequest?.allHTTPHeaderFields }
-        completionHandler(next)
+        completionHandler(self.request(for: to))
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytes: Int64,
@@ -106,6 +126,7 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
 
 private struct CacheEntry: Codable {
     let generation: UUID
+    let resource: String
     let etag: String?
     let modified: String?
 
@@ -125,18 +146,16 @@ private struct DiskCache {
     private let index: URL
 
     init(_ identity: String) {
-        let key = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        let key = digest(identity)
         index = folder.appendingPathComponent(key + ".json")
     }
 
-    func validate(_ request: inout URLRequest) -> UUID? {
+    var validators: CacheEntry? {
         Self.lock.lock()
         defer { Self.lock.unlock() }
         guard let saved = CacheEntry.load(index), saved.etag != nil || saved.modified != nil,
               FileManager.default.fileExists(atPath: folder.appendingPathComponent(saved.name).path) else { return nil }
-        request.setValue(saved.etag, forHTTPHeaderField: "If-None-Match")
-        request.setValue(saved.modified, forHTTPHeaderField: "If-Modified-Since")
-        return saved.generation
+        return saved
     }
 
     func read<T>(expected: UUID? = nil, progress: DownloadProgress, open: (URL, Bool) throws -> T) throws -> T? {
@@ -161,7 +180,9 @@ private struct DiskCache {
             try? fm.removeItem(at: index)
             return
         }
-        let entry = CacheEntry(generation: UUID(), etag: response.value(forHTTPHeaderField: "ETag"),
+        guard let url = response.url else { return }
+        let entry = CacheEntry(generation: UUID(), resource: digest(url.absoluteString),
+                               etag: response.value(forHTTPHeaderField: "ETag"),
                                modified: response.value(forHTTPHeaderField: "Last-Modified"))
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent(entry.name)
@@ -213,14 +234,12 @@ func downloadPDF<T>(_ source: NetworkSource, identity: String, progress: @escapi
         throw PdfFailure("argument", "Invalid network source")
     }
     let cache = source.cache ? DiskCache(identity) : nil
-    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-    for (name, value) in source.headers { request.setValue(value, forHTTPHeaderField: name) }
-    var expected = cache?.validate(&request)
+    var validators = cache?.validators
     while true {
         let file: URL
         let http: HTTPURLResponse
         do {
-            (file, http) = try await Transfer(progress: progress).run(request)
+            (file, http) = try await Transfer(source, validators: validators, progress: progress).run(url)
         } catch let failure as PdfFailure {
             throw failure
         } catch {
@@ -230,11 +249,10 @@ func downloadPDF<T>(_ source: NetworkSource, identity: String, progress: @escapi
         }
         defer { try? FileManager.default.removeItem(at: file) }
         try Task.checkCancellation()
-        if http.statusCode == 304, let generation = expected {
-            if let old = try cache?.read(expected: generation, progress: progress, open: open) { return old }
-            expected = nil
-            request.setValue(nil, forHTTPHeaderField: "If-None-Match")
-            request.setValue(nil, forHTTPHeaderField: "If-Modified-Since")
+        if http.statusCode == 304, let sent = validators, let target = http.url,
+           sent.resource == digest(target.absoluteString) {
+            if let old = try cache?.read(expected: sent.generation, progress: progress, open: open) { return old }
+            validators = nil
             continue
         }
         guard http.statusCode == 200 else { throw PdfFailure("network", "HTTP \(http.statusCode)") }
