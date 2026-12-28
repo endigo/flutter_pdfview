@@ -4,7 +4,7 @@ A private New Architecture PDF reader for React Native 0.88+ on Android and iOS.
 
 ## Install
 
-From this directory run `npm pack`. Install that tarball in the app with `npm install /path/to/react-native-pdfview-0.0.1.tgz`. Run `pod install` in the app's iOS directory. With Expo SDK 58, run `npx expo prebuild` and build a native app. Autolinking handles both registrations without a config plugin. Expo Go does not include the renderer.
+From this directory run `npm ci --prefix example --ignore-scripts` and then `npm pack`. The prepack step builds CommonJS and TypeScript declarations in `lib/`. Metro uses the source entry for React Native Codegen. Install that tarball in the app with `npm install /path/to/react-native-pdfview-0.0.1.tgz`. Run `pod install` in the app's iOS directory. With Expo SDK 58, run `npx expo prebuild` and build a native app. Autolinking handles both registrations without a config plugin. Expo Go does not include the renderer.
 
 The app build needs Node, curl, and the platform tools. Android requires API 24 or later, an NDK and a macOS or Linux build host. Supported ABIs are arm64-v8a, armeabi-v7a and x86_64. Exclude 32-bit x86 from the app's architectures. On iOS use Xcode and CocoaPods with an app deployment target of at least 15.1 or the React Native minimum, whichever is higher.
 

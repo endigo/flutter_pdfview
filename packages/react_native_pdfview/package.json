@@ -3,11 +3,15 @@
   "version": "0.0.1",
   "private": true,
   "license": "MIT",
-  "main": "./src/index.tsx",
+  "main": "./lib/index.js",
   "react-native": "./src/index.tsx",
-  "types": "./src/index.tsx",
+  "types": "./lib/index.d.ts",
+  "scripts": {
+    "build": "example/node_modules/.bin/tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
+  },
   "files": [
-    "src", "engine", "RNPdfView.podspec",
+    "lib", "src", "engine", "RNPdfView.podspec",
     "ios/*.swift", "ios/*.mm", "ios/*.sh", "ios/*.cjs", "ios/*.xcprivacy", "ios/EngineABI",
     "android/src/main", "android/build.gradle", "android/build-engine.sh", "android/consumer-rules.pro"
   ],

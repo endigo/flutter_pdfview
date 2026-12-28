@@ -184,6 +184,7 @@ function validWidth(width: number) {
 
 async function read(source: PdfSource, page: number, password: string | undefined, operation: string, width = 0) {
   if (!validPage(page)) return Promise.reject(failure('argument', 'Invalid page index'));
+  if (!NativePdfText) throw failure('notReady', 'Native PDF module is unavailable');
   return NativePdfText.read(encodeSource(source), page, password ?? '', password != null, operation, width);
 }
 

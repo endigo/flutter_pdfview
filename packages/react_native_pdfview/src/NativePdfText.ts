@@ -5,4 +5,4 @@ export interface Spec extends TurboModule {
        operation: string, width: number): Promise<string>;
 }
 
-export default TurboModuleRegistry.getEnforcing<Spec>('NativePdfText');
+export default TurboModuleRegistry.get<Spec>('NativePdfText');
