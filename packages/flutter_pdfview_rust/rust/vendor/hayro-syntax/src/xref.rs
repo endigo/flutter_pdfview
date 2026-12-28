@@ -45,6 +45,10 @@ pub struct XRef {
 }
 
 impl XRef {
+    pub(crate) fn source(&self) -> &[u8] {
+        self.data.as_ref()
+    }
+
     /// Return the object with the given identifier.
     pub fn get<'a, T: FromObject<'a>>(&'a self, id: ObjectIdentifier) -> Option<T> {
         self.load(id, 0, Object::read_indirect)?.cast()

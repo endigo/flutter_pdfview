@@ -55,7 +55,7 @@ pub(super) fn content(page: &Page<'_>, decoded: &AtomicUsize) -> Result<(), i32>
         _ => {}
     }
     let stream = page.content();
-    decoded.fetch_add(stream.len(), Ordering::Relaxed);
+    decoded.fetch_add(page.cached_content_bytes(), Ordering::Relaxed);
     let mut forms = Forms::default();
     let mut total = 0u64;
     let annots = page.raw().get::<Array<'_>>(b"Annots").unwrap_or_default();
@@ -246,6 +246,36 @@ mod tests {
         file.extend_from_slice(content);
         file.extend_from_slice(b"\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF");
         Pdf::new(file).unwrap()
+    }
+
+    #[test]
+    fn only_extra_storage_counts_toward_the_stream_budget() {
+        let object = "ID 0 obj<</Length 3>>stream\nq Q\nendstream endobj\n";
+        let pdf = with_multiplying_form("/Contents 20 0 R", &[object]);
+        let page = &pdf.pages()[0];
+        let decoded = AtomicUsize::new(0);
+        content(page, &decoded).unwrap();
+        assert_eq!(page.content(), b"q Q");
+        assert!(
+            pdf.data()
+                .as_ref()
+                .as_ptr_range()
+                .contains(&page.content().as_ptr())
+        );
+        assert_eq!(decoded.load(Ordering::Relaxed), 0);
+
+        let joined = with_multiplying_form("/Contents [20 0 R 20 0 R]", &[object]);
+        let page = &joined.pages()[0];
+        content(page, &decoded).unwrap();
+        assert_eq!(page.content(), b"q Q q Q ");
+        assert_eq!(decoded.load(Ordering::Relaxed), 8);
+
+        let compressed = miniz_oxide::deflate::compress_to_vec_zlib(b"q Q", 1);
+        let filtered = page_with("FlateDecode", &compressed);
+        let page = &filtered.pages()[0];
+        content(page, &decoded).unwrap();
+        assert_eq!(page.content(), b"q Q");
+        assert_eq!(decoded.load(Ordering::Relaxed), 11);
     }
 
     #[test]

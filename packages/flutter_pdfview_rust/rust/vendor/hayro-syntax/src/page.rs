@@ -18,7 +18,7 @@ use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::ops::Deref;
+use core::ops::{Deref, Range};
 
 /// A structure holding the pages of a PDF document.
 pub struct Pages<'a> {
@@ -77,10 +77,16 @@ pub const A4: Rect = Rect {
     y1: 297.0 * POINTS_PER_MM,
 };
 
+// Storing a borrow in OnceLock would make Page invariant in its lifetime.
+enum Content {
+    Source(Range<usize>),
+    Decoded(Box<[u8]>),
+}
+
 /// A PDF page.
 pub struct Page<'a> {
     inner: Dict<'a>,
-    content: OnceLock<Box<[u8]>>,
+    content: OnceLock<Content>,
     resources: Resources<'a>,
     media_box: Rect,
     crop_box: Rect,
@@ -91,8 +97,30 @@ pub struct Page<'a> {
 impl<'a> Page<'a> {
     /// Decode the content of the page.
     pub fn content(&self) -> &[u8] {
-        self.content
-            .get_or_init(|| self.decode_content().into_owned().into_boxed_slice())
+        match self.content.get_or_init(|| self.cache_content()) {
+            Content::Source(range) => self.xref.source().get(range.clone()).unwrap_or_default(),
+            Content::Decoded(bytes) => bytes,
+        }
+    }
+
+    /// Bytes retained for page content in addition to the PDF itself.
+    pub fn cached_content_bytes(&self) -> usize {
+        match self.content.get() {
+            Some(Content::Decoded(bytes)) => bytes.len(),
+            _ => 0,
+        }
+    }
+
+    fn cache_content(&self) -> Content {
+        let data = self.decode_content();
+        if let Cow::Borrowed(bytes) = data {
+            let source = self.xref.source();
+            let start = bytes.as_ptr().addr().wrapping_sub(source.as_ptr().addr());
+            if start <= source.len() && bytes.len() <= source.len() - start {
+                return Content::Source(start..start + bytes.len());
+            }
+        }
+        Content::Decoded(data.into_owned().into_boxed_slice())
     }
 
     fn decode_content(&self) -> Cow<'a, [u8]> {
