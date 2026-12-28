@@ -31,10 +31,14 @@ func checked(_ value: Int32) throws -> Int32 {
 }
 
 private final class Handle {
-    let id: Int32
+    private let id: Int32
 
     init(_ result: Int32) throws {
         id = try checked(result)
+    }
+
+    func withID<T>(_ body: (Int32) throws -> T) rethrows -> T {
+        try withExtendedLifetime(self) { try body(id) }
     }
 
     deinit {
@@ -60,12 +64,12 @@ final class PdfSource {
     func open(password: String?) async throws -> Document {
         let input = try await snapshot.value
         try Task.checkCancellation()
-        let result = withExtendedLifetime(input) {
+        let result = input.withID { id in
             if let password {
                 let bytes = Array(password.utf8) + [0]
-                return fpv_open_snapshot(input.id, bytes, bytes.count - 1)
+                return fpv_open_snapshot(id, bytes, bytes.count - 1)
             }
-            return fpv_open_snapshot(input.id, nil, 0)
+            return fpv_open_snapshot(id, nil, 0)
         }
         return try Document(handle: result)
     }
@@ -131,10 +135,12 @@ final class Document {
     fileprivate init(handle result: Int32) throws {
         let doc = try Handle(result)
         handle = doc
-        let count = Int(try checked(fpv_page_count(doc.id)))
-        var values = [Float](repeating: 0, count: count * 2)
-        try checked(fpv_page_sizes(doc.id, &values, count * 2))
-        pages = (0..<count).map { CGSize(width: CGFloat(values[2 * $0]), height: CGFloat(values[2 * $0 + 1])) }
+        pages = try doc.withID { id in
+            let count = Int(try checked(fpv_page_count(id)))
+            var values = [Float](repeating: 0, count: count * 2)
+            try checked(fpv_page_sizes(id, &values, count * 2))
+            return (0..<count).map { CGSize(width: CGFloat(values[2 * $0]), height: CGFloat(values[2 * $0 + 1])) }
+        }
     }
 
     func query(_ kind: String, page: Int32, width: Int = 0) throws -> String {
@@ -144,11 +150,13 @@ final class Document {
         }
         var bytes: UnsafeMutablePointer<UInt8>?
         var count = 0
-        switch kind {
-        case "text": try checked(fpv_page_text(handle.id, page, &bytes, &count))
-        case "links": try checked(fpv_page_links(handle.id, page, &bytes, &count))
-        case "outline": try checked(fpv_outline(handle.id, &bytes, &count))
-        default: throw PdfFailure("argument", "Unknown document query")
+        try handle.withID { id -> Void in
+            switch kind {
+            case "text": try checked(fpv_page_text(id, page, &bytes, &count))
+            case "links": try checked(fpv_page_links(id, page, &bytes, &count))
+            case "outline": try checked(fpv_outline(id, &bytes, &count))
+            default: throw PdfFailure("argument", "Unknown document query")
+            }
         }
         guard let bytes else { throw PdfFailure("internal", "Missing text result") }
         defer { fpv_free(bytes, count) }
@@ -162,8 +170,10 @@ final class Document {
     }
 
     func draw(_ tile: Tile, order: UInt32, dark: Bool, into pixels: UnsafeMutablePointer<UInt8>) throws {
-        try checked(fpv_render(handle.id, Int32(tile.page), Float(tile.scale), Int32(tile.x), Int32(tile.y),
-                               Int32(tile.width), Int32(tile.height), dark ? FPV_RENDER_DARK : 0, order, pixels, tile.bytes))
+        try handle.withID { id -> Void in
+            try checked(fpv_render(id, Int32(tile.page), Float(tile.scale), Int32(tile.x), Int32(tile.y),
+                                   Int32(tile.width), Int32(tile.height), dark ? FPV_RENDER_DARK : 0, order, pixels, tile.bytes))
+        }
     }
 }
 

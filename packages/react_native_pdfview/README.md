@@ -47,7 +47,7 @@ export function Reader({uri}: {uri: string}) {
 Pages start at **0**. Coordinates are PDF points measured from the top left of the rotated crop box. Rectangles are `[left, top, right, bottom]`. The view needs a nonzero size.
 
 - The default layout scrolls vertically and fits each page to the width. `horizontal` changes the axis. `rtl` reverses horizontal page order. `enablePaging` reserves at least one viewport per page and settles after a swipe. `fitPolicy` accepts `width`, `height` or `page`. Spacing is in layout units at zoom 1 and scales with the document.
-- `page` overrides `initialPage`. Changing the requested index jumps once. The reader scrolls independently between changes. `setPage(index)` clamps to the document and `goToPoint({page, x, y})` reveals a destination.
+- `page` overrides `initialPage`. The reader samples `initialPage` on open. Setting or changing `page` jumps once. Removing it keeps the current position. The reader scrolls independently between changes. `setPage(index)` clamps to the document and `goToPoint({page, x, y})` reveals a destination.
 - `setZoom(value)` animates around the center. Zoom 1 is the fitted size. Double tap zooms around the tap unless `enableDoubleTapZoom={false}`. Defaults are 1–4. The zoom limits, layout, spacing and color can change without reopening the file.
 - `colorMode` accepts `light`, `dark` or `system` and takes precedence over `nightMode`. Dark mode uses the engine's luminance inversion. `backgroundColor` changes the space around pages.
 - `getOutline()` returns a tree of titles with optional `children`, `page`, `target: [x, y]` or `uri`. `getPageLinks(page)` returns destinations with hit rectangles. Pass a destination to `followLink()` to handle it like a tap. Return `false` from `onPressLink` to veto either kind of link. The callback may return a promise. Only HTTP(S) addresses open externally.
@@ -62,6 +62,8 @@ Pages start at **0**. Coordinates are PDF points measured from the top left of t
 | HTTP(S) GET | `source={{uri, headers: {Authorization: token}, cache: true}}` |
 
 Put assets in Android's `src/main/assets` and Xcode's Copy Bundle Resources. The host needs read permission for content URIs. Prefer a file to large byte arrays because bytes cross the React Native boundary as base64. HTTP depends on the host's transport policy. For HTTP(S) sources on Android add `<uses-permission android:name="android.permission.INTERNET" />` inside the app manifest's `<manifest>` element. Local sources need no internet permission.
+
+Plain strings are always paths or URIs. Only HTTP(S) requests accept headers and caching. Downloads use separate workers and send no ambient cookies. Once a redirect changes scheme, host or effective port, the remaining requests omit custom headers and validators, including on a return to the original origin. A 304 on that part of the chain is an error.
 
 The disk cache is opt-in. A digest of the URL and canonical request headers partitions entries. ETag and Last-Modified validators are sent on subsequent opens. A 304 reuses the file, a 200 replaces it, and a transport failure can use a previous copy. HTTP failures such as 401 and 403 surface as errors. Responses marked `no-store` are excluded. Up to 16 downloads and 128 MiB are kept in the app cache, which the OS may purge. Cached PDFs are ordinary files. Leave caching off for documents that must not persist or be available offline.
 
@@ -121,6 +123,7 @@ The example uses React Native 0.89.1, Java 17, Android SDK 37, NDK 28.2.13676358
 bash tests/apk.sh
 bash tests/abi.sh
 bash tests/swift.sh
+SWIFT_TEST_FLAGS="-sanitize=thread -g" bash tests/swift.sh
 bash tests/framework.sh
 (cd example/ios && pod install && xcodebuild -workspace PdfExample.xcworkspace \
   -scheme PdfExample -configuration Release -destination 'generic/platform=iOS Simulator' \
