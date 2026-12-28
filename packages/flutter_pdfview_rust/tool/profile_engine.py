@@ -69,9 +69,8 @@ def build(target, extra=(), *, training=False):
             "--profile",
             "native",
             "--",
-            "-C",
-            "llvm-args=--inline-threshold=50",
         ]
+    args += ["-C", "llvm-args=--inline-threshold=50"]
     if target == HOST:
         env["MACOSX_DEPLOYMENT_TARGET"] = "10.15"
         extra = ["-C", "link-arg=-Wl,-headerpad_max_install_names", *extra]

@@ -30,7 +30,7 @@ cargo rustc \
   --locked \
   --release \
   --target "$TARGET" \
-  -- -C link-arg=--compress-relocations
+  -- -C link-arg=--compress-relocations -C llvm-args=--inline-threshold=50
 
 BUILT="$RUST_DIR/target/$TARGET/release/flutter_pdfview_engine.wasm"
 if [ ! -f "$BUILT" ]; then
