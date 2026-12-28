@@ -35,6 +35,7 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
     node ../engine/fetch.cjs "$target" "$out/$lib"
   fi
   "$cc" -O2 -Wall -Werror -fPIC -shared -Wl,-z,max-page-size=16384,-z,defs \
-    -I../engine src/main/cpp/engine.c -L"$out" -lflutter_pdfview_engine -ljnigraphics \
+    -D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ -I../engine src/main/cpp/engine.c \
+    -L"$out" -lflutter_pdfview_engine -ljnigraphics -landroid \
     -o "$out/libpdfview_jni.so"
 done

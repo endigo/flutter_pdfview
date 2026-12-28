@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Debug;
@@ -25,6 +26,7 @@ import android.widget.TextView;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.views.text.PreparedLayoutTextView;
 import dev.fpv.pdfview.Document;
+import dev.fpv.pdfview.Engine;
 import dev.fpv.pdfview.Frame;
 import dev.fpv.pdfview.PageSize;
 import dev.fpv.pdfview.PdfFailure;
@@ -139,7 +141,25 @@ public final class ReaderInstrumentation extends Instrumentation {
         pixels("fit");
         measure("3x-again", 3, () -> press("action-3×"));
         pixels("zoom");
+        resetZoom();
+        checkSoftwareSnapshot();
         retryBase64Source();
+    }
+
+    private void checkSoftwareSnapshot() throws Exception {
+        Bitmap image = Bitmap.createBitmap(paper.width(), paper.height(), Bitmap.Config.ARGB_8888);
+        try {
+            ui(() -> { pdf().draw(new Canvas(image)); return null; });
+            for (int y = 0; y < image.getHeight() / 2; y += 8) {
+                for (int x = 0; x < image.getWidth(); x += 8) {
+                    int pixel = image.getPixel(x, y);
+                    if (Color.alpha(pixel) == 255 && Color.red(pixel) < 192) return;
+                }
+            }
+            throw new AssertionError("Software snapshot of Guide is blank");
+        } finally {
+            image.recycle();
+        }
     }
 
     private void retryBase64Source() throws Exception {
@@ -160,6 +180,7 @@ public final class ReaderInstrumentation extends Instrumentation {
             }
             try (Document document = source.open("hunter2")) {
                 check(document.getPages().size() == 2, "Failed to reopen base64 snapshot");
+                if (Build.VERSION.SDK_INT >= 29) checkHardwareTiles(document);
                 org.json.JSONObject result = new org.json.JSONObject(document.query("image", 0, 306));
                 String uri = result.getString("uri");
                 String prefix = "data:image/png;base64,";
@@ -170,6 +191,31 @@ public final class ReaderInstrumentation extends Instrumentation {
                     "Invalid thumbnail");
                 image.recycle();
             }
+        }
+    }
+
+    @androidx.annotation.RequiresApi(29)
+    private void checkHardwareTiles(Document document) {
+        long usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_CPU_READ_OFTEN |
+            HardwareBuffer.USAGE_CPU_WRITE_OFTEN;
+        int width = 307;
+        int height = 397;
+        if (!HardwareBuffer.isSupported(width, height, HardwareBuffer.RGBA_8888, 1, usage)) return;
+        for (boolean dark : new boolean[]{false, true}) {
+            Bitmap expected = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            int doc = document.getHandle();
+            check(Engine.INSTANCE.render(doc, 0, 0.5f, 0, 0, 1, dark, expected) == 0, "Software render failed");
+            Bitmap hardware;
+            try (HardwareBuffer buffer = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, usage)) {
+                check(Engine.INSTANCE.renderHardware(doc, 0, 0.5f, 0, 0, 1, dark, buffer) == 0, "Hardware render failed");
+                hardware = Bitmap.wrapHardwareBuffer(buffer, null);
+            }
+            check(hardware != null, "Hardware bitmap was not wrapped");
+            Bitmap readback = hardware.copy(Bitmap.Config.ARGB_8888, false);
+            check(readback != null && expected.sameAs(readback), "Hardware bitmap pixels differ");
+            readback.recycle();
+            hardware.recycle();
+            expected.recycle();
         }
     }
 

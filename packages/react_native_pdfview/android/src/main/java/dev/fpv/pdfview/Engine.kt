@@ -19,6 +19,8 @@ internal object Engine {
     external fun count(doc: Int): Int
     external fun sizes(doc: Int, sizes: FloatArray): Int
     external fun render(doc: Int, page: Int, scale: Float, x: Int, y: Int, order: Int, dark: Boolean, bitmap: Bitmap): Int
+    external fun renderHardware(doc: Int, page: Int, scale: Float, x: Int, y: Int,
+                                order: Int, dark: Boolean, buffer: Any): Int
     external fun query(doc: Int, page: Int, kind: Int, status: IntArray): ByteArray?
 }
 

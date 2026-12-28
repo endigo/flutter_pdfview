@@ -310,7 +310,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             if (pinching) main.postDelayed(settle, 120)
         }
         previousZoom = view.zoom
-        if (visible) renderer.update(view, frames, renderZoom)
+        if (visible) renderer.update(view, frames, renderZoom, isHardwareAccelerated)
         invalidate()
     }
 
