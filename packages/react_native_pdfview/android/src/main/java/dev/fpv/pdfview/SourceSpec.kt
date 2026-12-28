@@ -1,6 +1,6 @@
 package dev.fpv.pdfview
 
-import java.net.URI
+import java.net.URLDecoder
 import org.json.JSONObject
 
 private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
@@ -17,12 +17,15 @@ internal class SourceSpec(val encoded: String) {
     }
 }
 
+private val escapes = Regex("(?:%[0-9a-fA-F]{2})+")
+
 internal fun assetPath(name: String): String {
-    val uri = URI.create(name)
-    require(uri.rawAuthority == null && uri.rawPath?.startsWith('/') == true)
-    require(!uri.rawPath.contains("%2f", ignoreCase = true))
-    val path = uri.path.drop(1)
-    require('\\' !in path && '\u0000' !in path)
-    require(path.split('/').none { it.isEmpty() || it == "." || it == ".." })
-    return path
+    val path = name.substringAfter(':').removePrefix("//").substringBefore('?').substringBefore('#')
+    require(path.startsWith('/'))
+    return path.drop(1).split('/').joinToString("/") { segment ->
+        val decoded = escapes.replace(segment) { URLDecoder.decode(it.value, "UTF-8") }
+        require(decoded.isNotEmpty() && decoded != "." && decoded != "..")
+        require('/' !in decoded && '\\' !in decoded && '\u0000' !in decoded)
+        decoded
+    }
 }

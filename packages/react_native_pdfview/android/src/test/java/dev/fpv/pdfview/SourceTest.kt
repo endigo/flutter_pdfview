@@ -26,4 +26,14 @@ class SourceTest {
         }
         assertThrows(IllegalArgumentException::class.java) { assetPath("asset://other/doc") }
     }
+
+    @Test fun rawAssetNamesNeedNoUriEscaping() {
+        assertEquals("My File.pdf", assetPath("asset:///My File.pdf"))
+        assertEquals("a [b]/100% + tax.pdf", assetPath("asset:///a [b]/100% + tax.pdf"))
+        assertEquals("a+b/雪 [1]%.pdf", assetPath("ASSET:///a+b/%E9%9B%AA%20[1]%.pdf?ignored#ignored"))
+        assertEquals("a%2", assetPath("asset:///a%2"))
+        for (path in listOf("a b/%2e./doc", "[b]/a%2fb", "%/a%5cb", "a/%00", "a//b", "a/")) {
+            assertThrows(IllegalArgumentException::class.java) { assetPath("asset:///$path") }
+        }
+    }
 }
