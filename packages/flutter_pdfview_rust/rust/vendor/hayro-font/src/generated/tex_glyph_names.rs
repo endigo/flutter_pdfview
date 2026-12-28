@@ -4,7 +4,7 @@ pub(crate) fn get(name: &str) -> Option<&'static str> {
     TEX_GLYPH_NAMES.get(name).copied()
 }
 
-static TEX_GLYPH_NAMES: phf::Map<&'static str, &'static str> = phf_map! {
+pub(crate) static TEX_GLYPH_NAMES: phf::Map<&'static str, &'static str> = phf_map! {
     "Digamma" => "\u{03DD}",
     "Dj" => "\u{0402}",
     "Dzh" => "\u{040F}",

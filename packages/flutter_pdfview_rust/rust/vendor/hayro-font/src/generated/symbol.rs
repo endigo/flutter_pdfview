@@ -4,7 +4,7 @@ pub(crate) fn get(code: u8) -> Option<&'static str> {
     SYMBOL.get(&code).copied()
 }
 
-static SYMBOL: phf::Map<u8, &'static str> = phf_map! {
+pub(crate) static SYMBOL: phf::Map<u8, &'static str> = phf_map! {
     32_u8 => "space",
     33_u8 => "exclam",
     34_u8 => "universal",

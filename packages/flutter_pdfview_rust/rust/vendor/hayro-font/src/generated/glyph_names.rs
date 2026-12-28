@@ -8,7 +8,7 @@ pub(crate) fn get_reverse(unicode: char) -> Option<&'static str> {
     REVERSE_GLYPH_NAMES.get(&unicode).copied()
 }
 
-static GLYPH_NAMES: phf::Map<&'static str, &'static str> = phf_map! {
+pub(crate) static GLYPH_NAMES: phf::Map<&'static str, &'static str> = phf_map! {
     "A" => "\u{0041}",
     "AE" => "\u{00C6}",
     "AEacute" => "\u{01FC}",
@@ -4419,7 +4419,7 @@ static GLYPH_NAMES: phf::Map<&'static str, &'static str> = phf_map! {
     "vextendsingle" => "\u{2223}",
 };
 
-static REVERSE_GLYPH_NAMES: phf::Map<char, &'static str> = phf_map! {
+pub(crate) static REVERSE_GLYPH_NAMES: phf::Map<char, &'static str> = phf_map! {
     '\u{0000}' => "controlNULL",
     '\u{0001}' => "controlSTX",
     '\u{0002}' => "controlSOT",

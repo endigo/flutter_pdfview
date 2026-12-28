@@ -8,7 +8,7 @@ pub(crate) fn glyph_name_to_unicode(name: &str) -> Option<char> {
     GLYPH_NAMES.get(name).copied()
 }
 
-static ZAPF_DING_BATS: phf::Map<u8, &'static str> = phf_map! {
+pub(crate) static ZAPF_DING_BATS: phf::Map<u8, &'static str> = phf_map! {
     32_u8 => "space",
     33_u8 => "a1",
     34_u8 => "a2",
@@ -213,7 +213,7 @@ static ZAPF_DING_BATS: phf::Map<u8, &'static str> = phf_map! {
     254_u8 => "a191",
 };
 
-static GLYPH_NAMES: phf::Map<&'static str, char> = phf_map! {
+pub(crate) static GLYPH_NAMES: phf::Map<&'static str, char> = phf_map! {
     "a100" => '\u{275E}',
     "a101" => '\u{2761}',
     "a102" => '\u{2762}',

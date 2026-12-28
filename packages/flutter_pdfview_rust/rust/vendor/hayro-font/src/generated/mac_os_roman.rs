@@ -9,7 +9,7 @@ pub(crate) fn get_inverse(name: &str) -> Option<u8> {
     MAC_OS_ROMAN_INVERSE.get(name).copied()
 }
 
-static MAC_OS_ROMAN: phf::Map<u8, &'static str> = phf_map! {
+pub(crate) static MAC_OS_ROMAN: phf::Map<u8, &'static str> = phf_map! {
     173_u8 => "notequal",
     176_u8 => "infinity",
     178_u8 => "lessequal",
@@ -28,7 +28,7 @@ static MAC_OS_ROMAN: phf::Map<u8, &'static str> = phf_map! {
     240_u8 => "apple"
 };
 
-static MAC_OS_ROMAN_INVERSE: phf::Map<&'static str, u8> = phf_map! {
+pub(crate) static MAC_OS_ROMAN_INVERSE: phf::Map<&'static str, u8> = phf_map! {
     "notequal" => 0o0255_u8,
     "infinity" => 0o0260_u8,
     "lessequal" => 0o0262_u8,

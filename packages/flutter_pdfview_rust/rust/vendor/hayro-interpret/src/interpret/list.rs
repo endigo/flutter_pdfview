@@ -38,7 +38,7 @@ impl<'a> PageCache<'a> {
                     Command::Restore => ctx.restore_state(device),
                     Command::Concat(matrix) => ctx.pre_concat_affine(*matrix),
                     Command::Clip(path, rule) => {
-                        ctx.push_clip_path((ctx.ctm() * path.clone()).into(), *rule, device)
+                        ctx.push_clip_path((ctx.ctm() * path.clone()).into(), *rule, device);
                     }
                     Command::Form(bounds) => device.push_boundary(&ClipPath {
                         path: (ctx.ctm() * bounds.to_path(0.1)).into(),

@@ -9,7 +9,7 @@ pub(crate) fn get_inverse(name: &str) -> Option<u8> {
     MAC_ROMAN_INVERSE.get(name).copied()
 }
 
-static MAC_ROMAN: phf::Map<u8, &'static str> = phf_map! {
+pub(crate) static MAC_ROMAN: phf::Map<u8, &'static str> = phf_map! {
     65_u8 => "A",
     174_u8 => "AE",
     231_u8 => "Aacute",
@@ -220,7 +220,7 @@ static MAC_ROMAN: phf::Map<u8, &'static str> = phf_map! {
     202_u8 => "nbspace",
 };
 
-static MAC_ROMAN_INVERSE: phf::Map<&'static str, u8> = phf_map! {
+pub(crate) static MAC_ROMAN_INVERSE: phf::Map<&'static str, u8> = phf_map! {
      "A" => 65_u8,
      "AE" => 174_u8,
      "Aacute" => 231_u8,

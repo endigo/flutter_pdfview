@@ -50,7 +50,7 @@ pxfm.opt-level = "s"
 harfrust.opt-level = "z"
 
 [workspace]
-members = ["src/render/parallel"]
+members = ["src/render/parallel", "vendor/hayro-font", "vendor/hayro-interpret", "vendor/hayro-syntax"]
 
 [patch.crates-io]
 hayro = { path = "vendor/hayro" }

@@ -8,7 +8,7 @@ pub(crate) fn get(code: u8) -> Option<&'static str> {
         .copied()
 }
 
-static WIN_ANSI: phf::Map<u8, &'static str> = phf_map! {
+pub(crate) static WIN_ANSI: phf::Map<u8, &'static str> = phf_map! {
         65_u8 => "A",
     198_u8 => "AE",
     193_u8 => "Aacute",

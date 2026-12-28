@@ -8,3 +8,11 @@ the total bytes of resolved programs for the engine's page-turn budget.
 Apply pr/simple-glyph-map (ed8d5c92) to resolve simple font codes on demand.
 
 Apply final/share-standard-widths (29678ebe) to share Latin width tables.
+
+Compile the upstream character maps at build time into 16-bit string IDs
+and byte-indexed encodings. Only visibility changes in the source maps.
+Keep the shared upstream width tables. Run cargo test --locked -p hayro-font
+--lib to compare every entry and the missing-code fallbacks.
+
+Share one content hash for fonts of at least 1 MiB when the allocation
+and face match. The key holds a weak reference so eviction frees the font.

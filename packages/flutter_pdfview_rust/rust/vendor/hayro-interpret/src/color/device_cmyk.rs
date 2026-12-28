@@ -22,8 +22,9 @@ impl ToRgb for DeviceCmyk {
             <[u8; 4]>::try_from(input),
             <&mut [u8; 3]>::try_from(&mut *output),
         ) {
+            type Entry = Cell<Option<(u32, [u8; 3])>>;
             thread_local! {
-                static COLORS: [Cell<Option<(u32, [u8; 3])>>; 1024] =
+                static COLORS: [Entry; 1024] =
                     const { [const { Cell::new(None) }; 1024] };
             }
             let key = u32::from_ne_bytes(pixel);

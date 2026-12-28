@@ -16,7 +16,7 @@ use skrifa::{
 use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 mod pen;
 
@@ -53,7 +53,7 @@ impl FontProgram {
         let scaler = ScalerFont::unhinted(font.clone(), Some(UNITS_PER_EM));
 
         Some(Self(Arc::new(Inner {
-            hash: hash128(&(data.as_ref().as_ref(), index)),
+            hash: content_hash(&data, index),
             data,
             font,
             scaler,
@@ -462,4 +462,56 @@ fn cff_glyph_name<'a>(cff: &CffFontRef<'a>, glyph: skrifa::GlyphId) -> Option<&'
 
     let sid = cff.charset()?.string_id(glyph)?;
     std::str::from_utf8(cff.string(sid)?).ok()
+}
+
+// Two bands can resolve the same large system font. Share only the hash,
+// and let the mapping go as soon as the last renderer drops it.
+struct SharedHash {
+    data: Weak<dyn AsRef<[u8]> + Send + Sync>,
+    index: u32,
+    value: OnceLock<u128>,
+}
+
+impl SharedHash {
+    fn for_face(data: &FontData, index: u32) -> Arc<Self> {
+        static LAST: Mutex<Option<Arc<SharedHash>>> = Mutex::new(None);
+        let data = Arc::downgrade(data);
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = &*last
+            && entry.index == index
+            && entry.data.ptr_eq(&data)
+        {
+            return entry.clone();
+        }
+        let entry = Arc::new(Self {
+            data,
+            index,
+            value: OnceLock::new(),
+        });
+        *last = Some(entry.clone());
+        entry
+    }
+}
+
+fn content_hash(data: &FontData, index: u32) -> u128 {
+    let bytes = data.as_ref().as_ref();
+    let hash = || hash128(&(bytes, index));
+    if bytes.len() < 1 << 20 {
+        return hash();
+    }
+    *SharedHash::for_face(data, index).value.get_or_init(hash)
+}
+
+#[test]
+fn shared_hash_distinguishes_faces_and_releases_the_font() {
+    let data: FontData = Arc::new(vec![1; 1 << 20]);
+    let first = SharedHash::for_face(&data, 0);
+    let hash = content_hash(&data, 0);
+    assert_eq!(first.value.get(), Some(&hash));
+    let second = content_hash(&data, 1);
+    assert_ne!(second, hash);
+    drop(data);
+    assert!(first.data.upgrade().is_none());
+    let other: FontData = Arc::new(vec![2; 1 << 20]);
+    assert_ne!(content_hash(&other, 1), second);
 }

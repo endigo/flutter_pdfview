@@ -36,6 +36,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 mod cid;
+#[path = "compact.rs"]
 mod generated;
 mod glyph_name;
 mod outline;
@@ -43,6 +44,8 @@ mod program;
 mod query;
 mod simple;
 mod standard_font;
+#[cfg(test)]
+mod table_tests;
 mod true_type;
 mod type1;
 mod type3;

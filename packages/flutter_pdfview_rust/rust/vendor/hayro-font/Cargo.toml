@@ -16,6 +16,11 @@ phf = { version = "0.14", default-features = false, features = ["macros"] }
 rustc-hash = { version = "2" }
 siphasher = { version = "1" }
 skrifa = { version = "0.50.0", features = ["type1"] }
+phf_shared = { version = "0.14", default-features = false }
+
+[build-dependencies]
+phf = { version = "0.14", default-features = false, features = ["macros"] }
+phf_generator = "0.14"
 
 [features]
 default = ["embed-fonts"]

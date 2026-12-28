@@ -6,7 +6,9 @@ use hayro_syntax::object::Dict;
 /// A trait for a device that can be used to process PDF drawing instructions.
 pub trait Device<'a> {
     /// Whether fill hairlines will be resolved at replay scale.
-    fn defers_hairlines(&self) -> bool { false }
+    fn defers_hairlines(&self) -> bool {
+        false
+    }
 
     /// Draw a path.
     fn draw_path(&mut self, path: &Path, props: DrawProps<'a>, draw_mode: &DrawMode);

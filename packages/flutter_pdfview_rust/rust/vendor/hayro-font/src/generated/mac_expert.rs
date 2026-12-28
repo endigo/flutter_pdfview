@@ -5,7 +5,7 @@ pub(crate) fn get(code: u8) -> Option<&'static str> {
     MAC_EXPERT.get(&code).copied()
 }
 
-static MAC_EXPERT: phf::Map<u8, &'static str> = phf_map! {
+pub(crate) static MAC_EXPERT: phf::Map<u8, &'static str> = phf_map! {
     190_u8 => "AEsmall",
     135_u8 => "Aacutesmall",
     137_u8 => "Acircumflexsmall",
