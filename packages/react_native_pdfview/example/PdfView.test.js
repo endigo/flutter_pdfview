@@ -214,3 +214,21 @@ test('a native view recreated by Activity starts at the last reported page', () 
   update({source: 'b.pdf'});
   expect(native().requestedPage).toBe(1);
 });
+
+test('a resolved link reply is ignored if the document changes before navigation', async () => {
+  const onPressLink = jest.fn();
+  const {send, update} = mount({onPressLink});
+  function tapLink() {
+    send('Tap', {page: 0, x: 5, y: 6});
+    const requestId = mockCommands.query.mock.lastCall[1];
+    send('Result', {requestId, value: JSON.stringify([{page: 2, rect: [0, 0, 10, 10]}])});
+  }
+  tapLink();
+  update({source: 'b.pdf'});
+  await act(async () => {});
+  expect(onPressLink).not.toHaveBeenCalled();
+  expect(mockCommands.setPage).not.toHaveBeenCalled();
+  await act(async () => tapLink());
+  expect(onPressLink).toHaveBeenCalledTimes(1);
+  expect(mockCommands.setPage.mock.lastCall[1]).toBe(2);
+});

@@ -173,14 +173,17 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
   }), [dark, text.methods, text.count, followLink, query, secret, version, report]);
 
   async function tap(point: PdfPoint) {
+    const tappedVersion = requests.version;
     text.methods.clearSelection();
     onTap?.(point);
     try {
       const link = linkAt(await query<PdfLink[]>('links', point.page), point);
-      if (link) await followLink(link);
+      if (link && requests.version === tappedVersion) await followLink(link);
     } catch (error) {
       const problem = error as PdfError;
-      if (problem.code !== 'cancelled') onError?.({code: problem.code ?? 'link', message: problem.message});
+      if (requests.version === tappedVersion && problem.code !== 'cancelled') {
+        onError?.({code: problem.code ?? 'link', message: problem.message});
+      }
     }
   }
 
