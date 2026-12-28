@@ -30,7 +30,7 @@ zlib-rs = { version = "0.6.8", default-features = false, features = ["rust-alloc
 memchr = { version = "2.8.0", default-features = false, features = ["alloc"], optional = true }
 
 brotli-decompressor = { version = "6.2", default-features = false, optional = true }
-zune-jpeg = { version = "0.5.19", default-features = false, features = ["scaled"], optional = true }
+zune-jpeg = { version = "0.5.19", default-features = false, optional = true }
 hayro-ccitt = { version = "0.6.0", default-features = false, optional = true }
 hayro-jbig2 = { version = "0.5.0", default-features = false, optional = true }
 hayro-jpeg2000 = { version = "0.6.0", default-features = false, optional = true }

@@ -142,12 +142,7 @@ impl<'a> ImageXObject<'a> {
             .saturating_mul(3);
         if (16 << 10..=MAX_SAMPLE_BYTES).contains(&bytes)
             && !self.has_mask()
-            && !self.stream.filters().iter().any(|filter| {
-                matches!(
-                    filter,
-                    hayro_syntax::Filter::JpxDecode | hayro_syntax::Filter::DctDecode
-                )
-            })
+            && !self.stream.filters().contains(&hayro_syntax::Filter::JpxDecode)
         {
             self.samples = Some(Arc::default());
             return true;

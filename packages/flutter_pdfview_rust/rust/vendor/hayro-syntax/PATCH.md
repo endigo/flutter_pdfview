@@ -9,3 +9,7 @@ per page so all these passes can borrow the same dictionaries.
 
 Apply pr/share-brotli-decoder (eee984f0) to share the Brotli decoder with
 the predefined CMaps on std builds.
+
+Back out scaled DCT decoding (13bdb8a7) and the corresponding zune-jpeg
+feature. Full-resolution samples preserve thin scan detail and agree with
+the engine's CMYK and custom Decode paths at every zoom.

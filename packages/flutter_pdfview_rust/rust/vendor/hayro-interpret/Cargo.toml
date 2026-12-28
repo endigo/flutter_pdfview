@@ -14,7 +14,7 @@ hayro-postscript = { version = "0.2.0", default-features = false }
 hayro-syntax = { version = "0.10.0", default-features = false, features = ["std", "images", "brotli", "unsafe"] }
 kurbo = { version = "0.13.2" }
 smallvec = { version = "1" }
-moxcms = { version = "0.9.3", features = ["in_place"] }
+moxcms = { version = "0.8.2", features = ["in_place"] }
 siphasher = { version = "1" }
 bitflags = { version = "2.10" }
 rustc-hash = { version = "2" }
