@@ -138,6 +138,30 @@ impl CacheKey for StencilImage<'_, '_> {
 pub struct RasterImage<'a>(pub(crate) ImageXObject<'a>);
 
 impl RasterImage<'_> {
+    /// True for an opaque device RGB JPEG that needs no sample transformations.
+    #[doc(hidden)]
+    #[cfg(target_arch = "aarch64")]
+    pub fn plain_rgb_jpeg(&self) -> bool {
+        let dict = self.stream().dict();
+        self.0.can_replay()
+            && !self.0.interpolate
+            && dict
+                .get::<hayro_syntax::object::Name<'_>>(b"ColorSpace")
+                .as_deref()
+                == Some(b"DeviceRGB")
+            && ![
+                b"Mask".as_slice(),
+                b"SMask",
+                b"SMaskInData",
+                b"Decode",
+                b"DecodeParms",
+                b"F",
+            ]
+            .iter()
+            .any(|key| dict.contains_key(key))
+            && self.stream().filters().as_slice() == [hayro_syntax::Filter::DctDecode]
+    }
+
     /// Run `func` with the decoded RGB and alpha data, optionally hinting at the desired resolution.
     pub fn with_rgba(
         &self,

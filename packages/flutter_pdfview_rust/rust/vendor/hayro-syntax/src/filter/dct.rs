@@ -170,23 +170,59 @@ fn find_sof_marker(data: &[u8]) -> Option<usize> {
     None
 }
 
-#[cfg(target_vendor = "apple")]
+#[cfg(any(target_vendor = "apple", target_arch = "aarch64"))]
+fn rgb_decoder(
+    data: &[u8],
+    width: u16,
+    height: u16,
+) -> Option<zune_jpeg::JpegDecoder<ZCursor<&[u8]>>> {
+    let mut decoder = zune_jpeg::JpegDecoder::new(ZCursor::new(data));
+    decoder.decode_headers().ok()?;
+    if !matches!(
+        decoder.input_colorspace()?,
+        ColorSpace::YCbCr | ColorSpace::RGB
+    ) || decoder.dimensions()? != (width.into(), height.into())
+        || decoder.output_buffer_size()? != usize::from(width) * usize::from(height) * 3
+    {
+        return None;
+    }
+    Some(decoder)
+}
+
 impl crate::object::Stream<'_> {
     /// Decode an ordinary RGB JPEG into caller-owned storage.
     #[doc(hidden)]
+    #[cfg(target_vendor = "apple")]
     pub fn decode_rgb_into(&self, width: u16, height: u16, out: &mut [u8]) -> Option<()> {
         let bytes = self.raw_data();
-        let mut decoder = zune_jpeg::JpegDecoder::new(ZCursor::new(&*bytes));
-        decoder.decode_headers().ok()?;
-        if !matches!(
-            decoder.input_colorspace()?,
-            ColorSpace::YCbCr | ColorSpace::RGB
-        ) || decoder.dimensions()? != (width.into(), height.into())
-            || decoder.output_buffer_size()? != out.len()
-        {
-            return None;
-        }
+        let mut decoder = rgb_decoder(&bytes, width, height)?;
         decoder.decode_into(out).ok()?;
         (decoder.decoded_output_bytes()? == out.len()).then_some(())
+    }
+
+    /// Supply consecutive RGB rows of a sequential JPEG.
+    #[doc(hidden)]
+    #[cfg(target_arch = "aarch64")]
+    pub fn with_rgb_rows<T>(
+        &self,
+        width: u16,
+        height: u16,
+        draw: impl FnOnce(&mut dyn FnMut(&mut [u8]) -> Option<usize>) -> Option<T>,
+    ) -> Option<T> {
+        use zune_jpeg::{ScanlineReadStatus, ScanlineStatus};
+        let bytes = self.raw_data();
+        let mut decoder = rgb_decoder(&bytes, width, height)?;
+        if decoder.buffers_all_coefficients()? {
+            return None;
+        }
+        let mut stream = decoder.scanline_output();
+        let result = draw(&mut |buffer| match stream
+            .read_scanlines(buffer, usize::from(width) * 3)
+            .ok()?
+        {
+            ScanlineReadStatus::RowsProcessed { rows } if rows > 0 => Some(rows),
+            _ => None,
+        })?;
+        matches!(stream.finish().ok()?, ScanlineStatus::Complete).then_some(result)
     }
 }

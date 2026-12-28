@@ -657,3 +657,33 @@ fn volatile_photo_matches_normal_decode_on_fit_reuse_and_replacement() {
     let page = &inverted.pages()[0];
     assert!(Scan::new(page).unwrap().prepare_photo(page, 1).is_none());
 }
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn scanlines_match_the_full_jpeg_including_the_short_final_strip() {
+    let pdf = images("q 64 0 0 48 0 0 cm /I0 Do Q", vec![photo("")]);
+    let stream = super::images(&pdf.pages()[0]).next().unwrap();
+    use hayro::hayro_syntax::object::stream::ImageDecodeParams;
+    let expected = stream
+        .decoded_image(&ImageDecodeParams {
+            width: 32,
+            height: 24,
+            num_components: Some(3),
+            ..Default::default()
+        })
+        .unwrap()
+        .data;
+    let actual = stream
+        .with_rgb_rows(32, 24, |read| {
+            let mut pixels = Vec::new();
+            let mut block = [0; 32 * 3 * 16];
+            while pixels.len() < 32 * 24 * 3 {
+                let count = read(&mut block)?;
+                pixels.extend_from_slice(&block[..count * 32 * 3]);
+            }
+            Some(pixels)
+        })
+        .unwrap();
+    assert_eq!(actual.as_slice(), expected.as_ref());
+    assert!(stream.with_rgb_rows(32, 25, |_| Some(())).is_none());
+}
