@@ -32,6 +32,20 @@ class DocumentOpener {
   /// Reads bytes only when the engine cannot open the source directly.
   /// A session that sets [allowRetry] must call [releaseSnapshot] when done.
   Future<Uint8List?> read({bool allowRetry = false}) => _describingFailures(() async {
+    if (kIsWeb && allowRetry && pdfData == null && (filePath != null || assetPath != null)) {
+      final PdfEngine engine = _engine ??= _loadEngine();
+      if (engine is PdfBufferEngine) {
+        Future<PdfFileSnapshot> snapshot() async {
+          final data = filePath != null
+              ? await readDocumentFile(filePath!)
+              : await _readAsset(assetPath!);
+          return engine.snapshotBytes(data);
+        }
+
+        await (_snapshot ??= snapshot());
+        return null;
+      }
+    }
     if (filePath case final String path) {
       final PdfEngine engine = _engine ??= _loadEngine();
       if (engine is PdfFileEngine) {

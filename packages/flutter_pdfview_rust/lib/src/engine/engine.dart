@@ -19,6 +19,12 @@ abstract interface class PdfEngine {
   Future<PdfEngineDocument> open(Uint8List bytes, {String? password});
 }
 
+/// An engine that can own a viewer's private download through password retries.
+abstract interface class PdfBufferEngine implements PdfEngine {
+  /// Takes ownership of the bytes. The caller must not access them again.
+  PdfFileSnapshot snapshotBytes(Uint8List bytes);
+}
+
 /// Native engines can read a path without staging the document in Dart.
 abstract interface class PdfFileEngine implements PdfEngine {
   /// Reads a private snapshot for one or more password attempts.
@@ -28,7 +34,7 @@ abstract interface class PdfFileEngine implements PdfEngine {
   Future<PdfEngineDocument> openFile(String path, {String? password});
 }
 
-/// A private native copy, independent of the original path.
+/// A private copy, independent of the original path.
 abstract interface class PdfFileSnapshot {
   /// Tries a password without reading the source again.
   Future<PdfEngineDocument> open({String? password});

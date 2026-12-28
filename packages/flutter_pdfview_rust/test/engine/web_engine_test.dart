@@ -252,6 +252,41 @@ void main() {
       expect(await ordinary.pixels, same(pixels));
     });
 
+    test('a private buffer survives overlapping password attempts without a second copy', () async {
+      final bytes = Uint8List.fromList(_demoProtectedPdf).toJS.toDart;
+      final snapshot = engine.snapshotBytes(bytes);
+      final missing = expectLater(
+        snapshot.open(),
+        throwsA(_isEngineError(PdfEngineError.passwordMissing)),
+      );
+      final wrong = expectLater(
+        snapshot.open(password: 'wrong'),
+        throwsA(_isEngineError(PdfEngineError.passwordIncorrect)),
+      );
+      final opened = snapshot.open(password: 'hunter2');
+      await Future.wait([missing, wrong]);
+      final doc = await opened;
+      addTearDown(doc.close);
+      expect(bytes.buffer.toJS.toDart.lengthInBytes, 0);
+      await snapshot.close();
+      expect(doc.pageSizes, hasLength(2));
+      expect(
+        await doc
+            .render(const PdfRenderRequest(pageIndex: 0, scale: 1, width: 4, height: 4))
+            .pixels,
+        hasLength(64),
+      );
+    });
+
+    test('a private subview never transfers the surrounding bytes', () async {
+      final bytes = Uint8List.fromList([9, ..._demoTextPdf, 8]).toJS.toDart;
+      final snapshot = engine.snapshotBytes(Uint8List.sublistView(bytes, 1, bytes.length - 1));
+      final doc = await snapshot.open();
+      addTearDown(doc.close);
+      await snapshot.close();
+      expect(bytes, [9, ..._demoTextPdf, 8]);
+    });
+
     test('handles password-protected PDF without detaching caller bytes', () async {
       final bytes = Uint8List.fromList(_demoProtectedPdf);
 
