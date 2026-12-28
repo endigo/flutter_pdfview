@@ -12,6 +12,17 @@ type Tap = Readonly<{
 
 export interface NativeProps extends ViewProps {
   source: string;
+  horizontal?: boolean;
+  enablePaging?: boolean;
+  rtl?: boolean;
+  fitPolicy?: string;
+  disableDoubleTapZoom?: boolean;
+  onPdfResult?: CodegenTypes.DirectEventHandler<Readonly<{
+    requestId: CodegenTypes.Int32;
+    value: string;
+    code: string;
+    message: string;
+  }>>;
   requestedPage?: CodegenTypes.WithDefault<CodegenTypes.Int32, 0>;
   spacing?: CodegenTypes.WithDefault<CodegenTypes.Float, 8>;
   minZoom?: CodegenTypes.WithDefault<CodegenTypes.Float, 1>;
@@ -25,6 +36,19 @@ export interface NativeProps extends ViewProps {
 }
 
 interface NativeCommands {
+  query: (
+    viewRef: React.ElementRef<HostComponent<NativeProps>>,
+    requestId: CodegenTypes.Int32,
+    operation: string,
+    page: CodegenTypes.Int32,
+    width: CodegenTypes.Int32,
+  ) => void;
+  goToPoint: (
+    viewRef: React.ElementRef<HostComponent<NativeProps>>,
+    page: CodegenTypes.Int32,
+    x: CodegenTypes.Float,
+    y: CodegenTypes.Float,
+  ) => void;
   setPage: (
     viewRef: React.ElementRef<HostComponent<NativeProps>>,
     page: CodegenTypes.Int32,
@@ -36,7 +60,7 @@ interface NativeCommands {
 }
 
 export const Commands = codegenNativeCommands<NativeCommands>({
-  supportedCommands: ['setPage', 'setZoom'],
+  supportedCommands: ['setPage', 'setZoom', 'query', 'goToPoint'],
 });
 
 export default codegenNativeComponent<NativeProps>(

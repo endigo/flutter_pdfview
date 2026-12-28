@@ -26,7 +26,8 @@ internal class PageRenderer(
     private var order = 0
     private val wanted get() = cache.wanted
     val sharp get() = cache.sharp
-    private var document: Document? = null
+    var document: Document? = null
+        private set
 
     fun reset(next: Document?) {
         stop()

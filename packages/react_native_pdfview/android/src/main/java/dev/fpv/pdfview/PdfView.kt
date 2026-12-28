@@ -27,6 +27,9 @@ private class PdfEvent(
 }
 
 internal class PdfView(private val react: ThemedReactContext) : View(react) {
+    var options = LayoutOptions()
+    var doubleTap = true
+    private var dragPage = 0
     var source = ""
     var requestedPage = 0
     var password = ""
@@ -98,7 +101,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             targetPage = requestedPage
             open(checkNotNull(input), secret)
         } else {
-            if (viewport?.spacing != gap) layoutPages()
+            if (viewport?.spacing != gap || viewport?.options != options) layoutPages()
             if (!touching && motion == null && zoomLevel != clamp(zoomLevel)) zoom(zoomLevel)
             if (lastRequested != requestedPage) {
                 lastRequested = requestedPage
@@ -154,7 +157,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         if (pages.isEmpty() || width == 0 || height == 0) return
         stopMotion()
         val previous = viewport
-        val view = Viewport(pages, width.toDouble(), height.toDouble(), gap)
+        val view = Viewport(pages, width.toDouble(), height.toDouble(), gap, options)
         if (previous == null) {
             view.zoomAt(clamp(targetZoom), 0.0, 0.0)
             view.jump(targetPage)
@@ -165,10 +168,30 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         refresh()
     }
 
-    fun jump(page: Int) {
+    fun query(id: Int, operation: String, page: Int, width: Int) {
+        val ticket = generation
+        val doc = renderer.document?.retain()
+        ioWorkers.execute {
+            val result = runCatching {
+                doc?.use { it.query(operation, page) } ?: throw PdfFailure("notReady", "No open PDF")
+            }
+            main.post {
+                if (generation != ticket) return@post
+                val error = result.exceptionOrNull()
+                emit("Result") {
+                    putInt("requestId", id)
+                    putString("value", result.getOrDefault(""))
+                    putString("code", if (error == null) "" else (error as? PdfFailure)?.code ?: "internal")
+                    putString("message", error?.message ?: "")
+                }
+            }
+        }
+    }
+
+    fun jump(page: Int, point: PagePoint? = null) {
         stopMotion()
         targetPage = page
-        viewport?.jump(page)
+        viewport?.jump(page, point)
         refresh()
     }
 
@@ -246,12 +269,26 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         canvas.restore()
     }
 
+    private fun snap(velocity: Double) {
+        val view = viewport ?: return
+        val delta = (view.snapped(dragPage, view.offset + velocity * 0.18) - view.offset).roundToInt()
+        if (delta == 0) return
+        flingX = view.x
+        flingY = view.y
+        scroller.startScroll(0, 0, if (options.horizontal) delta else 0, if (options.horizontal) 0 else delta, 210)
+        postInvalidateOnAnimation()
+    }
+
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
 
         override fun onFling(start: MotionEvent?, e: MotionEvent, vx: Float, vy: Float): Boolean {
             val view = viewport ?: return false
             if (e.eventTime - lastPinch < 100 || view.zoom != clamp(view.zoom)) return false
+            if (options.paging) {
+                snap(if (options.horizontal) -vx.toDouble() else -vy.toDouble())
+                return true
+            }
             flingX = view.x
             flingY = view.y
             scroller.fling(0, 0, -vx.roundToInt(), -vy.roundToInt(),
@@ -262,7 +299,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         }
 
         override fun onDoubleTapEvent(e: MotionEvent): Boolean {
-            if (e.actionMasked != MotionEvent.ACTION_UP || lastPinch >= e.downTime) return true
+            if (!doubleTap || e.actionMasked != MotionEvent.ACTION_UP || lastPinch >= e.downTime) return true
             val view = viewport ?: return false
             val next = if (view.zoom > minimum + 0.01) minimum else clamp(minimum * 2.5)
             animateZoom(next, e.x.toDouble(), e.y.toDouble())
@@ -311,6 +348,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             MotionEvent.ACTION_DOWN -> {
                 stopMotion()
                 parent?.requestDisallowInterceptTouchEvent(true)
+                dragPage = lastPage.coerceAtLeast(0)
                 touching = true
                 lastPinch = 0
                 touch.begin(zoomLevel, minimum, maximum, event.x.toDouble(), event.y.toDouble())
@@ -326,6 +364,8 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             }
         }
         gestures.onTouchEvent(event)
+        if (options.paging && event.actionMasked == MotionEvent.ACTION_UP && scroller.isFinished &&
+            motion == null && lastPinch == 0L) snap(0.0)
         return true
     }
 

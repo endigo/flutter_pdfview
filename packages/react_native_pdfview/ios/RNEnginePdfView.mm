@@ -33,6 +33,11 @@ static NSString *stringFromUTF8(const std::string &value) {
         _reader = [[FPVReader alloc] initWithFrame:self.bounds];
         self.contentView = _reader;
         __weak RNEnginePdfView *weakSelf = self;
+        _reader.onResult = ^(NSInteger request, NSString *value, NSString *code, NSString *message) {
+            if (auto events = [weakSelf pdfEvents]) {
+                events->onPdfResult({(int)request, value.UTF8String, code.UTF8String, message.UTF8String});
+            }
+        };
         _reader.onLoad = ^(NSInteger count) {
             if (auto events = [weakSelf pdfEvents]) events->onPdfLoad({(int)count});
         };
@@ -57,13 +62,22 @@ static NSString *stringFromUTF8(const std::string &value) {
                   page:pdf.requestedPage
                spacing:pdf.spacing
                minimum:pdf.minZoom
-               maximum:pdf.maxZoom];
+               maximum:pdf.maxZoom
+            horizontal:pdf.horizontal
+                paging:pdf.enablePaging
+                   rtl:pdf.rtl
+                   fit:stringFromUTF8(pdf.fitPolicy)
+             doubleTap:!pdf.disableDoubleTapZoom];
 }
 
 - (void)handleCommand:(const NSString *)name args:(const NSArray *)args {
     RCTRNEnginePdfViewHandleCommand(self, name, args);
 }
 
+- (void)query:(NSInteger)requestId operation:(NSString *)operation page:(NSInteger)page width:(NSInteger)width {
+    [_reader query:requestId operation:operation page:page width:width];
+}
+- (void)goToPoint:(NSInteger)page x:(float)x y:(float)y { [_reader goToPoint:page x:x y:y]; }
 - (void)setPage:(NSInteger)page { [_reader goToPage:page]; }
 - (void)setZoom:(float)zoom { [_reader zoomTo:zoom]; }
 

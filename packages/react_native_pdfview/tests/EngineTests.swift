@@ -26,6 +26,16 @@ struct EngineTests {
         let unlocked = try await secured.open(password: "hunter2")
         precondition(unlocked.pages.count == 2)
 
+        let guide = try await PdfSource(folder.appendingPathComponent("demo-outline.pdf").path).open(password: nil)
+        let outline = try guide.query("outline", page: 0)
+        let links = try guide.query("links", page: 0)
+        precondition(outline.contains("Growth rings") && links.contains("https://example.com/"))
+        let book = PageLayout(pages: doc.pages, width: 400, spacing: 20, height: 800,
+                              options: LayoutOptions(horizontal: true, paging: true, rtl: true, fit: "page"))
+        precondition(book.frames[0].minX == 840 && book.frames[2].minX == 0)
+        precondition(book.snapped(from: 0, proposed: 580, zoom: 1) == 420)
+        precondition(book.point(CGPoint(x: 1040, y: 100), pages: doc.pages)?.0 == 0)
+        precondition(book.visible(in: CGRect(x: 420, y: 0, width: 400, height: 800)) == [1])
         let layout = PageLayout(pages: doc.pages, width: 306, spacing: 8)
         precondition(layout.frames[1].minY == 404)
         precondition(layout.point(CGPoint(x: 50, y: 400), pages: doc.pages) == nil)

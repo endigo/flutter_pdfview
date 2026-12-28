@@ -5,7 +5,8 @@
   "scripts": {
     "start": "react-native start",
     "typecheck": "tsc --noEmit --strict",
-    "lint": "cd .. && example/node_modules/.bin/eslint --config example/eslint.config.mjs src example/App.tsx"
+    "lint": "cd .. && example/node_modules/.bin/eslint --config example/eslint.config.mjs src example/App.tsx",
+    "test": "node --experimental-strip-types --test ../tests/*.test.mjs"
   },
   "dependencies": {
     "react": "19.3.0",

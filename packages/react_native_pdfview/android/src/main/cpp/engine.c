@@ -63,11 +63,13 @@ JNIEXPORT jint JNICALL BRIDGE(render)(JNIEnv *env, jobject self, jint doc, jint 
     return result;
 }
 
-JNIEXPORT jbyteArray JNICALL BRIDGE(text)(JNIEnv *env, jobject self, jint doc, jint page,
+JNIEXPORT jbyteArray JNICALL BRIDGE(query)(JNIEnv *env, jobject self, jint doc, jint page, jint kind,
                                           jintArray status) {
     uint8_t *data = NULL;
     size_t length = 0;
-    jint result = fpv_page_text(doc, page, &data, &length);
+    jint result = kind == 1 ? fpv_page_links(doc, page, &data, &length)
+                  : kind == 2 ? fpv_outline(doc, &data, &length)
+                              : fpv_page_text(doc, page, &data, &length);
     if (result < 0) {
         (*env)->SetIntArrayRegion(env, status, 0, 1, &result);
         return NULL;

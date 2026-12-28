@@ -12,6 +12,21 @@ internal class PdfViewManager : SimpleViewManager<PdfView>(), RNEnginePdfViewMan
     override fun getName() = "RNEnginePdfView"
     override fun createViewInstance(context: ThemedReactContext) = PdfView(context)
 
+    @ReactProp(name = "horizontal")
+    override fun setHorizontal(view: PdfView, value: Boolean) { view.options = view.options.copy(horizontal = value) }
+    @ReactProp(name = "enablePaging")
+    override fun setEnablePaging(view: PdfView, value: Boolean) { view.options = view.options.copy(paging = value) }
+    @ReactProp(name = "rtl")
+    override fun setRtl(view: PdfView, value: Boolean) { view.options = view.options.copy(rtl = value) }
+    @ReactProp(name = "fitPolicy")
+    override fun setFitPolicy(view: PdfView, value: String?) { view.options = view.options.copy(fit = value ?: "width") }
+    @ReactProp(name = "disableDoubleTapZoom")
+    override fun setDisableDoubleTapZoom(view: PdfView, value: Boolean) { view.doubleTap = !value }
+    override fun query(view: PdfView, requestId: Int, operation: String?, page: Int, width: Int) =
+        view.query(requestId, operation.orEmpty(), page, width)
+    override fun goToPoint(view: PdfView, page: Int, x: Float, y: Float) =
+        view.jump(page, PagePoint(page, x.toDouble(), y.toDouble()))
+
     @ReactProp(name = "source")
     override fun setSource(view: PdfView, value: String?) { view.source = value.orEmpty() }
     @ReactProp(name = "password")
@@ -41,7 +56,7 @@ internal class PdfViewManager : SimpleViewManager<PdfView>(), RNEnginePdfViewMan
 
     override fun getExportedCustomDirectEventTypeConstants(): MutableMap<String, Any> {
         val events = super.getExportedCustomDirectEventTypeConstants() ?: mutableMapOf()
-        for (event in listOf("PdfLoad", "PdfPageChanged", "PdfError", "PdfTap")) {
+        for (event in listOf("PdfLoad", "PdfPageChanged", "PdfError", "PdfTap", "PdfResult")) {
             events["top$event"] = mapOf("registrationName" to "on$event")
         }
         return events

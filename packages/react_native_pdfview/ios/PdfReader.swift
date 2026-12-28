@@ -21,6 +21,10 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     @objc public var onError: ((String, String) -> Void)?
     @objc public var onTap: ((Int, Double, Double) -> Void)?
 
+    @objc public var onResult: ((Int, String, String, String) -> Void)?
+    private var options = LayoutOptions()
+    private var dragPage = 0
+    private let double = UITapGestureRecognizer()
     private let scroll = UIScrollView()
     private let surface = UIView()
     private let canvas = PageCanvas()
@@ -71,7 +75,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         renderer.onImage = { [weak self] in self?.canvas.setNeedsDisplay() }
         renderer.onFailure = { [weak self] in self?.onError?($0.code, $0.message) }
         let single = UITapGestureRecognizer(target: self, action: #selector(tap(_:)))
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
+        double.addTarget(self, action: #selector(doubleTap(_:)))
         double.numberOfTapsRequired = 2
         single.require(toFail: double)
         scroll.addGestureRecognizer(single)
@@ -80,9 +84,13 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
 
     public required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
-    @objc(configure:password:page:spacing:minimum:maximum:)
+    @objc(configure:password:page:spacing:minimum:maximum:horizontal:paging:rtl:fit:doubleTap:)
     public func configure(_ source: String, password: String?, page: Int, spacing: CGFloat,
-                          minimum: CGFloat, maximum: CGFloat) {
+                          minimum: CGFloat, maximum: CGFloat, horizontal: Bool, paging: Bool,
+                          rtl: Bool, fit: String, doubleTap: Bool) {
+        options = LayoutOptions(horizontal: horizontal, paging: paging, rtl: rtl, fit: fit)
+        double.isEnabled = doubleTap
+        scroll.decelerationRate = paging ? .fast : .normal
         let gapChanged = self.spacing != max(0, spacing)
         self.spacing = max(0, spacing)
         self.minimum = max(0.1, minimum)
@@ -109,7 +117,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
                 }
             }
         } else {
-            if gapChanged || scroll.minimumZoomScale != self.minimum || scroll.maximumZoomScale != self.maximum {
+            if gapChanged || layout?.options != options || scroll.minimumZoomScale != self.minimum || scroll.maximumZoomScale != self.maximum {
                 rebuild()
             }
             if jump { go(to: page) }
@@ -173,7 +181,8 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         let old = layout
         let previous = viewport
         let zoom = old == nil ? targetZoom : scroll.zoomScale
-        let next = PageLayout(pages: document.pages, width: bounds.width, spacing: spacing)
+        let next = PageLayout(pages: document.pages, width: bounds.width, spacing: spacing,
+                              height: bounds.height, options: options)
         layout = next
         canvas.frame = bounds
         scroll.frame = bounds
@@ -187,12 +196,19 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         scroll.zoomScale = min(maximum, max(minimum, zoom))
         centerContent()
         if let old {
-            let index = old.page(at: previous.midY)
-            let ratio = next.size.width / old.size.width
-            let centerY = next.frames[index].minY + (previous.midY - old.frames[index].minY) * ratio
-            let atTop = previous.minY <= 0
-            place(CGPoint(x: previous.midX * ratio, y: atTop ? 0 : centerY),
-                  at: CGPoint(x: bounds.midX, y: atTop ? 0 : bounds.midY))
+            let index = pinnedPage ?? lastPage ?? old.page(at: old.options.horizontal ? previous.midX : previous.midY)
+            if old.options != options || options.paging {
+                position(page: index)
+            } else {
+                let before = old.frames[index]
+                let after = next.frames[index]
+                let ratio = after.width / before.width
+                let centerX = after.minX + (previous.midX - before.minX) * ratio
+                let centerY = after.minY + (previous.midY - before.minY) * ratio
+                let atTop = previous.minY <= 0
+                place(CGPoint(x: centerX, y: atTop ? 0 : centerY),
+                      at: CGPoint(x: bounds.midX, y: atTop ? 0 : bounds.midY))
+            }
         } else {
             position(page: pendingPage)
         }
@@ -220,8 +236,51 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         guard let layout else { return }
         let index = max(0, min(layout.frames.count - 1, page))
         pinnedPage = index
-        place(CGPoint(x: layout.size.width / 2, y: layout.frames[index].minY),
-              at: CGPoint(x: bounds.midX, y: 0))
+        let frame = layout.frames[index]
+        let zoom = scroll.zoomScale
+        if options.horizontal {
+            let x = layout.rest(index, frame.minX * zoom, zoom: zoom)
+            place(CGPoint(x: x / zoom, y: frame.minY), at: .zero)
+        } else {
+            let y = options.paging ? layout.rest(index, frame.minY * zoom, zoom: zoom) / zoom : frame.minY
+            place(CGPoint(x: frame.midX, y: y), at: CGPoint(x: bounds.midX, y: 0))
+        }
+    }
+
+    @objc public func query(_ requestId: Int, operation: String, page: Int, width: Int) {
+        guard let doc = renderer.document else {
+            onResult?(requestId, "", "notReady", "No open PDF")
+            return
+        }
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try doc.query(operation, page: Int32(page)) }
+            }.value
+            guard let self, renderer.document === doc else { return }
+            switch result {
+            case .success(let json): onResult?(requestId, json, "", "")
+            case .failure(let error):
+                let failure = PdfFailure.from(error)
+                onResult?(requestId, "", failure.code, failure.message)
+            }
+        }
+    }
+
+    @objc public func goToPoint(_ page: Int, x: CGFloat, y: CGFloat) {
+        guard let layout, let document = renderer.document, layout.frames.indices.contains(page) else { return }
+        stopZoom()
+        pinnedPage = page
+        let frame = layout.frames[page]
+        let fit = frame.width / document.pages[page].width
+        let zoom = scroll.zoomScale
+        var point = CGPoint(x: frame.minX + x * fit - bounds.midX / zoom, y: frame.minY + y * fit)
+        if options.horizontal {
+            point.x = layout.rest(page, point.x * zoom, zoom: zoom) / zoom
+        } else if options.paging {
+            point.y = layout.rest(page, point.y * zoom, zoom: zoom) / zoom
+        }
+        place(point, at: .zero)
+        refresh()
     }
 
     @objc(goToPage:)
@@ -283,7 +342,20 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     }
 
     public func viewForZooming(in scrollView: UIScrollView) -> UIView? { surface }
-    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { pinnedPage = nil }
+    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        dragPage = lastPage ?? 0
+        pinnedPage = nil
+    }
+
+    public func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                          targetContentOffset target: UnsafeMutablePointer<CGPoint>) {
+        guard options.paging, let layout, layout.frames.indices.contains(dragPage) else { return }
+        if options.horizontal {
+            target.pointee.x = layout.snapped(from: dragPage, proposed: target.pointee.x, zoom: scroll.zoomScale)
+        } else {
+            target.pointee.y = layout.snapped(from: dragPage, proposed: target.pointee.y, zoom: scroll.zoomScale)
+        }
+    }
     public func scrollViewDidScroll(_ scrollView: UIScrollView) { refresh() }
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { canvas.setNeedsDisplay() }
     public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -316,7 +388,9 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         let area = viewport
         visible = layout.visible(in: area)
         let current = pinnedPage ?? visible.max {
-            layout.frames[$0].intersection(area).height < layout.frames[$1].intersection(area).height
+            let a = layout.frames[$0].intersection(area)
+            let b = layout.frames[$1].intersection(area)
+            return options.horizontal ? a.width < b.width : a.height < b.height
         }
         if let current, lastPage != current {
             lastPage = current

@@ -34,7 +34,7 @@ android {
 
 def copyDocuments = tasks.register("copyDocuments", Sync) {
     from("../../../../flutter_pdfview/example/assets") {
-        include "demo-text.pdf", "demo.pdf"
+        include "demo-text.pdf", "demo.pdf", "demo-outline.pdf", "demo-rtl.pdf", "demo-protected.pdf"
     }
     into layout.buildDirectory.dir("pdfs")
 }

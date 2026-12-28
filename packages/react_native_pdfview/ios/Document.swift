@@ -124,14 +124,23 @@ final class Document {
         pages = (0..<count).map { CGSize(width: CGFloat(values[2 * $0]), height: CGFloat(values[2 * $0 + 1])) }
     }
 
-    func text(_ page: Int32) throws -> String {
+    func query(_ kind: String, page: Int32) throws -> String {
         var bytes: UnsafeMutablePointer<UInt8>?
         var count = 0
-        try checked(fpv_page_text(handle.id, page, &bytes, &count))
+        switch kind {
+        case "text": try checked(fpv_page_text(handle.id, page, &bytes, &count))
+        case "links": try checked(fpv_page_links(handle.id, page, &bytes, &count))
+        case "outline": try checked(fpv_outline(handle.id, &bytes, &count))
+        default: throw PdfFailure("argument", "Unknown document query")
+        }
         guard let bytes else { throw PdfFailure("internal", "Missing text result") }
         defer { fpv_free(bytes, count) }
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+    }
+
+    func text(_ page: Int32) throws -> String {
         struct TextPage: Decodable { let text: String }
-        let data = Data(bytesNoCopy: bytes, count: count, deallocator: .none)
+        let data = Data(try query("text", page: page).utf8)
         return try JSONDecoder().decode(TextPage.self, from: data).text
     }
 

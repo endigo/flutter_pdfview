@@ -8,6 +8,35 @@ class ViewportTest {
     private val pages = listOf(PageSize(600.0, 800.0), PageSize(900.0, 600.0), PageSize(300.0, 400.0))
     private val view = Viewport(pages, 900.0, 1000.0, 24.0)
 
+    @Test fun horizontalPagesSnapInBothReadingDirections() {
+        for (rtl in listOf(false, true)) {
+            val view = Viewport(pages, 600.0, 800.0, 20.0, LayoutOptions(true, true, rtl, "page"))
+            view.jump(0)
+            val direction = if (rtl) -1 else 1
+            assertEquals(0, view.hit(300.0, 400.0)?.page)
+            assertEquals(view.x, view.snapped(0, view.x + direction * 100), 0.001)
+            val next = view.snapped(0, view.x + direction * 500)
+            assertEquals(620.0 * direction, next - view.x, 0.001)
+            view.move(next, 0.0)
+            assertEquals(1, view.current(view.visible()))
+            assertNull(view.hit(300.0, 40.0))
+            assertEquals(PagePoint(1, 450.0, 300.0), view.hit(300.0, 400.0))
+            view.jump(2)
+            assertEquals(2, view.hit(10.0, 100.0)?.page)
+        }
+    }
+
+    @Test fun fitHeightChangesTileScaleAndExcludesTheMargins() {
+        val view = Viewport(pages, 900.0, 400.0, 12.0, LayoutOptions(fit = "height"))
+        val frame = view.frame(0)
+        assertEquals(300.0, frame.left, 0.001)
+        assertNull(view.hit(250.0, 100.0))
+        assertEquals(PagePoint(0, 300.0, 400.0), view.hit(450.0, 200.0))
+        assertEquals(300, Tiles.plan(view, view.visible()).tiles.single().width)
+        view.jump(2)
+        assertEquals(2, view.hit(450.0, 200.0)?.page)
+    }
+
     @Test fun widthsFitAndGapsAreNotTappable() {
         assertEquals(1200.0, view.frame(0).height, 0.001)
         assertEquals(1224.0, view.frame(1).top, 0.001)

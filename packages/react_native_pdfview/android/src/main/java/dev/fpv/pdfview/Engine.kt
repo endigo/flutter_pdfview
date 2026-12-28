@@ -17,7 +17,7 @@ internal object Engine {
     external fun count(doc: Int): Int
     external fun sizes(doc: Int, sizes: FloatArray): Int
     external fun render(doc: Int, page: Int, scale: Float, x: Int, y: Int, order: Int, bitmap: Bitmap): Int
-    external fun text(doc: Int, page: Int, status: IntArray): ByteArray?
+    external fun query(doc: Int, page: Int, kind: Int, status: IntArray): ByteArray?
 }
 
 internal class PdfFailure(val code: String, message: String) : Exception(message)
@@ -50,11 +50,21 @@ internal class Document(val handle: Int, val pages: List<PageSize>) : Closeable 
         if (references.decrementAndGet() == 0) ioWorkers.execute { Engine.close(handle) }
     }
 
-    fun text(page: Int): String {
+    fun query(kind: String, page: Int): String {
+        val operation = when (kind) {
+            "text" -> 0
+            "links" -> 1
+            "outline" -> 2
+            else -> throw PdfFailure("argument", "Unknown document query")
+        }
         val status = intArrayOf(-100)
-        val bytes = Engine.text(handle, page, status)
+        val bytes = Engine.query(handle, page, operation, status)
         if (bytes == null) checked(status[0])
-        JsonReader(checkNotNull(bytes).inputStream().reader()).use { reader ->
+        return checkNotNull(bytes).decodeToString()
+    }
+
+    fun text(page: Int): String {
+        JsonReader(query("text", page).reader()).use { reader ->
             reader.beginObject()
             while (reader.hasNext()) {
                 if (reader.nextName() == "text") return reader.nextString()

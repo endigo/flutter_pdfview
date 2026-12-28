@@ -12,14 +12,32 @@ internal data class Frame(
     val height get() = size.height * scale
 }
 
+internal data class LayoutOptions(
+    val horizontal: Boolean = false, val paging: Boolean = false,
+    val rtl: Boolean = false, val fit: String = "width",
+)
+
 internal class Viewport(
     val pages: List<PageSize>,
     val width: Double,
     val height: Double,
     val spacing: Double,
+    val options: LayoutOptions = LayoutOptions(),
 ) {
-    private val tops = DoubleArray(pages.size)
-    private val length: Double
+    private val horizontal = options.horizontal
+    private val mainSize = if (horizontal) width else height
+    private val fits = pages.map {
+        val w = width / it.width
+        val h = height / it.height
+        when (options.fit) {
+            "height" -> h
+            "page" -> min(w, h)
+            else -> w
+        }
+    }
+    private val starts = DoubleArray(pages.size)
+    private val contentWidth: Double
+    private val contentHeight: Double
     private var pinned: Int? = null
     var zoom = 1.0
         private set
@@ -27,52 +45,92 @@ internal class Viewport(
         private set
     var y = 0.0
         private set
-    val maxX get() = max(0.0, width * zoom - width)
-    val maxY get() = max(0.0, length * zoom - height)
-    private val insetX get() = max(0.0, (width - width * zoom) / 2)
-    private val insetY get() = max(0.0, (height - length * zoom) / 2)
+    val maxX get() = max(0.0, contentWidth * zoom - width)
+    val maxY get() = max(0.0, contentHeight * zoom - height)
+    private val insetX get() = max(0.0, (width - contentWidth * zoom) / 2)
+    private val insetY get() = max(0.0, (height - contentHeight * zoom) / 2)
+    val offset get() = if (horizontal) x else y
+
+    private fun mirror(index: Int) = if (horizontal && options.rtl) pages.lastIndex - index else index
 
     init {
-        var top = 0.0
-        pages.forEachIndexed { index, page ->
-            tops[index] = top
-            top += page.height * width / page.width + spacing
+        var cursor = 0.0
+        var cross = 0.0
+        for (slot in pages.indices) {
+            val page = mirror(slot)
+            val size = pages[page]
+            val length = fits[page] * if (horizontal) size.width else size.height
+            val extent = if (options.paging) max(mainSize, length) else length
+            starts[slot] = cursor + (extent - length) / 2
+            cursor += extent + spacing
+            cross = max(cross, fits[page] * if (horizontal) size.height else size.width)
         }
-        length = top - spacing
+        contentWidth = if (horizontal) cursor - spacing else cross
+        contentHeight = if (horizontal) cross else cursor - spacing
     }
 
-    fun frame(page: Int) = Frame(
-        page, pages[page], insetX - x, tops[page] * zoom + insetY - y,
-        width * zoom / pages[page].width
-    )
+    fun frame(page: Int): Frame {
+        val size = pages[page]
+        val scale = fits[page]
+        val start = starts[mirror(page)]
+        val left = if (horizontal) start else (contentWidth - size.width * scale) / 2
+        val top = if (horizontal) (contentHeight - size.height * scale) / 2 else start
+        return Frame(page, size, left * zoom + insetX - x, top * zoom + insetY - y, scale * zoom)
+    }
 
-    private fun pageAt(screenY: Double): Int {
-        val index = tops.binarySearch((screenY + y - insetY) / zoom)
+    private fun slotAt(screen: Double): Int {
+        val inset = if (horizontal) insetX else insetY
+        val index = starts.binarySearch((screen + offset - inset) / zoom)
         return if (index >= 0) index else max(0, -index - 2)
     }
 
     fun visible(): List<Frame> = buildList {
-        for (index in pageAt(0.0)..pageAt(height)) {
-            val f = frame(index)
-            if (f.top < height && f.top + f.height > 0) add(f)
+        for (index in slotAt(0.0)..slotAt(mainSize)) {
+            val f = frame(mirror(index))
+            if (f.top < height && f.top + f.height > 0 && f.left < width && f.left + f.width > 0) add(f)
         }
     }
 
     fun current(frames: List<Frame>) = pinned ?: frames.maxByOrNull {
-        min(height, it.top + it.height) - max(0.0, it.top)
-    }?.page ?: pageAt(height / 2)
+        if (horizontal) min(width, it.left + it.width) - max(0.0, it.left)
+        else min(height, it.top + it.height) - max(0.0, it.top)
+    }?.page ?: mirror(slotAt(mainSize / 2))
 
     fun hit(px: Double, py: Double): PagePoint? {
-        val f = frame(pageAt(py))
+        val f = frame(mirror(slotAt(if (horizontal) px else py)))
         val dx = px - f.left
         val dy = py - f.top
         if (dx < 0 || dy < 0 || dx >= f.width || dy >= f.height) return null
         return PagePoint(f.page, dx / f.scale, dy / f.scale)
     }
 
-    fun jump(page: Int) {
+    private fun rest(page: Int, proposed: Double): Double {
+        val f = frame(page)
+        val start = offset + if (horizontal) f.left else f.top
+        val extra = (if (horizontal) f.width else f.height) - mainSize
+        val value = if (extra <= 0) start + extra / 2 else proposed.coerceIn(start, start + extra)
+        return value.coerceIn(0.0, if (horizontal) maxX else maxY)
+    }
+
+    fun snapped(from: Int, proposed: Double): Double {
+        val edge = rest(from, proposed)
+        val delta = proposed - edge
+        val step = when {
+            delta > mainSize * 0.25 -> 1
+            delta < -mainSize * 0.25 -> -1
+            else -> 0
+        }
+        val slot = (mirror(from) + step).coerceIn(pages.indices)
+        return rest(mirror(slot), edge)
+    }
+
+    fun jump(page: Int, point: PagePoint? = null) {
         val target = page.coerceIn(pages.indices)
-        move(maxX / 2, tops[target] * zoom)
+        val f = frame(target)
+        val left = x + f.left + (point?.let { it.x * f.scale - width / 2 } ?: ((f.width - width) / 2))
+        val top = y + f.top + (point?.y ?: 0.0) * f.scale
+        if (horizontal) move(rest(target, if (point == null) x + f.left else left), top)
+        else move(left, if (options.paging) rest(target, top) else top)
         pinned = target
     }
 
@@ -90,12 +148,14 @@ internal class Viewport(
     }
 
     fun restore(previous: Viewport) {
-        val page = previous.pageAt(previous.height / 2)
+        val page = previous.current(previous.visible())
         val old = previous.frame(page)
         zoom = previous.zoom
-        val scale = width / previous.width
-        val left = (previous.x + previous.width / 2 - previous.insetX) * scale + insetX - width / 2
-        val top = tops[page] * zoom + (previous.height / 2 - old.top) * scale + insetY - height / 2
+        if (options != previous.options || options.paging) return jump(page)
+        val next = frame(page)
+        val scale = next.scale / old.scale
+        val left = next.left + (previous.width / 2 - old.left) * scale - width / 2
+        val top = next.top + (previous.height / 2 - old.top) * scale - height / 2
         move(left, if (previous.y == 0.0) 0.0 else top)
         pinned = previous.pinned
     }

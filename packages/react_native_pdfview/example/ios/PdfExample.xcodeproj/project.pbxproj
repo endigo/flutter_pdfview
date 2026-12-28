@@ -13,6 +13,9 @@
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		BF002BC30000000000000000 /* demo-text.pdf in Resources */ = {isa = PBXBuildFile; fileRef = AF002BC30000000000000000 /* demo-text.pdf */; };
+		BF002BC30000000000000002 /* demo-outline.pdf in Resources */ = {isa = PBXBuildFile; fileRef = AF002BC30000000000000002 /* demo-outline.pdf */; };
+		BF002BC30000000000000003 /* demo-rtl.pdf in Resources */ = {isa = PBXBuildFile; fileRef = AF002BC30000000000000003 /* demo-rtl.pdf */; };
+		BF002BC30000000000000004 /* demo-protected.pdf in Resources */ = {isa = PBXBuildFile; fileRef = AF002BC30000000000000004 /* demo-protected.pdf */; };
 		BF002BC30000000000000001 /* demo.pdf in Resources */ = {isa = PBXBuildFile; fileRef = AF002BC30000000000000001 /* demo.pdf */; };
 		FEB2986F4191AAD9D1537560 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -29,6 +32,9 @@
 		761780EE2CA45674006654EF /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = PdfExample/SceneDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = PdfExample/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		AF002BC30000000000000000 /* demo-text.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; name = "demo-text.pdf"; path = "../../../flutter_pdfview/example/assets/demo-text.pdf"; sourceTree = SOURCE_ROOT; };
+		AF002BC30000000000000002 /* demo-outline.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; name = "demo-outline.pdf"; path = "../../../flutter_pdfview/example/assets/demo-outline.pdf"; sourceTree = SOURCE_ROOT; };
+		AF002BC30000000000000003 /* demo-rtl.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; name = "demo-rtl.pdf"; path = "../../../flutter_pdfview/example/assets/demo-rtl.pdf"; sourceTree = SOURCE_ROOT; };
+		AF002BC30000000000000004 /* demo-protected.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; name = "demo-protected.pdf"; path = "../../../flutter_pdfview/example/assets/demo-protected.pdf"; sourceTree = SOURCE_ROOT; };
 		AF002BC30000000000000001 /* demo.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; name = demo.pdf; path = ../../../flutter_pdfview/example/assets/demo.pdf; sourceTree = SOURCE_ROOT; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -50,6 +56,9 @@
 			children = (
 				AF002BC30000000000000001 /* demo.pdf */,
 				AF002BC30000000000000000 /* demo-text.pdf */,
+				AF002BC30000000000000002 /* demo-outline.pdf */,
+				AF002BC30000000000000003 /* demo-rtl.pdf */,
+				AF002BC30000000000000004 /* demo-protected.pdf */,
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
 				761780EE2CA45674006654EF /* SceneDelegate.swift */,
@@ -170,6 +179,9 @@
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				BF002BC30000000000000001 /* demo.pdf in Resources */,
 				BF002BC30000000000000000 /* demo-text.pdf in Resources */,
+				BF002BC30000000000000002 /* demo-outline.pdf in Resources */,
+				BF002BC30000000000000003 /* demo-rtl.pdf in Resources */,
+				BF002BC30000000000000004 /* demo-protected.pdf in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				FEB2986F4191AAD9D1537560 /* PrivacyInfo.xcprivacy in Resources */,
 			);
