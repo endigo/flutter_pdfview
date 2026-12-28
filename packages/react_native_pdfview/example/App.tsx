@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import {sample} from './sample';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
-import {PdfView, getPageText, renderPage, type PdfImage, type PdfOutline, type PdfSource, type PdfViewProps, type PdfViewRef} from 'react-native-pdfview';
+import {PdfView, getPageText, renderPage, type PdfError, type PdfImage, type PdfOutline, type PdfSource, type PdfViewProps, type PdfViewRef} from 'react-native-pdfview';
 
 const outlineSource = 'asset:///demo-outline.pdf';
 type Demo = {tab: string; title: string; source: PdfSource; options?: Partial<PdfViewProps>; hint?: string};
@@ -85,6 +85,23 @@ function Reader({document}: {document: (typeof documents)[number]}) {
   const [copy, setCopy] = useState(true);
   const [reading, setReading] = useState(false);
 
+  function queryError(error: unknown) {
+    const problem = error as Partial<PdfError> | null;
+    if (problem?.code !== 'cancelled') setError(problem?.message || String(error));
+  }
+
+  function listOutline() {
+    void view.current?.getOutline().then(setOutline).catch(queryError);
+  }
+
+  function showBoxes() {
+    void view.current?.getPageText(page).then(result => {
+      const lines = result.text.split('').slice(0, 12).map((c, i) =>
+        c + '    ' + result.boxes.slice(4 * i, 4 * i + 4).map(n => n.toFixed(1)).join(', '));
+      Alert.alert('Left, top, right, bottom (pt)', lines.join('\n'));
+    }).catch(queryError);
+  }
+
   async function thumbnails() {
     const pdf = view.current;
     if (!pdf) return;
@@ -93,7 +110,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
       for (let i = 1; i < 6; i++) pages.push(await pdf.renderPage(i, {width: 280}));
       setImages(pages);
     } catch (err) {
-      if (view.current === pdf) setError(String(err));
+      if (view.current === pdf) queryError(err);
     }
   }
 
@@ -118,8 +135,8 @@ function Reader({document}: {document: (typeof documents)[number]}) {
       {document.tab === 'Search' && (
         <View style={s.actions}>
           <TextInput testID="query" style={s.search} value={query} onChangeText={setQuery}
-            onSubmitEditing={() => void view.current?.searchText(query).catch(e => setTap(e.message))} />
-          <Button label="Find" press={() => void view.current?.searchText(query).catch(e => setTap(e.message))} />
+            onSubmitEditing={() => void view.current?.searchText(query).catch(queryError)} />
+          <Button label="Find" press={() => void view.current?.searchText(query).catch(queryError)} />
           <Button label="‹" press={() => view.current?.previousMatch()} />
           <Button label="›" press={() => view.current?.nextMatch()} />
           <Text testID="matches" style={s.count}>{matches}</Text>
@@ -164,7 +181,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
               setLocked('');
               setCount(e.pageCount);
               if (document.tab === 'Images') void thumbnails();
-              if (document.tab === 'Outline') void view.current?.getOutline().then(setOutline);
+              if (document.tab === 'Outline') listOutline();
             }}
             onPageChanged={e => {setPage(e.page); setTap('');}}
             onTap={e => setTap(`Page ${e.page + 1}  ·  ${e.x.toFixed(1)}, ${e.y.toFixed(1)} pt`)}
@@ -205,7 +222,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
             {contents(outline).map(({item, depth}, index) => (
               <Pressable key={index} testID={`outline-${index}`} style={s.row}
                 disabled={item.page == null && !item.uri}
-                onPress={() => {setOutline([]); void view.current?.followLink(item);}}>
+                onPress={() => {setOutline([]); void view.current?.followLink(item).catch(queryError);}}>
                 <Text style={[s.action, {paddingLeft: depth * 20}]}>{item.title}</Text>
                 <Text style={s.count}>{item.page == null ? '' : item.page + 1}</Text>
               </Pressable>
@@ -237,13 +254,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
         <Button label="Thumbnails" press={thumbnails} />
       )}
       {document.tab === 'Positions' && (
-        <Button label="Show boxes" press={async () => {
-          const result = await view.current?.getPageText(page);
-          if (!result) return;
-          const lines = result.text.split('').slice(0, 12).map((c, i) =>
-            c + '    ' + result.boxes.slice(4 * i, 4 * i + 4).map(n => n.toFixed(1)).join(', '));
-          Alert.alert('Left, top, right, bottom (pt)', lines.join('\n'));
-        }} />
+        <Button label="Show boxes" press={showBoxes} />
       )}
       {document.tab === 'Cache' && (
         <Button label="Check server" press={() => {setError(''); setCount(0); setProgress('Checking…'); setAttempt(attempt + 1);}} />
@@ -261,7 +272,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
         <Button label="1×" press={() => view.current?.setZoom(1)} />
         <Button label="3×" press={() => view.current?.setZoom(3)} />
         {document.tab === 'Outline' ? (
-          <Button label="List" press={() => void view.current?.getOutline().then(setOutline)} />
+          <Button label="List" press={listOutline} />
         ) : <Button label={reading ? '…' : 'Text'} disabled={!count || reading} press={showText} />}
       </View>
     </>
