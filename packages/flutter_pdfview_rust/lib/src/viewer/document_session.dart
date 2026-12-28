@@ -4,6 +4,7 @@ import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
 
 import '../document/document_opener.dart';
 import '../engine/engine.dart';
+import '../engine/web/buffer_stub.dart' if (dart.library.js_interop) '../engine/web/buffer.dart';
 
 /// Opens the document of one viewer, retrying in place with other passwords.
 class DocumentSession {
@@ -77,6 +78,9 @@ class DocumentSession {
         closeUnused(document);
         return false;
       }
+      // The worker has its own copy. Only the viewer's downloads and asset
+      // loads are disposable, and only once password retries have finished.
+      if (bytes != null && _params.pdfData == null) releaseBuffer(bytes);
       _bytes = null;
       _opener.releaseSnapshot();
       _document = document;
