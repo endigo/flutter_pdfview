@@ -3,13 +3,23 @@ package dev.fpv.pdfview
 import java.io.File
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.UUID
 
 internal class DiskCache(private val folder: File, identity: String) {
     private val key = MessageDigest.getInstance("SHA-256").digest(identity.encodeToByteArray())
         .joinToString("") { "%02x".format(it) }
     private val index = File(folder, "$key.properties")
     private val data = File(folder, "$key.pdf")
-    private val saved = synchronized(lock) { metadata() }
+    data class Validators(val generation: String, val etag: String?, val modified: String?)
+
+    val validators = synchronized(lock) {
+        metadata()?.let { info ->
+            val etag = info.getProperty("etag")
+            val modified = info.getProperty("modified")
+            val generation = info.getProperty("generation") ?: return@let null
+            if (etag == null && modified == null) null else Validators(generation, etag, modified)
+        }
+    }
 
     private fun metadata(): Properties? {
         if (!data.isFile || !index.isFile) return null
@@ -18,11 +28,9 @@ internal class DiskCache(private val folder: File, identity: String) {
         return info.takeIf { it.getProperty("length")?.toLongOrNull() == data.length() }
     }
 
-    val etag: String? get() = saved?.getProperty("etag")
-    val modified: String? get() = saved?.getProperty("modified")
-
-    fun <T> read(open: (File) -> T): T? = synchronized(lock) {
-        metadata() ?: return null
+    fun <T> read(expected: String? = null, open: (File) -> T): T? = synchronized(lock) {
+        val current = metadata() ?: return null
+        if (expected != null && current.getProperty("generation") != expected) return null
         data.setLastModified(System.currentTimeMillis())
         open(data)
     }
@@ -39,6 +47,7 @@ internal class DiskCache(private val folder: File, identity: String) {
         }
         folder.mkdirs()
         val info = Properties().apply {
+            put("generation", UUID.randomUUID().toString())
             put("length", file.length().toString())
             if (etag != null) put("etag", etag)
             if (modified != null) put("modified", modified)

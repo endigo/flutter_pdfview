@@ -28,13 +28,13 @@ class CacheTest {
             fun entry(id: String) = DiskCache(dir, "https://example.com/file|Authorization: $id")
             fun input() = File.createTempFile("pdf", ".tmp", root).apply { writeText("contents") }
             entry("alice").store(input(), "version", "date")
-            assertEquals("version", entry("alice").etag)
-            assertEquals("date", entry("alice").modified)
+            assertEquals("version", entry("alice").validators?.etag)
+            assertEquals("date", entry("alice").validators?.modified)
             assertEquals("contents", entry("alice").read { it.readText() })
             assertNull(entry("bob").read { it.readText() })
             assertTrue(dir.listFiles()!!.all { "alice" !in it.name && "alice" !in it.readText() })
             entry("alice").remove()
-            assertNull(entry("alice").etag)
+            assertNull(entry("alice").validators?.etag)
             repeat(22) { entry(it.toString()).store(input(), null, null) }
             dir.listFiles()!!.forEach { it.setLastModified(System.currentTimeMillis() + 60_000) }
             entry("latest").store(input(), "new", null)

@@ -185,8 +185,28 @@ private func testInterruptedStore(_ url: String) async throws {
     precondition(files.filter { $0.hasSuffix(".pdf") }.count == 1)
 }
 
+private func testDelayedValidation(_ url: String) async throws {
+    let source = NetworkSource(uri: url + "/delayed", headers: ["X-PDF-Test": "reader"], cache: true)
+    @Sendable func read() async throws -> String {
+        try await downloadPDF(source, identity: "delayed", progress: { _, _, _ in }) { file, _ in
+            try String(contentsOf: file, encoding: .utf8)
+        }
+    }
+    let first = try await read()
+    precondition(first == "1")
+    try await withThrowingTaskGroup(of: String.self) { group in
+        for _ in 0..<2 { group.addTask { try await read() } }
+        let replacement = try await group.next()
+        precondition(replacement == "3")
+        _ = try await URLSession.shared.data(from: URL(string: url + "/release")!)
+        let retried = try await group.next()
+        precondition(retried == "4", "Delayed 304 validated a different cache entry")
+    }
+}
+
 func testNetwork(_ url: String) async throws {
     try await testInterruptedStore(url)
+    try await testDelayedValidation(url)
     precondition(sameOrigin(URL(string: "http://Example.org:80")!, URL(string: "http://example.org/path")!))
     precondition(sameOrigin(URL(string: "https://example.org:443")!, URL(string: "https://EXAMPLE.org")!))
     precondition(!sameOrigin(URL(string: "http://example.org:443")!, URL(string: "https://example.org")!))

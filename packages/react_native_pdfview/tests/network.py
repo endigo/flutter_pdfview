@@ -13,6 +13,8 @@ pdf = Path("../flutter_pdfview/example/assets/demo-text.pdf").read_bytes()
 errors = []
 race = []
 replacements = []
+delayed = []
+release = threading.Event()
 
 
 class Server(ThreadingHTTPServer):
@@ -30,6 +32,11 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         tag = self.headers.get("If-None-Match")
+        if self.path == "/release":
+            release.set()
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path in ("/foreign", "/back", "/foreign304"):
             for name in ("X-PDF-Test", "Authorization", "If-None-Match", "If-Modified-Since", "Cookie"):
                 if self.headers.get(name):
@@ -42,6 +49,20 @@ class Fixture(BaseHTTPRequestHandler):
                 return
         elif self.headers.get("X-PDF-Test") != "reader":
             return self.send_error(403)
+        if self.path == "/delayed":
+            delayed.append(tag)
+            number = len(delayed)
+            if number == 2:
+                if not release.wait(10):
+                    return self.send_error(500)
+                self.send_response(304)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("ETag", '"unchanged"')
+            self.end_headers()
+            self.wfile.write(str(number).encode())
+            return
         if self.path == "/replace":
             replacements.append(tag)
             if len(replacements) == 3 and tag == '"one"':
@@ -96,6 +117,7 @@ with Server(("127.0.0.1", 0), Fixture) as a, Server(("127.0.0.1", 0), Fixture) a
     env = dict(os.environ, HOME=home, CFFIXED_USER_HOME=home)
     subprocess.run([sys.argv[1], "--network", origin], check=True, env=env, timeout=90)
     assert not errors, errors
+    assert delayed == [None, '"unchanged"', '"unchanged"', None], delayed
     assert len(race) == 121 and race[1:].count('"edition-1"') == 120, (len(race), race.count(None))
     print("All 120 concurrent opens sent the validator. No cross-origin headers.")
     a.shutdown()

@@ -129,24 +129,25 @@ private struct DiskCache {
         index = folder.appendingPathComponent(key + ".json")
     }
 
-    func validate(_ request: inout URLRequest) {
+    func validate(_ request: inout URLRequest) -> UUID? {
         Self.lock.lock()
         defer { Self.lock.unlock() }
-        guard let saved = CacheEntry.load(index),
-              FileManager.default.fileExists(atPath: folder.appendingPathComponent(saved.name).path) else { return }
+        guard let saved = CacheEntry.load(index), saved.etag != nil || saved.modified != nil,
+              FileManager.default.fileExists(atPath: folder.appendingPathComponent(saved.name).path) else { return nil }
         request.setValue(saved.etag, forHTTPHeaderField: "If-None-Match")
         request.setValue(saved.modified, forHTTPHeaderField: "If-Modified-Since")
+        return saved.generation
     }
 
-    func read<T>(_ status: String, progress: DownloadProgress, open: (URL, Bool) throws -> T) throws -> T? {
+    func read<T>(expected: UUID? = nil, progress: DownloadProgress, open: (URL, Bool) throws -> T) throws -> T? {
         Self.lock.lock()
         defer { Self.lock.unlock() }
-        guard let saved = CacheEntry.load(index) else { return nil }
+        guard let saved = CacheEntry.load(index), expected == nil || expected == saved.generation else { return nil }
         let file = folder.appendingPathComponent(saved.name)
         guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
         let result = try open(file, false)
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
-        progress(Int64(size), Int64(size), status)
+        progress(Int64(size), Int64(size), expected == nil ? "offline" : "validated")
         return result
     }
 
@@ -214,26 +215,34 @@ func downloadPDF<T>(_ source: NetworkSource, identity: String, progress: @escapi
     let cache = source.cache ? DiskCache(identity) : nil
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
     for (name, value) in source.headers { request.setValue(value, forHTTPHeaderField: name) }
-    cache?.validate(&request)
-    let file: URL
-    let http: HTTPURLResponse
-    do {
-        (file, http) = try await Transfer(progress: progress).run(request)
-    } catch let failure as PdfFailure {
-        throw failure
-    } catch {
+    var expected = cache?.validate(&request)
+    while true {
+        let file: URL
+        let http: HTTPURLResponse
+        do {
+            (file, http) = try await Transfer(progress: progress).run(request)
+        } catch let failure as PdfFailure {
+            throw failure
+        } catch {
+            try Task.checkCancellation()
+            if let old = try cache?.read(progress: progress, open: open) { return old }
+            throw PdfFailure("network", "Could not download PDF")
+        }
+        defer { try? FileManager.default.removeItem(at: file) }
         try Task.checkCancellation()
-        if let old = try cache?.read("offline", progress: progress, open: open) { return old }
-        throw PdfFailure("network", "Could not download PDF")
+        if http.statusCode == 304, let generation = expected {
+            if let old = try cache?.read(expected: generation, progress: progress, open: open) { return old }
+            expected = nil
+            request.setValue(nil, forHTTPHeaderField: "If-None-Match")
+            request.setValue(nil, forHTTPHeaderField: "If-Modified-Since")
+            continue
+        }
+        guard http.statusCode == 200 else { throw PdfFailure("network", "HTTP \(http.statusCode)") }
+        let length = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        let result = try open(file, cache == nil)
+        try Task.checkCancellation()
+        try? cache?.store(file, length: length, response: http)
+        progress(Int64(length), Int64(length), "downloaded")
+        return result
     }
-    defer { try? FileManager.default.removeItem(at: file) }
-    try Task.checkCancellation()
-    if http.statusCode == 304, let old = try cache?.read("validated", progress: progress, open: open) { return old }
-    guard http.statusCode == 200 else { throw PdfFailure("network", "HTTP \(http.statusCode)") }
-    let length = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-    let result = try open(file, cache == nil)
-    try Task.checkCancellation()
-    try? cache?.store(file, length: length, response: http)
-    progress(Int64(length), Int64(length), "downloaded")
-    return result
 }

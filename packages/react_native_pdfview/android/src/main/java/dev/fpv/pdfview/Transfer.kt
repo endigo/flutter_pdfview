@@ -36,10 +36,10 @@ internal class Transfer(
         }
     }
 
-    private fun cached(cache: DiskCache?, status: String): Int? = cache?.read { file ->
+    private fun cached(cache: DiskCache?, expected: String? = null): Int? = cache?.read(expected) { file ->
         check(!cancelled)
         val result = snapshot(file, false)
-        progress(file.length(), file.length(), status)
+        progress(file.length(), file.length(), if (expected == null) "offline" else "validated")
         result
     }
 
@@ -49,13 +49,18 @@ internal class Transfer(
         val headers = source.options?.optJSONObject("headers")
         var target = source.name.toHttpUrl()
         var trusted = true
+        var validators = cache?.validators
+        var redirects = 0
         try {
-            repeat(6) {
+            while (true) {
                 val request = Request.Builder().url(target)
                 if (trusted) {
                     headers?.keys()?.forEach { key -> request.header(key, headers.getString(key)) }
-                    cache?.etag?.let { request.header("If-None-Match", it) }
-                    cache?.modified?.let { request.header("If-Modified-Since", it) }
+                    if (cache != null) {
+                        request.removeHeader("If-None-Match").removeHeader("If-Modified-Since")
+                        validators?.etag?.let { request.header("If-None-Match", it) }
+                        validators?.modified?.let { request.header("If-Modified-Since", it) }
+                    }
                 }
                 val next = client.newCall(request.header("Accept-Encoding", "identity").build())
                 call = next
@@ -63,6 +68,7 @@ internal class Transfer(
                 next.execute().use { response ->
                     when (response.code) {
                         301, 302, 303, 307, 308 -> {
+                            if (++redirects > 5) throw PdfFailure("network", "Too many redirects")
                             val url = response.header("Location")?.let(target::resolve)
                                 ?: throw PdfFailure("network", "Invalid redirect")
                             if (target.isHttps && !url.isHttps) throw PdfFailure("network", "Unsafe redirect")
@@ -71,7 +77,9 @@ internal class Transfer(
                         }
                         304 -> {
                             if (!trusted) throw PdfFailure("network", "Cross-origin validation")
-                            return cached(cache, "validated") ?: throw PdfFailure("network", "Missing cached PDF")
+                            val sent = validators ?: throw PdfFailure("network", "Unexpected validation")
+                            cached(cache, sent.generation)?.let { return it }
+                            validators = null
                         }
                         200 -> {
                             val body = response.body ?: throw PdfFailure("network", "Missing PDF")
@@ -83,9 +91,8 @@ internal class Transfer(
                     }
                 }
             }
-            throw PdfFailure("network", "Too many redirects")
         } catch (_: IOException) {
-            return cached(cache, "offline") ?: throw PdfFailure("network", "Could not download PDF")
+            return cached(cache) ?: throw PdfFailure("network", "Could not download PDF")
         } finally {
             call = null
         }

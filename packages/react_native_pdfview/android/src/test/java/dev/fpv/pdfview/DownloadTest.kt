@@ -12,8 +12,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.*
@@ -41,6 +43,41 @@ class DownloadTest {
         origin.shutdown()
         other.shutdown()
         root.deleteRecursively()
+    }
+
+    @Test fun aDelayed304CannotValidateAReplacementEvenWithTheSameTag() {
+        val waiting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        origin.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (origin.requestCount) {
+                1 -> document().setBody("1")
+                2 -> {
+                    waiting.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    MockResponse().setResponseCode(304)
+                }
+                3 -> document().setBody("2")
+                else -> document().setBody("3")
+            }
+        }
+        fun read() = Transfer({ root }, 1024, { _, _, status -> statuses.add(status) }) { file, _ ->
+            file.readText().toInt()
+        }.download(source())
+        assertEquals(1, read())
+        val first = ioWorkers.submit<Int> { read() }
+        try {
+            assertTrue(waiting.await(5, TimeUnit.SECONDS))
+            assertEquals(2, read())
+        } finally {
+            release.countDown()
+        }
+        assertEquals(3, first.get(5, TimeUnit.SECONDS))
+        assertFalse("validated" in statuses)
+        origin.takeRequest()
+        repeat(2) { assertEquals("\"edition\"", origin.takeRequest().getHeader("If-None-Match")) }
+        val retry = origin.takeRequest(2, TimeUnit.SECONDS)!!
+        assertNull(retry.getHeader("If-None-Match"))
+        assertNull(retry.getHeader("If-Modified-Since"))
     }
 
     @Test fun redirectsCannotValidateOrRecoverCredentials() {
