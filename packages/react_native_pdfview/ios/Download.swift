@@ -104,9 +104,17 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
     }
 }
 
-private struct Validators: Codable {
-    var etag: String?
-    var modified: String?
+private struct CacheEntry: Codable {
+    let generation: UUID
+    let etag: String?
+    let modified: String?
+
+    var name: String { generation.uuidString + ".pdf" }
+
+    static func load(_ index: URL) -> CacheEntry? {
+        guard let data = try? Data(contentsOf: index) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
 }
 
 private struct DiskCache {
@@ -114,19 +122,18 @@ private struct DiskCache {
     private static let budget = 128 * 1024 * 1024
     private let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("fpv-downloads", isDirectory: true)
-    private let key: String
-    private var file: URL { folder.appendingPathComponent(key + ".pdf") }
-    private var index: URL { folder.appendingPathComponent(key + ".json") }
+    private let index: URL
 
     init(_ identity: String) {
-        key = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        let key = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        index = folder.appendingPathComponent(key + ".json")
     }
 
     func validate(_ request: inout URLRequest) {
         Self.lock.lock()
         defer { Self.lock.unlock() }
-        guard FileManager.default.fileExists(atPath: file.path), let data = try? Data(contentsOf: index),
-              let saved = try? JSONDecoder().decode(Validators.self, from: data) else { return }
+        guard let saved = CacheEntry.load(index),
+              FileManager.default.fileExists(atPath: folder.appendingPathComponent(saved.name).path) else { return }
         request.setValue(saved.etag, forHTTPHeaderField: "If-None-Match")
         request.setValue(saved.modified, forHTTPHeaderField: "If-Modified-Since")
     }
@@ -134,11 +141,11 @@ private struct DiskCache {
     func read<T>(_ status: String, progress: DownloadProgress, open: (URL, Bool) throws -> T) throws -> T? {
         Self.lock.lock()
         defer { Self.lock.unlock() }
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: index.path),
-              let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
+        guard let saved = CacheEntry.load(index) else { return nil }
+        let file = folder.appendingPathComponent(saved.name)
+        guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
         let result = try open(file, false)
-        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
         progress(Int64(size), Int64(size), status)
         return result
     }
@@ -149,37 +156,51 @@ private struct DiskCache {
         let fm = FileManager.default
         let policy = response.value(forHTTPHeaderField: "Cache-Control")?.lowercased()
         guard length <= Self.budget, policy?.contains("no-store") != true else {
+            if let saved = CacheEntry.load(index) { try? fm.removeItem(at: folder.appendingPathComponent(saved.name)) }
             try? fm.removeItem(at: index)
-            try? fm.removeItem(at: file)
             return
         }
-        let validators = Validators(etag: response.value(forHTTPHeaderField: "ETag"),
-                                    modified: response.value(forHTTPHeaderField: "Last-Modified"))
+        let entry = CacheEntry(generation: UUID(), etag: response.value(forHTTPHeaderField: "ETag"),
+                               modified: response.value(forHTTPHeaderField: "Last-Modified"))
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        if fm.fileExists(atPath: file.path) {
-            _ = try fm.replaceItemAt(file, withItemAt: temp, options: .usingNewMetadataOnly)
-        } else {
-            try fm.moveItem(at: temp, to: file)
-        }
+        let file = folder.appendingPathComponent(entry.name)
+        try fm.moveItem(at: temp, to: file)
         do {
-            try JSONEncoder().encode(validators).write(to: index, options: .atomic)
+            try JSONEncoder().encode(entry).write(to: index, options: .atomic)
         } catch {
-            try? fm.removeItem(at: index)
             try? fm.removeItem(at: file)
             throw error
         }
-        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        try trim(keeping: entry, length: length)
+    }
+
+    private func trim(keeping newest: CacheEntry, length: Int) throws {
+        let fm = FileManager.default
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-        let entries = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
-            .filter { $0.pathExtension == "pdf" && $0.lastPathComponent != file.lastPathComponent }
+        let files = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
+        var indices = [String: URL]()
+        for url in files where url.pathExtension == "json" {
+            if let entry = CacheEntry.load(url), fm.fileExists(atPath: folder.appendingPathComponent(entry.name).path) {
+                indices[entry.name] = url
+            } else {
+                try? fm.removeItem(at: url)
+            }
+        }
+        let entries = try files.filter { $0.pathExtension == "pdf" && $0.lastPathComponent != newest.name }
             .map { ($0, try $0.resourceValues(forKeys: keys)) }
             .sorted { ($0.1.contentModificationDate ?? .distantPast) > ($1.1.contentModificationDate ?? .distantPast) }
         var total = length
-        for (i, entry) in entries.enumerated() {
-            total += entry.1.fileSize ?? 0
-            if i >= 15 || total > Self.budget {
-                try? fm.removeItem(at: entry.0.deletingPathExtension().appendingPathExtension("json"))
-                try? fm.removeItem(at: entry.0)
+        var count = 1
+        for (file, info) in entries {
+            guard let owner = indices[file.lastPathComponent] else {
+                try? fm.removeItem(at: file)
+                continue
+            }
+            total += info.fileSize ?? 0
+            count += 1
+            if count > 16 || total > Self.budget {
+                try? fm.removeItem(at: owner)
+                try? fm.removeItem(at: file)
             }
         }
     }

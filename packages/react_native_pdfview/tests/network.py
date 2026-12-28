@@ -12,6 +12,7 @@ import time
 pdf = Path("../flutter_pdfview/example/assets/demo-text.pdf").read_bytes()
 errors = []
 race = []
+replacements = []
 
 
 class Server(ThreadingHTTPServer):
@@ -41,6 +42,18 @@ class Fixture(BaseHTTPRequestHandler):
                 return
         elif self.headers.get("X-PDF-Test") != "reader":
             return self.send_error(403)
+        if self.path == "/replace":
+            replacements.append(tag)
+            if len(replacements) == 3 and tag == '"one"':
+                self.send_response(304)
+                self.end_headers()
+                return
+            value = ["one", "two", "three"][len(replacements) - 1]
+            self.send_response(200)
+            self.send_header("ETag", f'"{value}"')
+            self.end_headers()
+            self.wfile.write(value.encode())
+            return
         if self.path == "/same":
             return self.redirect(origin, "/normal")
         if self.path == "/bounce" and tag:

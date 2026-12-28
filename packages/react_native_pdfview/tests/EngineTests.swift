@@ -163,7 +163,30 @@ private final class ProgressLog: @unchecked Sendable {
     }
 }
 
+private func testInterruptedStore(_ url: String) async throws {
+    let fm = FileManager.default
+    let folder = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("fpv-downloads")
+    let source = NetworkSource(uri: url + "/replace", headers: ["X-PDF-Test": "reader"], cache: true)
+    func read() async throws -> String {
+        try await downloadPDF(source, identity: "replace", progress: { _, _, _ in }) { file, _ in
+            try String(contentsOf: file, encoding: .utf8)
+        }
+    }
+    let first = try await read()
+    let index = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "json" }!
+    let previous = try Data(contentsOf: index)
+    let second = try await read()
+    precondition(first == "one" && second == "two")
+    // Recreate a restart with the previous index after the next body reached disk.
+    try previous.write(to: index, options: .atomic)
+    let recovered = try await read()
+    precondition(recovered == "three", "Old validators accepted the replacement body: \(recovered)")
+    let files = try fm.contentsOfDirectory(atPath: folder.path)
+    precondition(files.filter { $0.hasSuffix(".pdf") }.count == 1)
+}
+
 func testNetwork(_ url: String) async throws {
+    try await testInterruptedStore(url)
     precondition(sameOrigin(URL(string: "http://Example.org:80")!, URL(string: "http://example.org/path")!))
     precondition(sameOrigin(URL(string: "https://example.org:443")!, URL(string: "https://EXAMPLE.org")!))
     precondition(!sameOrigin(URL(string: "http://example.org:443")!, URL(string: "https://example.org")!))
