@@ -159,13 +159,24 @@ pub fn render_into<'a>(
 
 /// A cache shared across renders of pages from the same PDF.
 // TODO: Allow clearing the cache.
-#[derive(Default)]
 pub struct RenderCache<'a> {
     page: RefCell<Option<hayro_interpret::PageCache<'a>>>,
     pub(crate) interpreter_cache: InterpreterCache<'a>,
     pub(crate) outline_cache: RefCell<OutlineCache>,
     pub(crate) glyph_cache: RefCell<GlyphCache>,
     pub(crate) hinting_cache: HintingCache,
+}
+
+impl Default for RenderCache<'_> {
+    fn default() -> Self {
+        Self {
+            page: RefCell::default(),
+            interpreter_cache: InterpreterCache::for_rendering(),
+            outline_cache: RefCell::default(),
+            glyph_cache: RefCell::default(),
+            hinting_cache: HintingCache::default(),
+        }
+    }
 }
 
 impl<'a> RenderCache<'a> {

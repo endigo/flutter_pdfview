@@ -69,6 +69,14 @@ impl<'a> FontCache<'a> {
         Self::default()
     }
 
+    /// A painting cache only loads Unicode maps needed for font substitution.
+    pub fn for_rendering() -> Self {
+        Self(Rc::new(FontCacheInner {
+            render_only: true,
+            ..Default::default()
+        }))
+    }
+
     /// Bytes held by resolved font programs, excluding failed lookups.
     pub fn program_bytes(&self) -> usize {
         self.0
@@ -90,6 +98,7 @@ impl<'a> FontCache<'a> {
     ) -> Option<Font<'a>> {
         self.0.fonts.get_or_insert_with(dict.cache_key(), || {
             let loader = FontLoader {
+                render_only: self.0.render_only,
                 programs: self.program_loader(font_resolver),
                 cmap_resolver,
             };
@@ -392,8 +401,19 @@ pub type FontData = Arc<dyn AsRef<[u8]> + Send + Sync>;
 pub const UNITS_PER_EM: f32 = 1000.0;
 
 struct FontLoader<'l> {
+    render_only: bool,
     pub(crate) programs: ProgramLoader<'l>,
     pub(crate) cmap_resolver: &'l CMapResolverFn,
+}
+
+impl FontLoader<'_> {
+    fn extraction_map(&self, dict: &Dict<'_>) -> Option<CMap> {
+        if self.render_only {
+            None
+        } else {
+            read_to_unicode(dict, self.cmap_resolver)
+        }
+    }
 }
 
 struct ProgramLoader<'l> {
@@ -458,6 +478,7 @@ enum FontType<'a> {
 
 #[derive(Default)]
 struct FontCacheInner<'a> {
+    render_only: bool,
     fonts: Memo<u128, Font<'a>>,
     programs: Memo<u128, FontProgram>,
 }

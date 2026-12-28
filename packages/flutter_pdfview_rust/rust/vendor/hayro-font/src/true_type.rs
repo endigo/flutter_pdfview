@@ -7,7 +7,7 @@ use crate::program::{CmapPlatform, CmapSubtable, FontProgram, ProgramKind};
 use crate::query::FontFlags;
 use crate::simple::{Encoding, GlyphMap, SimpleEncoding, Widths};
 use crate::standard_font::{StandardFont, StandardKind, select_standard_font};
-use crate::{read_to_unicode, strip_subset_prefix};
+use crate::strip_subset_prefix;
 use hayro_cmap::{BfString, CMap};
 use hayro_syntax::object::Dict;
 use hayro_syntax::object::Name;
@@ -22,7 +22,7 @@ pub(crate) struct TrueTypeFont {
 
 impl TrueTypeFont {
     pub(crate) fn new(dict: &Dict<'_>, loader: &FontLoader<'_>) -> Option<Self> {
-        let to_unicode = read_to_unicode(dict, loader.cmap_resolver);
+        let to_unicode = loader.extraction_map(dict);
         let kind = match EmbeddedKind::new(dict, loader) {
             Some(embedded) => Kind::Embedded(embedded),
             None => Kind::Standard(

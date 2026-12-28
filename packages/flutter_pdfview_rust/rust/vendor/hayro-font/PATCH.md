@@ -16,3 +16,7 @@ Keep the shared upstream width tables. Run cargo test --locked -p hayro-font
 
 Share one content hash for fonts of at least 1 MiB when the allocation
 and face match. The key holds a weak reference so eviction frees the font.
+
+FontCache::for_rendering omits ToUnicode maps used solely for extraction.
+CID fonts with a substitute program still need Unicode to select glyphs.
+The ordinary font cache continues to resolve all maps.

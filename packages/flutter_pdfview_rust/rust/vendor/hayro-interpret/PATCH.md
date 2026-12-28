@@ -21,3 +21,6 @@ can be replayed at any resolution. JPX remains resolution dependent.
 Use the engine's bounded executor for large native RGB and CMYK profile
 transforms, including in-place RGB. A 1024-entry thread-local cache keyed
 by all four input bytes avoids repeated DeviceCMYK mesh conversions.
+
+InterpreterCache::for_rendering selects the painting-only font cache.
+Text extraction uses the full interpreter cache.

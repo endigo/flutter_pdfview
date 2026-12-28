@@ -11,3 +11,6 @@ glyph masks outside the viewport before rasterization.
 Use the original antialiasing for form and pattern boundaries and the
 2.10 rectangle traversal for solid strokes. Dashed strokes must retain
 their PDF starting point and direction.
+
+RenderCache selects InterpreterCache::for_rendering to avoid building
+Unicode extraction tables while drawing.

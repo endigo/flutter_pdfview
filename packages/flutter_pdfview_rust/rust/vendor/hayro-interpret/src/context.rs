@@ -359,6 +359,14 @@ pub struct InterpreterCache<'a> {
 }
 
 impl<'a> InterpreterCache<'a> {
+    /// A cache for raster output without text extraction.
+    pub fn for_rendering() -> Self {
+        Self {
+            font_cache: FontCache::for_rendering(),
+            object_cache: Cache::new(),
+        }
+    }
+
     /// Decoded font program bytes retained by this cache.
     pub fn font_program_bytes(&self) -> usize {
         self.font_cache.program_bytes()

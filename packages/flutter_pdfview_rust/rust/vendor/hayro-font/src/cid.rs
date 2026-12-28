@@ -106,7 +106,11 @@ impl Type0Font {
             .unwrap_or_default();
         let needs_inverse = program.kind() == ProgramKind::Cff && program.is_cid_keyed();
         let cid_to_gid_map = CidToGidMap::new(&descendant_font, needs_inverse).unwrap_or_default();
-        let to_unicode = UnicodeMap::new(dict, character_collection.as_ref(), cmap_resolver);
+        let to_unicode = if fallback || !loader.render_only {
+            UnicodeMap::new(dict, character_collection.as_ref(), cmap_resolver)
+        } else {
+            UnicodeMap::None
+        };
 
         let postscript_name = dict
             .get::<Name<'_>>(BASE_FONT)

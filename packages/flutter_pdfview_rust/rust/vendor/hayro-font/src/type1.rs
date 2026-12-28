@@ -2,7 +2,6 @@ use crate::GlyphId;
 use crate::glyph_name::{glyph_name_to_unicode, normalized_glyph_name};
 use crate::outline::OutlineSource;
 use crate::program::FontProgram;
-use crate::read_to_unicode;
 use crate::simple::{GlyphMap, SimpleEncoding, Widths, non_nul_to_unicode};
 use crate::standard_font::{StandardFont, StandardKind, select_standard_font};
 use crate::{FontLoader, ProgramLoader};
@@ -19,7 +18,7 @@ pub(crate) struct Type1Font {
 
 impl Type1Font {
     pub(crate) fn new(dict: &Dict<'_>, loader: &FontLoader<'_>) -> Option<Self> {
-        let to_unicode = read_to_unicode(dict, loader.cmap_resolver);
+        let to_unicode = loader.extraction_map(dict);
         let kind = match EmbeddedKind::new(dict, loader) {
             Some(embedded) => Kind::Embedded(embedded),
             None if has_font_file(dict) => {
