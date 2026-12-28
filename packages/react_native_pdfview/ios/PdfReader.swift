@@ -123,7 +123,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
                 pendingPage = page
                 pendingPoint = nil
             }
-            clear()
+            clear(resetMarks: different)
             guard let input else { return }
             opening = Task.detached(priority: .userInitiated) { [weak self] in
                 do {
@@ -190,15 +190,16 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         sourceID = UUID()
         input = nil
         sourceVersion = 0
-        clear()
+        clear(resetMarks: true)
     }
 
-    private func clear() {
+    private func clear(resetMarks: Bool) {
         stopZoom()
         opening?.cancel()
         opening = nil
         renderer.reset(nil)
-        marks.update(highlights: "", active: -1, handles: "")
+        if resetMarks { marks.update(highlights: "", active: -1, handles: "") }
+        else { marks.hideHandles() }
         layout = nil
         visible = []
         lastPage = nil

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Build;
@@ -19,12 +20,17 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.TextView;
+import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.views.text.PreparedLayoutTextView;
+import dev.fpv.pdfview.Frame;
+import dev.fpv.pdfview.PageSize;
+import dev.fpv.pdfview.PdfViewManager;
 import dev.fpv.pdfview.PdfView;
 import dev.fpvtest.rnpdf.MainActivity;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.Collections;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -76,6 +82,7 @@ public final class ReaderInstrumentation extends Instrumentation {
 
     private void exercise() throws Exception {
         ready("1 / 3");
+        ui(() -> { checkRetainedMarks(); return null; });
         check(ui(() -> pdf().getScrollPosition()) == 0, "Text opened below the top");
         float px = paper.width() / 612f;
         tap(paper.left + 90 * px, paper.top + 63 * px);
@@ -140,6 +147,31 @@ public final class ReaderInstrumentation extends Instrumentation {
         press("tab-Online");
         ready("1 / 6");
         Log.i(TAG, "Rapid switching and Online passed");
+    }
+
+    private void checkRetainedMarks() {
+        PdfViewManager manager = new PdfViewManager();
+        PdfView reader = new PdfView((ThemedReactContext) pdf().getContext());
+        Bitmap pixels = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888);
+        Frame frame = new Frame(0, new PageSize(200, 200), 0, 0, 1);
+        try {
+            manager.setHighlights(reader, "[[0,0,10,10,40,40]]");
+            manager.setHandles(reader, "{\"page\":0,\"rects\":[[70,100,150,130]],\"copy\":false}");
+            manager.setSource(reader, pdf().getSource());
+            for (int version = 1; version <= 3; version++) {
+                if (version == 3) manager.setSource(reader, "{\"kind\":\"raw\",\"uri\":\"asset:///demo.pdf\"}");
+                manager.setSourceVersion(reader, version);
+                reader.applyProps();
+                pixels.eraseColor(Color.TRANSPARENT);
+                reader.getMarks().draw(new Canvas(pixels), Collections.singletonList(frame), 200, 200);
+                boolean highlighted = Color.alpha(pixels.getPixel(25, 25)) != 0;
+                boolean selected = "start".equals(reader.getMarks().hit(70, 100 - 5 * density));
+                check(highlighted == (version < 3) && selected == (version < 3), "Text marks at open " + version);
+            }
+        } finally {
+            reader.dispose();
+            pixels.recycle();
+        }
     }
 
     private void resetZoom() throws Exception {

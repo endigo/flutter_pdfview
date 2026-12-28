@@ -246,6 +246,13 @@ final class ReaderUITests: XCTestCase {
         wait("matches", "label == %@", "1 of 3")
         count("1 / 3")
         capture("Revealed")
+        point(90, 62).press(forDuration: 0.8)
+        XCTAssertTrue(element("Selection end").waitForExistence(timeout: 5))
+        action("Hide reader")
+        action("Show reader")
+        XCTAssertTrue(element("Selection start").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("Selection end").exists)
+        capture("RevealedSelection")
     }
 
     func testSelect() {

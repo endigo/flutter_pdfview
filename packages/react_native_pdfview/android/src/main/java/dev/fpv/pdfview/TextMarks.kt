@@ -21,6 +21,7 @@ internal class TextMarks(private val density: Float) {
     var active = -1
 
     fun clear() {
+        active = -1
         search.clear()
         select(null)
     }

@@ -13,11 +13,11 @@ internal class PdfViewManager : SimpleViewManager<PdfView>(), RNEnginePdfViewMan
     override fun createViewInstance(context: ThemedReactContext) = PdfView(context)
 
     @ReactProp(name = "highlights")
-    override fun setHighlights(view: PdfView, value: String?) { view.marks.highlight(value); view.invalidate() }
+    override fun setHighlights(view: PdfView, value: String?) { view.pendingHighlights = value.orEmpty() }
     @ReactProp(name = "activeMatch")
-    override fun setActiveMatch(view: PdfView, value: Int) { view.marks.active = value; view.invalidate() }
+    override fun setActiveMatch(view: PdfView, value: Int) { view.pendingMatch = value }
     @ReactProp(name = "handles")
-    override fun setHandles(view: PdfView, value: String?) { view.marks.select(value); view.invalidate() }
+    override fun setHandles(view: PdfView, value: String?) { view.pendingHandles = value.orEmpty() }
     @ReactProp(name = "disableSelection")
     override fun setDisableSelection(view: PdfView, value: Boolean) { view.selectionEnabled = !value }
     override fun copyText(view: PdfView, text: String?) = view.copyText(text.orEmpty())

@@ -30,6 +30,9 @@ private class PdfEvent(
 
 internal class PdfView(private val react: ThemedReactContext) : View(react) {
     val marks = TextMarks(resources.displayMetrics.density)
+    var pendingHighlights: String? = null
+    var pendingHandles: String? = null
+    var pendingMatch: Int? = null
     var selectionEnabled = true
     private var dragging: String? = null
     var options = LayoutOptions()
@@ -103,6 +106,16 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         if (colorChanged) renderer.dark = dark
         val secret = if (hasPassword) password else null
         val changed = input?.source != source
+        if (changed) marks.clear()
+        if (pendingHighlights != null || pendingHandles != null || pendingMatch != null) {
+            pendingHighlights?.let(marks::highlight)
+            pendingHandles?.let(marks::select)
+            pendingMatch?.let { marks.active = it }
+            pendingHighlights = null
+            pendingHandles = null
+            pendingMatch = null
+            invalidate()
+        }
         if (changed || openedVersion != sourceVersion) {
             if (changed) {
                 input?.close()
@@ -158,7 +171,6 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     private fun clear() {
         generation++
         dragging = null
-        marks.clear()
         touching = false
         pinching = false
         stopMotion()
@@ -172,6 +184,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
 
     fun dispose() {
         sourceIdentity = null
+        marks.clear()
         clear()
         input?.close()
         input = null
@@ -403,7 +416,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            dragging = if (selectionEnabled) marks.hit(event.x, event.y) else null
+            dragging = if (selectionEnabled && viewport != null) marks.hit(event.x, event.y) else null
         }
         dragging?.let { action ->
             when (event.actionMasked) {
