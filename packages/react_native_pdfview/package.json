@@ -8,16 +8,20 @@
   "types": "./lib/index.d.ts",
   "scripts": {
     "build": "example/node_modules/.bin/tsc -p tsconfig.build.json",
-    "prepack": "npm run build"
+    "prepare:ios": "node ios/framework.cjs",
+    "prepack": "npm run build && npm run prepare:ios"
   },
   "files": [
     "lib", "src", "engine", "RNPdfView.podspec",
-    "ios/*.swift", "ios/*.mm", "ios/*.sh", "ios/*.cjs", "ios/*.xcprivacy", "ios/EngineABI",
+    "ios/*.swift", "ios/Bridge", "ios/ReaderAPI", "ios/*.cjs", "ios/*.xcprivacy", "ios/EngineABI", "ios/Engine",
     "android/src/main", "android/build.gradle", "android/build-engine.sh", "android/consumer-rules.pro"
   ],
   "peerDependencies": {
     "react": ">=19.3.0",
-    "react-native": ">=0.88.0"
+    "react-native": ">=0.89.0"
+  },
+  "swiftpmConfig": {
+    "name": "RNPdfView"
   },
   "codegenConfig": {
     "name": "PdfViewSpec",
