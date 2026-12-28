@@ -1,3 +1,11 @@
+## 1.7.0
+
+For `flutter_pdfview` 2.10.0. Existing implementations need no changes.
+
+- Add `PdfFonts`, `PdfFont` and `PdfScript`, for fonts that the app supplies
+- Add `PdfPartialFile`, `PdfPartialDocument`, the optional `PdfPartialDocumentPlatform` and
+  `PdfViewCreationParams.partialDocument`, for documents that show while they download
+
 ## 1.6.0
 
 For `flutter_pdfview` 2.9.0. Existing implementations need no changes: they report the new features as

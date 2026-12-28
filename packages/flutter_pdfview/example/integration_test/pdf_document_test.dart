@@ -10,6 +10,8 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'viewer_frames.dart';
+
 /// See password_test.dart.
 const bool canOpenWithPassword = bool.fromEnvironment(
   'PDFVIEW_EXPECT_PASSWORD_OPEN',
@@ -220,7 +222,7 @@ void main() {
         ),
       ),
     );
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (find.byType(RawImage).evaluate().isEmpty) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'nothing was drawn');
       await tester.pump(const Duration(milliseconds: 50));

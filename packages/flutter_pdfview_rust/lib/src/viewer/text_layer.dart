@@ -304,7 +304,7 @@ class TextLayer {
     final List<SearchMatch>? found = await search.find(
       query,
       caseSensitive: caseSensitive,
-      pageCount: pageCount,
+      pageCount: () => pageCount,
       loadText: content.scanText,
     );
     if (found == null || _disposed) return const <PdfTextMatch>[];

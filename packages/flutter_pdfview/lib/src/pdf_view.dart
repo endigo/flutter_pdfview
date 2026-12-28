@@ -196,7 +196,8 @@ class PDFView extends StatefulWidget {
   /// Cache hits do not download bytes and therefore do not call this.
   final void Function(int received, int? total)? onDownloadProgress;
 
-  /// Replaces [placeholder] during a network download. Progress is a fraction
+  /// Replaces [placeholder] during a network download, until a
+  /// [NetworkPdfSource.progressive] one shows pages. Progress is a fraction
   /// from 0 to 1, or null before the total is known.
   final Widget Function(BuildContext context, double? progress)? loadingBuilder;
 
@@ -500,6 +501,9 @@ class _PDFViewState extends State<PDFView> {
   }
 
   _DownloadedPdf? _downloaded;
+
+  /// Shows pages of a [PdfSource.network] document before it is [_downloaded].
+  PdfPartialDocument? _partial;
   Object? _downloadError;
   double? _progress;
 
@@ -515,6 +519,20 @@ class _PDFViewState extends State<PDFView> {
     if (source is NetworkPdfSource) unawaited(_download(source));
   }
 
+  Future<void> _openPartial(PdfPartialFile file, PdfPartialDocumentPlatform platform) async {
+    final int token = _downloadToken;
+    final PdfPartialDocument? document = await platform.openPartialDocument(
+      file,
+      page: widget.defaultPage,
+    );
+    if (document == null) return;
+    if (!mounted || token != _downloadToken || _downloaded != null || _downloadError != null) {
+      unawaited(document.close());
+      return;
+    }
+    setState(() => _partial = document);
+  }
+
   Future<void> _download(NetworkPdfSource source) async {
     final int token = _downloadToken;
     bool isCurrent() => mounted && token == _downloadToken;
@@ -528,6 +546,7 @@ class _PDFViewState extends State<PDFView> {
       widget.onDownloadProgress?.call(received, total);
     }
 
+    final FlutterPdfViewPlatform platform = FlutterPdfViewPlatform.instance;
     try {
       final _DownloadedPdf pdf = await _loadPdf(
         source,
@@ -542,19 +561,39 @@ class _PDFViewState extends State<PDFView> {
         onProgress: widget.onDownloadProgress == null && widget.loadingBuilder == null
             ? null
             : progress,
+        onPartial: source.progressive && platform is PdfPartialDocumentPlatform
+            ? (PdfPartialFile file) {
+                if (isCurrent()) {
+                  unawaited(_openPartial(file, platform as PdfPartialDocumentPlatform));
+                }
+              }
+            : null,
       );
       if (!isCurrent()) {
         unawaited(pdf.release());
         return;
       }
+      _partial?.complete(pdf.path);
       setState(() => _downloaded = pdf);
     } catch (error) {
       if (!isCurrent()) return;
+      if (_partial != null) {
+        _releasePartial();
+        _remountPlatformView();
+      }
       setState(() => _downloadError = error);
       widget.onError?.call(error);
     } finally {
       if (isCurrent()) _activeDownload = null;
     }
+  }
+
+  /// Closes the document of [_partial] once no viewer shows it any more.
+  void _releasePartial() {
+    final PdfPartialDocument? document = _partial;
+    _partial = null;
+    if (document == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(document.close()));
   }
 
   void _discardDownload() {
@@ -563,6 +602,7 @@ class _PDFViewState extends State<PDFView> {
     _activeDownload = null;
     _downloaded?.release();
     _downloaded = null;
+    _releasePartial();
     _downloadError = null;
     _progress = null;
   }
@@ -640,7 +680,7 @@ class _PDFViewState extends State<PDFView> {
         pdfData = data;
       case NetworkPdfSource():
         final String? downloaded = _downloaded?.path;
-        if (downloaded == null) {
+        if (downloaded == null && _partial == null) {
           // No native view yet: nothing to create until the file exists.
           final Object? error = _downloadError;
           final int token = _downloadToken;
@@ -673,6 +713,7 @@ class _PDFViewState extends State<PDFView> {
         filePath: filePath,
         assetPath: assetPath,
         pdfData: pdfData,
+        partialDocument: _partial,
         settings: settings,
       ),
       callbacks: _callbacksFromWidget(widget),

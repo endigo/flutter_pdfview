@@ -31,7 +31,7 @@ It was last checked on **December 22, 2026**. If something is out of date,
 
 | | flutter_pdfview | pdfx | pdfrx | dart_pdf_editor | Syncfusion | Nutrient | Apryse |
 |---|---|---|---|---|---|---|---|
-| Version checked | 2.9.0 | 2.11.1 | 3.8.1 | 16.6.0 | 36.1.28 | 6.1.0 | 1.0.1-63 |
+| Version checked | 2.10.0 | 2.11.1 | 3.8.1 | 16.6.0 | 36.1.28 | 6.1.0 | 1.0.1-63 |
 | License | MIT | MIT | MIT | Apache 2.0 | Paid, or free [community license](https://www.syncfusion.com/products/communitylicense) if you qualify | Paid | Paid |
 | Minimum Flutter | 3.44 | 3.29 | 3.50 | 3.47 | 3.44 | 3.44.6 | 1.12 |
 | Android, iOS | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -59,7 +59,7 @@ link has the details.
 | Text of a whole page | ✅ [some engines](/guides/page-text/) | — | ✅ | ✅ | With [another package](https://pub.dev/packages/syncfusion_flutter_pdf) | — | — |
 | Fill in forms | ❌ | — | — | ✅ | ✅ | ✅ | ✅ |
 | Save changes into the PDF | ❌ | — | Pages only: reorder, combine, rotate | ✅ | ✅ | ✅ | ✅ |
-| Partial download of large files | ❌ | — | ✅ opt-in | ✅ | — | — | — |
+| Pages show before the whole file is downloaded | ✅ opt-in, [some engines](/guides/downloads/#show-pages-while-the-document-downloads) | — | ✅ opt-in | ✅ | — | — | — |
 
 Speed is not compared here, because we have not measured these packages against each other. The
 Android engines of `flutter_pdfview` are measured in

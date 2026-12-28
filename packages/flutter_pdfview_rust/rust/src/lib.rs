@@ -18,6 +18,9 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
 
+use fonts::supplied;
+use input::Prepared;
+
 use document::Document;
 
 const ERR_INVALID: i32 = -1;
@@ -92,7 +95,7 @@ fn valid<T>(ptr: *const T, count: usize) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fpv_abi_version() -> u32 {
-    4
+    5
 }
 
 // Keep ownership until a matching free. Never reconstruct a Vec from caller data.
@@ -134,6 +137,17 @@ pub unsafe extern "C" fn fpv_free(ptr: *mut u8, len: usize) {
     });
 }
 
+/// The exact buffer that `fpv_alloc` returned as `data`.
+fn allocation(data: *const u8, len: usize) -> Result<Arc<Vec<u8>>, i32> {
+    BUFFERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&data.addr())
+        .filter(|b| b.len() == len)
+        .cloned()
+        .ok_or(ERR_ARGUMENT)
+}
+
 /// # Safety
 /// `data` and `password` must be readable for their lengths, or null.
 #[unsafe(no_mangle)]
@@ -173,14 +187,7 @@ pub unsafe extern "C" fn fpv_open_buffer(
         if len > MAX_BYTES {
             return Err(ERR_TOO_LARGE);
         }
-        let bytes = BUFFERS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&data.addr())
-            .filter(|b| b.len() == len)
-            .cloned()
-            .ok_or(ERR_ARGUMENT)?;
-        open(bytes.into(), unsafe {
+        open(allocation(data, len)?.into(), unsafe {
             password_str(password, password_len)
         }?)
     })
@@ -293,7 +300,11 @@ fn open(input: input::Input, password: Option<&str>) -> Result<i32, i32> {
 
 enum Snapshot {
     Original(input::Input),
-    Prepared(PdfData),
+    Prepared {
+        data: PdfData,
+        original: usize,
+        missing: u32,
+    },
     Failed,
 }
 
@@ -301,7 +312,7 @@ impl Snapshot {
     fn open(&mut self, password: Option<&str>) -> Result<i32, i32> {
         let data = match self {
             Self::Original(input) => &input.data,
-            Self::Prepared(data) => data,
+            Self::Prepared { data, .. } => data,
             Self::Failed => return Err(ERR_INTERNAL),
         };
         if data.as_ref().is_empty() {
@@ -309,38 +320,86 @@ impl Snapshot {
         }
         let given = password.is_some();
         let password = password.unwrap_or_default();
-        let mut pdf =
-            Pdf::new_with_password(data.clone(), password).map_err(|error| match error {
-                // The file changed or became unreadable while it was being parsed.
-                _ if data.as_ref().is_empty() => ERR_FILE,
-                LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
-                    ERR_UNSUPPORTED_ENCRYPTION
-                }
-                LoadPdfError::Decryption(DecryptionError::PasswordProtected) if given => {
-                    ERR_PASSWORD_INCORRECT
-                }
-                LoadPdfError::Decryption(DecryptionError::PasswordProtected) => {
-                    ERR_PASSWORD_MISSING
-                }
-                LoadPdfError::Decryption(DecryptionError::InvalidEncryption)
-                | LoadPdfError::Invalid => ERR_INVALID,
-            })?;
+        let pdf = Pdf::new_with_password(data.clone(), password).map_err(|error| match error {
+            // The file changed or became unreadable while it was being parsed.
+            _ if data.as_ref().is_empty() => ERR_FILE,
+            LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
+                ERR_UNSUPPORTED_ENCRYPTION
+            }
+            LoadPdfError::Decryption(DecryptionError::PasswordProtected) if given => {
+                ERR_PASSWORD_INCORRECT
+            }
+            LoadPdfError::Decryption(DecryptionError::PasswordProtected) => ERR_PASSWORD_MISSING,
+            LoadPdfError::Decryption(DecryptionError::InvalidEncryption)
+            | LoadPdfError::Invalid => ERR_INVALID,
+        })?;
         // Overlapping attempts must authenticate separately, but only one may
         // append appearances to the private backing file.
-        if let Self::Original(input) = std::mem::replace(self, Self::Failed) {
-            drop(input.data);
-            pdf = input.backing.prepare(pdf, password)?;
-        }
-        if pdf.data().as_ref().is_empty() {
+        let prepared = match std::mem::replace(self, Self::Failed) {
+            Self::Original(input) => {
+                drop(input.data);
+                input.backing.prepare(pdf, password)?
+            }
+            Self::Prepared {
+                original, missing, ..
+            } => Prepared {
+                pdf,
+                original,
+                missing,
+            },
+            Self::Failed => return Err(ERR_INTERNAL),
+        };
+        let data = prepared.pdf.data().clone();
+        if data.as_ref().is_empty() {
             return Err(ERR_FILE);
         }
-        *self = Self::Prepared(pdf.data().clone());
-        let doc = Arc::new(Document::new(pdf, password));
+        *self = Self::Prepared {
+            data,
+            original: prepared.original,
+            missing: prepared.missing,
+        };
+        let doc = Arc::new(Document::new(prepared, password));
         let mut registry = registry();
         let handle = registry.allocate()?;
         registry.docs.insert(handle, doc);
         Ok(handle)
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fpv_offer_fonts(scripts: u32) {
+    supplied::offer(scripts);
+}
+
+/// # Safety
+/// Stop writing to the allocation before this call. Only fpv_free may
+/// subsequently use the pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fpv_add_font(data: *const u8, len: usize, scripts: u32) -> i32 {
+    guard(|| Ok(supplied::add(allocation(data, len)?, scripts)? as i32))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fpv_missing_fonts(doc: i32) -> i32 {
+    guard(|| Ok(document(doc)?.missing_fonts() as i32))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fpv_refresh_fonts(doc: i32) -> i32 {
+    guard(|| {
+        let doc = document(doc)?;
+        doc.refresh_fonts()?;
+        Ok(doc.missing_fonts() as i32)
+    })
+}
+
+/// Optional on ABI 5. Releases disposable render caches after in-flight draws.
+#[unsafe(no_mangle)]
+pub extern "C" fn fpv_trim_memory(doc: i32) -> i32 {
+    guard(|| {
+        document(doc)?.trim();
+        Ok(0)
+    })
 }
 
 #[unsafe(no_mangle)]

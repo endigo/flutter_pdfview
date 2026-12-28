@@ -1,0 +1,88 @@
+[package]
+edition = "2024"
+rust-version = "1.92"
+name = "hayro-jpeg2000"
+version = "0.6.0"
+build = false
+exclude = ["/tests/"]
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "A memory-safe, pure-Rust JPEG 2000 decoder."
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/LaurenzV/hayro"
+resolver = "2"
+
+[features]
+default = [
+    "std",
+    "simd",
+    "image",
+]
+image = [
+    "dep:image",
+    "dep:moxcms",
+    "std",
+]
+simd = [
+    "fearless_simd",
+    "std",
+]
+std = []
+
+[lib]
+name = "hayro_jpeg2000"
+path = "src/lib.rs"
+
+[dependencies.fearless_simd]
+version = "1.0.0"
+optional = true
+
+[dependencies.image]
+version = "0.25"
+optional = true
+default-features = false
+
+[dependencies.moxcms]
+version = "0.8.1"
+optional = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pdfview-parallel = { path = "../../src/render/parallel" }
+
+[lints.clippy]
+collection_is_never_read = "warn"
+dbg_macro = "warn"
+debug_assert_with_mut_call = "warn"
+default_trait_access = "warn"
+doc_markdown = "warn"
+fn_to_numeric_cast_any = "warn"
+infinite_loop = "warn"
+large_stack_arrays = "warn"
+mismatching_type_param_order = "warn"
+negative_feature_names = "warn"
+redundant_feature_names = "warn"
+same_functions_in_if_condition = "warn"
+semicolon_if_nothing_returned = "warn"
+todo = "warn"
+too_many_arguments = "allow"
+unseparated_literal_suffix = "warn"
+use_self = "warn"
+wildcard_dependencies = "warn"
+
+[lints.rust]
+elided_lifetimes_in_paths = "warn"
+keyword_idents_2024 = "forbid"
+missing_docs = "warn"
+non_ascii_idents = "forbid"
+non_local_definitions = "forbid"
+trivial_numeric_casts = "warn"
+unnameable_types = "warn"
+unreachable_pub = "warn"
+unsafe_op_in_unsafe_fn = "forbid"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+unused_qualifications = "warn"

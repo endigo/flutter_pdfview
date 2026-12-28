@@ -1,6 +1,6 @@
 [package]
 name = "flutter_pdfview_engine"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -18,11 +18,13 @@ skrifa = "0.50.0"
 miniz_oxide = "0.8.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+harfrust = { version = "0.16.2", default-features = false, features = ["std"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 self_cell = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pdfview-parallel = { path = "src/render/parallel" }
 memmap2 = "0.9.12"
 tempfile = "3.27"
 
@@ -34,6 +36,10 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# Use the compact powers-of-ten table for JSON number formatting.
+[profile.release.package.zmij]
+opt-level = "s"
+
 [profile.native]
 inherits = "release"
 
@@ -41,5 +47,15 @@ inherits = "release"
 [profile.native.package]
 moxcms.opt-level = "s"
 pxfm.opt-level = "s"
+harfrust.opt-level = "z"
 
 [workspace]
+members = ["src/render/parallel"]
+
+[patch.crates-io]
+vello_cpu = { path = "vendor/vello_cpu" }
+hayro = { path = "vendor/hayro" }
+hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000" }
+hayro-font = { path = "vendor/hayro-font" }
+hayro-cmap = { path = "vendor/hayro-cmap" }
+hayro-interpret = { path = "vendor/hayro-interpret" }

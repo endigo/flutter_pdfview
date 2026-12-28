@@ -1,0 +1,40 @@
+name: Test on an iPhone simulator
+description: Boot a fresh simulator while downloading the shared test app.
+inputs:
+  engine:
+    required: true
+    description: pdfkit or rust
+  shard:
+    required: true
+    description: Suite partition, empty for all suites.
+  artifact:
+    required: true
+    description: Name of the build job's simulator bundle.
+runs:
+  using: composite
+  steps:
+    - name: Boot an iPhone simulator
+      shell: bash
+      run: bash scripts/run_ios_simulator_boot.sh start "$RUNNER_TEMP/ios-sim"
+    - uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.artifact }}
+        path: build
+    - name: Unpack the test app and wait for boot
+      shell: bash
+      run: |
+        zstd -dc build/simulator.tar.zst | tar -xf - -C build
+        bash scripts/run_ios_simulator_boot.sh wait "$RUNNER_TEMP/ios-sim"
+    - name: Find the fonts of iOS
+      if: inputs.engine == 'rust' && inputs.shard != '1/2'
+      shell: bash
+      run: xcrun simctl spawn "$SIMULATOR" "$GITHUB_WORKSPACE/build/font-tests" 'fonts::'
+    - name: Run integration tests
+      shell: bash
+      env:
+        IOS_TEST_APP: build/Runner.app
+        IOS_TEST_ENGINE: ${{ inputs.engine }}
+        IOS_TEST_SHARD: ${{ inputs.shard }}
+        IOS_TEST_TIMEOUT: ${{ inputs.shard && '900' || '1200' }}
+        IOS_TEST_RETRY_TIMEOUT: ${{ inputs.shard && '540' || '780' }}
+      run: bash scripts/run_ios_integration_tests.sh

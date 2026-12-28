@@ -28,7 +28,7 @@ PDFKit:
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.7.0
+  flutter_pdfview: ^2.10.0
   flutter_pdfview_ios_rust: ^0.1.0
 ```
 
@@ -60,10 +60,9 @@ hooks:
 
 ## Limitations
 
-- **Chinese text whose font is not in the PDF** misses some characters: about a third of the
-  Simplified ones, and a few of the common Traditional ones. Recent versions of iOS only have a
-  complete Chinese font in a format that the engine cannot read. Fonts in the PDF, which most
-  documents have, are not affected
+- The first document with **Chinese text whose font is not in the PDF** takes longer to open: recent
+  versions of iOS have their complete Chinese font in a format that the engine cannot read, so it makes a
+  copy in your app's caches folder once
 - `enableAntialiasing`, `useBestQuality`, `enableRenderDuringScale` and `thumbnailRatio`
   have no effect, as with PDFKit
 - **Privacy manifest:** the engine asks the system for details of the files it opens (`stat`), for

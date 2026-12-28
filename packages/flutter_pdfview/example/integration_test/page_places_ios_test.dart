@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'pdfkit_menu.dart';
+import 'viewer_frames.dart';
 
 /// Which opt-in engine the example was built with; see text_layer_test.dart.
 const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'pdfkit');
@@ -135,10 +136,7 @@ class Viewer {
     bool enableCopy = true,
     List<PdfSelectionAction> actions = const <PdfSelectionAction>[],
   }) async {
-    // Another suite may have turned the phone.
-    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[DeviceOrientation.portraitUp]);
-    addTearDown(() => SystemChrome.setPreferredOrientations(<DeviceOrientation>[]));
-    await waitFor(() => tester.view.physicalSize.aspectRatio < 1);
+    expect(tester.view.physicalSize.aspectRatio, lessThan(1), reason: 'expected portrait');
     bool isRendered = false;
     await tester.pumpWidget(
       Directionality(
@@ -150,6 +148,7 @@ class Viewer {
               child: PDFView(
                 source: const PdfSource.asset('assets/demo-outline.pdf'),
                 backgroundColor: gutter,
+                colorMode: PdfColorMode.light,
                 enableSwipe: layout.swipe,
                 swipeHorizontal: layout.horizontal,
                 animatePageChanges: layout.animated,
@@ -179,7 +178,7 @@ class Viewer {
   }
 
   Future<void> waitFor(bool Function() isDone) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (!isDone()) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'it never happened');
       await tester.pump(const Duration(milliseconds: 50));
@@ -192,6 +191,21 @@ class Viewer {
   Future<Rect> rectOnScreen(int page, Rect rect) async =>
       Rect.fromPoints(await onScreen(page, rect.topLeft), await onScreen(page, rect.bottomRight));
 
+  /// Runs [check] on pictures of the viewer until it passes: PDFKit draws in the
+  /// background, for seconds on a busy Mac.
+  Future<T> onceDrawn<T>(Future<T> Function(Picture picture) check) async {
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
+    while (true) {
+      await settle();
+      final Picture picture = await capture();
+      try {
+        return await check(picture);
+      } on TestFailure {
+        if (DateTime.now().isAfter(deadline)) rethrow;
+      }
+    }
+  }
+
   /// The viewer on the screen: PDFKit can leave pages of a pair white or stretched in
   /// [PDFViewController.getScreenshot].
   Future<Picture> capture() async {
@@ -200,6 +214,7 @@ class Viewer {
     final List<int> png = await binding.takeScreenshot('places');
     final ui.Codec codec = await ui.instantiateImageCodec(Uint8List.fromList(png));
     final ui.Image screen = (await codec.getNextFrame()).image;
+    codec.dispose();
     final double scale =
         screen.width * tester.view.devicePixelRatio / tester.view.physicalSize.width;
     final ui.PictureRecorder recorder = ui.PictureRecorder();
@@ -216,7 +231,31 @@ class Viewer {
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final IntegrationTestWidgetsFlutterBinding binding =
+      IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // Layout can leave the phone in landscape. Finish rotating before the first viewer mounts.
+  if (Platform.isIOS) {
+    setUpAll(() async {
+      await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+      ]);
+      final ui.FlutterView view = binding.platformDispatcher.implicitView!;
+      final Stopwatch time = Stopwatch()..start();
+      for (int polls = 1; view.physicalSize.aspectRatio >= 1; polls++) {
+        if (time.elapsed.inSeconds >= 40) fail('Still in landscape: ${view.physicalSize}');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        // A busy iOS drops the request, and Flutter only sends one that differs from the last.
+        if (polls % 100 == 0) {
+          await SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
+          await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+            DeviceOrientation.portraitUp,
+          ]);
+        }
+      }
+    });
+    tearDownAll(() => SystemChrome.setPreferredOrientations(<DeviceOrientation>[]));
+  }
 
   void testOnIos(String description, WidgetTesterCallback body, {bool skip = false}) =>
       testWidgets(description, body, skip: skip || !Platform.isIOS);
@@ -299,57 +338,72 @@ void main() {
           for (final int page in layout.shown) {
             final (Offset square, String text) = pages[page];
             await controller.setPage(page);
-            await viewer.settle();
+            // Both engines jump synchronously. Give PDFKit its layout pass
+            // before reading the fit. Wait for painting after the move below.
+            await tester.pump(const Duration(milliseconds: 50));
             await controller.setScale(zoom * await controller.getFitScale());
             final Offset move = viewSize.center(Offset.zero) - await viewer.onScreen(page, square);
             await controller.setPosition(await controller.getPosition() + move);
-            await viewer.settle();
-            final Picture picture = await viewer.capture();
             final Rect visible = (Offset.zero & viewSize).deflate(2);
-
-            final Rect shown = await viewer.rectOnScreen(
-              page,
-              Rect.fromCircle(center: square, radius: 6),
-            );
-            if (visible.contains(shown.topLeft) && visible.contains(shown.bottomRight)) {
-              squaresSeen++;
-              final double inside = shown.width / 2 - 1;
-              final double outside = shown.width / 2 + 1;
-              for (final Offset side in const <Offset>[
-                Offset(-1, 0),
-                Offset(1, 0),
-                Offset(0, -1),
-                Offset(0, 1),
-              ]) {
-                final String reason = 'page $page, $side of $shown';
-                expect(picture.isMagentaAt(shown.center + side * inside), isTrue, reason: reason);
-                expect(picture.isMagentaAt(shown.center + side * outside), isFalse, reason: reason);
-              }
-              final PdfPagePosition back = (await controller.viewToPage(shown.center))!;
-              expect(back.pageIndex, page);
-              expect((back.position - square).distance, lessThan(0.01), reason: 'page $page');
-            }
-
-            final PdfTextPage pageText = await document.pageText(page);
-            final int wordEnd = text.contains('\n') ? text.indexOf('\n') : text.length;
-            final Rect word = await viewer.rectOnScreen(page, pageText.rectsOf(0, wordEnd).single);
-            if (visible.contains(word.topLeft) && visible.contains(word.bottomRight)) {
-              wordsSeen++;
-              final int ink = picture.inkIn(word);
-              expect(ink, greaterThan(0), reason: 'page $page');
-              expect(
-                picture.inkIn(word.inflate(word.height / 4)),
-                closeTo(ink, ink * 0.02),
-                reason: 'page $page: ink beside $word',
+            final (bool seesSquare, bool seesWord) = await viewer.onceDrawn((
+              Picture picture,
+            ) async {
+              final Rect shown = await viewer.rectOnScreen(
+                page,
+                Rect.fromCircle(center: square, radius: 6),
               );
-            }
+              final bool seesSquare =
+                  visible.contains(shown.topLeft) && visible.contains(shown.bottomRight);
+              if (seesSquare) {
+                final double inside = shown.width / 2 - 1;
+                final double outside = shown.width / 2 + 1;
+                for (final Offset side in const <Offset>[
+                  Offset(-1, 0),
+                  Offset(1, 0),
+                  Offset(0, -1),
+                  Offset(0, 1),
+                ]) {
+                  final String reason = 'page $page, $side of $shown';
+                  expect(picture.isMagentaAt(shown.center + side * inside), isTrue, reason: reason);
+                  expect(
+                    picture.isMagentaAt(shown.center + side * outside),
+                    isFalse,
+                    reason: reason,
+                  );
+                }
+                final PdfPagePosition back = (await controller.viewToPage(shown.center))!;
+                expect(back.pageIndex, page);
+                expect((back.position - square).distance, lessThan(0.01), reason: 'page $page');
+              }
 
-            for (int other = 0; other < pages.length; other++) {
-              final Offset place = await viewer.onScreen(other, pages[other].$1);
-              if (!visible.contains(place) || !layout.shown.contains(other)) continue;
-              expect(picture.isMagentaAt(place), isTrue, reason: 'page $other next to $page');
-              expect((await controller.viewToPage(place))?.pageIndex, other);
-            }
+              final PdfTextPage pageText = await document.pageText(page);
+              final int wordEnd = text.contains('\n') ? text.indexOf('\n') : text.length;
+              final Rect word = await viewer.rectOnScreen(
+                page,
+                pageText.rectsOf(0, wordEnd).single,
+              );
+              final bool seesWord =
+                  visible.contains(word.topLeft) && visible.contains(word.bottomRight);
+              if (seesWord) {
+                final int ink = picture.inkIn(word);
+                expect(ink, greaterThan(0), reason: 'page $page');
+                expect(
+                  picture.inkIn(word.inflate(word.height / 4)),
+                  closeTo(ink, ink * 0.02),
+                  reason: 'page $page: ink beside $word',
+                );
+              }
+
+              for (int other = 0; other < pages.length; other++) {
+                final Offset place = await viewer.onScreen(other, pages[other].$1);
+                if (!visible.contains(place) || !layout.shown.contains(other)) continue;
+                expect(picture.isMagentaAt(place), isTrue, reason: 'page $other next to $page');
+                expect((await controller.viewToPage(place))?.pageIndex, other);
+              }
+              return (seesSquare, seesWord);
+            });
+            if (seesSquare) squaresSeen++;
+            if (seesWord) wordsSeen++;
           }
           expect(squaresSeen, greaterThanOrEqualTo(layout.shown.length ~/ 2));
           expect(wordsSeen, greaterThanOrEqualTo(1));

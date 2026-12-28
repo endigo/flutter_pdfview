@@ -1,0 +1,128 @@
+use crate::context::{Context, path_as_rect};
+use crate::device::Device;
+use crate::util::{BezPathExt, Float32Ext, x_y_advances};
+use crate::{DrawMode, FillRule, StrokeProps};
+use kurbo::{BezPath, Cap, Join, PathEl};
+
+pub(crate) fn fill_path<'a>(
+    context: &mut Context<'a>,
+    device: &mut dyn Device<'a>,
+    fill_rule: FillRule,
+) {
+    fill_path_impl(context, device, fill_rule, None);
+    end_path(context, device);
+}
+
+pub(crate) fn stroke_path<'a>(context: &mut Context<'a>, device: &mut dyn Device<'a>) {
+    stroke_path_impl(context, device, None);
+    end_path(context, device);
+}
+
+pub(crate) fn fill_stroke_path<'a>(
+    context: &mut Context<'a>,
+    device: &mut dyn Device<'a>,
+    fill_rule: FillRule,
+) {
+    fill_path_impl(context, device, fill_rule, None);
+    stroke_path_impl(context, device, None);
+    end_path(context, device);
+}
+
+pub(crate) fn end_path<'a>(context: &mut Context<'a>, device: &mut dyn Device<'a>) {
+    if let Some(clip) = context.clip_mut().take()
+        && !context.path().elements().is_empty()
+    {
+        context.recording.clip(&context.path, clip);
+        let clip_path = context.ctm() * context.path().clone();
+        context.push_clip_path(clip_path, clip, device);
+    }
+
+    context.path_mut().truncate(0);
+}
+
+pub(crate) fn close_path(context: &mut Context<'_>) {
+    // Avoids artifacts (issue 157), though it causes odd lines in pdftc_900k_0907.
+    if context.path().elements().last() != Some(&PathEl::ClosePath) && !context.path().is_empty() {
+        context.path_mut().close_path();
+
+        *(context.last_point_mut()) = *context.sub_path_start();
+    }
+}
+
+pub(crate) fn fill_path_impl<'a>(
+    context: &mut Context<'a>,
+    device: &mut dyn Device<'a>,
+    fill_rule: FillRule,
+    path: Option<&BezPath>,
+) {
+    if !context.ocg_state.is_visible() {
+        return;
+    }
+
+    let props = context.draw_props(false);
+
+    let path = path.unwrap_or(&context.path);
+    let mode = DrawMode::Fill(fill_rule);
+    context.recording.path(path, &props, &mode);
+    paint_path(device, path, props, &mode);
+}
+
+pub(crate) fn stroke_path_impl<'a>(
+    context: &mut Context<'a>,
+    device: &mut dyn Device<'a>,
+    path: Option<&BezPath>,
+) {
+    if !context.ocg_state.is_visible() {
+        return;
+    }
+
+    let stroke_props = context.stroke_props().clone();
+    let props = context.draw_props(true);
+
+    let path = path.unwrap_or(&context.path);
+    let mode = DrawMode::Stroke(stroke_props);
+    context.recording.path(path, &props, &mode);
+    paint_path(device, path, props, &mode);
+}
+
+pub(super) fn paint_path<'a>(
+    device: &mut dyn Device<'a>,
+    path: &BezPath,
+    props: crate::DrawProps<'a>,
+    mode: &DrawMode,
+) {
+    if matches!(mode, DrawMode::Fill(_))
+        && !device.defers_hairlines()
+        && let Some((bbox, line_width)) = fill_hairline(path, &props.transform)
+    {
+        let mut line = BezPath::new();
+        line.move_to((bbox.x0, bbox.y0));
+        line.line_to((bbox.x1, bbox.y1));
+        let stroke = StrokeProps {
+            line_width,
+            line_join: Join::Bevel,
+            line_cap: Cap::Butt,
+            ..Default::default()
+        };
+        device.draw_path(&line, props, &DrawMode::Stroke(stroke));
+    } else if let Some(rect) = path_as_rect(path) {
+        device.draw_rect(&rect, props, mode);
+    } else {
+        device.draw_path(path, props, mode);
+    }
+}
+
+/// Bounds and stroke width for a fill that collapses to a hairline in device space.
+pub fn fill_hairline(path: &BezPath, transform: &kurbo::Affine) -> Option<(kurbo::Rect, f32)> {
+    let bbox = path.fast_bounding_box();
+    let (x, y) = x_y_advances(transform);
+    let (sx, sy) = (x.length(), y.length());
+    if ((bbox.width() * sx) as f32).is_nearly_zero()
+        || ((bbox.height() * sy) as f32).is_nearly_zero()
+    {
+        let scale = sx.max(sy) as f32;
+        Some((bbox, if scale > 0.0 { 1.0 / scale } else { 0.001 }))
+    } else {
+        None
+    }
+}

@@ -74,6 +74,13 @@ abstract final class DemoDocuments {
     password: 'hunter2',
   );
 
+  static const DemoDocument fonts = DemoDocument(
+    title: 'Text without its font',
+    description: 'Chinese, Hindi and Thai in a PDF that has no fonts for them.',
+    asset: 'assets/demo-fonts.pdf',
+    icon: Icons.translate,
+  );
+
   static const DemoDocument corrupted = DemoDocument(
     title: 'Broken file',
     description: 'What a document that cannot open looks like: onError, not a blank view.',

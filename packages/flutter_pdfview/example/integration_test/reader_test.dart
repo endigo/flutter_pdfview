@@ -12,8 +12,10 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'viewer_frames.dart';
+
 Future<void> _wait(WidgetTester tester, bool Function() done, String reason) async {
-  final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+  final DateTime deadline = DateTime.now().add(viewerTimeout);
   while (!done()) {
     if (DateTime.now().isAfter(deadline)) fail(reason);
     await tester.pump(const Duration(milliseconds: 50));

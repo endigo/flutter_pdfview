@@ -16,7 +16,7 @@ import 'tint.dart';
 import 'worker_pool.dart';
 
 /// A document as opened by the engine.
-typedef OpenedDocument = ({int handle, List<Size> pageSizes});
+typedef OpenedDocument = ({int handle, List<Size> pageSizes, int missingFonts});
 
 /// Maximum input size of this native build, in MiB.
 final int maxDocumentMiB = sizeOf<IntPtr>() == 4 ? 512 : 1024;
@@ -101,10 +101,10 @@ final class SnapshotJob extends WorkerJob<int> {
 /// Opens a snapshot or shared engine buffer on a worker.
 final class OpenJob extends WorkerJob<OpenedDocument> {
   /// The caller holds the buffer until the job completes.
-  const OpenJob.buffer(this.address, this.length, this.password) : snapshot = null;
+  const OpenJob.buffer(this.address, this.length, this.password, this.fonts) : snapshot = null;
 
   /// Tries a password against a private copy.
-  const OpenJob.snapshot(this.snapshot, this.password) : address = 0, length = 0;
+  const OpenJob.snapshot(this.snapshot, this.password, this.fonts) : address = 0, length = 0;
 
   /// Native snapshot handle, if any.
   final int? snapshot;
@@ -118,9 +118,13 @@ final class OpenJob extends WorkerJob<OpenedDocument> {
   /// The password to try, if any.
   final String? password;
 
+  /// The scripts that the app has fonts for, as in [PdfFontDocument].
+  final int fonts;
+
   @override
   OpenedDocument run() {
     checkLibrary();
+    fpvOfferFonts(fonts);
     return using((Arena arena) {
       Pointer<Uint8> secret = nullptr;
       int secretLength = 0;
@@ -142,12 +146,61 @@ final class OpenJob extends WorkerJob<OpenedDocument> {
         return (
           handle: handle,
           pageSizes: <Size>[for (int i = 0; i < count; i++) Size(sizes[i * 2], sizes[i * 2 + 1])],
+          missingFonts: _check(fpvMissingFonts(handle)),
         );
       } catch (_) {
         fpvClose(handle);
         rethrow;
       }
     });
+  }
+}
+
+/// Makes a font in a shared engine buffer available, as in [PdfFontDocument].
+final class AddFontJob extends WorkerJob<void> {
+  /// The caller holds the buffer until the job completes.
+  const AddFontJob(this.address, this.length, this.fonts);
+
+  /// Address of the shared buffer.
+  final int address;
+
+  /// Size of the shared buffer.
+  final int length;
+
+  /// The scripts to use it for.
+  final int fonts;
+
+  @override
+  void run() => _check(fpvAddFont(Pointer<Uint8>.fromAddress(address), length, fonts));
+}
+
+/// Makes a document use the fonts added since, and returns those still missing.
+final class RefreshFontsJob extends WorkerJob<int> {
+  /// Refreshes [handle].
+  const RefreshFontsJob(this.handle);
+
+  /// The document.
+  final int handle;
+
+  @override
+  int run() => _check(fpvRefreshFonts(handle));
+}
+
+/// Releases cached render data on a background isolate.
+final class TrimMemoryJob extends WorkerJob<void> {
+  /// Schedules a trim after any draws already in progress on [handle].
+  const TrimMemoryJob(this.handle);
+
+  /// The document.
+  final int handle;
+
+  @override
+  void run() {
+    try {
+      fpvTrimMemory(handle);
+    } on ArgumentError {
+      // ABI 5 builds predating cache trimming have no such symbol.
+    }
   }
 }
 

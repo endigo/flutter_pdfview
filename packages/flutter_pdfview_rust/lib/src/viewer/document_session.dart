@@ -9,18 +9,28 @@ import '../engine/engine.dart';
 class DocumentSession {
   /// Creates a session for the source in `params`. Nothing is read until [open].
   DocumentSession({
-    required PdfViewCreationParams params,
-    required PdfEngine Function() createEngine,
+    required this._params,
+    required this._createEngine,
     required this.onOpened,
     required this.onFailed,
-  }) : _opener = DocumentOpener(
-         filePath: params.filePath,
-         assetPath: params.assetPath,
-         pdfData: params.pdfData,
-         createEngine: createEngine,
-       );
+  }) : _downloading = switch (_params.partialDocument) {
+         final PdfGrowingDocument document => document,
+         _ => null,
+       };
 
-  final DocumentOpener _opener;
+  final PdfViewCreationParams _params;
+  final PdfEngine Function() _createEngine;
+
+  /// The document of the first [open], if it was still downloading before that.
+  PdfGrowingDocument? _downloading;
+
+  late final DocumentOpener _opener = DocumentOpener(
+    filePath: _params.filePath ?? _downloadedPath,
+    assetPath: _params.assetPath,
+    pdfData: _params.pdfData,
+    createEngine: _createEngine,
+  );
+  String? _downloadedPath;
 
   /// Receives the document once it is open.
   final void Function(PdfEngineDocument document) onOpened;
@@ -52,6 +62,12 @@ class DocumentSession {
   Future<bool> open(String? password) async {
     final int attempt = ++_attempt;
     this.password = password;
+    if (_downloading case final PdfGrowingDocument document) {
+      _downloading = null;
+      _document = document;
+      onOpened(document);
+      return true;
+    }
     try {
       final Uint8List? bytes = _bytes ?? await _opener.read(allowRetry: true);
       if (attempt != _attempt) return false;
@@ -85,9 +101,10 @@ class DocumentSession {
   void close() {
     _attempt++;
     _bytes = null;
+    final PdfEngineDocument? document = _document ?? _downloading;
+    _document = _downloading = null;
+    if (document is PdfGrowingDocument) _downloadedPath = document.filePath;
     _opener.releaseSnapshot();
-    final PdfEngineDocument? document = _document;
-    _document = null;
     if (document != null) closeUnused(document);
   }
 }

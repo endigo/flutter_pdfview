@@ -16,7 +16,8 @@ import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
         PdfViewCreationParams,
         PdfViewSettings,
         PdfPlatformDocument,
-        PdfPageRenderParams;
+        PdfPageRenderParams,
+        PdfScript;
 import 'package:flutter_pdfview_rust/flutter_pdfview_rust.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine.dart';
 import 'package:flutter_pdfview_rust/src/engine/engine_factory.dart';
@@ -41,6 +42,14 @@ void main() {
     width: 400,
     height: 600,
   );
+
+  test('a memory warning releases cached work without closing the document', () async {
+    final doc = await engine.open(fixture('demo-text.pdf'));
+    addTearDown(doc.close);
+    final first = await doc.render(firstPage).pixels;
+    await (doc as PdfRenderCache).trimMemory();
+    expect(await doc.render(firstPage).pixels, first);
+  });
 
   test('password retries keep the snapshot after the original is deleted', () async {
     final Directory dir = await Directory.systemTemp.createTemp('pdfview');
@@ -316,5 +325,26 @@ void main() {
     await expectLater(document.render(firstPage).pixels, failsWith(PdfEngineError.invalidArgument));
     await expectLater(document.pageText(0), failsWith(PdfEngineError.invalidArgument));
     await expectLater(document.pageLinks(0), failsWith(PdfEngineError.invalidArgument));
+  });
+
+  test('takes supplied fonts, and refuses what is not one', () async {
+    final PdfFontDocument document =
+        await engine.open(fixture('demo-protected.pdf'), password: 'hunter2') as PdfFontDocument;
+    final Uint8List? before = await document.render(firstPage).pixels;
+    final Uint8List squares = File('rust/tests/fixtures/squares.ttf').readAsBytesSync();
+    await document.addFont(squares, PdfScript.korean.bit);
+    await expectLater(
+      document.addFont(squares, PdfScript.greek.bit),
+      failsWith(PdfEngineError.invalid),
+    );
+    await expectLater(
+      document.addFont(Uint8List(100), PdfScript.korean.bit),
+      failsWith(PdfEngineError.invalid),
+    );
+    await document.refreshFonts();
+    expect(document.missingFonts, 0);
+    expect(await document.render(firstPage).pixels, before);
+    await document.close();
+    await expectLater(document.refreshFonts(), failsWith(PdfEngineError.invalidArgument));
   });
 }

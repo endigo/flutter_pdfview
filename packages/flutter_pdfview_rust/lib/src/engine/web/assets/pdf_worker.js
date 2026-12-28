@@ -8,8 +8,10 @@
 
 // Bump with _workerProtocolVersion in Dart when messages change incompatibly.
 const WORKER_PROTOCOL_VERSION = 1;
-const EXPECTED_ABI_VERSION = 4;
+const EXPECTED_ABI_VERSION = 5;
+const ERR_INVALID = -1;
 const ERR_ARGUMENT = -5;
+const ERR_INTERNAL = -100;
 const MAX_RENDER_DIM = 8192;
 
 const REQUIRED_EXPORTS = [
@@ -17,6 +19,10 @@ const REQUIRED_EXPORTS = [
   'fpv_alloc',
   'fpv_free',
   'fpv_open_buffer',
+  'fpv_offer_fonts',
+  'fpv_add_font',
+  'fpv_missing_fonts',
+  'fpv_refresh_fonts',
   'fpv_close',
   'fpv_page_count',
   'fpv_page_sizes',
@@ -212,6 +218,7 @@ function handleOpen(msg) {
       }
     }
 
+    exports.fpv_offer_fonts(msg.fonts >>> 0);
     handle = exports.fpv_open_buffer(dataPtr, bytes.byteLength, pwPtr, pwLen) | 0;
   } finally {
     free(pwPtr, pwAllocLen);
@@ -254,12 +261,53 @@ function handleOpen(msg) {
       sizes[i] = view.getFloat32(alignedPtr + i * 4, true);
     }
     return {
-      reply: { id: msg.id, ok: true, doc: handle, pageSizes: sizes.buffer },
+      reply: {
+        id: msg.id,
+        ok: true,
+        doc: handle,
+        pageSizes: sizes.buffer,
+        missingFonts: Math.max(0, exports.fpv_missing_fonts(handle)),
+      },
       transfer: [sizes.buffer],
     };
   } finally {
     free(rawPtr, byteLen + 4);
   }
+}
+
+function addFont(instance, bytes, scripts) {
+  const ptr = instance.fpv_alloc(bytes.byteLength) >>> 0;
+  if (!ptr) return ERR_INTERNAL;
+  try {
+    new Uint8Array(instance.memory.buffer).set(bytes, ptr);
+    return instance.fpv_add_font(ptr, bytes.byteLength, scripts) | 0;
+  } finally {
+    instance.fpv_free(ptr, bytes.byteLength);
+  }
+}
+
+function handleAddFont(msg) {
+  const bytes = new Uint8Array(msg.data);
+  const scripts = msg.fonts >>> 0;
+  // A damaged font can trap, which would take every open document with it.
+  let result;
+  try {
+    result = addFont(new WebAssembly.Instance(compiled).exports, bytes, scripts);
+  } catch (err) {
+    result = ERR_INVALID;
+  }
+  if (result > 0) result = addFont(exports, bytes, scripts);
+  return { reply: result > 0 ? { id: msg.id, ok: true } : { id: msg.id, ok: false, abiError: result } };
+}
+
+function handleRefreshFonts(msg) {
+  const missing = exports.fpv_refresh_fonts(msg.doc | 0) | 0;
+  return {
+    reply:
+      missing < 0
+        ? { id: msg.id, ok: false, abiError: missing }
+        : { id: msg.id, ok: true, missingFonts: missing },
+  };
 }
 
 function handleClose(msg) {
@@ -423,6 +471,16 @@ self.onmessage = async (event) => {
       case 'close':
         outcome = handleClose(msg);
         documents.delete(msg.doc);
+        break;
+      case 'addFont':
+        outcome = handleAddFont(msg);
+        break;
+      case 'trimMemory':
+        exports.fpv_trim_memory?.(msg.doc | 0);
+        outcome = { reply: { id: msg.id, ok: true } };
+        break;
+      case 'refreshFonts':
+        outcome = handleRefreshFonts(msg);
         break;
       case 'render':
         outcome = handleRender(msg);

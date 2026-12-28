@@ -10,6 +10,8 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'viewer_frames.dart';
+
 /// Which Android engine the example was built with; see text_layer_test.dart.
 const String androidEngine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
 
@@ -70,7 +72,7 @@ void main() {
         ),
       ),
     );
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (!rendered || controller == null) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'nothing was rendered');
       await tester.pump(const Duration(milliseconds: 50));

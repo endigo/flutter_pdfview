@@ -541,7 +541,8 @@ fn show_multiline(
         }
     }
     let lines = typeset::wrap(clusters, limit(style.size), MAX_LINES);
-    let first = look.height - padding - f64::from(style.typesetter.ascent * style.size / 1000.);
+    let ascent = f64::from(style.typesetter.tallest_ascent * style.size / 1000.);
+    let first = look.height - padding - ascent;
     for (i, line) in lines.into_iter().enumerate() {
         let y = first - i as f64 * style.leading();
         if y < -style.leading() {

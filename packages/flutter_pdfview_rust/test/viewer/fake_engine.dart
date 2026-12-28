@@ -63,6 +63,12 @@ class FakeEngine implements PdfEngine {
   /// When set, reading the text of a page waits for it.
   Completer<void>? textGate;
 
+  /// The scripts that documents need a supplied font for.
+  int missingFonts = 0;
+
+  /// The scripts of the fonts that were added.
+  final List<int> addedFonts = <int>[];
+
   /// Pages that cannot be drawn.
   final Set<int> brokenPages = <int>{};
   PdfEngineError brokenPageError = PdfEngineError.internal;
@@ -89,13 +95,32 @@ class FakeEngine implements PdfEngine {
   }
 }
 
-class FakeDocument implements PdfEngineDocument {
+class FakeDocument implements PdfFontDocument {
   FakeDocument(this.engine);
 
   final FakeEngine engine;
   final List<FakeRenderTask> tasks = <FakeRenderTask>[];
   final List<int> textRequests = <int>[];
   bool closed = false;
+  int fontRefreshes = 0;
+
+  @override
+  late int missingFonts = engine.missingFonts;
+
+  @override
+  Future<void> addFont(Uint8List font, int scripts) async {
+    if (font.isEmpty) throw const PdfEngineException(PdfEngineError.invalid);
+    engine.addedFonts.add(scripts);
+  }
+
+  @override
+  Future<void> refreshFonts() async {
+    if (closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
+    fontRefreshes++;
+    for (final int scripts in engine.addedFonts) {
+      missingFonts &= ~scripts;
+    }
+  }
 
   @override
   List<ui.Size> get pageSizes => engine.pageSizes;
@@ -138,6 +163,10 @@ class FakeRenderTask implements PdfRenderTask {
   final FakeDocument document;
   final PdfRenderRequest request;
   bool cancelled = false;
+  bool promoted = false;
+
+  @override
+  void promote() => promoted = true;
 
   @override
   late final Future<Uint8List?> pixels = _render();

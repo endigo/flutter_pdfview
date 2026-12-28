@@ -373,11 +373,14 @@ Duration? _cacheLifetime(Duration limit, String? cacheControl, String? age) {
 }
 
 /// Reuses a completed download or starts a cancellable request.
+///
+/// [onPartial] gets a slow download that nothing saved can take the place of.
 Future<_DownloadedPdf> _loadPdf(
   NetworkPdfSource source, {
   required void Function(PdfDownload) onStart,
   required bool Function() isCurrent,
   required void Function(int, int?)? onProgress,
+  void Function(PdfPartialFile file)? onPartial,
 }) async {
   final PdfDownloadCache? cache = source.cache;
   final Map<String, String> headers = <String, String>{...?source.headers};
@@ -386,6 +389,7 @@ Future<_DownloadedPdf> _loadPdf(
       source.url,
       headers: headers,
       onProgress: onProgress,
+      onPartial: onPartial,
     );
     onStart(download);
     final String? path = await download.path;
@@ -456,6 +460,7 @@ Future<_DownloadedPdf> _loadPdf(
         etag = header('etag');
         lastModified = header('last-modified');
       },
+      onPartial: saved == null ? onPartial : null,
       directory: store.folder?.path,
       connectionTimeout: Duration(seconds: saved == null ? 30 : 5),
       // A server that stops answering must not keep the saved document away.
@@ -485,6 +490,7 @@ Future<_DownloadedPdf> _loadPdf(
           onStart: onStart,
           isCurrent: isCurrent,
           onProgress: onProgress,
+          onPartial: onPartial,
         );
       }
       if (kept && isNewest()) {

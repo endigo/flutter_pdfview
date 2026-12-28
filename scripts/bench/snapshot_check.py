@@ -21,15 +21,15 @@ def render(lib, doc, page):
     return hashlib.sha256(out).digest()
 
 
-def engine_v4():
+def engine_v5():
     lib = engine(LIB)
-    assert lib.fpv_abi_version() == 4
+    assert lib.fpv_abi_version() == 5
     lib.fpv_open_path.argtypes = lib.fpv_open.argtypes + [ffi.c_char_p, ffi.c_size_t, ffi.c_uint32]
     return lib
 
 
 def check_appearance():
-    lib = engine_v4()
+    lib = engine_v5()
     source = Path("build/large/annotated800.pdf")
     name = bytes(source)
     before = source.stat()
@@ -47,7 +47,7 @@ def check_appearance():
 
 
 def check(path, cache, temporary):
-    lib = engine_v4()
+    lib = engine_v5()
     name, folder = bytes(path), bytes(cache)
 
     def open_file(flags):

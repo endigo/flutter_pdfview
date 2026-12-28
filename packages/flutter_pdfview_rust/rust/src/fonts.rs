@@ -4,8 +4,16 @@
 //!
 //! Native targets read them from the fonts that come with the system, when a document
 //! first needs them, and share each file until the last user lets it go. The web has no
-//! font files to read.
+//! font files to read. There, and on devices without a font for a script, the app can
+//! supply one.
 
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod coretext;
+pub(crate) mod supplied;
+#[cfg(any(target_os = "ios", test))]
+mod truetype;
+
+use std::cell::OnceCell;
 use std::sync::{Arc, LazyLock};
 
 use hayro::hayro_interpret::InterpreterSettings;
@@ -77,12 +85,18 @@ impl FaceId {
     }
 }
 
-pub(crate) fn has_system_faces() -> bool {
-    !system::FACES.is_empty()
+/// Whether there are, or could be, fonts for text that hayro has none for.
+pub(crate) fn can_substitute() -> bool {
+    !system::FACES.is_empty() || supplied::offered() != 0
 }
 
-/// System faces with glyphs for `script`, those in `style` first.
+/// Faces with glyphs for `script`: those of the system, with the ones in `style` first,
+/// and then those of the app.
 pub(crate) fn candidates(script: Script, style: Style) -> Vec<FaceId> {
+    #[cfg(test)]
+    if supplied::tests::are_system_faces_hidden() {
+        return supplied::candidates(script);
+    }
     let with_script = || {
         system::FACES
             .iter()
@@ -94,6 +108,7 @@ pub(crate) fn candidates(script: Script, style: Style) -> Vec<FaceId> {
     preferred
         .chain(others)
         .map(|(i, _)| FaceId(i as u16))
+        .chain(supplied::candidates(script))
         .collect()
 }
 
@@ -102,6 +117,19 @@ pub(crate) fn candidates(script: Script, style: Style) -> Vec<FaceId> {
 pub(crate) struct Face {
     data: FontData,
     index: u32,
+    shaping_font: OnceCell<Option<harfrust::Font>>,
+}
+
+/// A glyph placed by its neighbours, in thousandths of the font size.
+pub(crate) struct ShapedGlyph {
+    pub(crate) id: u16,
+    /// The first of the characters that it, with the glyphs that share this index, shows.
+    pub(crate) char_index: usize,
+    pub(crate) width: f32,
+    /// How far the next glyph is, which kerning can make differ from the width.
+    pub(crate) advance: f32,
+    pub(crate) dx: f32,
+    pub(crate) dy: f32,
 }
 
 /// Vertical metrics in thousandths of the font size.
@@ -111,10 +139,21 @@ pub(crate) struct VerticalMetrics {
 }
 
 impl Face {
+    fn new(data: FontData, index: u32) -> Self {
+        Self {
+            data,
+            index,
+            shaping_font: OnceCell::new(),
+        }
+    }
+
     pub(crate) fn load(id: FaceId) -> Option<Self> {
+        if let Some(face) = supplied::load(id) {
+            return Some(face);
+        }
         let (data, index) = system::load(id)?;
         FontRef::from_index((*data).as_ref(), index).ok()?;
-        Some(Self { data, index })
+        Some(Self::new(data, index))
     }
 
     fn font(&self) -> FontRef<'_> {
@@ -134,6 +173,48 @@ impl Face {
             .glyph_metrics(Size::unscaled(), LocationRef::default())
             .advance_width(glyph)?;
         Some((id, advance * 1000. / units.max(1.)))
+    }
+
+    /// Shapes a run of one left-to-right script, unless the face lacks a glyph for it.
+    pub(crate) fn shape(&self, chars: &[char]) -> Option<Vec<ShapedGlyph>> {
+        let font = self
+            .shaping_font
+            .get_or_init(|| harfrust::Font::new(self.data.clone(), self.index))
+            .as_ref()?;
+        let mut buffer = harfrust::Buffer::new();
+        for (i, &c) in chars.iter().enumerate() {
+            buffer.push(c.into(), i as u32);
+        }
+        buffer.guess_segment_properties();
+        harfrust::shape(
+            &harfrust::ShaperFont::new(font),
+            &mut buffer,
+            harfrust::ShapeOptions::new(),
+        )
+        .ok()?;
+        if !buffer.allocation_successful() {
+            return None;
+        }
+        let own = self.font();
+        let metrics = own.glyph_metrics(Size::unscaled(), LocationRef::default());
+        let units = own
+            .metrics(Size::unscaled(), LocationRef::default())
+            .units_per_em;
+        let scale = 1000. / f32::from(units).max(1.);
+        let glyphs = buffer.glyph_infos().iter().zip(buffer.glyph_positions());
+        glyphs
+            .map(|(info, position)| {
+                let id = u16::try_from(info.glyph_id).ok().filter(|&id| id != 0)?;
+                Some(ShapedGlyph {
+                    id,
+                    char_index: info.cluster as usize,
+                    width: metrics.advance_width(id.into())? * scale,
+                    advance: position.x_advance as f32 * scale,
+                    dx: position.x_offset as f32 * scale,
+                    dy: position.y_offset as f32 * scale,
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn vertical_metrics(&self) -> VerticalMetrics {
@@ -177,7 +258,19 @@ fn fallback_font(query: &FallbackFontQuery) -> Option<(FontData, u32)> {
             } else {
                 Style::Sans
             };
-            candidates(script, style).into_iter().find_map(Face::load)?
+            let found = candidates(script, style)
+                .into_iter()
+                .find_map(|id| Some((id, Face::load(id)?)));
+            match found {
+                Some((id, face)) => {
+                    supplied::note_use(id, script);
+                    face
+                }
+                None => {
+                    supplied::note_missing(script);
+                    return None;
+                }
+            }
         }
     };
     Some((face.data, face.index))
@@ -306,7 +399,7 @@ mod system {
             return Some((data, entry.index));
         }
         let data = entry.paths.iter().find_map(|path| {
-            let path = resolve(path);
+            let path = resolve(path)?;
             let metadata = std::fs::metadata(&path).ok()?;
             if !metadata.is_file() || metadata.len() > MAX_FONT_BYTES {
                 return None;
@@ -326,8 +419,12 @@ mod system {
         Some(Arc::new(mapped))
     }
 
-    fn resolve(path: &str) -> PathBuf {
-        if cfg!(windows) && Path::new(path).is_relative() {
+    fn resolve(path: &str) -> Option<PathBuf> {
+        #[cfg(target_os = "ios")]
+        if let Some(name) = path.strip_prefix("copy of ") {
+            return super::coretext::cached_copy(name);
+        }
+        Some(if cfg!(windows) && Path::new(path).is_relative() {
             let root = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
             PathBuf::from(root).join("Fonts").join(path)
         } else if let Some(root) = simulator_root() {
@@ -335,7 +432,7 @@ mod system {
             PathBuf::from(root).join(path.trim_start_matches('/'))
         } else {
             PathBuf::from(path)
-        }
+        })
     }
 
     fn simulator_root() -> Option<std::ffi::OsString> {
@@ -580,6 +677,8 @@ mod system {
             &[
                 "/system/fonts/NotoSansDevanagari-Regular.otf",
                 "/system/fonts/NotoSansDevanagari-Regular.ttf",
+                // Since Android 12.
+                "/system/fonts/NotoSansDevanagari-VF.ttf",
                 "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
             ],
             0,
@@ -622,7 +721,7 @@ mod system {
     ];
 
     #[cfg(target_os = "ios")]
-    pub(super) const FACES: [FaceEntry; 12] = [
+    pub(super) const FACES: [FaceEntry; 13] = [
         face(
             &["/System/Library/Fonts/Core/Helvetica.ttc"],
             0,
@@ -666,17 +765,28 @@ mod system {
             Sans,
         ),
         // Recent versions of iOS only have PingFang with outlines in a format of Apple,
-        // which skrifa cannot read. Hiragino Sans has most Traditional characters and
-        // about two thirds of the Simplified ones.
+        // which skrifa cannot read.
         face(
             &[
                 "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
                 "/System/Library/Fonts/Core/PingFang.ttc",
+                "copy of PingFangSC-Regular",
             ],
             0,
-            &[Simplified, Traditional],
+            &[Simplified],
             Sans,
         ),
+        face(
+            &[
+                "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
+                "/System/Library/Fonts/Core/PingFang.ttc",
+                "copy of PingFangTC-Regular",
+            ],
+            0,
+            &[Traditional],
+            Sans,
+        ),
+        // Has most Traditional characters and about two thirds of the Simplified ones.
         face(
             &["/System/Library/Fonts/Core/HiraginoKakuGothic.ttc"],
             4,
@@ -803,6 +913,8 @@ mod tests {
         for script in [Script::Latin, Script::Simplified, Script::Korean] {
             let loaded = candidates(script, Style::Sans)
                 .into_iter()
+                // Other tests supply fonts at the same time.
+                .filter(|&id| supplied::load(id).is_none())
                 .find_map(|id| Some((id, Face::load(id)?)));
             if let Some((id, face)) = loaded {
                 let again = Face::load(id).unwrap();

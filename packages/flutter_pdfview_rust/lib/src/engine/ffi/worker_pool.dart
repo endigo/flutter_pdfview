@@ -1,6 +1,7 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:isolate';
+
+import '../work_queue.dart';
 
 /// Work a [WorkerPool] runs on another isolate.
 ///
@@ -15,21 +16,21 @@ abstract class WorkerJob<T> {
 
 /// A job handed to [WorkerPool.submit].
 final class WorkerTask<T> {
-  WorkerTask._(this._job, this._urgent);
+  WorkerTask._(this._job, this._queue);
 
   final WorkerJob<T> _job;
-  final bool _urgent;
+  final WorkQueue<WorkerTask<Object?>> _queue;
   final Completer<T?> _completer = Completer<T?>();
-  bool _started = false;
 
   /// The result, or null when the task was cancelled before it started.
   Future<T?> get result => _completer.future;
 
+  /// Moves a queued background job to the end of the urgent queue.
+  void promote() => _queue.promote(this);
+
   /// Drops the task if it has not started. Returns whether it did.
   bool cancel() {
-    if (_started || _completer.isCompleted) {
-      return false;
-    }
+    if (!_queue.remove(this)) return false;
     _completer.complete(null);
     return true;
   }
@@ -47,41 +48,23 @@ final class WorkerPool {
   /// The most isolates the pool starts.
   final int size;
 
-  final Queue<WorkerTask<Object?>> _urgent = Queue<WorkerTask<Object?>>();
-  final Queue<WorkerTask<Object?>> _normal = Queue<WorkerTask<Object?>>();
+  final _queue = WorkQueue<WorkerTask<Object?>>();
   final List<_Worker> _idle = <_Worker>[];
   int _workers = 0;
 
   /// Queues [job].
-  WorkerTask<T> submit<T>(WorkerJob<T> job, {bool urgent = false}) {
-    final WorkerTask<T> task = WorkerTask<T>._(job, urgent);
-    (task._urgent ? _urgent : _normal).add(task);
+  WorkerTask<T> submit<T>(WorkerJob<T> job, {WorkPriority priority = WorkPriority.normal}) {
+    final WorkerTask<T> task = WorkerTask<T>._(job, _queue);
+    _queue.add(task, priority);
     _pump();
     return task;
   }
 
-  WorkerTask<Object?>? _next() {
-    for (final Queue<WorkerTask<Object?>> queue in <Queue<WorkerTask<Object?>>>[_urgent, _normal]) {
-      while (queue.isNotEmpty) {
-        final WorkerTask<Object?> task = queue.removeFirst();
-        if (!task._completer.isCompleted) {
-          return task;
-        }
-      }
-    }
-    return null;
-  }
-
   void _pump() {
-    while (_idle.isNotEmpty) {
-      final WorkerTask<Object?>? task = _next();
-      if (task == null) {
-        return;
-      }
-      _run(_idle.removeLast(), task);
+    while (_idle.isNotEmpty && _queue.isNotEmpty) {
+      _run(_idle.removeLast(), _queue.removeFirst());
     }
-    final int waiting = _urgent.length + _normal.length;
-    if (waiting > 0 && _workers < size) {
+    if (_queue.isNotEmpty && _workers < size) {
       _workers++;
       unawaited(_start());
     }
@@ -94,8 +77,8 @@ final class WorkerPool {
       _workers--;
       if (_workers == 0) {
         // Nothing is left to run the queue.
-        for (WorkerTask<Object?>? task = _next(); task != null; task = _next()) {
-          task._completer.completeError(error, stack);
+        while (_queue.isNotEmpty) {
+          _queue.removeFirst()._completer.completeError(error, stack);
         }
       }
       return;
@@ -104,7 +87,6 @@ final class WorkerPool {
   }
 
   Future<void> _run(_Worker worker, WorkerTask<Object?> task) async {
-    task._started = true;
     try {
       task._completer.complete(await worker.run(task._job));
     } catch (error, stack) {

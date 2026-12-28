@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:js_interop';
 import 'dart:typed_data';
 import 'dart:ui' show Size;
@@ -12,6 +11,7 @@ import 'package:web/web.dart' as web;
 
 import '../engine.dart';
 import '../outline_codec.dart';
+import '../work_queue.dart';
 import 'abi_codec.dart';
 
 // Independent of the wasm ABI. Must match WORKER_PROTOCOL_VERSION in pdf_worker.js.
@@ -68,7 +68,7 @@ final class WebPdfEngine implements PdfEngine {
   int _nextRequestId = 1;
   bool _disposed = false;
 
-  final Queue<_QueuedOp> _queue = Queue<_QueuedOp>();
+  final _queue = WorkQueue<_QueuedOp>();
   _QueuedOp? _inFlight;
 
   @override
@@ -93,8 +93,14 @@ final class WebPdfEngine implements PdfEngine {
     final reply = await _enqueue(
       generation: generation,
       docHandle: null,
-      buildMessage: (id) =>
-          _WorkerRequest.open(id: id, type: 'open', data: buffer, password: password),
+      priority: WorkPriority.urgent,
+      buildMessage: (id) => _WorkerRequest.open(
+        id: id,
+        type: 'open',
+        data: buffer,
+        password: password,
+        fonts: offeredFonts,
+      ),
       transfer: <JSAny>[buffer],
     );
 
@@ -115,7 +121,13 @@ final class WebPdfEngine implements PdfEngine {
       growable: false,
     );
 
-    return _WebPdfDocument(this, generation, handle, List<Size>.unmodifiable(pageSizes));
+    return _WebPdfDocument(
+      this,
+      generation,
+      handle,
+      List<Size>.unmodifiable(pageSizes),
+      missingFonts: reply.missingFonts,
+    );
   }
 
   /// Terminates the active worker and fails any pending work.
@@ -366,19 +378,18 @@ final class WebPdfEngine implements PdfEngine {
     required int? docHandle,
     required JSObject Function(int id) buildMessage,
     List<JSAny>? transfer,
-    bool isRender = false,
+    WorkPriority priority = WorkPriority.normal,
   }) {
     final op = _QueuedOp(
       generation: generation,
       docHandle: docHandle,
       buildMessage: buildMessage,
       transfer: transfer,
-      isRender: isRender,
     );
-    return _enqueueOp(op);
+    return _enqueueOp(op, priority);
   }
 
-  Future<_WorkerReply> _enqueueOp(_QueuedOp op) {
+  Future<_WorkerReply> _enqueueOp(_QueuedOp op, WorkPriority priority) {
     if (_disposed) {
       op.completer.completeError(
         const PdfEngineException(PdfEngineError.unavailable, 'Engine has been disposed.'),
@@ -394,13 +405,13 @@ final class WebPdfEngine implements PdfEngine {
       );
       return op.completer.future;
     }
-    _queue.addLast(op);
+    _queue.add(op, priority);
     _pumpQueue();
     return op.completer.future;
   }
 
   void _pumpQueue() {
-    if (_inFlight != null || _queue.isEmpty) {
+    if (_inFlight != null) {
       return;
     }
     final worker = _worker;
@@ -409,10 +420,7 @@ final class WebPdfEngine implements PdfEngine {
     }
 
     while (_queue.isNotEmpty) {
-      // Drawing overtakes other work, so that a search reading every page does
-      // not hold up the pages on screen.
-      final next = _queue.firstWhere((op) => op.isRender, orElse: () => _queue.first);
-      _queue.remove(next);
+      final next = _queue.removeFirst();
       if (next.cancelled || next.completer.isCompleted) {
         continue;
       }
@@ -523,20 +531,15 @@ final class WebPdfEngine implements PdfEngine {
   }
 
   void _failQueuedOpsForDocument(int generation, int docHandle) {
-    final remaining = Queue<_QueuedOp>();
-    while (_queue.isNotEmpty) {
-      final op = _queue.removeFirst();
-      if (op.generation == generation && op.docHandle == docHandle) {
-        if (!op.completer.isCompleted) {
-          op.completer.completeError(
-            const PdfEngineException(PdfEngineError.invalidArgument, 'Document is closed.'),
-          );
-        }
-      } else {
-        remaining.addLast(op);
+    _queue.removeWhere((op) {
+      if (op.generation != generation || op.docHandle != docHandle) return false;
+      if (!op.completer.isCompleted) {
+        op.completer.completeError(
+          const PdfEngineException(PdfEngineError.invalidArgument, 'Document is closed.'),
+        );
       }
-    }
-    _queue.addAll(remaining);
+      return true;
+    });
   }
 
   PdfEngineException _replyToException(_WorkerReply reply) {
@@ -557,8 +560,14 @@ final class WebPdfEngine implements PdfEngine {
   }
 }
 
-final class _WebPdfDocument implements PdfEngineDocument {
-  _WebPdfDocument(this._engine, this._generation, this._handle, this.pageSizes);
+final class _WebPdfDocument implements PdfFontDocument, PdfRenderCache {
+  _WebPdfDocument(
+    this._engine,
+    this._generation,
+    this._handle,
+    this.pageSizes, {
+    required this.missingFonts,
+  });
 
   final WebPdfEngine _engine;
   final int _generation;
@@ -566,6 +575,9 @@ final class _WebPdfDocument implements PdfEngineDocument {
 
   @override
   final List<Size> pageSizes;
+
+  @override
+  int missingFonts;
 
   bool _closed = false;
   Future<void>? _closeFuture;
@@ -584,6 +596,44 @@ final class _WebPdfDocument implements PdfEngineDocument {
   }
 
   @override
+  Future<void> addFont(Uint8List font, int scripts) async {
+    if (font.isEmpty) throw const PdfEngineException(PdfEngineError.invalid);
+    final buffer = Uint8List.fromList(font).buffer.toJS;
+    await _engine._enqueue(
+      generation: _generation,
+      docHandle: null,
+      buildMessage: (id) =>
+          _WorkerRequest.addFont(id: id, type: 'addFont', data: buffer, fonts: scripts),
+      transfer: <JSAny>[buffer],
+    );
+  }
+
+  @override
+  Future<void> trimMemory() async {
+    if (_checkUsable() != null) return;
+    await _engine._enqueue(
+      generation: _generation,
+      docHandle: _handle,
+      priority: WorkPriority.urgent,
+      buildMessage: (id) => _WorkerRequest.trimMemory(id: id, type: 'trimMemory', doc: _handle),
+    );
+  }
+
+  @override
+  Future<void> refreshFonts() async {
+    final unusable = _checkUsable();
+    if (unusable != null) {
+      throw unusable;
+    }
+    final reply = await _engine._enqueue(
+      generation: _generation,
+      docHandle: _handle,
+      buildMessage: (id) => _WorkerRequest.refreshFonts(id: id, type: 'refreshFonts', doc: _handle),
+    );
+    missingFonts = reply.missingFonts;
+  }
+
+  @override
   PdfRenderTask render(PdfRenderRequest request) {
     final unusable = _checkUsable();
     if (unusable != null) {
@@ -594,7 +644,6 @@ final class _WebPdfDocument implements PdfEngineDocument {
     final op = _QueuedOp(
       generation: _generation,
       docHandle: _handle,
-      isRender: true,
       buildMessage: (id) => _WorkerRequest.render(
         id: id,
         type: 'render',
@@ -609,7 +658,10 @@ final class _WebPdfDocument implements PdfEngineDocument {
         tint: request.tint?.toARGB32(),
       ),
     );
-    final replyFuture = _engine._enqueueOp(op);
+    final replyFuture = _engine._enqueueOp(
+      op,
+      request.background ? WorkPriority.background : WorkPriority.urgent,
+    );
     return _WebPdfRenderTask(_engine, op, replyFuture);
   }
 
@@ -698,6 +750,7 @@ final class _WebPdfDocument implements PdfEngineDocument {
         ._enqueue(
           generation: _generation,
           docHandle: _handle,
+          priority: WorkPriority.urgent,
           buildMessage: (id) => _WorkerRequest.close(id: id, type: 'close', doc: _handle),
         )
         .then<void>((_) {})
@@ -751,6 +804,9 @@ final class _WebPdfRenderTask implements PdfRenderTask {
   Future<Uint8List?> get pixels => _completer.future;
 
   @override
+  void promote() => _engine._queue.promote(_op);
+
+  @override
   void cancel() {
     if (_completer.isCompleted) {
       return;
@@ -781,6 +837,9 @@ final class _FailedRenderTask implements PdfRenderTask {
   final Future<Uint8List?> pixels;
 
   @override
+  void promote() {}
+
+  @override
   void cancel() {}
 }
 
@@ -790,14 +849,12 @@ final class _QueuedOp {
     required this.docHandle,
     required this.buildMessage,
     this.transfer,
-    this.isRender = false,
   });
 
   final int generation;
   final int? docHandle;
   final JSObject Function(int id) buildMessage;
   final List<JSAny>? transfer;
-  final bool isRender;
   final Completer<_WorkerReply> completer = Completer<_WorkerReply>();
 
   int? requestId;
@@ -815,7 +872,27 @@ extension type _WorkerRequest._(JSObject _) implements JSObject {
     required int id,
     required String type,
     required JSArrayBuffer data,
+    required int fonts,
     String? password,
+  });
+
+  external factory _WorkerRequest.addFont({
+    required int id,
+    required String type,
+    required JSArrayBuffer data,
+    required int fonts,
+  });
+
+  external factory _WorkerRequest.refreshFonts({
+    required int id,
+    required String type,
+    required int doc,
+  });
+
+  external factory _WorkerRequest.trimMemory({
+    required int id,
+    required String type,
+    required int doc,
   });
 
   external factory _WorkerRequest.close({required int id, required String type, required int doc});
@@ -888,6 +965,10 @@ extension type _WorkerReply._(JSObject _) implements JSObject {
 
   @JS('pageSizes')
   external JSArrayBuffer? get pageSizes;
+
+  @JS('missingFonts')
+  external JSNumber? get _missingFonts;
+  int get missingFonts => _missingFonts?.toDartInt ?? 0;
 
   @JS('pixels')
   external JSArrayBuffer? get pixels;

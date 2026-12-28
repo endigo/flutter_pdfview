@@ -38,6 +38,7 @@ With an optional Android engine, tell the app which one it is, so that it offers
 | **Document with links** | Reader + `assets/demo-link.pdf` | Links opening in the browser |
 | **Document with contents** | Reader + `assets/demo-outline.pdf` | `getOutline()` in [contents_panel.dart](lib/src/contents_panel.dart): tap an entry to jump to its page |
 | **Landscape pages** | Reader + `assets/demo-landscape.pdf` | The fit modes on wide pages |
+| **Text without its font** | Reader + `assets/demo-fonts.pdf` | Chinese, Hindi and Thai drawn with fonts that the app supplies in [demo_fonts.dart](lib/src/demo_fonts.dart), where the engine needs them |
 | **Broken file** | Reader + `assets/corrupted.pdf` | `onError` and an error screen instead of a blank view |
 | **Playground** | `lib/src/playground_screen.dart` | Every `PDFView` option as a live control, grouped into "live" and "on creation", with a counter showing when the native view is recreated; a log of every callback; and the `PDFView(...)` code for the current settings |
 
@@ -109,6 +110,8 @@ Fixtures:
 - `assets/demo-protected.pdf`: built with `scripts/make_protected_pdf.py`
 - `assets/demo-outline.pdf`: built with `scripts/make_outline_pdf.py` (contents, and rotated,
   cropped and wide pages)
+- `assets/demo-fonts.pdf`: built with `scripts/make_fonts_pdf.py`. The fonts in `assets/fonts` are Noto fonts,
+  under the [SIL Open Font License](assets/fonts/OFL.txt)
 - `assets/demo-text.pdf`: built with `scripts/make_text_pdf.py` (known pages and words)
 - The two editions and their thumbnails are bundled with the app. To regenerate
   them on macOS, run `uv run scripts/make_story.py` from the repository root.

@@ -1,16 +1,20 @@
 use std::sync::{
     Arc, Mutex, OnceLock, PoisonError,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicU32, AtomicUsize, Ordering},
 };
 
 use hayro::hayro_syntax::{Pdf, PdfData, page::Page};
 
-use crate::{ERR_ARGUMENT, ERR_INTERNAL, limits, render};
+use crate::input::{Backing, Prepared, prefix};
+use crate::{ERR_ARGUMENT, ERR_INTERNAL, fonts::supplied, limits, render};
 
 // Hayro keeps each decoded page stream in a OnceLock for the PDF's lifetime.
 // Rebuild the page tree over the same immutable bytes before visiting another
 // new page once this much content has accumulated. In-flight calls keep their tree.
 const STREAM_BUDGET: usize = 64 << 20;
+
+/// Larger documents keep the form fields that they opened with, instead of being copied.
+const MAX_COPY: usize = 128 << 20;
 
 // Cached pages and outlines can be returned without Hayro consulting the
 // backing bytes again. Check the backing on entry and before returning even
@@ -56,14 +60,56 @@ impl<T> Drop for Read<T> {
 pub(super) struct Document {
     active: Mutex<Arc<Parsed>>,
     password: Box<str>,
+    original: usize,
+    missing: AtomicU32,
 }
 
 impl Document {
-    pub fn new(pdf: Pdf, password: &str) -> Self {
+    pub fn new(prepared: Prepared, password: &str) -> Self {
         Self {
-            active: Mutex::new(Arc::new(Parsed::new(pdf))),
+            active: Mutex::new(Arc::new(Parsed::new(prepared.pdf))),
             password: password.into(),
+            original: prepared.original,
+            missing: AtomicU32::new(prepared.missing),
         }
+    }
+
+    /// The scripts that it has text in, that the app offers a font for and that have none.
+    pub fn missing_fonts(&self) -> u32 {
+        self.missing.load(Ordering::Relaxed) & supplied::offered()
+    }
+
+    /// Draws with the fonts that there are now. If that fails, the document stays as it is.
+    pub fn refresh_fonts(&self) -> Result<(), i32> {
+        let current = self.pdf();
+        let data = current.data();
+        let parse = |data| Pdf::new_with_password(data, &self.password).map_err(|_| ERR_INTERNAL);
+        let pdf = if self.original > MAX_COPY {
+            parse(data.clone())?
+        } else {
+            let original = parse(prefix(data.clone(), self.original))?;
+            let prepared = Backing::Shared(data.clone()).prepare(original, &self.password)?;
+            self.missing.store(prepared.missing, Ordering::Relaxed);
+            prepared.pdf
+        };
+        if pdf.pages().len() != current.pages().len() {
+            return Err(ERR_INTERNAL);
+        }
+        let refreshed = Arc::new(Parsed::new(pdf));
+        let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = std::mem::replace(&mut *active, refreshed);
+        drop(active);
+        drop(previous);
+        Ok(())
+    }
+
+    pub fn trim(&self) {
+        let parsed = self
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        parsed.cache.trim();
     }
 
     pub fn pdf(&self) -> Read<Arc<Pdf>> {
@@ -155,7 +201,12 @@ mod tests {
     fn rebuild_only_for_an_uncached_page_and_keep_existing_readers_alive() {
         let data =
             std::fs::read("../../flutter_pdfview/example/assets/demo-protected.pdf").unwrap();
-        let doc = Document::new(Pdf::new_with_password(data, "hunter2").unwrap(), "hunter2");
+        let prepared = Prepared {
+            original: data.len(),
+            pdf: Pdf::new_with_password(data, "hunter2").unwrap(),
+            missing: 0,
+        };
+        let doc = Document::new(prepared, "hunter2");
         let first = doc.for_page(0).unwrap();
         let page = first.checked_page(0).unwrap();
         assert!(first.decoded.load(Ordering::Relaxed) > 0);
@@ -182,7 +233,7 @@ mod tests {
         let input = crate::input::Input::from(data.to_vec());
         let pdf = Pdf::new_with_password(input.data, "reader").unwrap();
         let updated = input.backing.prepare(pdf, "reader").unwrap();
-        assert!(updated.data().as_ref().len() > data.len());
+        assert!(updated.pdf.data().as_ref().len() > data.len());
         let doc = Document::new(updated, "reader");
         let first = doc.for_page(0).unwrap();
         first.checked_page(0).unwrap();

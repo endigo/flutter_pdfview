@@ -92,6 +92,9 @@ class TileCache {
   /// The number of tiles held.
   int get length => _tiles.length;
 
+  /// What is held.
+  Iterable<TileKey> get keys => _tiles.keys;
+
   /// Whether [key] is held. Does not count as a use.
   bool contains(TileKey key) => _tiles.containsKey(key);
 
@@ -121,6 +124,11 @@ class TileCache {
       if (_bytes <= maxBytes) return;
       if (!pinned.contains(key)) _remove(key);
     }
+  }
+
+  /// Drops a temporary image unless the viewport adopted it or it was replaced.
+  void removeIfUnpinned(Tile tile) {
+    if (!pinned.contains(tile.key) && identical(_tiles[tile.key], tile)) _remove(tile.key);
   }
 
   /// Drops the tiles that [test] selects.

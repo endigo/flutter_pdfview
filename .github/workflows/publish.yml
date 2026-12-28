@@ -1,6 +1,7 @@
 name: Publish to pub.dev
 
-# Publishes one package per tag. The tag names the package and its version:
+# Publishes one package per tag, then creates its GitHub release with the notes of its
+# changelog. The tag names the package and its version:
 #
 #   v2.0.0                                   -> packages/flutter_pdfview
 #   flutter_pdfview_platform_interface-v1.2.0 -> packages/flutter_pdfview_platform_interface
@@ -37,6 +38,9 @@ jobs:
     permissions:
       contents: read
       id-token: write # pub.dev authenticates the workflow with an OIDC token
+    outputs:
+      package: ${{ steps.package.outputs.package }}
+      version: ${{ steps.package.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -73,8 +77,13 @@ jobs:
             echo "::error::Tag $tag is for version $version, but $pubspec declares $declared"
             exit 1
           fi
+          python3 scripts/release_notes.py "$package" "$version" > /dev/null
           echo "Publishing $package $version"
-          echo "dir=packages/$package" >> "$GITHUB_OUTPUT"
+          {
+            echo "dir=packages/$package"
+            echo "package=$package"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
 
       # The package is useless without its engine, and pub.dev versions cannot
       # be replaced, so check that every library is listed and downloadable.
@@ -109,3 +118,36 @@ jobs:
         # --force publishes without the interactive prompt; validation errors
         # still fail the job.
         run: flutter pub publish --force
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ needs.publish.outputs.package }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME already has a release"
+            exit 0
+          fi
+          python3 scripts/release_notes.py "$PACKAGE" "$VERSION" > notes.md
+          title="$PACKAGE $VERSION"
+          latest=false
+          prerelease=false
+          if [ "$PACKAGE" = flutter_pdfview ]; then
+            title="$VERSION"
+            latest=true
+          fi
+          if [[ "${VERSION%%+*}" == *-* ]]; then
+            latest=false
+            prerelease=true
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$title" \
+            --notes-file notes.md --latest="$latest" --prerelease="$prerelease"

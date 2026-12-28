@@ -117,13 +117,14 @@ class _SourcesScreenState extends State<SourcesScreen> {
             icon: Icons.cloud_download_outlined,
             title: 'URL',
             description:
-                'Saved on the device, so it opens offline next time. Add headers for authenticated '
-                'downloads; failures arrive in onError.',
+                'Saved on the device, so it opens offline next time. With the Rust engine, a large '
+                'one shows pages while it downloads. Failures arrive in onError.',
             code:
                 'PDFView(\n'
                 '  source: PdfSource.network(\n'
                 "    Uri.parse('https://…/file.pdf'),\n"
                 '    cache: PdfDownloadCache.persistent(),\n'
+                '    progressive: true,\n'
                 "    headers: {'Authorization': 'Bearer \$token'},\n"
                 '  ),\n'
                 '  placeholder: const CircularProgressIndicator(),\n'
@@ -141,7 +142,10 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 ).showSnackBar(const SnackBar(content: Text('Enter a full https:// URL.')));
                 return;
               }
-              _open('URL', PdfSource.network(url, cache: PdfDownloadCache.persistent()));
+              _open(
+                'URL',
+                PdfSource.network(url, cache: PdfDownloadCache.persistent(), progressive: true),
+              );
             },
           ),
           // A browser app has no file paths to open.

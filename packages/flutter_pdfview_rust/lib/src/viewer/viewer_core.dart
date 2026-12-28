@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 
+import '../document/document_fonts.dart';
 import '../engine/engine.dart';
 import 'document_session.dart';
 import 'link_handler.dart';
@@ -105,6 +106,10 @@ class ViewerCore {
   double devicePixelRatio = 1;
 
   late final DocumentSession _session;
+  DocumentFonts? _fonts;
+
+  /// The document while it is downloading.
+  PdfGrowingDocument? _growing;
   final _Appearance _appearance = _Appearance();
   PdfViewCallbacks? _callbacks;
 
@@ -164,6 +169,54 @@ class ViewerCore {
     _initialPage = page < 0 || page >= sizes.length ? sizes.length - 1 : page;
     _renderPending = true;
     _configureLayout();
+    _changed();
+    if (document is PdfGrowingDocument) {
+      document.addListener(_onDocumentGrew);
+      _growing = document;
+      text.search.isHeld = true;
+      // It can have grown before this viewer got it.
+      if (document.filePath != null) _onDocumentGrew();
+    } else {
+      _fonts = DocumentFonts(document, onChanged: _onFontsChanged);
+    }
+  }
+
+  void _onDocumentGrew() {
+    final PdfGrowingDocument document = _growing!;
+    renderer.forget(document.takeChangedPages());
+    if (!listEquals(document.pageSizes, _pageSizes)) {
+      final List<Size> sizes = _pageSizes = List<Size>.unmodifiable(document.pageSizes);
+      renderer.attach(document, sizes);
+      text.pageCount = sizes.length;
+      _configureLayout();
+      _appearance.changed();
+    }
+    if (document.whole case final PdfEngineDocument whole) {
+      _stopGrowing();
+      // Only the complete file has everything that some pages show, such as form fields.
+      renderer.redraw();
+      // Links between pages work only now.
+      content
+        ..detach()
+        ..attach(document);
+      _fonts = DocumentFonts(whole, onChanged: _onFontsChanged);
+    } else if (document.failure case final String message) {
+      _stopGrowing();
+      // Set first, so that a callback can already reload.
+      _isUnreadable = true;
+      _onFailed(message, null);
+    }
+    _scheduleUpdate();
+  }
+
+  void _stopGrowing() {
+    _growing?.removeListener(_onDocumentGrew);
+    _growing = null;
+    text.search.isHeld = false;
+  }
+
+  void _onFontsChanged() {
+    renderer.reset();
     _changed();
   }
 
@@ -227,6 +280,8 @@ class ViewerCore {
     text
       ..clearSelection()
       ..clearSearch();
+    _stopGrowing();
+    _fonts?.close();
     renderer.detach();
     content.detach();
     _session.close();
@@ -384,6 +439,10 @@ class ViewerCore {
   }
 
   void _renderViewport({bool opening = false}) {
+    if (_growing case final PdfGrowingDocument document) {
+      final (:int first, :int last) = viewport.visiblePages();
+      document.request(first, last);
+    }
     renderer.update(
       viewport: viewport,
       devicePixelRatio: devicePixelRatio,
@@ -441,6 +500,8 @@ class ViewerCore {
     viewport.dispose();
     _appearance.dispose();
     pageWidgetsBuilder.dispose();
+    _stopGrowing();
+    _fonts?.close();
     _session.close();
   }
 }

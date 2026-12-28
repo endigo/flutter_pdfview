@@ -107,7 +107,7 @@ fn near(value: &Value, expected: f64) {
 
 #[test]
 fn fixtures() {
-    assert_eq!(fpv_abi_version(), 4);
+    assert_eq!(fpv_abi_version(), 5);
     assert_eq!(open(&fixture("corrupted"), None), -1);
     for (name, count) in [
         ("coast", 5),

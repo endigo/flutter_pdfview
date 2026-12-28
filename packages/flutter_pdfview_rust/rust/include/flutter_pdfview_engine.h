@@ -53,6 +53,22 @@ int32_t fpv_snapshot_path(const uint8_t *path, size_t len, const uint8_t *cache,
 int32_t fpv_open_snapshot(int32_t snapshot, const uint8_t *password, size_t password_len);
 void fpv_close(int32_t doc);
 
+/* Fonts that the app supplies for text that neither the document nor the device
+ * has a font for. Scripts are bits: 1 << the index of a PdfScript in Dart.
+ *
+ * Offer the scripts that there are fonts for before opening documents. A
+ * document then reports those that it needs. Add their fonts, then refresh the
+ * document and draw it again. */
+void fpv_offer_fonts(uint32_t scripts);
+int32_t fpv_missing_fonts(int32_t doc);
+/* Shares an exact fpv_alloc buffer, like fpv_open_buffer. Takes TrueType and
+ * OpenType fonts of up to 64 MiB. Returns the scripts that it can draw, or
+ * FPV_ERR_INVALID if it can draw none of the given ones. */
+int32_t fpv_add_font(const uint8_t *data, size_t len, uint32_t scripts);
+/* Returns the scripts that are still missing. After an error the document is as
+ * before. */
+int32_t fpv_refresh_fonts(int32_t doc);
+
 int32_t fpv_page_count(int32_t doc);
 /* Writes width, height pairs; capacity counts floats. Returns floats written. */
 int32_t fpv_page_sizes(int32_t doc, float *out, size_t capacity);
