@@ -61,6 +61,7 @@ final class PageRenderer {
     private var reported = Set<Int>()
     private var cache = [Tile: Entry]()
     private(set) var bytes = 0
+    private var budget = Tile.budget
     private var clock: UInt64 = 0
     private var order: UInt32 = 0
     var dark = false {
@@ -76,7 +77,8 @@ final class PageRenderer {
         order = 0
     }
 
-    func update(_ tiles: [Tile], zooming: Bool = false) {
+    func update(_ tiles: [Tile], zooming: Bool = false, historyBytes: Int = Tile.budget) {
+        budget = min(Tile.budget, historyBytes + tiles.reduce(0) { $0 + $1.bytes })
         self.zooming = zooming
         wanted = tiles
         pinned = Set(tiles)
@@ -85,16 +87,19 @@ final class PageRenderer {
         clock &+= 1
         selectLayers()
         for tile in layers { cache[tile]?.used = clock }
+        trim()
         pump()
     }
 
     private func selectLayers() {
         let pending = wanted.filter { cache[$0] == nil || zooming }
-        layers = cache.keys.filter { tile in
+        let selected = cache.keys.filter { tile in
             pinned.contains(tile) || pending.contains { $0.page == tile.page && tile.region.intersects($0.region) }
-        }.sorted { a, b in
+        }
+        let hasFallback = !zooming && selected.count > wanted.count - pending.count
+        layers = selected.sorted { a, b in
             if a.preview != b.preview { return a.preview }
-            if !zooming && pinned.contains(a) != pinned.contains(b) { return pinned.contains(b) }
+            if hasFallback && pinned.contains(a) != pinned.contains(b) { return pinned.contains(b) }
             return a.scale < b.scale
         }
     }
@@ -131,15 +136,26 @@ final class PageRenderer {
             cache[tile] = Entry(image: image, used: clock)
             bytes += tile.bytes
             selectLayers()
-            while bytes > Tile.budget {
-                let victim = cache.keys.filter { !pinned.contains($0) && !layers.contains($0) }
-                    .min { cache[$0]!.used < cache[$1]!.used } ?? layers.first { !pinned.contains($0) }
-                guard let victim else { return }
-                cache[victim] = nil
-                layers.removeAll { $0 == victim }
-                bytes -= victim.bytes
-            }
+            trim()
             onImage?()
+        }
+    }
+
+    private func trim() {
+        // Keep visible fallback layers until their replacements arrive, up to the hard limit.
+        while bytes > budget {
+            let unused = cache.lazy.filter { !self.layers.contains($0.key) }.min { $0.value.used < $1.value.used }
+            let victim: Tile
+            if let unused {
+                victim = unused.key
+            } else if bytes > Tile.budget, let fallback = layers.first(where: { !pinned.contains($0) }) {
+                victim = fallback
+                layers.removeAll { $0 == fallback }
+            } else {
+                break
+            }
+            cache[victim] = nil
+            bytes -= victim.bytes
         }
     }
 }

@@ -111,6 +111,7 @@ struct EngineTests {
         precondition(tiles.count == 7 && tiles.first!.preview)
         precondition(tiles[1].width == 512 && tiles[3].y == 512)
         precondition(tiles.reduce(0) { $0 + $1.bytes } <= Tile.budget)
+        try await testTileHistory(doc)
         let renderer = PageRenderer()
         renderer.reset(doc)
         renderer.update(tiles)
@@ -144,6 +145,36 @@ struct EngineTests {
         }
         print("Swift host checks passed")
     }
+}
+
+@MainActor
+private func testTileHistory(_ doc: Document) async throws {
+    let view = CGSize(width: 153, height: 198)
+    let regular = Tile.historyBytes(size: view, density: 2, lowMemory: false)
+    let limited = Tile.historyBytes(size: view, density: 2, lowMemory: true)
+    let tiles = doc.pages.indices.map {
+        Tile(page: $0, scale: 0.5, x: 0, y: 0, width: 306, height: 396, preview: true)
+    }
+    let one = tiles[0].bytes
+    precondition(regular == one * 2 && limited == one)
+    let renderer = PageRenderer()
+    renderer.reset(doc)
+    for tile in tiles {
+        renderer.update([tile], historyBytes: regular)
+        for _ in 0..<500 {
+            if renderer.image(for: tile) != nil { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        precondition(renderer.image(for: tile) != nil)
+    }
+    precondition(renderer.bytes == one * 3)
+    renderer.update([tiles[2]], historyBytes: limited)
+    precondition(renderer.bytes == one * 2 && renderer.image(for: tiles[0]) == nil)
+    renderer.update([tiles[2]], historyBytes: 0)
+    precondition(renderer.bytes == one && renderer.layers == [tiles[2]])
+    renderer.update(tiles, historyBytes: 0)
+    precondition(renderer.layers == [tiles[2]])
+    renderer.reset(nil)
 }
 
 private final class ProgressLog: @unchecked Sendable {
