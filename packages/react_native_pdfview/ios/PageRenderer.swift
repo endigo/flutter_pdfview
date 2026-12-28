@@ -156,7 +156,10 @@ final class PageRenderer {
     private func trim() {
         // Keep visible fallback layers until their replacements arrive, up to the hard limit.
         while bytes > budget {
-            let unused = cache.lazy.filter { !self.layers.contains($0.key) }.min { $0.value.used < $1.value.used }
+            let unused = cache.lazy.filter { !self.layers.contains($0.key) }.min { a, b in
+                if a.key.preview != b.key.preview { return !a.key.preview }
+                return a.value.used < b.value.used
+            }
             let victim: Tile
             if let unused {
                 victim = unused.key

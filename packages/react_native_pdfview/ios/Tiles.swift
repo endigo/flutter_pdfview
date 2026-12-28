@@ -107,9 +107,9 @@ struct Tile: Hashable {
     var bytes: Int { width * height * 4 }
     static let budget = 48 * 1024 * 1024
 
-    static func historyBytes(size: CGSize, density: CGFloat, lowMemory: Bool) -> Int {
+    static func historyBytes(size: CGSize, density: CGFloat) -> Int {
         let pixels = size.width * size.height * density * density
-        return Int(min(CGFloat(budget), pixels * 4 * (lowMemory ? 1 : 2)))
+        return Int(min(CGFloat(budget), pixels * 4))
     }
 
     var region: CGRect {

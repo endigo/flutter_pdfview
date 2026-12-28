@@ -157,33 +157,45 @@ struct EngineTests {
 @MainActor
 private func testTileHistory(_ doc: Document) async throws {
     let view = CGSize(width: 153, height: 198)
-    let regular = Tile.historyBytes(size: view, density: 2, lowMemory: false)
-    let limited = Tile.historyBytes(size: view, density: 2, lowMemory: true)
+    let history = Tile.historyBytes(size: view, density: 2)
     let tiles = doc.pages.indices.map {
         Tile(page: $0, scale: 0.5, x: 0, y: 0, width: 306, height: 396, preview: true)
     }
     let one = tiles[0].bytes
-    precondition(regular == one * 2 && limited == one)
+    precondition(history == one)
+    precondition(Tile.historyBytes(size: CGSize(width: 2048, height: 2048), density: 3) == Tile.budget)
     let renderer = PageRenderer()
     renderer.reset(doc)
     for tile in tiles {
-        renderer.update([tile], historyBytes: regular)
+        renderer.update([tile], historyBytes: history)
         for _ in 0..<500 {
             if renderer.image(for: tile) != nil { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         precondition(renderer.image(for: tile) != nil)
     }
-    precondition(renderer.bytes == one * 3)
-    renderer.update([tiles[2]], historyBytes: limited)
     precondition(renderer.bytes == one * 2 && renderer.image(for: tiles[0]) == nil)
+    let previous = renderer.image(for: tiles[1])
+    precondition(previous != nil)
+    let detail = Tile(page: 2, scale: 1, x: 0, y: 0, width: 256, height: 256, preview: false)
+    renderer.update([tiles[2], detail], historyBytes: history)
+    for _ in 0..<500 {
+        if renderer.image(for: detail) != nil { break }
+        try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    precondition(renderer.image(for: detail) != nil)
+    renderer.update([tiles[2]], historyBytes: history)
+    precondition(renderer.image(for: detail) == nil && renderer.image(for: tiles[1]) === previous)
+    renderer.update([tiles[1]], historyBytes: history)
+    precondition(renderer.layers == [tiles[1]] && renderer.image(for: tiles[1]) === previous)
+    renderer.update([tiles[2]], historyBytes: history)
     let current = renderer.image(for: tiles[2])
     renderer.discardHistory()
     precondition(renderer.bytes == one && renderer.layers == [tiles[2]])
     renderer.suspend()
     renderer.suspend()
     precondition(renderer.bytes == one && renderer.document === doc)
-    renderer.update([tiles[2]], historyBytes: regular)
+    renderer.update([tiles[2]], historyBytes: history)
     precondition(renderer.image(for: tiles[2]) === current)
     renderer.update(tiles, historyBytes: 0)
     renderer.suspend()

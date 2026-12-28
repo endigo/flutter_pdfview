@@ -34,7 +34,6 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     private let surface = UIView()
     private let canvas = PageCanvas()
     private let renderer = PageRenderer()
-    private static let lowMemory = ProcessInfo.processInfo.physicalMemory <= 3 * 1024 * 1024 * 1024
     private var input: PdfSource?
     private var opening: Task<Void, Never>?
     @objc public private(set) var sourceVersion = 0
@@ -525,8 +524,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         previousZoom = zoom
         let tiles = Tile.plan(layout: layout, pages: document.pages, visible: priority, viewport: area,
                               density: canvas.contentScaleFactor, zoom: renderZoom)
-        let history = Tile.historyBytes(size: bounds.size, density: canvas.contentScaleFactor,
-                                        lowMemory: Self.lowMemory && zoom <= 1)
+        let history = Tile.historyBytes(size: bounds.size, density: canvas.contentScaleFactor)
         renderer.update(tiles, zooming: renderZoom != zoom, historyBytes: history)
         canvas.setNeedsDisplay()
     }
