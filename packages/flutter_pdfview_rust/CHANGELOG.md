@@ -6,6 +6,8 @@
   use the full Unicode maps.
 - The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
   layers on annotations.
+- Uses version 0.6.0 of the engine library, which is about 5% smaller and draws a little faster.
+- Opens PDFs with Brotli-compressed streams, up to 256 MiB per stream.
 - Update the vendored Hayro renderer to `67029208` and vello_cpu to 0.5.0. The native and web
   engines keep ABI 5.
 

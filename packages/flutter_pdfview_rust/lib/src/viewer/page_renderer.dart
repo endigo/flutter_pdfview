@@ -281,6 +281,9 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
             _available(job.key.page))
           job,
     ];
+    for (final _Job job in _queue) {
+      job.opening = opening;
+    }
     // Request the current page last so its scan can stay decoded for zoom.
     // Native workers still draw adjacent pages concurrently.
     if (settled &&
@@ -596,7 +599,11 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     job.cancelled = true;
     job.timer?.cancel();
     _active.remove(job.key);
-    if (job == _preparing && _rendering[job.worker] == job) _rendering[job.worker] = null;
+    // The other native worker can take over. An app often restores its page as soon as
+    // the document is open, which must not wait for the first page.
+    if ((job == _preparing || job.opening) && _rendering[job.worker] == job) {
+      _rendering[job.worker] = null;
+    }
     job.task?.cancel();
   }
 
@@ -645,6 +652,9 @@ class _Job {
   bool fitted = false;
   bool visible = false;
   bool cancelled = false;
+
+  /// Whether it was requested when the document opened.
+  bool opening = false;
 }
 
 class _Grid {

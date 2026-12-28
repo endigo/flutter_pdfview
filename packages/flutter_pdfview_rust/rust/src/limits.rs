@@ -234,12 +234,12 @@ mod tests {
         }
     }
 
-    fn page_with(content: &[u8]) -> Pdf {
+    fn page_with(filter: &str, content: &[u8]) -> Pdf {
         let mut file = format!(
             "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
              2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
              3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Contents 4 0 R>>endobj\n\
-             4 0 obj<</Filter/FlateDecode/Length {}>>stream\n",
+             4 0 obj<</Filter/{filter}/Length {}>>stream\n",
             content.len()
         )
         .into_bytes();
@@ -252,8 +252,18 @@ mod tests {
     fn deflate_bomb_is_refused() {
         let compress = |len| miniz_oxide::deflate::compress_to_vec_zlib(&vec![b' '; len], 1);
         for (len, expected) in [(1 << 20, Ok(())), (MAX_CONTENT + 1, Err(ERR_INVALID))] {
-            let pdf = page_with(&compress(len));
+            let pdf = page_with("FlateDecode", &compress(len));
             assert_eq!(content(&pdf.pages()[0], &AtomicUsize::new(0)), expected);
         }
+    }
+
+    #[test]
+    fn brotli_bomb_is_not_expanded() {
+        // One space more than MAX_CONTENT.
+        let pdf = page_with(
+            "BrotliDecode",
+            include_bytes!("../tests/fixtures/spaces.br"),
+        );
+        assert!(pdf.pages()[0].content().is_empty());
     }
 }

@@ -32,7 +32,7 @@ class ViewerCore {
        pageWidgetsBuilder = ValueNotifier<PdfPageWidgetsBuilder?>(_callbacks?.pageWidgetsBuilder) {
     motion = ViewportMotion(vsync, viewport);
     navigator = ViewportNavigator(viewport: viewport, motion: motion, options: options);
-    renderer = PageRenderer(decodePixels: services.decodePixels, onPageError: _onPageError);
+    renderer = PageRenderer(decodePixels: services.decodePixels, onPageError: _onRenderError);
     content = PageContent(onPageError: _onPageError);
     text = TextLayer(
       content: content,
@@ -128,6 +128,9 @@ class ViewerCore {
   bool _renderPending = false;
   bool _loadReported = false;
   bool _isUnreadable = false;
+
+  /// What the opening render reported before [PdfViewCallbacks.onLoadComplete].
+  final List<(int, Object)> _earlyErrors = <(int, Object)>[];
   int? _reportedPage;
   (Offset, double)? _drawn;
   bool _disposed = false;
@@ -218,8 +221,13 @@ class ViewerCore {
   }
 
   void _onFontsChanged() {
-    renderer.reset();
+    _renderAgain();
     _changed();
+  }
+
+  void _renderAgain() {
+    _earlyErrors.clear();
+    renderer.reset();
   }
 
   void _onFailed(String message, PDFPasswordFailure? passwordFailure) {
@@ -227,21 +235,19 @@ class ViewerCore {
     _callbacks?.onError?.call(message);
   }
 
-  void _onPageError(int page, Object error) {
+  void _onRenderError(int page, Object error) {
     if (_renderPending && !_loadReported) {
-      // An early draw can fail before onRender and onLoadComplete.
-      final PdfEngineDocument? opened = document;
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        if (!_disposed && identical(document, opened)) _reportPageError(page, error);
-      });
-      return;
+      _earlyErrors.add((page, error));
+    } else {
+      _onPageError(page, error);
     }
-    _reportPageError(page, error);
   }
 
-  void _reportPageError(int page, Object error) {
-    final bool becameUnreadable =
-        !_isUnreadable && error is PdfEngineException && error.error == PdfEngineError.unreadable;
+  static bool _meansUnreadable(Object error) =>
+      error is PdfEngineException && error.error == PdfEngineError.unreadable;
+
+  void _onPageError(int page, Object error) {
+    final bool becameUnreadable = !_isUnreadable && _meansUnreadable(error);
     // Set first, so that a callback can already reload.
     if (becameUnreadable) _isUnreadable = true;
     _callbacks?.onPageError?.call(page, error.toString());
@@ -280,10 +286,10 @@ class ViewerCore {
   /// that failed before, or if its file became unreadable.
   Future<bool> reload() async {
     if (_disposed) return false;
-    if (_isUnreadable) _closeDocument();
+    if (_isUnreadable || _earlyErrors.any((e) => _meansUnreadable(e.$2))) _closeDocument();
     if (document == null) return _session.open(_session.password);
     motion.stop();
-    renderer.reset();
+    _renderAgain();
     viewport.reset(page: 0);
     _changed();
     return true;
@@ -305,6 +311,7 @@ class ViewerCore {
     _reportedPage = null;
     _initialPage = 0;
     _loadReported = _isUnreadable = false;
+    _earlyErrors.clear();
   }
 
   /// Shows [page], or remembers it until the document is open.
@@ -443,6 +450,11 @@ class ViewerCore {
       if (!_loadReported) {
         _loadReported = true;
         _callbacks?.onLoadComplete?.call(text.pageCount);
+      }
+      // Any callback can reload, which clears the rest.
+      while (_earlyErrors.isNotEmpty) {
+        final (int page, Object error) = _earlyErrors.removeAt(0);
+        _onPageError(page, error);
       }
     } else {
       _reportDraw();

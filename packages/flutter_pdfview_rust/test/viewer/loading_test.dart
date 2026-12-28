@@ -59,6 +59,45 @@ void main() {
     expect(viewer.events.last, startsWith('pageError 0'));
   });
 
+  testWidgets('a page restored in onRender does not wait for the first page', (
+    WidgetTester tester,
+  ) async {
+    final FakeEngine engine = FakeEngine()
+      ..openGate = Completer<void>()
+      ..renderGate = Completer<void>();
+    final ViewerTester viewer = ViewerTester(tester, engine: engine);
+    viewer.onRender = () => unawaited(viewer.controller!.setPage(2));
+    await viewer.pump();
+    engine.openGate!.complete();
+    await tester.idle();
+    await tester.pump();
+    await tester.pump();
+    final List<FakeRenderTask> tasks = engine.document.tasks;
+    expect(tasks.map((FakeRenderTask task) => task.request.pageIndex), <int>[0, 2]);
+    expect(tasks.first.cancelled, isTrue);
+    engine.renderGate!.complete();
+    await tester.pumpAndSettle();
+    expect(viewer.decoder.alive, 1);
+  });
+
+  testWidgets('reloading in onLoadComplete opens an unreadable document again', (
+    WidgetTester tester,
+  ) async {
+    final FakeEngine engine = FakeEngine()
+      ..openGate = Completer<void>()
+      ..brokenPages.add(0)
+      ..brokenPageError = PdfEngineError.unreadable;
+    final ViewerTester viewer = ViewerTester(tester, engine: engine);
+    viewer.onLoadComplete = () {
+      if (engine.brokenPages.remove(0)) unawaited(viewer.controller!.reload());
+    };
+    await viewer.pump();
+    engine.openGate!.complete();
+    await tester.pumpAndSettle();
+    expect(engine.documents, hasLength(2));
+    expect(viewer.events.where((String event) => event.contains('rror')), isEmpty);
+  });
+
   testWidgets('draws again when a font arrives', (WidgetTester tester) async {
     addTearDown(PdfFonts.reset);
     final Completer<Uint8List> font = Completer<Uint8List>();

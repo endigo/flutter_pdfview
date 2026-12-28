@@ -27,6 +27,8 @@ class ViewerTester {
   final List<String> events = <String>[];
   final List<Uri> opened = <Uri>[];
   PdfViewPlatformController? controller;
+  VoidCallback? onRender;
+  VoidCallback? onLoadComplete;
   VoidCallback? onPageError;
   VoidCallback? onPageChanged;
   VoidCallback? onDraw;
@@ -41,8 +43,14 @@ class ViewerTester {
   static const Size viewSize = Size(400, 600);
 
   late final PdfViewCallbacks callbacks = PdfViewCallbacks(
-    onRender: (int? pages) => events.add('render $pages'),
-    onLoadComplete: (int? pages) => events.add('load $pages'),
+    onRender: (int? pages) {
+      events.add('render $pages');
+      onRender?.call();
+    },
+    onLoadComplete: (int? pages) {
+      events.add('load $pages');
+      onLoadComplete?.call();
+    },
     onPageChanged: (int? page, int? total) {
       events.add('page $page/$total');
       onPageChanged?.call();
