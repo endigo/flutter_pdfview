@@ -243,7 +243,6 @@ impl<'a> Page<'a> {
             ),
             inner: dict,
             content: OnceLock::new(),
-
             inherited,
             xref,
         }

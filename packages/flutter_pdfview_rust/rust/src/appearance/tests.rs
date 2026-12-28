@@ -261,6 +261,7 @@ fn hides_existing_appearances_on_a_hidden_layer() {
             "<< /Type /OCG /Name (Off) >>",
         ],
     ));
+    assert_eq!(normal_appearance(&pdf, 4), b"0 0 1 1 re f   ");
     assert_eq!(pixel(&pdf, 50, 50), [255, 255, 255, 255]);
 }
 

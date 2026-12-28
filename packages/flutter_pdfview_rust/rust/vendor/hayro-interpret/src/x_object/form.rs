@@ -102,7 +102,7 @@ impl<'a> FormXObject<'a> {
         }
 
         context.recording.add(0, || crate::Command::Form(self.bbox));
-        device.push_clip_path(&ClipPath {
+        device.push_boundary(&ClipPath {
             path: (context.ctm() * self.bbox.to_path(0.1)).into(),
             fill: FillRule::NonZero,
         });

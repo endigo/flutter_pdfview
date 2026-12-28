@@ -11,3 +11,6 @@ clips and fill hairlines at the new scale. Keep at most one unmasked image
 of 16 KiB to 3 MiB, excluding resolution-dependent samples. Unsupported
 state or commands discard the list during the first draw. The engine's
 path-only recorder defers the same hairline test until it has a transform.
+
+Distinguish form and pattern boundaries from explicit clip operators.
+Preserve that distinction during replay and Type 3 interpretation.

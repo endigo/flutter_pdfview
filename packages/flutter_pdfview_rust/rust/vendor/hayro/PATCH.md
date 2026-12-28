@@ -7,3 +7,7 @@ hayro-interpret recording. The engine evicts this on page and settings changes.
 
 Apply final/offscreen-glyphs (0a7cb595) from the local hayro clone to skip
 glyph masks outside the viewport before rasterization.
+
+Use the original antialiasing for form and pattern boundaries and the
+2.10 rectangle traversal for solid strokes. Dashed strokes must retain
+their PDF starting point and direction.

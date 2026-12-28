@@ -85,6 +85,10 @@ impl<'a, T: Device<'a>> Device<'a> for Type3ShapeGlyphDevice<'_, T> {
         self.0.draw_path(path, props, draw_mode);
     }
 
+    fn push_boundary(&mut self, clip: &ClipPath) {
+        self.0.push_boundary(clip);
+    }
+
     fn push_clip_path(&mut self, clip_path: &ClipPath) {
         self.0.push_clip_path(clip_path);
     }

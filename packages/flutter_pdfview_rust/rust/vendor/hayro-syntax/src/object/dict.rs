@@ -405,13 +405,13 @@ mod tests {
 
     #[test]
     fn garbage_in_between() {
-        let dict_data = b"<< 
-/ProcSet [ /PDF /Text ] 
-/Font << /F4 31 0 R /F6 23 0 R >> 
+        let dict_data = b"<<\x20
+/ProcSet [ /PDF /Text ]\x20
+/Font << /F4 31 0 R /F6 23 0 R >>\x20
 /ExtGState << /GS2 14 0 R
 2000
- /GS3 15 0 R >> 
-/ColorSpace << /Cs5 13 0 R >> 
+ /GS3 15 0 R >>\x20
+/ColorSpace << /Cs5 13 0 R >>\x20
 >> ";
         let dict = dict_impl(dict_data).unwrap();
 

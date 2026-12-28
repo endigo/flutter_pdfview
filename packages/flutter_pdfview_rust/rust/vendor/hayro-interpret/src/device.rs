@@ -12,6 +12,10 @@ pub trait Device<'a> {
     fn draw_path(&mut self, path: &Path, props: DrawProps<'a>, draw_mode: &DrawMode);
     /// Push a new clip path to the clip stack.
     fn push_clip_path(&mut self, clip_path: &ClipPath);
+    /// Clip to a form or pattern boundary with the coverage of its path.
+    fn push_boundary(&mut self, clip: &ClipPath) {
+        self.push_clip_path(clip);
+    }
     /// Push a new transparency group to the blend stack.
     fn push_transparency_group(&mut self, group: TransparencyGroup<'a>);
     /// Draw a run of positioned glyphs.

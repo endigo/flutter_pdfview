@@ -177,7 +177,7 @@ impl<'a> TilingPattern<'a> {
             path: (initial_transform * self.bbox.to_path(0.1)).into(),
             fill: FillRule::NonZero,
         };
-        device.push_clip_path(&clip_path);
+        device.push_boundary(&clip_path);
 
         interpret(iter, &self.resources, &mut context, device);
         device.pop_clip();

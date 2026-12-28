@@ -40,7 +40,7 @@ impl<'a> PageCache<'a> {
                     Command::Clip(path, rule) => {
                         ctx.push_clip_path((ctx.ctm() * path.clone()).into(), *rule, device)
                     }
-                    Command::Form(bounds) => device.push_clip_path(&ClipPath {
+                    Command::Form(bounds) => device.push_boundary(&ClipPath {
                         path: (ctx.ctm() * bounds.to_path(0.1)).into(),
                         fill: FillRule::NonZero,
                     }),

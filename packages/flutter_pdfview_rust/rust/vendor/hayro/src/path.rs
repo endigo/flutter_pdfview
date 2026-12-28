@@ -109,13 +109,18 @@ impl Renderer<'_> {
                 Some(rect) => self.fill(&props, *f, || rect, |ctx| ctx.fill_rect(&rect)),
                 None => self.fill_path(path, props, *f),
             },
-            // PDF paints no square caps on zero-length subpaths (ISO 32000-2 8.5.3.2), kurbo does.
-            DrawMode::Stroke(s) if s.line_cap == kurbo::Cap::Square => {
-                let path = without_zero_length_subpaths(path);
-                Self::stroke_path(self, &path, props, s, false);
-            }
             DrawMode::Stroke(s) => {
-                Self::stroke_path(self, path, props, s, false);
+                // Only a solid stroke is independent of the rectangle's starting edge.
+                if s.dash_array.is_empty()
+                    && let Some(rect) = path.as_rect()
+                {
+                    self.stroke_path(&rect.to_path(0.1), props, s, false);
+                } else if s.line_cap == kurbo::Cap::Square {
+                    // PDF paints no square caps on zero-length subpaths (ISO 32000-2 8.5.3.2).
+                    self.stroke_path(&without_zero_length_subpaths(path), props, s, false);
+                } else {
+                    self.stroke_path(path, props, s, false);
+                }
             }
             DrawMode::Invisible => {}
         }

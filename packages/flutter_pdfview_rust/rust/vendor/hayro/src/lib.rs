@@ -321,6 +321,10 @@ impl<'a, 'r> Device<'a> for Renderer<'r> {
         Self::draw_pdf_image(self, image, props);
     }
 
+    fn push_boundary(&mut self, clip: &ClipPath) {
+        self.push_clip_path_inner(&clip.path, clip.fill);
+    }
+
     fn push_clip_path(&mut self, clip_path: &ClipPath) {
         Self::push_clip_path(self, clip_path);
     }
