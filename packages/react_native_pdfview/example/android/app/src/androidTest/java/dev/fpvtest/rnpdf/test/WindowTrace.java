@@ -84,15 +84,15 @@ final class WindowTrace implements Window.OnFrameMetricsAvailableListener, ViewT
         worker.quitSafely();
     }
 
-    void report() throws InterruptedException {
+    String report() throws InterruptedException {
         worker.join();
         Collections.sort(times);
         if (times.isEmpty()) throw new AssertionError(name + " received no FrameMetrics");
         int slow = 0;
         for (long time : times) if (time > 16_700_000L) slow++;
-        log("frames=%d over16.7ms=%.2f%% p50=%.2fms p90=%.2fms p99=%.2fms missedReports=%d",
+        String frames = log("frames=%d over16.7ms=%.2f%% p50=%.2fms p90=%.2fms p99=%.2fms missedReports=%d",
             times.size(), slow * 100.0 / times.size(), percentile(0.5), percentile(0.9), percentile(0.99), dropped);
-        if (target == 0) return;
+        if (target == 0) return frames;
 
         double maxError = 0;
         boolean intermediate = false;
@@ -103,16 +103,28 @@ final class WindowTrace implements Window.OnFrameMetricsAvailableListener, ViewT
                 intermediate = true;
         }
         if (sharp == 0) throw new AssertionError(name + " never drew sharp at " + target + "x");
-        log("end=%.2fms sharpAfterEnd=%.2fms maxSpanError=%.6f", (motionEnd - start) / 1e6,
+        String latency = log("end=%.2fms sharpAfterEnd=%.2fms maxSpanError=%.6f", (motionEnd - start) / 1e6,
             (sharp - motionEnd) / 1e6, maxError);
         if (!intermediate || maxError > 0.002) throw new AssertionError(name + " discontinuous zoom");
+        long first = 0, last = 0;
+        int count = 0;
+        for (Draw draw : draws) {
+            if (draw.time > motionEnd || draw.zoom == from) continue;
+            if (first == 0) first = draw.time;
+            last = draw.time;
+            count++;
+        }
+        double fps = last > first ? 1e9 * (count - 1) / (last - first) : 0;
+        return frames + " " + latency + String.format(Locale.US, " zoomDrawsPerSec=%.2f", fps);
     }
 
     private double percentile(double fraction) {
         return times.get((int) Math.ceil(times.size() * fraction) - 1) / 1e6;
     }
 
-    private void log(String format, Object... values) {
-        Log.i("FPVRN", name + " " + String.format(Locale.US, format, values));
+    private String log(String format, Object... values) {
+        String message = name + " " + String.format(Locale.US, format, values);
+        Log.i("FPVRN", message);
+        return message;
     }
 }
