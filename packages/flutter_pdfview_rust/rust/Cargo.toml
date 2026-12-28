@@ -40,6 +40,9 @@ strip = true
 [profile.release.package.zmij]
 opt-level = "s"
 
+[profile.release.package.skrifa]
+opt-level = "s"
+
 [profile.native]
 inherits = "release"
 
