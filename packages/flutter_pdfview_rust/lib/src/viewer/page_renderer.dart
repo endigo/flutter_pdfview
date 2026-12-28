@@ -53,6 +53,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   final Set<int> _reportedPages = <int>{};
   final Map<(int, double), _Grid> _grids = {};
   double? _lastOffset;
+  bool _preparationEnabled = true;
   bool _prefetch = false;
   bool _jump = false;
   double _zoom = 1;
@@ -116,6 +117,13 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     reset();
   }
 
+  /// A covered viewer keeps its current frame but needs no speculative draws.
+  set preparationEnabled(bool enabled) {
+    if (_preparationEnabled == enabled) return;
+    _preparationEnabled = enabled;
+    if (!enabled) didHaveMemoryPressure();
+  }
+
   @override
   void didHaveMemoryPressure() {
     _clearThumbnails();
@@ -162,7 +170,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     }
     final double offset = viewport.mainOffset;
     final double extent = viewport.horizontal ? viewport.size.width : viewport.size.height;
-    if (!settled || viewport.zoom != _zoom) {
+    if (!_preparationEnabled || !settled || viewport.zoom != _zoom) {
       _prefetch = _jump = false;
     } else if (_lastOffset != null && offset != _lastOffset) {
       // After a jump either worker's next scan can evict the current page.
@@ -302,7 +310,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
         _queue.every((job) => job.key.isPreview)) {
       _queue = _queue.reversed.toList();
     }
-    if (settled && _zoom == 1 && !_prefetch) {
+    if (_preparationEnabled && settled && _zoom == 1 && !_prefetch) {
       final int next = viewport.visiblePages().last + 1;
       if (next < _pageSizes.length && _available(next)) {
         final job = _pageImage(next, targetScale(viewport, next));
@@ -525,7 +533,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _watchFit(_Job job) {
-    if (!job.fitted || !job.visible) {
+    if (!_preparationEnabled || !job.fitted || !job.visible) {
       job.timer?.cancel();
       job.timer = null;
       return;

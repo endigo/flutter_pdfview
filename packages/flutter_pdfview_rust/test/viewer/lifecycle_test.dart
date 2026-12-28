@@ -7,6 +7,44 @@ import 'fake_engine.dart';
 import 'viewer_tester.dart';
 
 void main() {
+  testWidgets('a covered route releases prefetch but restores the same frame', (tester) async {
+    final viewer = ViewerTester(tester);
+    final active = ValueNotifier(true);
+    addTearDown(active.dispose);
+    await viewer.pump(
+      wrap: (child) => ValueListenableBuilder<bool>(
+        valueListenable: active,
+        builder: (_, enabled, child) => TickerMode(enabled: enabled, child: child!),
+        child: child,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(viewer.decoder.alive, 2);
+    active.value = false;
+    await tester.pump();
+    expect(viewer.decoder.alive, 1);
+    expect(viewer.decoder.images.first.debugDisposed, isFalse);
+    active.value = true;
+    await tester.pumpAndSettle();
+    expect(viewer.engine.document.tasks, hasLength(2));
+    expect(viewer.engine.document.closed, isFalse);
+  });
+
+  testWidgets('a hidden app cancels pending preparation and can prepare again', (tester) async {
+    final viewer = ViewerTester(tester);
+    await viewer.pump();
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(viewer.engine.document.tasks, hasLength(1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await viewer.controller!.setPage(2);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(viewer.engine.document.tasks.last.request.background, isTrue);
+    expect(viewer.engine.document.tasks.last.request.pageIndex, 3);
+  });
+
   testWidgets('disposing closes the document and frees every image', (WidgetTester tester) async {
     final ViewerTester viewer = ViewerTester(tester);
     await viewer.pump(devicePixelRatio: 2);
