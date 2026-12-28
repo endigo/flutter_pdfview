@@ -19,9 +19,10 @@ afterEach(() => {
 
 function mount(props = {}) {
   const ref = React.createRef();
-  function update(change) {
+  function update(change, mode = 'visible') {
     props = {...props, ...change};
-    const element = React.createElement(PdfView, {source: 'a.pdf', ...props, ref});
+    const reader = React.createElement(PdfView, {source: 'a.pdf', ...props, ref});
+    const element = React.createElement(React.Activity, {mode}, reader);
     act(() => {
       if (tree) tree.update(element);
       else tree = create(element, {createNodeMock: () => ({})});
@@ -133,4 +134,55 @@ test.each([{source: 'b.pdf'}, {password: 'new'}])('notify once when clearing mar
   expect(search).toHaveBeenLastCalledWith({matches: [], current: -1, truncated: false});
   expect(select).toHaveBeenCalledTimes(2);
   expect(select).toHaveBeenLastCalledWith(null);
+});
+
+test('Activity delivers a hidden load and keeps search ready across reveals', async () => {
+  const onLoad = jest.fn();
+  const {ref, send, update, answer, native} = mount({onLoad});
+  update({}, 'hidden');
+  expect(ref.current).toBeNull();
+  send('Load', {pageCount: 1});
+  update({});
+  expect(onLoad).toHaveBeenCalledWith({pageCount: 1});
+  await act(async () => {
+    const finding = ref.current.searchText('A');
+    answer();
+    expect((await finding).matches).toHaveLength(1);
+  });
+  const marks = native().highlights;
+  update({}, 'hidden');
+  update({});
+  expect(native().highlights).toBe(marks);
+  await act(async () => {
+    const finding = ref.current.searchText('B');
+    answer();
+    expect((await finding).matches).toHaveLength(1);
+  });
+});
+
+test('Activity preserves a load completed before hiding', async () => {
+  const {ref, update, send} = mount();
+  send('Load', {pageCount: 1});
+  update({}, 'hidden');
+  update({});
+  await act(async () => {
+    await expect(ref.current.searchText('')).resolves.toMatchObject({matches: []});
+  });
+});
+
+test('Activity delivers hidden errors and remembers a failed password on reveal', () => {
+  const onError = jest.fn(), onPasswordRequired = jest.fn();
+  const {ref, send, update} = mount({password: 'wrong', onError, onPasswordRequired});
+  update({}, 'hidden');
+  send('Error', {code: 'passwordIncorrect', message: 'Incorrect password'});
+  update({});
+  act(() => ref.current.unlock('wrong'));
+  expect(onPasswordRequired.mock.calls).toEqual([[{incorrect: true}], [{incorrect: true}]]);
+  update({source: 'b.pdf'});
+  act(() => ref.current.unlock('wrong'));
+  expect(onPasswordRequired).toHaveBeenCalledTimes(2);
+  update({}, 'hidden');
+  send('Error', {code: 'file', message: 'Missing'});
+  update({});
+  expect(onError).toHaveBeenCalledWith({code: 'file', message: 'Missing'});
 });

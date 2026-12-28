@@ -75,12 +75,12 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
   if (attempt.encoded !== encoded || attempt.original !== password) {
     setAttempt({...first, version: version + 1});
   }
-  const current = useRef(0);
+  const current = useRef(version);
   const passwordError = useRef<PdfError | null>(null);
   useLayoutEffect(() => {
+    if (current.current === version) return;
     current.current = version;
     passwordError.current = null;
-    return () => { current.current = 0; };
   }, [version]);
   const previous = useRef({page, version});
   useLayoutEffect(() => {

@@ -190,6 +190,25 @@ final class ReaderUITests: XCTestCase {
         app.alerts.buttons.firstMatch.tap()
     }
 
+    func testHideAndShow() {
+        demo("Search")
+        count("1 / 3")
+        action("Find")
+        wait("matches", "label == %@", "1 of 3")
+        action("›")
+        count("3 / 3")
+        action("Hide reader")
+        XCTAssertTrue(app.staticTexts["Reader hidden"].waitForExistence(timeout: 5))
+        capture("Hidden")
+        action("Show reader")
+        count("3 / 3")
+        wait("matches", "label == %@", "2 of 3")
+        action("Find")
+        wait("matches", "label == %@", "1 of 3")
+        count("1 / 3")
+        capture("Revealed")
+    }
+
     func testSelect() {
         demo("Selection")
         count("1 / 3")

@@ -35,6 +35,7 @@ export function useText(options: TextOptions, version: number) {
   const latest = useRef(options);
   useLayoutEffect(() => { latest.current = options; });
   const count = useRef(0);
+  const documentVersion = useRef(version);
   const pending = useRef({search: 0, selection: 0}).current;
   const data = useRef<PdfTextPage | undefined>(undefined);
   const selected = useRef<PdfSelection | undefined>(undefined);
@@ -42,7 +43,11 @@ export function useText(options: TextOptions, version: number) {
   const [search, setSearch] = useState(empty);
   const [selection, setSelection] = useState<PdfSelection>();
 
+  useLayoutEffect(() => () => { pending.search++; pending.selection++; }, [version, pending]);
+
   useLayoutEffect(() => {
+    if (documentVersion.current === version) return;
+    documentVersion.current = version;
     count.current = 0;
     if (result.current.matches.length || result.current.truncated) latest.current.onSearchResultChanged?.(empty);
     if (selected.current) latest.current.onTextSelectionChanged?.(null);
@@ -50,8 +55,7 @@ export function useText(options: TextOptions, version: number) {
     data.current = selected.current = undefined;
     setSearch(empty);
     setSelection(undefined);
-    return () => { pending.search++; pending.selection++; };
-  }, [version, pending]);
+  }, [version]);
 
   const select = useCallback((value?: PdfSelection) => {
     selected.current = value;

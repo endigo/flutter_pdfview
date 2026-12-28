@@ -81,6 +81,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
   const [night, setNight] = useState(document.tab === 'Dark');
   const [query, setQuery] = useState('searchable');
   const [matches, setMatches] = useState('');
+  const [hidden, setHidden] = useState(false);
   const [copy, setCopy] = useState(true);
   const [reading, setReading] = useState(false);
 
@@ -132,42 +133,45 @@ function Reader({document}: {document: (typeof documents)[number]}) {
         </View>
       )}
       <View style={s.paper}>
-        <PdfView
-          testID="pdf"
-          key={attempt}
-          ref={view}
-          style={s.fill}
-          source={document.source}
-          fitPolicy={fit}
-          spacing={gap}
-          minZoom={1}
-          maxZoom={6}
-          nightMode={night}
-          backgroundColor={night ? '#272d38' : '#d8deda'}
-          {...document.options}
-          enableCopy={copy}
-          onTextSelectionChanged={selection => setTap(selection?.text ?? '')}
-          onSearchResultChanged={e => setMatches(e.matches.length ? `${e.current + 1} of ${e.matches.length}` : 'No matches')}
-          onLoadProgress={e => setProgress(`${e.status} · ${e.loaded.toLocaleString()} bytes`)}
-          onPasswordRequired={e => setLocked(e.incorrect ? 'Incorrect password. Try again.' : 'Enter the document password')}
-          onPressLink={link => {
-            if (!link.uri) return true;
-            const uri = link.uri;
-            return new Promise<boolean>(resolve => Alert.alert('Open in browser?', uri, [
-              {text: 'Stay here', onPress: () => {setTap('Web link stopped'); resolve(false);}},
-              {text: 'Open', onPress: () => resolve(true)},
-            ]));
-          }}
-          onLoad={e => {
-            setLocked('');
-            setCount(e.pageCount);
-            if (document.tab === 'Images') void thumbnails();
-            if (document.tab === 'Outline') void view.current?.getOutline().then(setOutline);
-          }}
-          onPageChanged={e => {setPage(e.page); setTap('');}}
-          onTap={e => setTap(`Page ${e.page + 1}  ·  ${e.x.toFixed(1)}, ${e.y.toFixed(1)} pt`)}
-          onError={e => setError(`${e.message} (${e.code})`)}
-        />
+        <React.Activity mode={hidden ? 'hidden' : 'visible'}>
+          <PdfView
+            testID="pdf"
+            key={attempt}
+            ref={view}
+            style={s.fill}
+            source={document.source}
+            fitPolicy={fit}
+            spacing={gap}
+            minZoom={1}
+            maxZoom={6}
+            nightMode={night}
+            backgroundColor={night ? '#272d38' : '#d8deda'}
+            {...document.options}
+            enableCopy={copy}
+            onTextSelectionChanged={selection => setTap(selection?.text ?? '')}
+            onSearchResultChanged={e => setMatches(e.matches.length ? `${e.current + 1} of ${e.matches.length}` : 'No matches')}
+            onLoadProgress={e => setProgress(`${e.status} · ${e.loaded.toLocaleString()} bytes`)}
+            onPasswordRequired={e => setLocked(e.incorrect ? 'Incorrect password. Try again.' : 'Enter the document password')}
+            onPressLink={link => {
+              if (!link.uri) return true;
+              const uri = link.uri;
+              return new Promise<boolean>(resolve => Alert.alert('Open in browser?', uri, [
+                {text: 'Stay here', onPress: () => {setTap('Web link stopped'); resolve(false);}},
+                {text: 'Open', onPress: () => resolve(true)},
+              ]));
+            }}
+            onLoad={e => {
+              setLocked('');
+              setCount(e.pageCount);
+              if (document.tab === 'Images') void thumbnails();
+              if (document.tab === 'Outline') void view.current?.getOutline().then(setOutline);
+            }}
+            onPageChanged={e => {setPage(e.page); setTap('');}}
+            onTap={e => setTap(`Page ${e.page + 1}  ·  ${e.x.toFixed(1)}, ${e.y.toFixed(1)} pt`)}
+            onError={e => setError(`${e.message} (${e.code})`)}
+          />
+        </React.Activity>
+        {hidden && <Text style={s.hint}>Reader hidden</Text>}
         {!!images.length && (
           <ScrollView style={s.menu} contentContainerStyle={s.grid}>
             {images.map((image, index) => (
@@ -219,6 +223,9 @@ function Reader({document}: {document: (typeof documents)[number]}) {
       <Text testID="hint" style={s.hint} numberOfLines={1}>
         {tap || progress || document.hint || 'Tap for coordinates  ·  Double tap to zoom'}
       </Text>
+      {document.tab === 'Search' && (
+        <Button label={hidden ? 'Show reader' : 'Hide reader'} press={() => setHidden(!hidden)} />
+      )}
       {document.tab === 'Dark' && (
         <Button label={night ? 'Light mode' : 'Dark mode'} press={() => setNight(!night)} />
       )}
