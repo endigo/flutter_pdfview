@@ -102,6 +102,9 @@ class Fixture(BaseHTTPRequestHandler):
             race.append(tag)
         elif tag == '"edition-1"':
             self.send_response(304)
+            if self.path == "/forget":
+                self.send_header("Cache-Control", "private")
+                self.send_header("Cache-Control", "No-Store")
             self.end_headers()
             return
         self.send_response(200)

@@ -36,11 +36,13 @@ internal class Transfer(
         }
     }
 
-    private fun cached(cache: DiskCache?, expected: String? = null): Int? = cache?.read(expected) { file ->
-        check(!cancelled)
-        val result = snapshot(file, false)
-        progress(file.length(), file.length(), if (expected == null) "offline" else "validated")
-        result
+    private fun cached(cache: DiskCache?, expected: String? = null, noStore: Boolean = false): Int? {
+        val (result, size) = cache?.read(expected, noStore) { file ->
+            check(!cancelled)
+            snapshot(file, false) to file.length()
+        } ?: return null
+        progress(size, size, if (expected == null) "offline" else "validated")
+        return result
     }
 
     fun download(source: SourceSpec): Int {
@@ -78,7 +80,7 @@ internal class Transfer(
                         }
                         304 -> {
                             if (sent == null) throw PdfFailure("network", "Unexpected validation")
-                            cached(cache, sent.generation)?.let { return it }
+                            cached(cache, sent.generation, response.cacheControl.noStore)?.let { return it }
                             validators = null
                         }
                         200 -> {

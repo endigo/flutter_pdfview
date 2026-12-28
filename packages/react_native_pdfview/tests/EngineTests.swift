@@ -221,6 +221,12 @@ func testNetwork(_ url: String) async throws {
             precondition(doc.pages.count == 3 && log.last == expected, "\(path) \(log.last ?? "nil")")
         }
     }
+    for expected in ["downloaded", "validated", "downloaded"] {
+        let log = ProgressLog()
+        let doc = try await network("forget", log: log).open(password: nil)
+        let text = try doc.text(0)
+        precondition(text == "Alpha searchable Beta" && log.last == expected, "304 no-store: \(log.last ?? "nil")")
+    }
     _ = try await network("switch", log: ProgressLog()).open(password: nil)
     do {
         _ = try await network("switch", log: ProgressLog()).open(password: nil)

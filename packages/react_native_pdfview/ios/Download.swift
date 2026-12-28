@@ -124,6 +124,14 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
     }
 }
 
+private extension HTTPURLResponse {
+    var noStore: Bool {
+        value(forHTTPHeaderField: "Cache-Control")?.split(separator: ",").contains {
+            $0.trimmingCharacters(in: .whitespaces).lowercased() == "no-store"
+        } == true
+    }
+}
+
 private struct CacheEntry: Codable {
     let generation: UUID
     let resource: String
@@ -158,14 +166,24 @@ private struct DiskCache {
         return saved
     }
 
-    func read<T>(expected: UUID? = nil, progress: DownloadProgress, open: (URL, Bool) throws -> T) throws -> T? {
-        Self.lock.lock()
-        defer { Self.lock.unlock() }
-        guard let saved = CacheEntry.load(index), expected == nil || expected == saved.generation else { return nil }
-        let file = folder.appendingPathComponent(saved.name)
-        guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
-        let result = try open(file, false)
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+    private func remove(_ entry: CacheEntry?) {
+        let fm = FileManager.default
+        try? fm.removeItem(at: index)
+        if let entry { try? fm.removeItem(at: folder.appendingPathComponent(entry.name)) }
+    }
+
+    func read<T>(expected: UUID? = nil, noStore: Bool = false, progress: DownloadProgress,
+                 open: (URL, Bool) throws -> T) throws -> T? {
+        let snapshot: (T, Int)? = try Self.lock.withLock {
+            guard let saved = CacheEntry.load(index), expected == nil || expected == saved.generation else { return nil }
+            defer { if noStore { remove(saved) } }
+            let file = folder.appendingPathComponent(saved.name)
+            guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
+            let result = try open(file, false)
+            if !noStore { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path) }
+            return (result, size)
+        }
+        guard let (result, size) = snapshot else { return nil }
         progress(Int64(size), Int64(size), expected == nil ? "offline" : "validated")
         return result
     }
@@ -174,10 +192,8 @@ private struct DiskCache {
         Self.lock.lock()
         defer { Self.lock.unlock() }
         let fm = FileManager.default
-        let policy = response.value(forHTTPHeaderField: "Cache-Control")?.lowercased()
-        guard length <= Self.budget, policy?.contains("no-store") != true else {
-            if let saved = CacheEntry.load(index) { try? fm.removeItem(at: folder.appendingPathComponent(saved.name)) }
-            try? fm.removeItem(at: index)
+        guard length <= Self.budget, !response.noStore else {
+            remove(CacheEntry.load(index))
             return
         }
         guard let url = response.url else { return }
@@ -251,7 +267,8 @@ func downloadPDF<T>(_ source: NetworkSource, identity: String, progress: @escapi
         try Task.checkCancellation()
         if http.statusCode == 304, let sent = validators, let target = http.url,
            sent.resource == digest(target.absoluteString) {
-            if let old = try cache?.read(expected: sent.generation, progress: progress, open: open) { return old }
+            if let old = try cache?.read(expected: sent.generation, noStore: http.noStore,
+                                         progress: progress, open: open) { return old }
             validators = nil
             continue
         }

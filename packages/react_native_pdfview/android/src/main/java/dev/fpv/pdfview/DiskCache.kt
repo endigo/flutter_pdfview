@@ -34,11 +34,15 @@ internal class DiskCache(private val folder: File, identity: String) {
         return info.takeIf { it.getProperty("length")?.toLongOrNull() == data.length() }
     }
 
-    fun <T> read(expected: String? = null, open: (File) -> T): T? = synchronized(lock) {
+    fun <T> read(expected: String? = null, noStore: Boolean = false, open: (File) -> T): T? = synchronized(lock) {
         val current = metadata() ?: return null
         if (expected != null && current.getProperty("generation") != expected) return null
-        data.setLastModified(System.currentTimeMillis())
-        open(data)
+        try {
+            if (!noStore) data.setLastModified(System.currentTimeMillis())
+            open(data)
+        } finally {
+            if (noStore) remove()
+        }
     }
 
     fun remove() = synchronized(lock) {

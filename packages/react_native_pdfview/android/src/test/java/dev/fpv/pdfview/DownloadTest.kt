@@ -139,6 +139,18 @@ class DownloadTest {
         assertFalse(sameOrigin("http://example.org:443".toHttpUrl(), "https://example.org".toHttpUrl()))
     }
 
+    @Test fun noStoreOn304OpensTheSnapshotThenForgetsTheEntry() {
+        origin.enqueue(document())
+        transfer().download(source())
+        origin.enqueue(MockResponse().setResponseCode(304)
+            .addHeader("Cache-Control", "private").addHeader("Cache-Control", "No-Store"))
+        assertEquals(1, transfer().download(source()))
+        assertEquals("validated", statuses.last())
+        assertFalse(root.walk().any { it.isFile })
+        origin.shutdown()
+        assertThrows(PdfFailure::class.java) { transfer().download(source()) }
+    }
+
     @Test fun noStoreOnAnyLineRemovesAnOlderEntry() {
         origin.enqueue(document())
         transfer().download(source())
