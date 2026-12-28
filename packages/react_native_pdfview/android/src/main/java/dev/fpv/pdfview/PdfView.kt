@@ -37,6 +37,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     var dark = false
     private var dragPage = 0
     var source = ""
+    var sourceVersion = 0
     var requestedPage = 0
     var password = ""
     var hasPassword = false
@@ -49,13 +50,12 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     private val scroller = OverScroller(context)
     private var sourceIdentity: Any? = null
     private var input: PdfSource? = null
-    private var openedWith: String? = null
+    private var openedVersion = 0
     private var generation = 0
     private var pages = emptyList<PageSize>()
     private var viewport: Viewport? = null
     private var frames = emptyList<Frame>()
     private var lastPage = -1
-    private var lastRequested = 0
     private var targetPage = 0
     private var targetZoom = 1.0
     private var flingX = 0.0
@@ -85,7 +85,10 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
 
     private fun emit(name: String, fill: WritableMap.() -> Unit) {
         UIManagerHelper.getEventDispatcher(react)?.dispatchEvent(
-            PdfEvent(UIManagerHelper.getSurfaceId(this), id, "topPdf$name", Arguments.createMap().apply(fill))
+            PdfEvent(UIManagerHelper.getSurfaceId(this), id, "topPdf$name", Arguments.createMap().apply {
+                putInt("sourceVersion", sourceVersion)
+                fill()
+            })
         )
     }
 
@@ -95,13 +98,11 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     }
 
     fun applyProps() {
-        if (renderer.dark != dark) {
-            renderer.dark = dark
-            refresh()
-        }
+        val colorChanged = renderer.dark != dark
+        if (colorChanged) renderer.dark = dark
         val secret = if (hasPassword) password else null
         val changed = input?.source != source
-        if (changed || openedWith != secret) {
+        if (changed || openedVersion != sourceVersion) {
             if (changed) {
                 input?.close()
                 val identity = Any()
@@ -117,17 +118,13 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
                 }
                 targetZoom = 1.0
             }
-            openedWith = secret
-            lastRequested = requestedPage
+            openedVersion = sourceVersion
             targetPage = requestedPage
             open(checkNotNull(input), secret)
         } else {
             if (viewport?.spacing != gap || viewport?.options != options) layoutPages()
+            else if (colorChanged) refresh()
             if (!touching && motion == null && zoomLevel != clamp(zoomLevel)) zoom(zoomLevel)
-            if (lastRequested != requestedPage) {
-                lastRequested = requestedPage
-                jump(requestedPage)
-            }
         }
     }
 

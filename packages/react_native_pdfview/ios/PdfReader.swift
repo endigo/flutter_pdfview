@@ -36,14 +36,13 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     private let renderer = PageRenderer()
     private var input: PdfSource?
     private var opening: Task<Void, Never>?
-    private var password: String?
+    @objc public private(set) var sourceVersion = 0
     private var layout: PageLayout?
     private var visible = [Int]()
     private var spacing: CGFloat = 8
     private var minimum: CGFloat = 1
     private var maximum: CGFloat = 4
     private var targetZoom: CGFloat = 1
-    private var propPage = 0
     private var pendingPage = 0
     private var lastPage: Int?
     private var pinnedPage: Int?
@@ -94,8 +93,8 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
 
     public required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
-    @objc(configure:password:page:spacing:minimum:maximum:horizontal:paging:rtl:fit:doubleTap:)
-    public func configure(_ source: String, password: String?, page: Int, spacing: CGFloat,
+    @objc(configure:version:password:page:spacing:minimum:maximum:horizontal:paging:rtl:fit:doubleTap:)
+    public func configure(_ source: String, version: Int, password: String?, page: Int, spacing: CGFloat,
                           minimum: CGFloat, maximum: CGFloat, horizontal: Bool, paging: Bool,
                           rtl: Bool, fit: String, doubleTap: Bool) {
         options = LayoutOptions(horizontal: horizontal, paging: paging, rtl: rtl, fit: fit)
@@ -106,9 +105,8 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         self.minimum = max(0.1, minimum)
         self.maximum = max(self.minimum, maximum)
         let different = input?.name != source
-        let jump = propPage != page
-        propPage = page
-        if different || self.password != password {
+        if different || sourceVersion != version {
+            sourceVersion = version
             if different {
                 input?.cancel()
                 let id = UUID()
@@ -121,7 +119,6 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
                 }
                 targetZoom = 1
             }
-            self.password = password
             pendingPage = page
             clear()
             guard let input else { return }
@@ -137,7 +134,6 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
             if gapChanged || layout?.options != options || scroll.minimumZoomScale != self.minimum || scroll.maximumZoomScale != self.maximum {
                 rebuild()
             }
-            if jump { go(to: page) }
         }
     }
 
@@ -190,7 +186,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         input?.cancel()
         sourceID = UUID()
         input = nil
-        password = nil
+        sourceVersion = 0
         clear()
     }
 

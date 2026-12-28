@@ -1,10 +1,11 @@
 import type {CodegenTypes, HostComponent, ViewProps} from 'react-native';
 import {codegenNativeCommands, codegenNativeComponent} from 'react-native';
 
-type Loaded = Readonly<{pageCount: CodegenTypes.Int32}>;
-type Changed = Readonly<{page: CodegenTypes.Int32}>;
-type Failure = Readonly<{code: string; message: string}>;
+type Loaded = Readonly<{sourceVersion: CodegenTypes.Int32; pageCount: CodegenTypes.Int32}>;
+type Changed = Readonly<{sourceVersion: CodegenTypes.Int32; page: CodegenTypes.Int32}>;
+type Failure = Readonly<{sourceVersion: CodegenTypes.Int32; code: string; message: string}>;
 type Tap = Readonly<{
+  sourceVersion: CodegenTypes.Int32;
   page: CodegenTypes.Int32;
   x: CodegenTypes.Double;
   y: CodegenTypes.Double;
@@ -12,11 +13,13 @@ type Tap = Readonly<{
 
 export interface NativeProps extends ViewProps {
   source: string;
+  sourceVersion: CodegenTypes.Int32;
   highlights?: string;
   handles?: string;
   activeMatch?: CodegenTypes.WithDefault<CodegenTypes.Int32, -1>;
   disableSelection?: boolean;
   onPdfSelect?: CodegenTypes.DirectEventHandler<Readonly<{
+    sourceVersion: CodegenTypes.Int32;
     action: string;
     page: CodegenTypes.Int32;
     x: CodegenTypes.Double;
@@ -41,6 +44,7 @@ export interface NativeProps extends ViewProps {
   password?: string;
   hasPassword?: boolean;
   onPdfProgress?: CodegenTypes.DirectEventHandler<Readonly<{
+    sourceVersion: CodegenTypes.Int32;
     loaded: CodegenTypes.Double;
     total: CodegenTypes.Double;
     status: string;

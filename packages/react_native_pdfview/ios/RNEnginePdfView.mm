@@ -27,6 +27,8 @@ static NSString *stringFromUTF8(const std::string &value) {
     return std::static_pointer_cast<const RNEnginePdfViewEventEmitter>(_eventEmitter);
 }
 
+- (int)sourceVersion { return (int)_reader.sourceVersion; }
+
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _props = std::make_shared<const RNEnginePdfViewProps>();
@@ -39,22 +41,22 @@ static NSString *stringFromUTF8(const std::string &value) {
             }
         };
         _reader.onSelect = ^(NSString *action, NSInteger page, double x, double y) {
-            if (auto events = [weakSelf pdfEvents]) events->onPdfSelect({action.UTF8String, (int)page, x, y});
+            if (auto events = [weakSelf pdfEvents]) events->onPdfSelect({[weakSelf sourceVersion], action.UTF8String, (int)page, x, y});
         };
         _reader.onProgress = ^(double loaded, double total, NSString *status) {
-            if (auto events = [weakSelf pdfEvents]) events->onPdfProgress({loaded, total, status.UTF8String});
+            if (auto events = [weakSelf pdfEvents]) events->onPdfProgress({[weakSelf sourceVersion], loaded, total, status.UTF8String});
         };
         _reader.onLoad = ^(NSInteger count) {
-            if (auto events = [weakSelf pdfEvents]) events->onPdfLoad({(int)count});
+            if (auto events = [weakSelf pdfEvents]) events->onPdfLoad({[weakSelf sourceVersion], (int)count});
         };
         _reader.onPageChanged = ^(NSInteger page) {
-            if (auto events = [weakSelf pdfEvents]) events->onPdfPageChanged({(int)page});
+            if (auto events = [weakSelf pdfEvents]) events->onPdfPageChanged({[weakSelf sourceVersion], (int)page});
         };
         _reader.onTap = ^(NSInteger page, double x, double y) {
-            if (auto events = [weakSelf pdfEvents]) events->onPdfTap({(int)page, x, y});
+            if (auto events = [weakSelf pdfEvents]) events->onPdfTap({[weakSelf sourceVersion], (int)page, x, y});
         };
         _reader.onError = ^(NSString *code, NSString *message) {
-            if (auto events = [weakSelf pdfEvents]) events->onPdfError({code.UTF8String, message.UTF8String});
+            if (auto events = [weakSelf pdfEvents]) events->onPdfError({[weakSelf sourceVersion], code.UTF8String, message.UTF8String});
         };
     }
     return self;
@@ -62,12 +64,12 @@ static NSString *stringFromUTF8(const std::string &value) {
 
 - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps {
     const auto &before = static_cast<const RNEnginePdfViewProps &>(*_props);
-    const auto &next = static_cast<const RNEnginePdfViewProps &>(*props);
-    NSString *highlights = before.highlights == next.highlights ? nil : stringFromUTF8(next.highlights);
-    NSString *handles = before.handles == next.handles ? nil : stringFromUTF8(next.handles);
-    [super updateProps:props oldProps:oldProps];
     const auto &pdf = static_cast<const RNEnginePdfViewProps &>(*props);
+    NSString *highlights = oldProps && before.highlights == pdf.highlights ? nil : stringFromUTF8(pdf.highlights);
+    NSString *handles = oldProps && before.handles == pdf.handles ? nil : stringFromUTF8(pdf.handles);
+    [super updateProps:props oldProps:oldProps];
     [_reader configure:stringFromUTF8(pdf.source)
+               version:pdf.sourceVersion
               password:pdf.hasPassword ? stringFromUTF8(pdf.password) : nil
                   page:pdf.requestedPage
                spacing:pdf.spacing

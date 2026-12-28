@@ -39,6 +39,8 @@ internal class PdfViewManager : SimpleViewManager<PdfView>(), RNEnginePdfViewMan
     override fun goToPoint(view: PdfView, page: Int, x: Float, y: Float) =
         view.jump(page, PagePoint(page, x.toDouble(), y.toDouble()))
 
+    @ReactProp(name = "sourceVersion")
+    override fun setSourceVersion(view: PdfView, value: Int) { view.sourceVersion = value }
     @ReactProp(name = "source")
     override fun setSource(view: PdfView, value: String?) { view.source = value.orEmpty() }
     @ReactProp(name = "password")

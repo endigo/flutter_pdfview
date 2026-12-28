@@ -60,7 +60,7 @@ export interface PdfViewRef extends TextMethods {
 }
 
 export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
-  {source, colorMode, nightMode, initialPage = 0, page, password, backgroundColor, style, onLoad, onPageChanged, onError,
+  {source, colorMode, nightMode, initialPage = 0, page, password, minZoom, maxZoom, backgroundColor, style, onLoad, onPageChanged, onError,
     enableSelection = true, enableCopy = true, onTextSelectionChanged, onSearchResultChanged,
     onTap, onLoadProgress, onPasswordRequired, onPressLink, enableDoubleTapZoom = true, ...props},
   ref,
@@ -69,11 +69,32 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
   const dark = colorMode === 'system' ? system === 'dark' : colorMode ? colorMode === 'dark' : !!nightMode;
   const view = useRef<React.ComponentRef<typeof NativePdfView>>(null);
   const encoded = useMemo(() => encodeSource(source), [source]);
-  const [retry, setRetry] = useState<{document: string; original?: string; password: string}>();
-  const secret = retry?.document === encoded && retry.original === password ? retry.password : password;
-  useLayoutEffect(() => setRetry(undefined), [encoded, password]);
+  const first = {encoded, original: password, secret: password, requestedPage: page ?? initialPage};
+  const [attempt, setAttempt] = useState({...first, version: 1});
+  const {secret, version} = attempt;
+  if (attempt.encoded !== encoded || attempt.original !== password) {
+    setAttempt({...first, version: version + 1});
+  }
+  const current = useRef(0);
+  const passwordError = useRef<PdfError | null>(null);
+  useLayoutEffect(() => {
+    current.current = version;
+    passwordError.current = null;
+    return () => { current.current = 0; };
+  }, [version]);
+  const previous = useRef({page, version});
+  useLayoutEffect(() => {
+    if (previous.current.version === version && previous.current.page !== page && page != null && view.current) {
+      Commands.setPage(view.current, page);
+    }
+    previous.current = {page, version};
+  }, [page, version]);
+
+  const active = (event: {sourceVersion: number}) =>
+    event.sourceVersion === version && version === current.current;
+
   const requests = useRef(new Requests()).current;
-  useLayoutEffect(() => () => requests.cancel(), [requests, encoded, secret]);
+  useLayoutEffect(() => () => requests.cancel(), [requests, version]);
 
   const query = useCallback(<T,>(operation: string, index = 0, width = 0) => {
     return requests.read<T>(id => {
@@ -92,14 +113,23 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
     copy: value => {
       if (view.current) Commands.copyText(view.current, value);
     },
-  }, encoded, secret);
+  }, version);
+
+  const report = useCallback((error: PdfError) => {
+    if (error.code === 'passwordMissing' || error.code === 'passwordIncorrect') {
+      passwordError.current = error;
+      if (onPasswordRequired) return onPasswordRequired({incorrect: error.code === 'passwordIncorrect'});
+    }
+    onError?.(error);
+  }, [onError, onPasswordRequired]);
 
   const followLink = useCallback(async (link: PdfDestination) => {
     const version = requests.version;
     if (await onPressLink?.(link) === false || version !== requests.version || !view.current) return;
     if (link.page != null && validPage(link.page)) {
-      if (link.target) Commands.goToPoint(view.current, link.page, link.target[0], link.target[1]);
-      else Commands.setPage(view.current, link.page);
+      if (link.target && link.target.every(Number.isFinite)) {
+        Commands.goToPoint(view.current, link.page, link.target[0], link.target[1]);
+      } else Commands.setPage(view.current, link.page);
     } else if (link.uri && /^https?:\/\//i.test(link.uri)) {
       try {
         await Linking.openURL(link.uri);
@@ -117,8 +147,12 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
       return query<PdfImage>((options.dark ?? dark) ? 'darkImage' : 'image', index, width);
     },
     unlock(value) {
-      if (value === secret) onPasswordRequired?.({incorrect: true});
-      else setRetry({document: encoded, original: password, password: value});
+      if (text.count.current || version !== current.current) return;
+      if (value === secret) {
+        if (passwordError.current) report(passwordError.current);
+      } else {
+        setAttempt({...attempt, secret: value, requestedPage: page ?? attempt.requestedPage, version: version + 1});
+      }
     },
     setPage(value) {
       if (view.current) Commands.setPage(view.current, value);
@@ -127,12 +161,14 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
       if (view.current && Number.isFinite(value)) Commands.setZoom(view.current, value);
     },
     goToPoint({page: index, x, y}) {
-      if (view.current) Commands.goToPoint(view.current, index, x, y);
+      if (view.current && validPage(index) && Number.isFinite(x) && Number.isFinite(y)) {
+        Commands.goToPoint(view.current, index, x, y);
+      }
     },
     getOutline: () => query<PdfOutline[]>('outline'),
     getPageLinks: index => query<PdfLink[]>('links', index),
     followLink,
-  }), [dark, text.methods, followLink, query, encoded, password, secret, onPasswordRequired]);
+  }), [dark, text.methods, text.count, followLink, query, attempt, secret, version, page, report]);
 
   async function tap(point: PdfPoint) {
     text.methods.clearSelection();
@@ -151,29 +187,35 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
       {...props}
       ref={view}
       source={encoded}
+      sourceVersion={version}
+      minZoom={Number.isFinite(minZoom) ? minZoom : 1}
+      maxZoom={Number.isFinite(maxZoom) ? maxZoom : 4}
       dark={dark}
       disableSelection={!enableSelection}
       highlights={text.highlights}
       activeMatch={text.current}
       handles={text.handles}
-      onPdfSelect={e => void text.gesture(e.nativeEvent)}
-      requestedPage={page ?? initialPage}
+      onPdfSelect={({nativeEvent: e}) => { if (active(e)) void text.gesture(e); }}
+      requestedPage={attempt.requestedPage}
       disableDoubleTapZoom={!enableDoubleTapZoom}
       password={secret ?? ''}
       hasPassword={secret != null}
       style={[{backgroundColor: dark ? '#23262b' : '#e5e7eb'}, style, backgroundColor != null && {backgroundColor}]}
-      onPdfLoad={e => {text.count.current = e.nativeEvent.pageCount; onLoad?.(e.nativeEvent);}}
-      onPdfPageChanged={e => onPageChanged?.(e.nativeEvent)}
-      onPdfProgress={({nativeEvent: e}) => onLoadProgress?.({
-        loaded: e.loaded, total: e.total < 0 ? null : e.total, status: e.status as PdfProgress['status'],
-      })}
-      onPdfError={({nativeEvent: error}) => {
-        if (onPasswordRequired && (error.code === 'passwordMissing' || error.code === 'passwordIncorrect')) {
-          onPasswordRequired({incorrect: error.code === 'passwordIncorrect'});
-        } else onError?.(error);
+      onPdfLoad={({nativeEvent: e}) => {
+        if (!active(e)) return;
+        passwordError.current = null;
+        text.count.current = e.pageCount;
+        onLoad?.({pageCount: e.pageCount});
       }}
+      onPdfPageChanged={({nativeEvent: e}) => { if (active(e)) onPageChanged?.({page: e.page}); }}
+      onPdfProgress={({nativeEvent: e}) => {
+        if (active(e)) onLoadProgress?.({
+          loaded: e.loaded, total: e.total < 0 ? null : e.total, status: e.status as PdfProgress['status'],
+        });
+      }}
+      onPdfError={({nativeEvent: e}) => { if (active(e)) report({code: e.code, message: e.message}); }}
       onPdfResult={e => requests.receive(e.nativeEvent)}
-      onPdfTap={e => void tap(e.nativeEvent)}
+      onPdfTap={({nativeEvent: e}) => { if (active(e)) void tap({page: e.page, x: e.x, y: e.y}); }}
     />
   );
 });

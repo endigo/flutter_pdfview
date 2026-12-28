@@ -31,7 +31,7 @@ type TextOptions = TextProps & {
   onError?: (error: PdfError) => void;
 };
 
-export function useText(options: TextOptions, source: string, password?: string) {
+export function useText(options: TextOptions, version: number) {
   const latest = useRef(options);
   useLayoutEffect(() => { latest.current = options; });
   const count = useRef(0);
@@ -44,12 +44,14 @@ export function useText(options: TextOptions, source: string, password?: string)
 
   useLayoutEffect(() => {
     count.current = 0;
+    if (result.current.matches.length || result.current.truncated) latest.current.onSearchResultChanged?.(empty);
+    if (selected.current) latest.current.onTextSelectionChanged?.(null);
     result.current = empty;
     data.current = selected.current = undefined;
     setSearch(empty);
     setSelection(undefined);
     return () => { pending.search++; pending.selection++; };
-  }, [source, password, pending]);
+  }, [version, pending]);
 
   const select = useCallback((value?: PdfSelection) => {
     selected.current = value;
@@ -115,7 +117,9 @@ export function useText(options: TextOptions, source: string, password?: string)
         if (id !== pending.selection) return;
         data.current = page;
       }
-      if (data.current) select(selectAt(data.current, event, event.action, selected.current));
+      if (!data.current) return;
+      const next = selectAt(data.current, event, event.action, selected.current);
+      if (next || event.action === 'word') select(next);
     } catch (error) {
       if (id === pending.selection) options.onError?.(error as PdfError);
     }

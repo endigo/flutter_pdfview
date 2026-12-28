@@ -5,8 +5,9 @@ export type PdfSelection = {page: number; start: number; end: number; text: stri
 export type PdfSearchResult = {matches: readonly PdfSelection[]; current: number; truncated: boolean};
 export type PdfSearchOptions = {caseSensitive?: boolean};
 
-const special: Record<string, string> = {
-  'ß': 'ss', 'ẞ': 'ss', 'ς': 'σ', 'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl',
+const special: Record<string, string> = {'ß': 'ss', 'ẞ': 'ss', 'ς': 'σ'};
+const ligatures: Record<string, string> = {
+  'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl',
   'ﬅ': 'st', 'ﬆ': 'st',
 };
 
@@ -21,7 +22,8 @@ function fold(text: string, sensitive: boolean) {
     const white = /\s/.test(character);
     if (white && space) ends[ends.length - 1] = next;
     else {
-      const value = white ? ' ' : sensitive ? character : special[character] ?? character.toLowerCase();
+      const value = white ? ' ' : ligatures[character] ??
+        (sensitive ? character : special[character] ?? character.toLowerCase());
       folded += value;
       for (let i = 0; i < value.length; i++) {
         starts.push(offset);

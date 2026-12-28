@@ -108,3 +108,9 @@ test('raw strings cannot become request objects and local URIs ignore HTTP optio
   }
   assert.equal(JSON.parse(encodeSource({uri: 'HTTPS://example.com'})).kind, 'http');
 });
+
+test('case-sensitive search expands ligatures without folding case', async () => {
+  const find = q => findMatches(1, q, {caseSensitive: true}, async () => page('ﬁnal ﬃ ﬀ ﬂ ﬄ ﬅ ﬆ'), () => {});
+  assert.equal((await find('final ffi ff fl ffl st st')).matches.length, 1);
+  assert.equal((await find('Final')).matches.length, 0);
+});
