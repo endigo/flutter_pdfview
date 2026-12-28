@@ -91,9 +91,12 @@ internal class Transfer(
         }
     }
 
-    fun copyContent(input: InputStream): Int {
-        cancelContent = input::close
+    fun copyContent(cancelOpen: () -> Unit, open: () -> InputStream): Int {
+        cancelContent = cancelOpen
         try {
+            check(!cancelled)
+            val input = open()
+            cancelContent = input::close
             return copy(input)
         } finally {
             cancelContent = null

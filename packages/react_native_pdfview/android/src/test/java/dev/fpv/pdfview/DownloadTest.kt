@@ -151,6 +151,81 @@ class DownloadTest {
         }
     }
 
+    @Test fun blockedContentProvidersLeaveBothLocalWorkersFree() {
+        val entered = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val local = CountDownLatch(2)
+        try {
+            repeat(2) {
+                val spec = SourceSpec("""{"kind":"raw","uri":"content://cloud/$it"}""")
+                executeSource(lazyOf(Result.success(spec))) {
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            repeat(2) {
+                ioWorkers.execute {
+                    local.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+            }
+            assertTrue(local.await(2, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test fun cancellationReachesAProviderStillOpeningTheFile() {
+        val transfer = transfer()
+        val opening = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val spec = SourceSpec("""{"kind":"raw","uri":"content://cloud/locked"}""")
+        val finished = CountDownLatch(1)
+        executeSource(lazyOf(Result.success(spec))) {
+            runCatching {
+                transfer.copyContent(cancelled::countDown) {
+                    opening.countDown()
+                    cancelled.await(5, TimeUnit.SECONDS)
+                    throw java.io.IOException()
+                }
+            }
+            finished.countDown()
+        }
+        assertTrue(opening.await(2, TimeUnit.SECONDS))
+        transfer.cancel()
+        assertTrue(cancelled.await(2, TimeUnit.SECONDS))
+        assertTrue(finished.await(2, TimeUnit.SECONDS))
+        assertThrows(IllegalStateException::class.java) {
+            transfer.copyContent({}) { throw AssertionError("Opened after cancellation") }
+        }
+    }
+
+    @Test fun readySnapshotsCanReopenWhileAllDownloadsAreBusy() {
+        val entered = CountDownLatch(4)
+        val release = CountDownLatch(1)
+        val spec = lazyOf(Result.success(source()))
+        try {
+            repeat(4) {
+                executeSource(spec) {
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val open = CountDownLatch(2)
+            repeat(2) {
+                executeSource(spec, snapshotReady = true) {
+                    open.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+            }
+            assertTrue(open.await(2, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
+    }
+
     private class BlockedStream : InputStream() {
         val reading = CountDownLatch(1)
         val closed = CountDownLatch(1)
@@ -176,7 +251,7 @@ class DownloadTest {
         val provider = transfer()
         val content = BlockedStream()
         val reader = ioWorkers.submit { runCatching { http.copy(body, response) } }
-        val otherReader = ioWorkers.submit { runCatching { provider.copyContent(content) } }
+        val otherReader = ioWorkers.submit { runCatching { provider.copyContent({}) { content } } }
         try {
             assertTrue(body.reading.await(3, TimeUnit.SECONDS))
             assertTrue(content.reading.await(3, TimeUnit.SECONDS))
