@@ -13,12 +13,13 @@ import kotlin.math.round
 internal class PageRenderer(
     private val invalidate: () -> Unit,
     private val report: (PdfFailure) -> Unit,
+    lowRam: Boolean,
 ) {
     private class Job(val tile: Tile) {
         @Volatile var cancelled = false
     }
 
-    private val cache = TileCache<Bitmap>()
+    private val cache = TileCache<Bitmap>(lowRam)
     private val active = mutableMapOf<Tile, Job>()
     private val failed = mutableSetOf<Tile>()
     private val reported = mutableSetOf<Int>()

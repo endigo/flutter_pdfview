@@ -1,5 +1,6 @@
 package dev.fpv.pdfview
 
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Canvas
@@ -49,7 +50,9 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     var maxZoom = 4.0
 
     private val main = Handler(Looper.getMainLooper())
-    private val renderer = PageRenderer({ invalidate() }, ::report)
+    private val renderer = PageRenderer(
+        { invalidate() }, ::report, react.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
+    )
     private val scroller = OverScroller(context)
     private var sourceIdentity: Any? = null
     private var input: PdfSource? = null

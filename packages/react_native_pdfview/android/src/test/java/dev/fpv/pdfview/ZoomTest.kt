@@ -87,6 +87,47 @@ class ZoomTest {
         assertAnchor(anchor, 333.0, 410.0)
     }
 
+    @Test fun cacheScalesWithTheViewAndMemoryClassWithoutDroppingVisibleTiles() {
+        for (lowRam in listOf(false, true)) {
+            val cache = TileCache<Unit>(lowRam)
+            repeat(12) { page ->
+                view.jump(page)
+                cache.update(view, view.visible(), view.zoom)
+                for (tile in cache.wanted) cache.put(tile, Unit)
+                assertTrue(cache.sharp)
+            }
+            val pageBytes = cache.wanted.first().bytes
+            assertEquals(pageBytes * (if (lowRam) 3 else 4), cache.bytes)
+            val small = Viewport(pages, 360.0, 500.0, 12.0)
+            cache.update(small, small.visible(), small.zoom)
+            assertEquals(0, cache.bytes)
+            small.zoomAt(4.0, 180.0, 250.0)
+            cache.update(small, small.visible(), small.zoom)
+            for (tile in cache.wanted) cache.put(tile, Unit)
+            assertTrue(cache.sharp)
+            assertEquals(cache.wanted.sumOf { it.bytes }, cache.bytes)
+        }
+    }
+
+    @Test fun panAndZoomBackKeepTheFittedPagesOnLowRamDevices() {
+        val cache = TileCache<Unit>(lowRam = true)
+        fun draw() {
+            cache.update(view, view.visible(), view.zoom)
+            for (tile in cache.wanted) cache.put(tile, Unit)
+            for (tile in cache.layers) assertNotNull(cache[tile])
+        }
+        draw()
+        view.jump(1)
+        draw()
+        view.zoomAt(3.0, 540.0, 883.0)
+        draw()
+        view.move(view.x + 330, view.y + 315)
+        draw()
+        view.zoomAt(1.0, 540.0, 883.0)
+        cache.update(view, view.visible(), view.zoom)
+        assertTrue(cache.sharp)
+    }
+
     @Test fun sharpCropsStayUntilTheirReplacementIsReady() {
         val cache = TileCache<Unit>()
         view.zoomAt(2.0, 540.0, 700.0)
