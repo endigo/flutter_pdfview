@@ -91,13 +91,16 @@ impl Document {
             return;
         };
         let owner = Arc::downgrade(self);
-        let current = current.clone();
+        let current = Arc::downgrade(current);
         let _ = std::thread::Builder::new()
             .name("pdf-snapshot".into())
             .spawn(move || {
-                if owner.strong_count() == 0 {
+                // Let the first frame and queued page draws finish before
+                // writing. A short-lived preview should need no copy at all.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let Some(current) = current.upgrade() else {
                     return;
-                }
+                };
                 let Ok(input) = crate::snapshot::store(current.pdf.data().as_ref(), &dir) else {
                     return;
                 };
@@ -303,6 +306,27 @@ mod tests {
             );
         }
     }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn closing_a_preview_releases_the_tree_while_a_snapshot_is_pending() {
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let prepared = Prepared {
+            original: bytes.len(),
+            pdf: Pdf::new(bytes.to_vec()).unwrap(),
+            missing: 0,
+        };
+        let doc = Arc::new(Document::new(prepared, ""));
+        let dir = tempfile::tempdir().unwrap();
+        doc.stage(Some(dir.path().into()));
+        let current = doc.for_page(0).unwrap();
+        let tree = Arc::downgrade(&current);
+        doc.after_draw(&current);
+        drop(current);
+        drop(doc);
+        assert!(tree.upgrade().is_none());
+    }
+
     #[cfg(any(target_vendor = "apple", target_os = "android"))]
     #[test]
     fn deferred_snapshot_preserves_existing_readers_and_never_reopens_the_path() {
