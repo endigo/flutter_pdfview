@@ -68,28 +68,105 @@ pub(crate) fn decode<'a>(
 
     ctx.reset(header, &tiles[0], cancel)?;
 
-    for tile in &tiles {
+    decode_tiles(&tiles, header, ctx, cancel)?;
+    apply_level_shift(&mut ctx.channel_data, cancel)?;
+
+    Ok(())
+}
+
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+fn can_parallelize(tiles: &[Tile<'_>], header: &Header) -> bool {
+    let size = &header.size_data;
+    // Keep additional scratch small relative to the output planes. Subsampled
+    // tiles can write overlapping pixels at the edge of the reference grid.
+    tiles.len() >= 16
+        && u64::from(size.image_width()) * u64::from(size.image_height()) >= 256 << 10
+        && size.tile_width <= 256
+        && size.tile_height <= 256
+        && header.component_infos.len() <= 4
+        && tiles.iter().all(|tile| {
+            tile.num_layers == 1
+                && matches!(tile.tile_parts.as_slice(), [tile::TilePart::Merged(part)]
+                    if part.data.tail().is_some_and(|data| data.len() <= 512 << 10))
+                && tile.component_infos.iter().all(|info| {
+                    let params = &info.coding_style.parameters;
+                    info.size_info.horizontal_resolution == 1
+                        && info.size_info.vertical_resolution == 1
+                        && params.num_resolution_levels <= 10
+                        && params.code_block_width >= 4
+                        && params.code_block_height >= 4
+                        && params
+                            .precinct_exponents
+                            .iter()
+                            .all(|&(x, y)| x >= 5 && y >= 5)
+                })
+        })
+}
+
+fn decode_tiles<'a>(
+    tiles: &[Tile<'a>],
+    header: &'a Header,
+    ctx: &mut DecoderContext<'a>,
+    cancel: Cancel<'_>,
+) -> Result<()> {
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    if can_parallelize(tiles, header) {
+        let channels = std::sync::Mutex::new(&mut ctx.channel_data);
+        return pdfview_parallel::try_for_each(
+            tiles.iter(),
+            |scratch: &mut DecoderContext<'a>, tile| {
+                cancel.check()?;
+                decode_tile(
+                    tile,
+                    header,
+                    progression_iterator(tile, header)?,
+                    &mut scratch.tile_decode_context,
+                    &mut |ctx, idx, info| {
+                        store(
+                            tile,
+                            header,
+                            ctx,
+                            &mut channels.lock().map_err(|_| TileError::Invalid)?[idx],
+                            info,
+                            cancel,
+                        )
+                    },
+                    &mut scratch.storage,
+                    cancel,
+                )?;
+                if tile.mct {
+                    let mut planes = channels.lock().map_err(|_| TileError::Invalid)?;
+                    mct::apply_inverse(&mut planes, tile, header, cancel)?;
+                }
+                Ok(())
+            },
+        );
+    }
+
+    for tile in tiles {
         cancel.check()?;
-
-        let progression_iterator = progression_iterator(tile, header)?;
-
         decode_tile(
             tile,
             header,
-            progression_iterator,
+            progression_iterator(tile, header)?,
             &mut ctx.tile_decode_context,
-            &mut ctx.channel_data,
+            &mut |scratch, idx, info| {
+                store(
+                    tile,
+                    header,
+                    scratch,
+                    &mut ctx.channel_data[idx],
+                    info,
+                    cancel,
+                )
+            },
             &mut ctx.storage,
             cancel,
         )?;
-
         if tile.mct {
             mct::apply_inverse(&mut ctx.channel_data, tile, header, cancel)?;
         }
     }
-
-    apply_level_shift(&mut ctx.channel_data, cancel)?;
-
     Ok(())
 }
 
@@ -235,7 +312,7 @@ fn decode_tile<'a, 'b>(
     header: &Header,
     progression_iterator: Box<dyn Iterator<Item = ProgressionData> + '_>,
     tile_ctx: &mut TileDecodeContext,
-    channel_data: &mut [ComponentData],
+    write: &mut dyn FnMut(&mut TileDecodeContext, usize, &ComponentInfo) -> Result<()>,
     storage: &mut DecompositionStorage<'a>,
     cancel: Cancel<'_>,
 ) -> Result<()> {
@@ -261,14 +338,7 @@ fn decode_tile<'a, 'b>(
             cancel,
         )?;
         // MCT is deferred until all components are stored so IDWT buffers can be reused.
-        store(
-            tile,
-            header,
-            tile_ctx,
-            &mut channel_data[idx],
-            component_info,
-            cancel,
-        )?;
+        write(tile_ctx, idx, component_info)?;
     }
 
     Ok(())

@@ -316,6 +316,7 @@ dependencies = [
  "hayro-syntax",
  "kurbo",
  "moxcms",
+ "pdfview-parallel",
  "rustc-hash",
  "siphasher",
  "smallvec",
@@ -334,6 +335,7 @@ name = "hayro-jpeg2000"
 version = "0.6.0"
 dependencies = [
  "fearless_simd",
+ "pdfview-parallel",
 ]
 
 [[package]]
@@ -797,6 +799,7 @@ dependencies = [
  "fearless_simd_macros",
  "glifo",
  "hashbrown",
+ "pdfview-parallel",
  "png",
  "vello_common",
 ]

@@ -17,3 +17,7 @@ Preserve that distinction during replay and Type 3 interpretation.
 
 Keep moxcms 0.8.2 for the released CMYK output. Full-size DCT samples
 can be replayed at any resolution. JPX remains resolution dependent.
+
+Use the engine's bounded executor for large native RGB and CMYK profile
+transforms, including in-place RGB. A 1024-entry thread-local cache keyed
+by all four input bytes avoids repeated DeviceCMYK mesh conversions.

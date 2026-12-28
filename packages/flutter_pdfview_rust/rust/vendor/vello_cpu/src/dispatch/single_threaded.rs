@@ -168,6 +168,38 @@ impl SingleThreadedDispatcher {
             params.target_offset,
             bucketer.rows().len(),
         );
+        // Disjoint strip rows share the read-only buckets. Layer depth and
+        // width determine the scratch space required by each participant.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.recorder.layers.len() <= 8
+            && self.recorder.draws.len() >= 64
+            && bucketer.width() <= 2400
+            && usize::from(bucketer.width()) * regions.regions.len() >= 128 << 10
+        {
+            let buckets = &*bucketer;
+            let chunks = regions.regions.chunks_mut(24);
+            let _ = pdfview_parallel::try_for_each(chunks, |scratch: &mut Option<_>, rows| {
+                let (fine, depth) = scratch.get_or_insert_with(|| {
+                    (
+                        Fine::<S, F>::new(simd, buckets.width()),
+                        DepthBuffer::new(buckets.width()),
+                    )
+                });
+                for region in rows {
+                    rasterize_region::<S, F>(
+                        fine,
+                        depth,
+                        region,
+                        buckets,
+                        resources,
+                        target_init,
+                        root_is_blend_target,
+                    );
+                }
+                Ok::<_, core::convert::Infallible>(())
+            });
+            return;
+        }
         Self::rasterize_target::<S, F>(
             simd,
             &bucketer,
