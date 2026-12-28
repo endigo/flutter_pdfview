@@ -1,0 +1,1 @@
+-keep class dev.fpv.pdfview.Engine { native <methods>; }

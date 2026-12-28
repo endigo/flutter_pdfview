@@ -1,0 +1,44 @@
+apply plugin: "com.android.library"
+def agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0] as int
+def builtIn = providers.gradleProperty("android.builtInKotlin").map { it.toBoolean() }.getOrElse(agpMajor >= 9)
+if (!builtIn) pluginManager.apply("org.jetbrains.kotlin.android")
+apply plugin: "com.facebook.react"
+
+def engineDir = layout.buildDirectory.dir("engine")
+android {
+    namespace = "dev.fpv.pdfview"
+    compileSdk = rootProject.ext.has("compileSdkVersion") ? rootProject.ext.compileSdkVersion : 37
+    ndkVersion = rootProject.ext.has("ndkVersion") ? rootProject.ext.ndkVersion : "28.2.13676358"
+    defaultConfig {
+        minSdk = 24
+        consumerProguardFiles("consumer-rules.pro")
+    }
+    sourceSets.main.jniLibs.srcDir(engineDir.get().asFile)
+}
+
+def source = providers.environmentVariable("PDFVIEW_BUILD_FROM_SOURCE").orNull == "1"
+def rustDir = providers.environmentVariable("PDFVIEW_RUST_DIR").getOrElse("../../flutter_pdfview_rust/rust")
+def engine = projectDir.canonicalFile.toPath().resolve(rustDir).normalize().toFile()
+def architectures = providers.gradleProperty("reactNativeArchitectures")
+    .getOrElse("arm64-v8a,armeabi-v7a,x86_64").tokenize(",")*.trim()
+def ndk = androidComponents.sdkComponents.ndkDirectory
+def offline = gradle.startParameter.offline
+def buildEngine = tasks.register("buildEngine", Exec) {
+    inputs.property("source", source)
+    inputs.property("abis", architectures)
+    inputs.property("ndk", android.ndkVersion)
+    if (source) inputs.files(fileTree(engine) { include "src/**", "include/**", "vendor/**", "Cargo.*" })
+    inputs.files(fileTree("../engine"), fileTree("src/main/cpp"), "build-engine.sh")
+    outputs.dir(engineDir)
+    if (!source) outputs.upToDateWhen { false }
+    if (offline) environment("PDFVIEW_OFFLINE", "1")
+    commandLine("bash", "build-engine.sh", ndk.get().asFile, engineDir.get().asFile, architectures.join(","))
+}
+preBuild.dependsOn(buildEngine)
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.9.2")
+}
