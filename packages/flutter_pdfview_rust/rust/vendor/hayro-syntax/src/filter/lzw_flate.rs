@@ -29,12 +29,14 @@ pub(crate) mod flate {
     fn inflate(mut data: &[u8], zero_window: bool) -> Result<Vec<u8>, Vec<u8>> {
         use zlib_rs::{Inflate, InflateFlush, Status};
 
-        static ZEROS: [u8; WINDOW_SIZE] = [0; WINDOW_SIZE];
-
         // TODO: Reuse the inflater across streams instead of allocating its state for each one.
         let mut inflate = Inflate::new(false, 15);
         if zero_window {
-            inflate.set_dictionary(&ZEROS).ok();
+            // Raw DEFLATE appends each dictionary to the sliding window.
+            const ZEROS: [u8; 512] = [0; 512];
+            for _ in 0..WINDOW_SIZE / ZEROS.len() {
+                inflate.set_dictionary(&ZEROS).ok();
+            }
         }
         let mut out = Vec::new();
         let mut written = 0;
@@ -260,6 +262,13 @@ mod tests {
         let decoded = lzw::decode(&input, &Dict::default()).unwrap();
 
         assert_eq!(decoded, vec![45, 45, 45, 45, 45, 65, 45, 45, 45, 66]);
+    }
+
+    #[test]
+    fn recover_flate_at_maximum_distance() {
+        // A length-three copy from 32 KiB before the start, followed by 'A'.
+        let input = [0x03, 0xde, 0xff, 0xef, 0x08, 0x00];
+        assert_eq!(flate::decode(&input, &Dict::default()).unwrap(), b"\0\0\0A");
     }
 
     #[test]
