@@ -1,0 +1,36 @@
+name: React Native
+
+on:
+  push:
+    branches: [main]
+    paths: ['packages/react_native_pdfview/**', '.github/workflows/react-native.yml']
+  pull_request:
+    paths: ['packages/react_native_pdfview/**', '.github/workflows/react-native.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: react-native-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  javascript:
+    name: React Native (JavaScript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/react_native_pdfview/example
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: packages/react_native_pdfview/example/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run lint
