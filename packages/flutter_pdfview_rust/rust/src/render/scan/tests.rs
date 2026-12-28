@@ -607,3 +607,53 @@ fn one_image_replays_only_an_unmodified_placement() {
         );
     }
 }
+
+#[cfg(target_vendor = "apple")]
+#[test]
+fn volatile_photo_matches_normal_decode_on_fit_reuse_and_replacement() {
+    let pdf = images("q 64 0 0 48 0 0 cm /I0 Do Q", vec![photo("")]);
+    let page = &pdf.pages()[0];
+    let mut scan = Scan::new(page).unwrap();
+    let store = Store::default();
+    for (order, scale) in [0.25, 1., 0.25].into_iter().enumerate() {
+        store.restore(0, 0, order as u32, &pdf, &mut scan);
+        if order == 2 {
+            // The replacement must refill the donated allocation even if it survived.
+            scan.layers[0].source = Source::default();
+        }
+        scan.prepare_photo(page, 1).unwrap();
+        let tile = Tile {
+            index: 0,
+            scale,
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 12,
+        };
+        let mut actual = vec![0; 16 * 12 * 4];
+        scan.draw(
+            page,
+            tile.width,
+            tile.height,
+            tile.transform(page),
+            &mut actual,
+        )
+        .unwrap();
+        let normal = Local {
+            uses: 1,
+            ..Default::default()
+        }
+        .pixels(&pdf, tile);
+        assert_eq!(actual, normal);
+        assert!(scan.layers[0].rgb.is_some());
+        store.retain(0, 0, order as u32, &mut scan);
+        assert!(store.sizes()[0] >= 32 * 24 * 3);
+    }
+
+    let inverted = images(
+        "q 64 0 0 48 0 0 cm /I0 Do Q",
+        vec![photo("/Decode [1 0 1 0 1 0]")],
+    );
+    let page = &inverted.pages()[0];
+    assert!(Scan::new(page).unwrap().prepare_photo(page, 1).is_none());
+}

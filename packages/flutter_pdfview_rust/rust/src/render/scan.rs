@@ -2,6 +2,8 @@
 //! painted with different colors, transfer functions and transforms.
 mod copy;
 mod photos;
+#[cfg(target_vendor = "apple")]
+mod purgeable;
 #[cfg(not(target_arch = "wasm32"))]
 mod store;
 #[cfg(not(target_arch = "wasm32"))]
@@ -144,6 +146,12 @@ impl<'a> Scan<'a> {
             && let Some(_permit) = pdfview_parallel::try_acquire()
         {
             self.prepare_on_two_threads(page, width, height, transform);
+        }
+        #[cfg(target_vendor = "apple")]
+        if self.prepare_photo(page, 8 << 20).is_none()
+            && self.layers.iter().any(|l| l.rgb.is_some())
+        {
+            self.layers.clear();
         }
         let mut ctx = RenderContext::new(width, height);
         let target = Rect::new(0., 0., width.into(), height.into());
@@ -307,6 +315,8 @@ fn inflate(rect: Rect) -> Rect {
 struct Layer {
     key: u128,
     source: Source,
+    #[cfg(target_vendor = "apple")]
+    rgb: Option<purgeable::Pixels>,
     samples: Option<ImageData>,
     /// The samples at the size of the last draw, until Vello needs a pixmap.
     scaled: Option<ImageData>,
@@ -397,6 +407,8 @@ impl Layer {
         Self {
             key,
             source: Source::default(),
+            #[cfg(target_vendor = "apple")]
+            rgb: None,
             samples: None,
             scaled: None,
             image: None,
@@ -411,10 +423,22 @@ impl Layer {
             .image
             .iter()
             .map(|image| image.data_as_u8_slice().len());
+        #[cfg(target_vendor = "apple")]
+        let retained = self.rgb.as_ref().map_or(0, |rgb| rgb.len);
+        #[cfg(not(target_vendor = "apple"))]
+        let retained = 0;
         samples
             .map(size)
             .chain(image)
-            .fold(0, usize::saturating_add)
+            .fold(retained, usize::saturating_add)
+    }
+
+    fn rgb(&self) -> Option<&[u8]> {
+        #[cfg(target_vendor = "apple")]
+        if let Some(rgb) = &self.rgb {
+            return Some(rgb.data());
+        }
+        None
     }
 
     fn draw(&mut self, ctx: &mut RenderContext, placement: Placement) -> Option<()> {
@@ -538,7 +562,7 @@ impl Layer {
         if let Some(placement) = self.ready(transform) {
             return Some(placement);
         }
-        if self.samples.is_none() {
+        if self.samples.is_none() && self.rgb().is_none() {
             (self.scaled, self.image) = (None, None);
             self.decode(image, target)?;
         }
@@ -582,18 +606,28 @@ impl Layer {
     fn scale(&mut self, transform: Affine) -> Option<Placement> {
         let placement = self.place(transform);
         (self.scaled, self.image) = (None, None);
-        let samples = self.samples.take()?;
         let (w, h) = self.source.original;
         let budget = rgba_bytes(w, h);
         let bytes = rgba_bytes(placement.width.into(), placement.height.into());
         if bytes > budget || bytes > isize::MAX as usize {
             return None;
         }
+        #[cfg(target_vendor = "apple")]
+        if let Some(rgb) = &self.rgb {
+            if (w, h) != (placement.width.into(), placement.height.into()) {
+                self.scaled = Some(resample_rgb(rgb.data(), self.source, placement, false)?);
+                if rgb.len > budget - bytes {
+                    self.rgb = None;
+                }
+            }
+            return Some(placement);
+        }
+        let samples = self.samples.take()?;
         if fits(&samples, placement) {
             self.samples = Some(samples);
             return Some(placement);
         }
-        self.scaled = Some(resample(&samples, placement)?);
+        self.scaled = Some(resample(&samples, self.source, placement)?);
         if size(&samples) <= budget - bytes {
             self.samples = Some(samples);
         }
@@ -633,7 +667,7 @@ impl Layer {
         if self.source.halvings > 0 || !has_room {
             (self.samples, self.scaled, self.image) = (None, None, None);
         }
-        if self.samples.is_some() {
+        if self.samples.is_some() || self.rgb().is_some() {
             (self.scaled, self.image) = (None, None);
         }
     }
@@ -677,37 +711,44 @@ fn expand_in_place<const N: usize>(
     Some(data.into_boxed_slice().into_vec())
 }
 
-fn resample(samples: &ImageData, placement: Placement) -> Option<ImageData> {
-    let source = ImageSize::new(samples.width() as usize, samples.height() as usize);
+fn resample_rgb(
+    data: &[u8],
+    source: Source,
+    placement: Placement,
+    interpolate: bool,
+) -> Option<ImageData> {
+    let size = ImageSize::new(source.width as usize, source.height as usize);
     let dest = ImageSize::new(placement.width.into(), placement.height.into());
-    let scaler = Scaler::new(ResamplingFunction::Hermite);
-    let (width, height) = (placement.width.into(), placement.height.into());
-    let scale_factors = samples.scale_factors();
-    let interpolate = samples.interpolate();
-    Some(match samples {
-        ImageData::Rgb(color) => {
-            let plan = scaler.plan_rgb_resampling(source, dest).ok()?;
-            let data = resize(&color.data, source, dest, plan.as_ref())?;
-            ImageData::Rgb(RgbData {
-                data,
-                width,
-                height,
-                interpolate,
-                scale_factors,
-            })
-        }
+    let plan = Scaler::new(ResamplingFunction::Hermite)
+        .plan_rgb_resampling(size, dest)
+        .ok()?;
+    Some(ImageData::Rgb(RgbData {
+        data: resize(data, size, dest, plan.as_ref())?,
+        width: placement.width.into(),
+        height: placement.height.into(),
+        scale_factors: source.scale,
+        interpolate,
+    }))
+}
+
+fn resample(samples: &ImageData, source: Source, placement: Placement) -> Option<ImageData> {
+    match samples {
+        ImageData::Rgb(color) => resample_rgb(&color.data, source, placement, color.interpolate),
         ImageData::Luma(gray) => {
-            let plan = scaler.plan_planar_resampling(source, dest).ok()?;
-            let data = resize(&gray.data, source, dest, plan.as_ref())?;
-            ImageData::Luma(LumaData {
-                data,
-                width,
-                height,
-                interpolate,
-                scale_factors,
-            })
+            let size = ImageSize::new(source.width as usize, source.height as usize);
+            let dest = ImageSize::new(placement.width.into(), placement.height.into());
+            let plan = Scaler::new(ResamplingFunction::Hermite)
+                .plan_planar_resampling(size, dest)
+                .ok()?;
+            Some(ImageData::Luma(LumaData {
+                data: resize(&gray.data, size, dest, plan.as_ref())?,
+                width: placement.width.into(),
+                height: placement.height.into(),
+                interpolate: gray.interpolate,
+                scale_factors: source.scale,
+            }))
         }
-    })
+    }
 }
 
 fn resize<const N: usize>(
@@ -808,7 +849,9 @@ impl ImageDevice<'_> {
             return None;
         }
         let placement = layer.ready(transform).or_else(|| {
-            layer.samples.as_ref()?;
+            if layer.samples.is_none() && layer.rgb().is_none() {
+                return None;
+            }
             layer.scale(transform)
         })?;
         self.next = 1;

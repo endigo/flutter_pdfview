@@ -69,8 +69,20 @@ impl Store {
             } else if incoming > 0 {
                 // Release an older scan before decoding its replacement when the
                 // two sets of native samples cannot coexist in the cache.
-                stored.retain(|e| {
-                    e.order >= order || bytes(&e.layers) <= MAX_BYTES.saturating_sub(incoming)
+                stored.retain_mut(|e| {
+                    if e.order >= order || bytes(&e.layers) <= MAX_BYTES.saturating_sub(incoming) {
+                        return true;
+                    }
+                    #[cfg(target_vendor = "apple")]
+                    if scan.image_transform.is_some()
+                        && let [old] = e.layers.as_mut_slice()
+                        && old.rgb.as_ref().is_some_and(|p| p.len == incoming)
+                    {
+                        let mut empty = Layer::new(0);
+                        empty.rgb = old.rgb.take();
+                        scan.layers.push(empty);
+                    }
+                    false
                 });
             }
         }
@@ -89,6 +101,12 @@ impl Store {
     }
 
     pub(crate) fn retain(&self, slot: usize, page: usize, order: u32, scan: &mut Scan<'_>) {
+        #[cfg(target_vendor = "apple")]
+        for layer in &mut scan.layers {
+            if let Some(pixels) = &mut layer.rgb {
+                pixels.release();
+            }
+        }
         let layers = std::mem::take(&mut scan.layers);
         let size = bytes(&layers);
         if size > MAX_BYTES {

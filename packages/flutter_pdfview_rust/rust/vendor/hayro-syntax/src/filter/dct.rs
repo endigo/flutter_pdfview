@@ -169,3 +169,24 @@ fn find_sof_marker(data: &[u8]) -> Option<usize> {
 
     None
 }
+
+#[cfg(target_vendor = "apple")]
+impl crate::object::Stream<'_> {
+    /// Decode an ordinary RGB JPEG into caller-owned storage.
+    #[doc(hidden)]
+    pub fn decode_rgb_into(&self, width: u16, height: u16, out: &mut [u8]) -> Option<()> {
+        let bytes = self.raw_data();
+        let mut decoder = zune_jpeg::JpegDecoder::new(ZCursor::new(&*bytes));
+        decoder.decode_headers().ok()?;
+        if !matches!(
+            decoder.input_colorspace()?,
+            ColorSpace::YCbCr | ColorSpace::RGB
+        ) || decoder.dimensions()? != (width.into(), height.into())
+            || decoder.output_buffer_size()? != out.len()
+        {
+            return None;
+        }
+        decoder.decode_into(out).ok()?;
+        (decoder.decoded_output_bytes()? == out.len()).then_some(())
+    }
+}
