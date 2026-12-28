@@ -217,7 +217,7 @@ Map<String, String> androidCargoEnvironment(CodeConfig code, String target) {
     'RUSTFLAGS':
         '-C link-arg=--target=$clangTarget${code.android.targetNdkApi} '
         // Android 15 devices may have memory pages of 16 KB.
-        '-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android',
+        '-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android,--icf=all',
   };
 }
 

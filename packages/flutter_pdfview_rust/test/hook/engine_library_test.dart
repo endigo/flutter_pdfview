@@ -141,7 +141,7 @@ void main() {
     }
   });
 
-  test('the Android engine is linked with the NDK for 16 KB pages', () async {
+  test('the Android engine folds identical code and supports 16 KB pages', () async {
     Uri tool(String name) => (File('${temp.path}/$name')..createSync()).uri;
     await testCodeBuildHook(
       mainMethod: (List<String> args) => build(args, (BuildInput input, _) async {
@@ -155,7 +155,12 @@ void main() {
         );
         expect(
           environment['RUSTFLAGS'],
-          allOf(contains('--target=armv7a-linux-androideabi24'), contains('max-page-size=16384')),
+          allOf(
+            contains('--target=armv7a-linux-androideabi24'),
+            contains('max-page-size=16384'),
+            contains('--pack-dyn-relocs=android,'),
+            contains('--icf=all'),
+          ),
         );
       }),
       targetOS: OS.android,

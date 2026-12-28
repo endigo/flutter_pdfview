@@ -88,7 +88,7 @@ def build(target, extra=(), *, training=False):
             "-C",
             "link-arg=--target=aarch64-linux-android24",
             "-C",
-            "link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android",
+            "link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android,--icf=all",
             *extra,
         ]
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(extra)
