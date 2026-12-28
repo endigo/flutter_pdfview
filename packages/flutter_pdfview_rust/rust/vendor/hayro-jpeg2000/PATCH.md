@@ -7,3 +7,6 @@ Bound scratch by tile dimensions, components and coding parameters. Each
 worker reuses its coefficient buffers. Writes and the inverse component
 transform share a lock on the output planes. Unusual streams, subsampling
 and WebAssembly use the serial decoder.
+
+Pass the precinct comparator as a function pointer so the three
+position-based progression orders share one stable sort.
