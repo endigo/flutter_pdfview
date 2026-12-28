@@ -202,3 +202,15 @@ test('a password-only retry keeps the initial target and honors newer page comma
   update({source: 'b.pdf', page: undefined});
   expect(native().requestedPage).toBe(7);
 });
+
+test('a native view recreated by Activity starts at the last reported page', () => {
+  const {send, native, update} = mount({initialPage: 1});
+  send('Load', {pageCount: 4});
+  act(() => send('PageChanged', {page: 3}));
+  update({}, 'hidden');
+  update({});
+  expect(native().requestedPage).toBe(3);
+  expect(mockCommands.setPage).not.toHaveBeenCalled();
+  update({source: 'b.pdf'});
+  expect(native().requestedPage).toBe(1);
+});

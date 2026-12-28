@@ -153,7 +153,7 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
       if (value === secret) {
         if (passwordError.current) report(passwordError.current);
       } else {
-        setAttempt({...attempt, secret: value, version: version + 1});
+        setAttempt(open => open.version === version ? {...open, secret: value, version: version + 1} : open);
       }
     },
     setPage(value) {
@@ -170,7 +170,7 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
     getOutline: () => query<PdfOutline[]>('outline'),
     getPageLinks: index => query<PdfLink[]>('links', index),
     followLink,
-  }), [dark, text.methods, text.count, followLink, query, attempt, secret, version, report]);
+  }), [dark, text.methods, text.count, followLink, query, secret, version, report]);
 
   async function tap(point: PdfPoint) {
     text.methods.clearSelection();
@@ -209,7 +209,14 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
         text.count.current = e.pageCount;
         onLoad?.({pageCount: e.pageCount});
       }}
-      onPdfPageChanged={({nativeEvent: e}) => { if (active(e)) onPageChanged?.({page: e.page}); }}
+      onPdfPageChanged={({nativeEvent: e}) => {
+        if (!active(e)) return;
+        const index = e.page;
+        // Fabric can recreate the native view when Activity reveals the same reader.
+        setAttempt(open => open.version === version && open.requestedPage !== index
+          ? {...open, requestedPage: index} : open);
+        onPageChanged?.({page: index});
+      }}
       onPdfProgress={({nativeEvent: e}) => {
         if (active(e)) onLoadProgress?.({
           loaded: e.loaded, total: e.total < 0 ? null : e.total, status: e.status as PdfProgress['status'],
