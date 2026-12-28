@@ -6,3 +6,6 @@ Share the decoded content between the limits check, scan detection and
 drawing. A boxed slice in a OnceLock keeps Page covariant. The engine counts
 these bytes and retires the page tree at 64 MiB. Resolve Resources once
 per page so all these passes can borrow the same dictionaries.
+
+Apply pr/share-brotli-decoder (eee984f0) to share the Brotli decoder with
+the predefined CMaps on std builds.
