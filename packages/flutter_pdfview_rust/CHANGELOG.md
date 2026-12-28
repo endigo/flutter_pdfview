@@ -8,8 +8,9 @@ For `flutter_pdfview` 2.10.0.
 - Hindi and Thai in form fields and notes are shaped correctly
 - **Android**: Hindi in form fields and notes finds the font of Android 12 and later
 - **iOS**: Chinese text whose font is not in the PDF shows all of its characters
-- Pages draw in about a quarter less time, and the next page is prepared while the reader rests, so
-  turning to it is almost instant. A slow page shows a preview first
+- Pages draw in up to a quarter less time (22 to 25% on an iPhone 15 Pro, 5 to 13% on an older Android
+  phone), and the next page is prepared while the reader rests, so turning to it is almost instant. A
+  slow page shows a preview first
 - Low memory on the device frees prepared pages and decoded pictures
 - Uses version 0.5.0 of the engine library, which the next build downloads. It is about 9% smaller on
   64-bit Android and 8% on macOS
