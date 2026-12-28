@@ -120,8 +120,9 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
                     }
                 }
                 targetZoom = 1
+                pendingPage = page
+                pendingPoint = nil
             }
-            pendingPage = page
             clear()
             guard let input else { return }
             opening = Task.detached(priority: .userInitiated) { [weak self] in
@@ -199,7 +200,6 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         renderer.reset(nil)
         marks.update(highlights: "", active: -1, handles: "")
         layout = nil
-        pendingPoint = nil
         visible = []
         lastPage = nil
         pinnedPage = nil

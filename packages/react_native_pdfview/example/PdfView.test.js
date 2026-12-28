@@ -186,3 +186,19 @@ test('Activity delivers hidden errors and remembers a failed password on reveal'
   update({});
   expect(onError).toHaveBeenCalledWith({code: 'file', message: 'Missing'});
 });
+
+test('a password-only retry keeps the initial target and honors newer page commands', () => {
+  const {native, ref, update, send} = mount({initialPage: 2});
+  update({page: 3});
+  ref.current.goToPoint({page: 4, x: 100, y: 250});
+  send('Error', {code: 'passwordMissing', message: 'Password required'});
+  act(() => ref.current.unlock('wrong'));
+  expect(native().requestedPage).toBe(2);
+  expect(mockCommands.goToPoint.mock.calls.map(call => call.slice(1))).toEqual([[4, 100, 250]]);
+  expect(mockCommands.setPage.mock.calls.map(call => call[1])).toEqual([3]);
+  update({password: 'new', initialPage: 7, page: 5});
+  expect(native().requestedPage).toBe(2);
+  expect(mockCommands.setPage.mock.calls.map(call => call[1])).toEqual([3, 5]);
+  update({source: 'b.pdf', page: undefined});
+  expect(native().requestedPage).toBe(7);
+});

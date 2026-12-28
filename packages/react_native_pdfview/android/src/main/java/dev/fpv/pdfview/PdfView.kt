@@ -118,10 +118,10 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
                     }
                 }
                 targetZoom = 1.0
+                pendingPoint = null
+                targetPage = requestedPage
             }
             openedVersion = sourceVersion
-            pendingPoint = null
-            targetPage = requestedPage
             open(checkNotNull(input), secret)
         } else {
             if (viewport?.spacing != gap || viewport?.options != options) layoutPages()

@@ -72,8 +72,10 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
   const first = {encoded, original: password, secret: password, requestedPage: page ?? initialPage};
   const [attempt, setAttempt] = useState({...first, version: 1});
   const {secret, version} = attempt;
-  if (attempt.encoded !== encoded || attempt.original !== password) {
+  if (attempt.encoded !== encoded) {
     setAttempt({...first, version: version + 1});
+  } else if (attempt.original !== password) {
+    setAttempt({...attempt, original: password, secret: password, version: version + 1});
   }
   const current = useRef(version);
   const passwordError = useRef<PdfError | null>(null);
@@ -82,13 +84,13 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
     current.current = version;
     passwordError.current = null;
   }, [version]);
-  const previous = useRef({page, version});
+  const previous = useRef({page, encoded});
   useLayoutEffect(() => {
-    if (previous.current.version === version && previous.current.page !== page && page != null && view.current) {
+    if (previous.current.encoded === encoded && previous.current.page !== page && page != null && view.current) {
       Commands.setPage(view.current, page);
     }
-    previous.current = {page, version};
-  }, [page, version]);
+    previous.current = {page, encoded};
+  }, [page, encoded]);
 
   const active = (event: {sourceVersion: number}) =>
     event.sourceVersion === version && version === current.current;
@@ -151,7 +153,7 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
       if (value === secret) {
         if (passwordError.current) report(passwordError.current);
       } else {
-        setAttempt({...attempt, secret: value, requestedPage: page ?? attempt.requestedPage, version: version + 1});
+        setAttempt({...attempt, secret: value, version: version + 1});
       }
     },
     setPage(value) {
@@ -168,7 +170,7 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
     getOutline: () => query<PdfOutline[]>('outline'),
     getPageLinks: index => query<PdfLink[]>('links', index),
     followLink,
-  }), [dark, text.methods, text.count, followLink, query, attempt, secret, version, page, report]);
+  }), [dark, text.methods, text.count, followLink, query, attempt, secret, version, report]);
 
   async function tap(point: PdfPoint) {
     text.methods.clearSelection();

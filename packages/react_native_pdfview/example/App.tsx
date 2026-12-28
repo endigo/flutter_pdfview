@@ -187,6 +187,10 @@ function Reader({document}: {document: (typeof documents)[number]}) {
           <View style={s.failure}>
             <Text style={s.menuTitle}>{locked}</Text>
             <Text style={s.hint}>The sample password is hunter2</Text>
+            <Button label="Start on page 2" press={() => {
+              view.current?.goToPoint({page: 1, x: 306, y: 200});
+              setTap('Opening at page 2');
+            }} />
             <TextInput style={s.field} testID="password" secureTextEntry placeholder="Password"
               value={password} onChangeText={setPassword} onSubmitEditing={() => view.current?.unlock(password)} />
             <View style={s.actions}>
