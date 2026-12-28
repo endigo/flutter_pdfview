@@ -35,12 +35,13 @@ from zipfile import ZipFile
 path = Path(argv[1])
 with ZipFile(path) as apk:
     assert apk.testzip() is None
-    for name in ("demo.pdf", "demo-text.pdf"):
+    for name in ("demo.pdf", "demo-text.pdf", "demo-outline.pdf", "demo-rtl.pdf", "demo-protected.pdf"):
         asset = Path("../flutter_pdfview/example/assets") / name
         assert apk.read("assets/" + name) == asset.read_bytes()
     bundle = apk.read("assets/index.android.bundle")
     assert bundle.startswith(bytes.fromhex("c61fbc03c103191f")), "Missing Hermes bytecode"
-    for name in (b"PdfExample", b"RNEnginePdfView", b"NativePdfText", b"demo-outline.pdf", b"action-", b"tab-"):
+    for name in (b"PdfExample", b"RNEnginePdfView", b"NativePdfText", b"demo-outline.pdf", b"action-", b"tab-",
+                 b"searchText", b"copySelection", b"renderPage", b"getOutline", b"content://dev.fpvtest.rnpdf.documents"):
         assert name in bundle, name
     for library in ("libflutter_pdfview_engine.so", "libpdfview_jni.so"):
         info = apk.getinfo("lib/arm64-v8a/" + library)

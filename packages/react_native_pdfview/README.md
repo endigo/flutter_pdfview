@@ -1,75 +1,133 @@
 # react-native-pdfview
 
-Private React Native 0.88+ package for the New Architecture. Both views use the Rust engine 0.5.0 through ABI v5. Gradle and CocoaPods download the released binaries and verify their SHA-256 digests against `engine/prebuilt.json`. The example consumes this directory through a local npm dependency.
+A private New Architecture PDF reader for React Native 0.88+ on Android and iOS. The Fabric view and TurboModule use the same Rust renderer as the Flutter viewer. The package needs no Flutter runtime.
 
-For source builds set `PDFVIEW_BUILD_FROM_SOURCE=1` for Gradle or before pod install, install the matching Rust targets and set `PDFVIEW_RUST_DIR` to the absolute path of the engine crate if outside this checkout.
+## Install
 
-## Install in another app
+From this directory run `npm pack`. Install that tarball in the app with `npm install /path/to/react-native-pdfview-0.0.1.tgz`. Run `pod install` in the app's iOS directory. With Expo SDK 58, run `npx expo prebuild` and build a native app. Autolinking handles both registrations without a config plugin. Expo Go does not include the renderer.
 
-Run `npm pack` here and install the resulting tarball in the app with `npm install /path/to/react-native-pdfview-0.0.1.tgz`. Run `pod install` in the app's iOS folder. For Expo SDK 58, run `npx expo prebuild` and compile a native build. Autolinking handles the component and module without a config plugin. Expo Go does not contain this renderer. Builds need Node, curl, the Android NDK and, on macOS, Xcode.
+The app build needs Node, curl, and the platform tools. Android requires API 24 or later, an NDK and a macOS or Linux build host. Supported ABIs are arm64-v8a, armeabi-v7a and x86_64. Exclude 32-bit x86 from the app's architectures. On iOS use Xcode and CocoaPods with an app deployment target of at least 15.1 or the React Native minimum, whichever is higher.
 
-## API
+Gradle and CocoaPods download the [engine 0.5.0 release](https://github.com/endigo/flutter_pdfview/releases/tag/flutter_pdfview_rust-engine-v0.5.0) and verify SHA-256 against `engine/prebuilt.json`. The included header and manifest allow a packed install outside the Flutter checkout. Gradle compiles a small JNI adapter. Pod installation assembles the device arm64 and simulator arm64/x86_64 frameworks, sets their install names and adds the privacy manifest. CocoaPods embeds the correct framework and signs it as part of a signed app build.
+
+For a local source build set `PDFVIEW_BUILD_FROM_SOURCE=1` before Gradle or pod installation. By default this uses the adjacent `../flutter_pdfview_rust/rust` crate. Set `PDFVIEW_RUST_DIR` to its absolute path for an external checkout, also passing the path as an Xcode build setting for iOS. Install the matching Rust targets for all three Android architectures or the requested Apple architectures. Reinstall pods when switching modes. The released binaries use ABI 5.
+
+## Reader
 
 ```tsx
-import {useRef} from 'react';
-import {PdfView, getPageText, type PdfViewRef} from 'react-native-pdfview';
+import React, {useRef} from 'react';
+import {PdfView, type PdfViewRef} from 'react-native-pdfview';
 
-function Reader({source}: {source: string}) {
+export function Reader({uri}: {uri: string}) {
   const pdf = useRef<PdfViewRef>(null);
   return (
     <PdfView
       ref={pdf}
       style={{flex: 1}}
-      source={source}
-      page={0}
-      spacing={8}
+      source={{uri, cache: true, headers: {Accept: 'application/pdf'}}}
+      initialPage={0}
+      horizontal
+      enablePaging
+      fitPolicy="page"
+      spacing={12}
       minZoom={1}
-      maxZoom={4}
-      backgroundColor="#d8deda"
+      maxZoom={5}
       onLoad={({pageCount}) => console.log(pageCount)}
       onPageChanged={({page}) => console.log(page)}
       onTap={({page, x, y}) => console.log(page, x, y)}
+      onPressLink={link => !link.uri}
       onError={({code, message}) => console.warn(code, message)}
     />
   );
 }
 ```
 
-- Page indices are zero-based. Changing `page` jumps once. Reading by touch does not require mirroring the current index back into props. A jump outside the document clamps to the nearest end.
-- `pdf.current?.setPage(2)` goes to the third page. `pdf.current?.setZoom(3)` zooms around the center. Double tap zooms around the tap. Both animate for 200 ms and stop on touch. Zoom 1 fits each page to the width. Spacing uses layout units at zoom 1 and scales with the document.
-- A tap reports PDF points from the top left of the rotated crop box. Gaps and double taps do not emit a single tap.
-- Use an app-readable path, a local `file:` URI, or an HTTP(S) URL. Plain HTTP requires the host's transport policy to allow it. The example also accepts `asset:///demo.pdf` for a packaged asset. Remote documents finish downloading before open.
-- Pass `password` as a string. To retry, change it without changing the source. A missing password differs from an empty one. Remount the view to reopen a changed file or retry a failed download at the same URL.
-- `await getPageText(source, 0)` returns a string. Each call opens a separate snapshot, downloads again for URLs, and supports documents that open without a password. It does no OCR.
-- Errors use `invalid`, `passwordMissing`, `passwordIncorrect`, `unsupportedEncryption`, `argument`, `tooLarge`, `file`, `network`, `memory` or `internal`. Text errors reject the promise with a `code`.
+Pages start at **0**. Coordinates are PDF points measured from the top left of the rotated crop box. Rectangles are `[left, top, right, bottom]`. The view needs a nonzero size.
 
-## Build and check Android
+- The default layout scrolls vertically and fits each page to the width. `horizontal` changes the axis. `rtl` reverses horizontal page order. `enablePaging` reserves at least one viewport per page and settles after a swipe. `fitPolicy` accepts `width`, `height` or `page`. Spacing is in layout units at zoom 1 and scales with the document.
+- `page` overrides `initialPage`. Changing the requested index jumps once. The reader scrolls independently between changes. `setPage(index)` clamps to the document and `goToPoint({page, x, y})` reveals a destination.
+- `setZoom(value)` animates around the center. Zoom 1 is the fitted size. Double tap zooms around the tap unless `enableDoubleTapZoom={false}`. Defaults are 1–4. The zoom limits, layout, spacing and color can change without reopening the file.
+- `colorMode` accepts `light`, `dark` or `system` and takes precedence over `nightMode`. Dark mode uses the engine's luminance inversion. `backgroundColor` changes the space around pages.
+- `getOutline()` returns a tree of titles with optional `children`, `page`, `target: [x, y]` or `uri`. `getPageLinks(page)` returns destinations with hit rectangles. Pass a destination to `followLink()` to handle it like a tap. Return `false` from `onPressLink` to veto either kind of link. The callback may return a promise. Only HTTP(S) addresses open externally.
 
-Use Node 22.13+ on the 22 line, Java 17, Android SDK platform 37.0, build tools 37.0.0, CMake 3.22.1 and NDK 28.2.13676358. The example targets arm64-v8a. The library also supports armeabi-v7a and x86_64. Gradle compiles the JNI bridge with the NDK. The APK bundles Hermes bytecode and uses the local debug signing key for testing.
+## Sources and lifetime
 
-From this package on the prepared Mac, run the following in one shell.
+| Input | Example |
+| --- | --- |
+| App-readable path, file URI or Android content URI | `source={path}` or `source={{uri}}` |
+| Native asset | `source={{asset: 'guide.pdf'}}` or `source="asset:///guide.pdf"` |
+| Memory | `source={bytes}` for a Uint8Array, `source={{bytes}}`, `source={{base64}}` or a PDF base64 data URI |
+| HTTP(S) GET | `source={{uri, headers: {Authorization: token}, cache: true}}` |
 
-```sh
-tools="$(cd ../../.. && pwd)/tools"
-export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-export ANDROID_HOME="$tools/android-sdk" ANDROID_USER_HOME="$tools/android-user"
-export ANDROID_SDK_ROOT="$ANDROID_HOME" GRADLE_USER_HOME="$tools/gradle"
-export CARGO_HOME="$tools/cargo" CARGO_TARGET_DIR="$tools/target" CARGO_BUILD_JOBS=4
-export npm_config_cache="$tools/npm" TMPDIR="$tools/tmp" CMAKE_BUILD_PARALLEL_LEVEL=4
-export PATH="$JAVA_HOME/bin:$PATH"
-(cd example && npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck)
-(cd example/android && ./gradlew --max-workers=4 :react-native-pdfview:testDebugUnitTest \
-  :app:assembleRelease :app:assembleReleaseAndroidTest)
-bash tests/apk.sh
-bash tests/abi.sh
-cargo test --locked -j4 --manifest-path ../flutter_pdfview_rust/rust/Cargo.toml -- --test-threads=4
+Put assets in Android's `src/main/assets` and Xcode's Copy Bundle Resources. The host needs read permission for content URIs. Prefer a file to large byte arrays because bytes cross the React Native boundary as base64. HTTP depends on the host's transport policy.
+
+The disk cache is opt-in. A digest of the URL and canonical request headers partitions entries. ETag and Last-Modified validators are sent on subsequent opens. A 304 reuses the file, a 200 replaces it, and a transport failure can use a previous copy. HTTP failures such as 401 and 403 surface as errors. Responses marked `no-store` are excluded. Up to 16 downloads and 128 MiB are kept in the app cache, which the OS may purge. Cached PDFs are ordinary files. Leave caching off for documents that must not persist or be available offline.
+
+`onLoadProgress` receives `{loaded, total, status}` in bytes. The total can be null. Status is `downloading`, `downloaded`, `validated` or `offline`. Open waits for the complete file. Changing the source or unmounting cancels the transfer and invalidates pending view requests. Work already executing inside the engine may finish before its resources are released. Remount to reload an unchanged source.
+
+Pass `password`, or handle `onPasswordRequired({incorrect})` and call `ref.current?.unlock(password)`. The view retains its snapshot for retries, including an empty password. Without this callback password failures reach `onError`. Errors and rejected queries carry `code` and `message`. Codes include `invalid`, `passwordMissing`, `passwordIncorrect`, `unsupportedEncryption`, `argument`, `tooLarge`, `file`, `network`, `memory`, `link`, `notReady`, `cancelled` and `internal`.
+
+## Text and images
+
+Use the ref after `onLoad` to reuse the open document.
+
+```ts
+const outline = await reader.getOutline();
+const {text, boxes} = await reader.getPageText(0);
+const result = await reader.searchText('chapter', {caseSensitive: false});
+reader.nextMatch();
+reader.previousMatch();
+reader.clearSearch();
+const preview = await reader.renderPage(0, {width: 240});
 ```
 
-Both local documents come from the existing Flutter example assets at build time. The Online tab uses a public revision of the same repository.
+- The flat `boxes` array has four coordinates per UTF-16 code unit. A page with no embedded text has no searchable words. There is no OCR.
+- Search matches literal text across whitespace runs, including common ligatures. `onSearchResultChanged` receives `{matches, current, truncated}`. Navigation wraps, with index −1 for no matches. A new search or `clearSearch()` cancels the previous search. Results stop after 8 Mi UTF-16 units or 250,000 rectangles and indicate truncation.
+- Long press a word, drag either handle within the page and tap Copy. `onTextSelectionChanged` receives `{page, start, end, text, rects}` or null. The end is exclusive. `clearSelection()` dismisses it. `enableCopy={false}` hides Copy and makes `copySelection()` return false. `enableSelection={false}` disables selection. These are UI controls. Apps can still read the text through the API.
+- Images are PNG data URIs with pixel dimensions. Use `<Image source={{uri: preview.uri}} style={{width: preview.width, height: preview.height}} />`. Width defaults to 240 and can be 1–2048 pixels. Height is limited to 4096 pixels and the image to 4,194,304 pixels. Set `dark` to override the viewer color for a thumbnail.
+- The standalone exports `getPageText(source, page, password?)`, `getPageTextWithPositions(source, page, password?)` and `renderPage(source, page, {width, dark, password}?)` each open a separate snapshot. They return a string, a positioned page and a PNG descriptor respectively.
 
-### Instrumented phone test
+## Migrating from react-native-pdf
 
-Use one unlocked arm64 phone with Android 8 or later, a portrait screen tall enough to show the first page gap, and network access for Online. The runner dispatches touch events directly to the example activity. It captures only that window with PixelCopy. Both APKs use the same test key and the app runs bundled release JavaScript.
+Use a named `PdfView` import. The following mapping covers the [published reader API](https://github.com/wonday/react-native-pdf/blob/master/README.md#configuration).
+
+| Existing usage | react-native-pdfview |
+| --- | --- |
+| `source={{uri, headers, cache}}` | Same keys. Cache revalidates on each open. Only GET is supported. |
+| `bundle-assets://...` or PDF asset ID | Add a native asset and pass `{asset: 'name.pdf'}`. |
+| `page={1}`, `setPage(1)` | `page={0}`, `setPage(0)` for the first page. Subtract one from old page numbers. |
+| `horizontal`, `enablePaging`, `spacing`, `password` | Same prop names. |
+| `enableRTL` | `rtl` with `horizontal`. |
+| `fitPolicy={0 / 1 / 2}` | `'width'`, `'height'`, `'page'`, respectively. |
+| `scale`, `minScale`, `maxScale` | `setZoom(value)`, `minZoom`, `maxZoom`. |
+| `enableDoubleTapZoom` | Same name. |
+| `onLoadComplete(count, path, size, table)` | `onLoad({pageCount})`, then `getOutline()`. Private cache paths stay native. |
+| `onPageChanged(page, count)` | `onPageChanged({page})`. Keep the count from `onLoad`. |
+| `onPageSingleTap(page, x, y)` | `onTap({page, x, y})` in PDF points. |
+| `onPressLink(uri)` | `onPressLink({uri, page, target})`. Return false to stop navigation. |
+| `onLoadProgress(fraction)` | Compute `loaded / total` when total is positive. |
+| `onError(error)` | `onError({code, message})`. |
+
+## Development and verification
+
+The example uses React Native 0.89.1, Java 17, Android SDK 37, NDK 28.2.13676358 and an arm64 release APK signed with the local debug key. Its PDF assets come from the Flutter example. The Online and cache screens use a pinned public revision of the same repository.
+
+```sh
+(cd example && npm ci --ignore-scripts && npm run typecheck && npm run lint && npm test)
+(cd example/android && ./gradlew --max-workers=4 :react-native-pdfview:testDebugUnitTest \
+  :react-native-pdfview:lintRelease :app:lintRelease :app:assembleRelease :app:assembleReleaseAndroidTest)
+bash tests/apk.sh
+bash tests/abi.sh
+bash tests/swift.sh
+bash tests/framework.sh
+(cd example/ios && pod install && xcodebuild -workspace PdfExample.xcworkspace \
+  -scheme PdfExample -configuration Release -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath build/derived -jobs 4 ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build)
+```
+
+The host checks need macOS, Xcode and Python 3. The Swift suite starts a loopback HTTP fixture. With the release app installed on a dedicated simulator, run `ruby /absolute/path/to/tests/ui.rb` from a scratch directory with the CocoaPods xcodeproj gem available. Then run `xcodebuild -project Check.xcodeproj -scheme Check -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -jobs 4 test`. The UI tests save screenshots, open a browser, copy sample text and run 300 source replacement cycles.
+
+For the existing Android gesture test, connect one unlocked arm64 Android 8+ device with internet access and run the following from this package.
 
 ```sh
 out=example/android/app/build/outputs/apk
@@ -77,29 +135,6 @@ adb install -r "$out/release/app-release.apk"
 adb install -r -t "$out/androidTest/release/app-release-androidTest.apk"
 adb shell am instrument -w dev.fpvtest.rnpdf.test/.ReaderInstrumentation
 adb logcat -d -s FPVRN:I '*:S'
-for shot in 3x pinch flings; do
-  adb pull "/sdcard/Android/data/dev.fpvtest.rnpdf/files/fpvrn-$shot.png" .
-done
 ```
 
-Expect `FPVRN PASS`. The test checks taps, gaps, page buttons, zoom, 14 flings each way, rapid tab changes and Online. It logs total frame durations, the share over 16.7 ms, p50/p90/p99 and dropped metric reports. Each zoom trace records the scale at each window draw and the time from release or the final animation frame to the first draw with all visible tiles ready. The two PSS samples bracket the flings. They include the app and instrumentation in the same process.
-
-Both readers reuse earlier sharp tiles above the fitted preview while zoom changes. They request a fresh scale after a 120 ms pause, a factor of 1.5 in either direction, or the end of motion. The 512 px detail tiles and previews share a 48 MiB image cache per reader. Two in-flight renders can each use up to 8 MiB of additional pixels.
-
-## iOS
-
-The Swift engine, tiling and scheduling tests can run on macOS with the standalone Command Line Tools via `bash tests/swift.sh`. An optional first argument supplies a URL to the six-page outline fixture.
-
-The following simulator build needs a licensed Xcode, an installed simulator runtime, and CocoaPods. Pod installation prepares an XCFramework with a device arm64 slice and a universal simulator framework. Run `bash tests/framework.sh` to check the bundles.
-
-```sh
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-export CP_HOME_DIR="$tools/cocoapods" CP_CACHE_DIR="$tools/pod-cache" COCOAPODS_DISABLE_STATS=true
-cd example/ios
-pod install
-xcodebuild -workspace PdfExample.xcworkspace -scheme PdfExample -configuration Release \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$tools/derived-data" \
-  -jobs 4 ARCHS=arm64 CODE_SIGNING_ALLOWED=NO EXTRA_PACKAGER_ARGS='--max-workers 4' build
-```
-
-The release app is under `$tools/derived-data/Build/Products/Release-iphonesimulator/PdfExample.app`. Its bundle identifier is `dev.fpvtest.rnpdf`. The simulator run covered all three documents, coordinate and gap taps, text extraction, navigation, pinch, double tap, zoom buttons and scrolling.
+The runner exercises Text, Guide and Online. It checks taps, zoom, flings and rapid switching and logs frame durations, zoom samples, sharpness latency and PSS. The other demos are under More. A reader retains up to 48 MiB of tile pixels and can have two tile renders in flight. Engine, image export, JavaScript and GPU allocations are additional.
