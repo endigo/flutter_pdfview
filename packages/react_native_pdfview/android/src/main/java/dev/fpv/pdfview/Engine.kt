@@ -30,7 +30,7 @@ internal fun checked(value: Int): Int {
         -3 -> PdfFailure("passwordIncorrect", "Incorrect password")
         -4 -> PdfFailure("unsupportedEncryption", "Unsupported encryption")
         -5 -> PdfFailure("argument", "Invalid page or argument")
-        -6 -> PdfFailure("tooLarge", "PDF exceeds 1 GiB")
+        -6 -> PdfFailure("tooLarge", "PDF exceeds the engine size limit")
         -7 -> PdfFailure("file", "Cannot read the file snapshot")
         else -> PdfFailure("internal", "PDF engine failure")
     }

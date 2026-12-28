@@ -9,6 +9,13 @@
       android:theme="@style/AppTheme"
       android:usesCleartextTraffic="true"
       android:supportsRtl="true">
+      <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="dev.fpvtest.rnpdf.documents"
+        android:exported="false"
+        android:grantUriPermissions="true">
+        <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/documents" />
+      </provider>
       <activity
         android:name=".MainActivity"
         android:label="Paper Trail"

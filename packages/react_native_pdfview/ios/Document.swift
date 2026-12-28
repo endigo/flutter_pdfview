@@ -47,11 +47,11 @@ final class PdfSource {
     let name: String
     private let snapshot: Task<Handle, Error>
 
-    init(_ name: String) {
+    init(_ name: String, progress: @escaping DownloadProgress = { _, _, _ in }) {
         self.name = name
         snapshot = Task.detached(priority: .userInitiated) {
             guard fpv_abi_version() == 5 else { throw PdfFailure("internal", "Unexpected engine ABI") }
-            return try await Self.read(name)
+            return try await Self.read(name, progress: progress)
         }
     }
 
@@ -70,7 +70,24 @@ final class PdfSource {
         return try Document(handle: result)
     }
 
-    private static func read(_ source: String) async throws -> Handle {
+    private static func read(_ source: String, progress: @escaping DownloadProgress) async throws -> Handle {
+        try Task.checkCancellation()
+        if source.hasPrefix("{") {
+            let request = try JSONDecoder().decode(NetworkSource.self, from: Data(source.utf8))
+            return try await downloadPDF(request, identity: source, progress: progress, open: local)
+        }
+        let prefix = "data:application/pdf;base64,"
+        if source.hasPrefix(prefix) {
+            guard let data = Data(base64Encoded: String(source.dropFirst(prefix.count))) else {
+                throw PdfFailure("argument", "Invalid base64 data")
+            }
+            try Task.checkCancellation()
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: file) }
+            try data.write(to: file)
+            try Task.checkCancellation()
+            return try local(file, temporary: true)
+        }
         guard let url = URL(string: source), let scheme = url.scheme?.lowercased() else {
             return try local(URL(fileURLWithPath: source))
         }
@@ -81,25 +98,16 @@ final class PdfSource {
             }
             return try local(url)
         case "asset":
-            guard let file = Bundle.main.url(forResource: url.lastPathComponent, withExtension: nil) else {
+            let directory = String(url.deletingLastPathComponent().path.dropFirst())
+            guard !url.pathComponents.contains(".."),
+                  let file = Bundle.main.url(forResource: url.lastPathComponent, withExtension: nil,
+                                              subdirectory: directory.isEmpty ? nil : directory) else {
                 throw PdfFailure("file", "Missing bundled PDF")
             }
             return try local(file)
         case "http", "https":
-            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-            let file: URL
-            let response: URLResponse
-            do {
-                (file, response) = try await URLSession.shared.download(for: request)
-            } catch {
-                throw PdfFailure("network", "Could not download PDF")
-            }
-            defer { try? FileManager.default.removeItem(at: file) }
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                throw PdfFailure("network", "Unsuccessful HTTP response")
-            }
-            try Task.checkCancellation()
-            return try local(file, temporary: true)
+            return try await downloadPDF(NetworkSource(uri: source, headers: [:], cache: false),
+                                         identity: source, progress: progress, open: local)
         default:
             throw PdfFailure("argument", "Unsupported source")
         }
@@ -152,12 +160,12 @@ final class Document {
 
 @objc(FPVTextReader)
 public final class TextReader: NSObject {
-    @objc(read:page:completion:)
-    public static func read(_ name: String, page: Int32,
+    @objc(read:page:password:completion:)
+    public static func read(_ name: String, page: Int32, password: String?,
                             completion: @escaping (String?, String?, String?) -> Void) {
         Task.detached(priority: .userInitiated) {
             do {
-                let document = try await PdfSource(name).open(password: nil)
+                let document = try await PdfSource(name).open(password: password)
                 completion(try document.text(page), nil, nil)
             } catch {
                 let failure = PdfFailure.from(error)

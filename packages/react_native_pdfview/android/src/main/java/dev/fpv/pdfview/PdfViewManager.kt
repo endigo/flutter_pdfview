@@ -56,7 +56,7 @@ internal class PdfViewManager : SimpleViewManager<PdfView>(), RNEnginePdfViewMan
 
     override fun getExportedCustomDirectEventTypeConstants(): MutableMap<String, Any> {
         val events = super.getExportedCustomDirectEventTypeConstants() ?: mutableMapOf()
-        for (event in listOf("PdfLoad", "PdfPageChanged", "PdfError", "PdfTap", "PdfResult")) {
+        for (event in listOf("PdfLoad", "PdfPageChanged", "PdfError", "PdfTap", "PdfResult", "PdfProgress")) {
             events["top$event"] = mapOf("registrationName" to "on$event")
         }
         return events

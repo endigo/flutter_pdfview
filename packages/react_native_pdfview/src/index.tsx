@@ -1,6 +1,7 @@
-import React, {forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef} from 'react';
+import React, {forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Linking, type ColorValue, type ViewProps} from 'react-native';
 import NativePdfView, {Commands} from './RNEnginePdfViewNativeComponent';
+import {encodeSource, type PdfSource} from './source';
 import NativePdfText from './NativePdfText';
 import {
   failure, linkAt, Requests, validPage,
@@ -9,8 +10,17 @@ import {
 
 export type {PdfDestination, PdfError, PdfLink, PdfOutline, PdfPoint, PdfRect} from './reader';
 
+export type {PdfSource} from './source';
+export type PdfProgress = {
+  loaded: number;
+  total: number | null;
+  status: 'downloading' | 'downloaded' | 'validated' | 'offline';
+};
+
 export interface PdfViewProps extends ViewProps {
-  source: string;
+  source: PdfSource;
+  onLoadProgress?: (event: PdfProgress) => void;
+  onPasswordRequired?: (event: {incorrect: boolean}) => void;
   page?: number;
   initialPage?: number;
   horizontal?: boolean;
@@ -31,6 +41,7 @@ export interface PdfViewProps extends ViewProps {
 }
 
 export interface PdfViewRef {
+  unlock(password: string): void;
   setPage(page: number): void;
   setZoom(zoom: number): void;
   goToPoint(point: PdfPoint): void;
@@ -41,12 +52,16 @@ export interface PdfViewRef {
 
 export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
   {source, initialPage = 0, page, password, backgroundColor, style, onLoad, onPageChanged, onError,
-    onTap, onPressLink, enableDoubleTapZoom = true, ...props},
+    onTap, onLoadProgress, onPasswordRequired, onPressLink, enableDoubleTapZoom = true, ...props},
   ref,
 ) {
   const view = useRef<React.ComponentRef<typeof NativePdfView>>(null);
+  const encoded = useMemo(() => encodeSource(source), [source]);
+  const [retry, setRetry] = useState<{document: string; original?: string; password: string}>();
+  const secret = retry?.document === encoded && retry.original === password ? retry.password : password;
+  useLayoutEffect(() => setRetry(undefined), [encoded, password]);
   const requests = useRef(new Requests()).current;
-  useLayoutEffect(() => () => requests.cancel(), [requests, source, password]);
+  useLayoutEffect(() => () => requests.cancel(), [requests, encoded, secret]);
 
   const query = useCallback(<T,>(operation: string, index = 0, width = 0) => {
     return requests.read<T>(id => {
@@ -72,6 +87,10 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
   }, [onPressLink, requests]);
 
   useImperativeHandle(ref, () => ({
+    unlock(value) {
+      if (value === secret) onPasswordRequired?.({incorrect: true});
+      else setRetry({document: encoded, original: password, password: value});
+    },
     setPage(value) {
       if (view.current) Commands.setPage(view.current, value);
     },
@@ -84,7 +103,7 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
     getOutline: () => query<PdfOutline[]>('outline'),
     getPageLinks: index => query<PdfLink[]>('links', index),
     followLink,
-  }), [followLink, query]);
+  }), [followLink, query, encoded, password, secret, onPasswordRequired]);
 
   async function tap(point: PdfPoint) {
     onTap?.(point);
@@ -101,22 +120,29 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
     <NativePdfView
       {...props}
       ref={view}
-      source={source}
+      source={encoded}
       requestedPage={page ?? initialPage}
       disableDoubleTapZoom={!enableDoubleTapZoom}
-      password={password ?? ''}
-      hasPassword={password != null}
+      password={secret ?? ''}
+      hasPassword={secret != null}
       style={[{backgroundColor: '#e5e7eb'}, style, backgroundColor != null && {backgroundColor}]}
       onPdfLoad={e => onLoad?.(e.nativeEvent)}
       onPdfPageChanged={e => onPageChanged?.(e.nativeEvent)}
-      onPdfError={e => onError?.(e.nativeEvent)}
+      onPdfProgress={({nativeEvent: e}) => onLoadProgress?.({
+        loaded: e.loaded, total: e.total < 0 ? null : e.total, status: e.status as PdfProgress['status'],
+      })}
+      onPdfError={({nativeEvent: error}) => {
+        if (onPasswordRequired && (error.code === 'passwordMissing' || error.code === 'passwordIncorrect')) {
+          onPasswordRequired({incorrect: error.code === 'passwordIncorrect'});
+        } else onError?.(error);
+      }}
       onPdfResult={e => requests.receive(e.nativeEvent)}
       onPdfTap={e => void tap(e.nativeEvent)}
     />
   );
 });
 
-export function getPageText(source: string, page: number): Promise<string> {
+export function getPageText(source: PdfSource, page: number, password?: string): Promise<string> {
   if (!validPage(page)) return Promise.reject(failure('argument', 'Invalid page index'));
-  return NativePdfText.getPageText(source, page);
+  return NativePdfText.getPageText(encodeSource(source), page, password ?? '', password != null);
 }

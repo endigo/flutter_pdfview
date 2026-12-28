@@ -41,6 +41,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     private val main = Handler(Looper.getMainLooper())
     private val renderer = PageRenderer({ invalidate() }, ::report)
     private val scroller = OverScroller(context)
+    private var sourceIdentity: Any? = null
     private var input: PdfSource? = null
     private var openedWith: String? = null
     private var generation = 0
@@ -93,7 +94,17 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         if (changed || openedWith != secret) {
             if (changed) {
                 input?.close()
-                input = PdfSource(context.applicationContext, source)
+                val identity = Any()
+                sourceIdentity = identity
+                input = PdfSource(context.applicationContext, source) { loaded, total, status ->
+                    main.post {
+                        if (sourceIdentity === identity) emit("Progress") {
+                            putDouble("loaded", loaded.toDouble())
+                            putDouble("total", total.toDouble())
+                            putString("status", status)
+                        }
+                    }
+                }
                 targetZoom = 1.0
             }
             openedWith = secret
@@ -146,6 +157,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     }
 
     fun dispose() {
+        sourceIdentity = null
         clear()
         input?.close()
         input = null

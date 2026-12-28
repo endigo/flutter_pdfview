@@ -16,6 +16,8 @@ private final class TouchObserver: UIGestureRecognizer {
 
 @objc(FPVReader)
 public final class PdfReader: UIView, UIScrollViewDelegate {
+    @objc public var onProgress: ((Double, Double, String) -> Void)?
+    private var sourceID = UUID()
     @objc public var onLoad: ((Int) -> Void)?
     @objc public var onPageChanged: ((Int) -> Void)?
     @objc public var onError: ((String, String) -> Void)?
@@ -101,7 +103,14 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         if different || self.password != password {
             if different {
                 input?.cancel()
-                input = PdfSource(source)
+                let id = UUID()
+                sourceID = id
+                input = PdfSource(source) { [weak self] bytes, total, status in
+                    DispatchQueue.main.async { [weak self] in
+                        guard self?.sourceID == id else { return }
+                        self?.onProgress?(Double(bytes), Double(total), status)
+                    }
+                }
                 targetZoom = 1
             }
             self.password = password
@@ -138,6 +147,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
 
     @objc public func reset() {
         input?.cancel()
+        sourceID = UUID()
         input = nil
         password = nil
         clear()

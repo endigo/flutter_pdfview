@@ -1,0 +1,29 @@
+package dev.fpv.pdfview
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.*
+import org.junit.Test
+
+class CacheTest {
+    @Test fun validatesAndBoundsPrivateEntries() {
+        val root = Files.createTempDirectory("reader").toFile()
+        try {
+            val dir = File(root, "downloads")
+            fun entry(id: String) = DiskCache(dir, "https://example.com/file|Authorization: $id")
+            fun input() = File.createTempFile("pdf", ".tmp", root).apply { writeText("contents") }
+            entry("alice").store(input(), "version", "date")
+            assertEquals("version", entry("alice").etag)
+            assertEquals("date", entry("alice").modified)
+            assertEquals("contents", entry("alice").read { it.readText() })
+            assertNull(entry("bob").read { it.readText() })
+            assertTrue(dir.listFiles()!!.all { "alice" !in it.name && "alice" !in it.readText() })
+            entry("alice").remove()
+            assertNull(entry("alice").etag)
+            repeat(22) { entry(it.toString()).store(input(), null, null) }
+            assertEquals(16, dir.listFiles()!!.count { it.extension == "pdf" })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+}

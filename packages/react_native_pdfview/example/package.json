@@ -9,6 +9,7 @@
     "test": "node --experimental-strip-types --test ../tests/*.test.mjs"
   },
   "dependencies": {
+    "base64-js": "^1.5.1",
     "react": "19.3.0",
     "react-native": "0.89.1",
     "react-native-pdfview": "file:..",

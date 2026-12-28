@@ -13,6 +13,9 @@ class MainApplication : Application(), ReactApplication {
 
     override fun onCreate() {
         super.onCreate()
+        val sample = cacheDir.resolve("samples/demo-text.pdf")
+        sample.parentFile?.mkdirs()
+        assets.open(sample.name).use { input -> sample.outputStream().use { input.copyTo(it) } }
         loadReactNative(this)
     }
 }

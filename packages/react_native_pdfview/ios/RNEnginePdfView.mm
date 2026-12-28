@@ -38,6 +38,9 @@ static NSString *stringFromUTF8(const std::string &value) {
                 events->onPdfResult({(int)request, value.UTF8String, code.UTF8String, message.UTF8String});
             }
         };
+        _reader.onProgress = ^(double loaded, double total, NSString *status) {
+            if (auto events = [weakSelf pdfEvents]) events->onPdfProgress({loaded, total, status.UTF8String});
+        };
         _reader.onLoad = ^(NSInteger count) {
             if (auto events = [weakSelf pdfEvents]) events->onPdfLoad({(int)count});
         };
@@ -98,9 +101,9 @@ static NSString *stringFromUTF8(const std::string &value) {
     return std::make_shared<NativePdfTextSpecJSI>(params);
 }
 
-- (void)getPageText:(NSString *)source page:(double)page
+- (void)getPageText:(NSString *)source page:(double)page password:(NSString *)password hasPassword:(BOOL)hasPassword
             resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
-    [FPVTextReader read:source page:(int32_t)page
+    [FPVTextReader read:source page:(int32_t)page password:hasPassword ? password : nil
              completion:^(NSString *text, NSString *code, NSString *message) {
         if (code) reject(code, message, nil);
         else resolve(text);

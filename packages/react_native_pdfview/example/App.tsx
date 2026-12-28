@@ -1,19 +1,22 @@
-import React, {useRef, useState} from 'react';
+import {toByteArray} from 'base64-js';
+import React, {useEffect, useRef, useState} from 'react';
 import {
-  ActivityIndicator, Alert, Pressable, ScrollView, StatusBar, StyleSheet, Text, View,
+  ActivityIndicator, Alert, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
 } from 'react-native';
+import {sample} from './sample';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
-import {PdfView, getPageText, type PdfOutline, type PdfViewProps, type PdfViewRef} from 'react-native-pdfview';
+import {PdfView, getPageText, type PdfOutline, type PdfSource, type PdfViewProps, type PdfViewRef} from 'react-native-pdfview';
 
 const outlineSource = 'asset:///demo-outline.pdf';
-type Demo = {tab: string; title: string; source: string; options?: Partial<PdfViewProps>; hint?: string};
+type Demo = {tab: string; title: string; source: PdfSource; options?: Partial<PdfViewProps>; hint?: string};
 const documents: Demo[] = [
   {tab: 'Text', title: 'Searchable text', source: 'asset:///demo-text.pdf'},
   {tab: 'Guide', title: 'Reading guide', source: 'asset:///demo.pdf'},
   {
     tab: 'Online',
     title: 'Document outline',
-    source: 'https://raw.githubusercontent.com/endigo/flutter_pdfview/d9fbdfb7b566efcf27ebe71900d79df99acec905/packages/flutter_pdfview/example/assets/demo-outline.pdf',
+    source: {cache: true, headers: {Accept: 'application/pdf'},
+      uri: 'https://raw.githubusercontent.com/endigo/flutter_pdfview/d9fbdfb7b566efcf27ebe71900d79df99acec905/packages/flutter_pdfview/example/assets/demo-outline.pdf'},
   },
   {tab: 'Links', title: 'Document links', source: outlineSource, hint: 'Tap a blue link. Web links ask permission.'},
   {tab: 'Outline', title: 'Table of contents', source: outlineSource},
@@ -25,6 +28,14 @@ const documents: Demo[] = [
   {tab: 'Fit', title: 'Fit and spacing', source: outlineSource, options: {initialPage: 3}},
   {tab: 'Zoom', title: 'Zoom limits', source: 'asset:///demo.pdf',
     options: {minZoom: 0.75, maxZoom: 2}, hint: 'Pinch or double tap. Zoom range 0.75–2×.'},
+  {tab: 'Password', title: 'Password retry', source: {asset: 'demo-protected.pdf'}},
+  {tab: 'Bytes', title: 'PDF from bytes', source: {bytes: toByteArray(sample)}},
+  {tab: 'Base64', title: 'PDF from base64', source: {base64: sample}},
+  {tab: 'Asset', title: 'Bundled asset', source: {asset: 'demo-outline.pdf'}},
+  ...(Platform.OS === 'android' ? [{tab: 'Content', title: 'Content URI', source: 'content://dev.fpvtest.rnpdf.documents/samples/demo-text.pdf'}] : []),
+  {tab: 'Cache', title: 'Network and cache', source: {cache: true, headers: {Accept: 'application/pdf'},
+    uri: 'https://raw.githubusercontent.com/endigo/flutter_pdfview/d9fbdfb7b566efcf27ebe71900d79df99acec905/packages/flutter_pdfview/example/assets/demo.pdf'}},
+  {tab: 'Stress', title: 'Open and close', source: outlineSource},
 ];
 
 function contents(items: PdfOutline[], depth = 0): Array<{item: PdfOutline; depth: number}> {
@@ -55,6 +66,9 @@ function Reader({document}: {document: (typeof documents)[number]}) {
   const [tap, setTap] = useState('');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [locked, setLocked] = useState('');
+  const [password, setPassword] = useState('');
+  const [progress, setProgress] = useState('');
   const [outline, setOutline] = useState<PdfOutline[]>([]);
   const [fit, setFit] = useState<PdfViewProps['fitPolicy']>('width');
   const [gap, setGap] = useState(12);
@@ -63,7 +77,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
   async function showText() {
     setReading(true);
     try {
-      const text = await getPageText(document.source, page);
+      const text = await getPageText(document.source, page, password || undefined);
       Alert.alert(`Page ${page + 1}`, text.trim() || 'No text on this page.');
     } catch (err) {
       Alert.alert('Text unavailable', String(err));
@@ -91,6 +105,8 @@ function Reader({document}: {document: (typeof documents)[number]}) {
           maxZoom={6}
           backgroundColor="#d8deda"
           {...document.options}
+          onLoadProgress={e => setProgress(`${e.status} · ${e.loaded.toLocaleString()} bytes`)}
+          onPasswordRequired={e => setLocked(e.incorrect ? 'Incorrect password. Try again.' : 'Enter the document password')}
           onPressLink={link => {
             if (!link.uri) return true;
             const uri = link.uri;
@@ -100,6 +116,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
             ]));
           }}
           onLoad={e => {
+            setLocked('');
             setCount(e.pageCount);
             if (document.tab === 'Outline') void view.current?.getOutline().then(setOutline);
           }}
@@ -107,6 +124,19 @@ function Reader({document}: {document: (typeof documents)[number]}) {
           onTap={e => setTap(`Page ${e.page + 1}  ·  ${e.x.toFixed(1)}, ${e.y.toFixed(1)} pt`)}
           onError={e => setError(`${e.message} (${e.code})`)}
         />
+        {!!locked && (
+          <View style={s.failure}>
+            <Text style={s.title}>{locked}</Text>
+            <Text style={s.hint}>The sample password is hunter2</Text>
+            <TextInput style={s.field} testID="password" secureTextEntry placeholder="Password"
+              value={password} onChangeText={setPassword} onSubmitEditing={() => view.current?.unlock(password)} />
+            <View style={s.actions}>
+              <Button label="Try wrong" press={() => {setPassword('wrong'); view.current?.unlock('wrong');}} />
+              <Button label="Use sample" press={() => {setPassword('hunter2'); view.current?.unlock('hunter2');}} />
+              <Button label="Unlock" press={() => view.current?.unlock(password)} />
+            </View>
+          </View>
+        )}
         {!!outline.length && (
           <ScrollView style={s.menu}>
             {contents(outline).map(({item, depth}, index) => (
@@ -119,7 +149,7 @@ function Reader({document}: {document: (typeof documents)[number]}) {
             ))}
           </ScrollView>
         )}
-        {!count && !error && <ActivityIndicator style={StyleSheet.absoluteFill} color="#156552" />}
+        {!count && !error && !locked && <ActivityIndicator style={StyleSheet.absoluteFill} color="#156552" />}
         {!!error && (
           <View style={s.failure}>
             <Text testID="error" style={s.message}>{error}</Text>
@@ -132,8 +162,11 @@ function Reader({document}: {document: (typeof documents)[number]}) {
         )}
       </View>
       <Text testID="hint" style={s.hint} numberOfLines={1}>
-        {tap || document.hint || 'Tap for coordinates  ·  Double tap to zoom'}
+        {tap || progress || document.hint || 'Tap for coordinates  ·  Double tap to zoom'}
       </Text>
+      {document.tab === 'Cache' && (
+        <Button label="Check server" press={() => {setError(''); setCount(0); setProgress('Checking…'); setAttempt(attempt + 1);}} />
+      )}
       {document.tab === 'Fit' && (
         <View style={s.actions}>
           {(['width', 'height', 'page'] as const).map(mode =>
@@ -151,6 +184,32 @@ function Reader({document}: {document: (typeof documents)[number]}) {
         ) : <Button label={reading ? '…' : 'Text'} disabled={!count || reading} press={showText} />}
       </View>
     </>
+  );
+}
+
+function Stress() {
+  const [step, setStep] = useState(0);
+  const loaded = useRef(0);
+  const errors = useRef(0);
+  useEffect(() => {
+    const timer = setInterval(() => setStep(value => {
+      if (value === 899) clearInterval(timer);
+      return value + 1;
+    }), 65);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <View style={s.fill}>
+      <View style={s.heading}>
+        <Text style={s.title}>Open, replace, close</Text>
+        <Text testID="cycles" style={s.count}>{Math.floor(step / 3)} / 300</Text>
+      </View>
+      {step < 900 && step % 3 < 2 ? (
+        <PdfView style={s.fill} source={step % 3 === 0 ? outlineSource : 'asset:///demo.pdf'}
+          onLoad={() => loaded.current++} onError={() => errors.current++} />
+      ) : <View style={s.fill} />}
+      <Text testID="stress-result" style={s.hint}>{loaded.current} loads · {errors.current} errors</Text>
+    </View>
   );
 }
 
@@ -183,13 +242,15 @@ export default function App() {
               </Pressable>
             ))}
           </ScrollView>
-        ) : <Reader key={selected} document={documents[selected]} />}
+        ) : documents[selected].tab === 'Stress' ? <Stress /> : <Reader key={selected} document={documents[selected]} />}
       </SafeAreaView>
     </SafeAreaProvider>
   );
 }
 
 const s = StyleSheet.create({
+  field: {fontSize: 17, color: '#182e25', borderWidth: 1, borderColor: '#bdd0c5',
+    borderRadius: 8, padding: 12, width: '85%', marginTop: 20},
   list: {padding: 20},
   menuTitle: {fontWeight: '700', fontSize: 24, marginBottom: 8, color: '#182e25'},
   menu: {...StyleSheet.absoluteFill, backgroundColor: '#f7f8f5', paddingHorizontal: 18},

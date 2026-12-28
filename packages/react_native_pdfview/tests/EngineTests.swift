@@ -5,8 +5,14 @@ import Foundation
 struct EngineTests {
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--network" {
+            return try await testNetwork(CommandLine.arguments[2])
+        }
         let folder = URL(fileURLWithPath: "../flutter_pdfview/example/assets", isDirectory: true)
         let url = folder.appendingPathComponent("demo-text.pdf")
+        let data = try Data(contentsOf: url).base64EncodedString()
+        let bytes = try await PdfSource("data:application/pdf;base64," + data).open(password: nil)
+        precondition(bytes.pages.count == 3)
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("PDF \(UUID().uuidString).pdf")
         try FileManager.default.copyItem(at: url, to: copy)
         let source = PdfSource(copy.absoluteString)
@@ -82,4 +88,50 @@ struct EngineTests {
         }
         print("Swift host checks passed")
     }
+}
+
+private final class ProgressLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values = [String]()
+
+    func append(_ status: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        values.append(status)
+    }
+
+    var last: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values.last
+    }
+}
+
+func testNetwork(_ url: String) async throws {
+    func network(_ path: String, log: ProgressLog) -> PdfSource {
+        let json = #"{"uri":"\#(url)/\#(path)","headers":{"X-PDF-Test":"reader"},"cache":true}"#
+        return PdfSource(json) { _, _, status in log.append(status) }
+    }
+    for (path, status) in [("normal", "validated"), ("offline", "offline"), ("private", "downloaded")] {
+        for expected in ["downloaded", status] {
+            let log = ProgressLog()
+            let doc = try await network(path, log: log).open(password: nil)
+            precondition(doc.pages.count == 3 && log.last == expected, "\(path) \(log.last ?? "nil")")
+        }
+    }
+    _ = try await network("reject", log: ProgressLog()).open(password: nil)
+    do {
+        _ = try await network("reject", log: ProgressLog()).open(password: nil)
+        fatalError("HTTP errors must not serve old documents")
+    } catch let failure as PdfFailure {
+        precondition(failure.code == "network")
+    }
+    let slow = network("slow", log: ProgressLog())
+    try await Task.sleep(nanoseconds: 100_000_000)
+    slow.cancel()
+    do {
+        _ = try await slow.open(password: nil)
+        fatalError("Cancelled request opened")
+    } catch is CancellationError {}
+    print("Header, revalidation, offline, no-store, HTTP error and cancellation checks passed")
 }

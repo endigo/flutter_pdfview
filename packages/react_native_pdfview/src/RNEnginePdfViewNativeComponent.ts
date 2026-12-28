@@ -29,6 +29,11 @@ export interface NativeProps extends ViewProps {
   maxZoom?: CodegenTypes.WithDefault<CodegenTypes.Float, 4>;
   password?: string;
   hasPassword?: boolean;
+  onPdfProgress?: CodegenTypes.DirectEventHandler<Readonly<{
+    loaded: CodegenTypes.Double;
+    total: CodegenTypes.Double;
+    status: string;
+  }>>;
   onPdfLoad?: CodegenTypes.DirectEventHandler<Loaded>;
   onPdfPageChanged?: CodegenTypes.DirectEventHandler<Changed>;
   onPdfError?: CodegenTypes.DirectEventHandler<Failure>;

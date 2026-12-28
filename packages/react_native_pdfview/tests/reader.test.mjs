@@ -23,3 +23,23 @@ test('queries can finish in any order, including after a document change', async
   assert.ok(validPage(0));
   for (const page of [-1, 2.3, Infinity, 2 ** 31]) assert.ok(!validPage(page));
 });
+
+import {encodeSource} from '../src/source.ts';
+
+test('byte and base64 sources are equivalent, including padding and chunk boundaries', () => {
+  for (const n of [0, 1, 2, 3, 4, 70001]) {
+    const bytes = Uint8Array.from({length: n}, (_, i) => i * 127);
+    const base64 = Buffer.from(bytes).toString('base64');
+    assert.equal(encodeSource(bytes), encodeSource({base64}));
+    assert.equal(encodeSource({bytes}), 'data:application/pdf;base64,' + base64);
+  }
+  assert.equal(encodeSource({asset: 'book/a b.pdf'}), 'asset:///book/a%20b.pdf');
+});
+
+test('headers are canonical for cache keys and credentials partition the cache', () => {
+  const uri = 'https://example.com/doc';
+  const a = encodeSource({uri, cache: true, headers: {Z: 'z', Authorization: 'a'}});
+  assert.equal(a, encodeSource({uri, headers: {authorization: 'a', z: 'z'}, cache: true}));
+  assert.notEqual(a, encodeSource({uri, cache: true, headers: {Z: 'z', Authorization: 'b'}}));
+  assert.equal(encodeSource({uri: 'content://files/1'}), 'content://files/1');
+});
