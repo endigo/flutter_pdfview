@@ -10,7 +10,7 @@ use std::sync::Arc;
 use vello_cpu::peniko::{Compose, Fill, ImageQuality, ImageSampler, Mix};
 use vello_cpu::{Image, ImageSource, Mask, PixelMetadata, Pixmap, peniko};
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(target_arch = "aarch64", target_arch = "wasm32"))]
 mod bands;
 
 impl Renderer<'_> {
@@ -105,7 +105,7 @@ impl Renderer<'_> {
                 );
             }
             hayro_interpret::Image::Raster(r) => {
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(any(target_arch = "aarch64", target_arch = "wasm32"))]
                 if !self.global.settings.force_image_interpolation && !self.in_type3_glyph {
                     let size = (r.width(), r.height());
                     let target = self.resize_target(size);

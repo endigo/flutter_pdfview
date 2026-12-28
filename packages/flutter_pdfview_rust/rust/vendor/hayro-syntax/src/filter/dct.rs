@@ -170,7 +170,11 @@ fn find_sof_marker(data: &[u8]) -> Option<usize> {
     None
 }
 
-#[cfg(any(target_vendor = "apple", target_arch = "aarch64"))]
+#[cfg(any(
+    target_vendor = "apple",
+    target_arch = "aarch64",
+    target_arch = "wasm32"
+))]
 fn rgb_decoder(
     data: &[u8],
     width: u16,
@@ -182,7 +186,10 @@ fn rgb_decoder(
         decoder.input_colorspace()?,
         ColorSpace::YCbCr | ColorSpace::RGB
     ) || decoder.dimensions()? != (width.into(), height.into())
-        || decoder.output_buffer_size()? != usize::from(width) * usize::from(height) * 3
+        || decoder.output_buffer_size()?
+            != usize::from(width)
+                .checked_mul(usize::from(height))?
+                .checked_mul(3)?
     {
         return None;
     }
@@ -202,19 +209,21 @@ impl crate::object::Stream<'_> {
 
     /// Decode full-size RGB imagery straight into the renderer's opaque pixels.
     #[doc(hidden)]
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "wasm32"))]
     pub fn decode_opaque_rgba(&self, width: u16, height: u16) -> Option<Vec<u8>> {
         let bytes = self.raw_data();
         let mut decoder = rgb_decoder(&bytes, width, height)?;
         decoder.set_options(DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA));
         let rgba = decoder.decode().ok()?;
-        let len = usize::from(width) * usize::from(height) * 4;
+        let len = usize::from(width)
+            .checked_mul(usize::from(height))?
+            .checked_mul(4)?;
         (rgba.len() == len && decoder.decoded_output_bytes()? == len).then_some(rgba)
     }
 
     /// Supply consecutive RGB rows of a sequential JPEG.
     #[doc(hidden)]
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "wasm32"))]
     pub fn with_rgb_rows<T>(
         &self,
         width: u16,

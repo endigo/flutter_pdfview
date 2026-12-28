@@ -25,7 +25,7 @@ Pass owned channel buffers to the resizer. Once a smaller plane is ready
 its full-size source can be freed before expanding the result to RGBA.
 This preserves the Hermite filter and the order of premultiplication.
 
-On ARM64, large opaque DeviceRGB JPEGs with a near-uniform reduction can
+On ARM64 and WebAssembly, large opaque DeviceRGB JPEGs with a near-uniform reduction can
 feed the vertical Hermite filter in strips. Keep the same Q15 rounding and
 horizontal pic-scale pass. Retain the original sampling coordinates for
 tiles and compare the result against the full-image path when updating

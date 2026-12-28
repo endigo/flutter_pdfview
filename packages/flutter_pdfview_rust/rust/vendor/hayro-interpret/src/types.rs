@@ -140,7 +140,7 @@ pub struct RasterImage<'a>(pub(crate) ImageXObject<'a>);
 impl RasterImage<'_> {
     /// True for an opaque device RGB JPEG that needs no sample transformations.
     #[doc(hidden)]
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "wasm32"))]
     pub fn plain_rgb_jpeg(&self) -> bool {
         let dict = self.stream().dict();
         self.0.can_replay()
