@@ -1,5 +1,5 @@
 import React, {forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {Linking, type ColorValue, type ViewProps} from 'react-native';
+import {Linking, useColorScheme, type ColorValue, type ViewProps} from 'react-native';
 import NativePdfView, {Commands} from './RNEnginePdfViewNativeComponent';
 import {useText, type TextMethods, type TextProps} from './useText';
 import type {PdfTextPage} from './text';
@@ -20,12 +20,17 @@ export type PdfProgress = {
   status: 'downloading' | 'downloaded' | 'validated' | 'offline';
 };
 
+export type PdfImage = {uri: string; width: number; height: number};
+export type PdfRenderOptions = {width?: number; dark?: boolean};
+
 export interface PdfViewProps extends ViewProps, TextProps {
   source: PdfSource;
   onLoadProgress?: (event: PdfProgress) => void;
   onPasswordRequired?: (event: {incorrect: boolean}) => void;
   page?: number;
   initialPage?: number;
+  nightMode?: boolean;
+  colorMode?: 'light' | 'dark' | 'system';
   horizontal?: boolean;
   enablePaging?: boolean;
   rtl?: boolean;
@@ -44,6 +49,7 @@ export interface PdfViewProps extends ViewProps, TextProps {
 }
 
 export interface PdfViewRef extends TextMethods {
+  renderPage(page: number, options?: PdfRenderOptions): Promise<PdfImage>;
   unlock(password: string): void;
   setPage(page: number): void;
   setZoom(zoom: number): void;
@@ -54,11 +60,13 @@ export interface PdfViewRef extends TextMethods {
 }
 
 export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
-  {source, initialPage = 0, page, password, backgroundColor, style, onLoad, onPageChanged, onError,
+  {source, colorMode, nightMode, initialPage = 0, page, password, backgroundColor, style, onLoad, onPageChanged, onError,
     enableSelection = true, enableCopy = true, onTextSelectionChanged, onSearchResultChanged,
     onTap, onLoadProgress, onPasswordRequired, onPressLink, enableDoubleTapZoom = true, ...props},
   ref,
 ) {
+  const system = useColorScheme();
+  const dark = colorMode === 'system' ? system === 'dark' : colorMode ? colorMode === 'dark' : !!nightMode;
   const view = useRef<React.ComponentRef<typeof NativePdfView>>(null);
   const encoded = useMemo(() => encodeSource(source), [source]);
   const [retry, setRetry] = useState<{document: string; original?: string; password: string}>();
@@ -103,6 +111,11 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
 
   useImperativeHandle(ref, () => ({
     ...text.methods,
+    renderPage: (index, options = {}) => {
+      const width = options.width ?? 240;
+      if (!validWidth(width)) return Promise.reject(failure('argument', 'Invalid image width'));
+      return query<PdfImage>((options.dark ?? dark) ? 'darkImage' : 'image', index, width);
+    },
     unlock(value) {
       if (value === secret) onPasswordRequired?.({incorrect: true});
       else setRetry({document: encoded, original: password, password: value});
@@ -119,7 +132,7 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
     getOutline: () => query<PdfOutline[]>('outline'),
     getPageLinks: index => query<PdfLink[]>('links', index),
     followLink,
-  }), [text.methods, followLink, query, encoded, password, secret, onPasswordRequired]);
+  }), [dark, text.methods, followLink, query, encoded, password, secret, onPasswordRequired]);
 
   async function tap(point: PdfPoint) {
     text.methods.clearSelection();
@@ -138,6 +151,7 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
       {...props}
       ref={view}
       source={encoded}
+      dark={dark}
       disableSelection={!enableSelection}
       highlights={text.highlights}
       activeMatch={text.current}
@@ -147,7 +161,7 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
       disableDoubleTapZoom={!enableDoubleTapZoom}
       password={secret ?? ''}
       hasPassword={secret != null}
-      style={[{backgroundColor: '#e5e7eb'}, style, backgroundColor != null && {backgroundColor}]}
+      style={[{backgroundColor: dark ? '#23262b' : '#e5e7eb'}, style, backgroundColor != null && {backgroundColor}]}
       onPdfLoad={e => {text.count.current = e.nativeEvent.pageCount; onLoad?.(e.nativeEvent);}}
       onPdfPageChanged={e => onPageChanged?.(e.nativeEvent)}
       onPdfProgress={({nativeEvent: e}) => onLoadProgress?.({
@@ -164,7 +178,25 @@ export const PdfView = forwardRef<PdfViewRef, PdfViewProps>(function PdfView(
   );
 });
 
-export function getPageText(source: PdfSource, page: number, password?: string): Promise<string> {
+function validWidth(width: number) {
+  return Number.isInteger(width) && width > 0 && width <= 2048;
+}
+
+async function read(source: PdfSource, page: number, password: string | undefined, operation: string, width = 0) {
   if (!validPage(page)) return Promise.reject(failure('argument', 'Invalid page index'));
-  return NativePdfText.getPageText(encodeSource(source), page, password ?? '', password != null);
+  return NativePdfText.read(encodeSource(source), page, password ?? '', password != null, operation, width);
+}
+
+export function getPageText(source: PdfSource, page: number, password?: string): Promise<string> {
+  return read(source, page, password, 'plain');
+}
+
+export async function getPageTextWithPositions(source: PdfSource, page: number, password?: string): Promise<PdfTextPage> {
+  return JSON.parse(await read(source, page, password, 'text'));
+}
+
+export async function renderPage(source: PdfSource, page: number,
+  {width = 240, dark = false, password}: PdfRenderOptions & {password?: string} = {}): Promise<PdfImage> {
+  if (!validWidth(width)) throw failure('argument', 'Invalid image width');
+  return JSON.parse(await read(source, page, password, dark ? 'darkImage' : 'image', width));
 }

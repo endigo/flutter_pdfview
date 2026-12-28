@@ -78,6 +78,7 @@ static NSString *stringFromUTF8(const std::string &value) {
                    rtl:pdf.rtl
                    fit:stringFromUTF8(pdf.fitPolicy)
              doubleTap:!pdf.disableDoubleTapZoom];
+    [_reader setDark:pdf.dark];
     [_reader setHighlights:highlights active:pdf.activeMatch handles:handles enabled:!pdf.disableSelection];
 }
 
@@ -110,9 +111,11 @@ static NSString *stringFromUTF8(const std::string &value) {
     return std::make_shared<NativePdfTextSpecJSI>(params);
 }
 
-- (void)getPageText:(NSString *)source page:(double)page password:(NSString *)password hasPassword:(BOOL)hasPassword
+- (void)read:(NSString *)source page:(double)page password:(NSString *)password hasPassword:(BOOL)hasPassword
+          operation:(NSString *)operation width:(double)width
             resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
     [FPVTextReader read:source page:(int32_t)page password:hasPassword ? password : nil
+              operation:operation width:(NSInteger)width
              completion:^(NSString *text, NSString *code, NSString *message) {
         if (code) reject(code, message, nil);
         else resolve(text);

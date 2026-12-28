@@ -1,7 +1,8 @@
 import {TurboModuleRegistry, type TurboModule} from 'react-native';
 
 export interface Spec extends TurboModule {
-  getPageText(source: string, page: number, password: string, hasPassword: boolean): Promise<string>;
+  read(source: string, page: number, password: string, hasPassword: boolean,
+       operation: string, width: number): Promise<string>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('NativePdfText');

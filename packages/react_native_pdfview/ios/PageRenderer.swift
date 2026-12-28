@@ -1,8 +1,30 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 
 extension Document {
-    func image(_ tile: Tile, order: UInt32) throws -> CGImage {
+    func thumbnail(page: Int, width: Int, dark: Bool) throws -> String {
+        guard pages.indices.contains(page), (1...2048).contains(width) else {
+            throw PdfFailure("argument", "Invalid page or image width")
+        }
+        let scale = CGFloat(width) / pages[page].width
+        let height = ceil(pages[page].height * scale)
+        guard (1...4096).contains(height), height * CGFloat(width) <= 4 * 1024 * 1024 else {
+            throw PdfFailure("argument", "Invalid image dimensions")
+        }
+        let tile = Tile(page: page, scale: scale, x: 0, y: 0, width: width, height: Int(height), preview: true)
+        let image = try image(tile, order: 0, dark: dark)
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
+            throw PdfFailure("memory", "Could not allocate image")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw PdfFailure("internal", "Could not encode PNG") }
+        let uri = "data:image/png;base64," + data.base64EncodedString()
+        return #"{"width":\#(width),"height":\#(Int(height)),"uri":"\#(uri)"}"#
+    }
+
+    func image(_ tile: Tile, order: UInt32, dark: Bool = false) throws -> CGImage {
         let allocationError = PdfFailure("memory", "Could not allocate a PDF tile")
         guard let bytes = malloc(tile.bytes) else { throw allocationError }
         guard let provider = CGDataProvider(dataInfo: nil, data: bytes, size: tile.bytes,
@@ -10,7 +32,7 @@ extension Document {
             free(bytes)
             throw allocationError
         }
-        try draw(tile, order: order, into: bytes.assumingMemoryBound(to: UInt8.self))
+        try draw(tile, order: order, dark: dark, into: bytes.assumingMemoryBound(to: UInt8.self))
         let alpha = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
         guard let image = CGImage(width: tile.width, height: tile.height, bitsPerComponent: 8,
                                   bitsPerPixel: 32, bytesPerRow: tile.width * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -41,6 +63,9 @@ final class PageRenderer {
     private(set) var bytes = 0
     private var clock: UInt64 = 0
     private var order: UInt32 = 0
+    var dark = false {
+        didSet { if dark != oldValue { reset(document) } }
+    }
 
     func reset(_ document: Document?) {
         update([])
@@ -83,10 +108,11 @@ final class PageRenderer {
             if cache[tile] != nil || jobs[tile] != nil || failed.contains(tile) { continue }
             order &+= 1
             let sequence = order
+            let night = dark
             jobs[tile] = Task.detached(priority: .userInitiated) { [weak self] in
                 let result = Result {
                     try Task.checkCancellation()
-                    return try document.image(tile, order: sequence)
+                    return try document.image(tile, order: sequence, dark: night)
                 }
                 await self?.finish(tile, result)
             }

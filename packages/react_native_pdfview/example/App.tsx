@@ -1,11 +1,11 @@
 import {toByteArray} from 'base64-js';
 import React, {useEffect, useRef, useState} from 'react';
 import {
-  ActivityIndicator, Alert, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import {sample} from './sample';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
-import {PdfView, getPageText, type PdfOutline, type PdfSource, type PdfViewProps, type PdfViewRef} from 'react-native-pdfview';
+import {PdfView, getPageText, renderPage, type PdfImage, type PdfOutline, type PdfSource, type PdfViewProps, type PdfViewRef} from 'react-native-pdfview';
 
 const outlineSource = 'asset:///demo-outline.pdf';
 type Demo = {tab: string; title: string; source: PdfSource; options?: Partial<PdfViewProps>; hint?: string};
@@ -38,6 +38,8 @@ const documents: Demo[] = [
   {tab: 'Search', title: 'Find in document', source: {asset: 'demo-text.pdf'}},
   {tab: 'Selection', title: 'Select and copy', source: {asset: 'demo-text.pdf'}, hint: 'Hold a word, drag a handle, then tap Copy.'},
   {tab: 'Positions', title: 'Text positions', source: {asset: 'demo-text.pdf'}},
+  {tab: 'Images', title: 'Page thumbnails', source: outlineSource},
+  {tab: 'Dark', title: 'Dark mode', source: 'asset:///demo-rtl.pdf'},
   {tab: 'Stress', title: 'Open and close', source: outlineSource},
 ];
 
@@ -75,10 +77,24 @@ function Reader({document}: {document: (typeof documents)[number]}) {
   const [outline, setOutline] = useState<PdfOutline[]>([]);
   const [fit, setFit] = useState<PdfViewProps['fitPolicy']>('width');
   const [gap, setGap] = useState(12);
+  const [images, setImages] = useState<PdfImage[]>([]);
+  const [night, setNight] = useState(document.tab === 'Dark');
   const [query, setQuery] = useState('searchable');
   const [matches, setMatches] = useState('');
   const [copy, setCopy] = useState(true);
   const [reading, setReading] = useState(false);
+
+  async function thumbnails() {
+    const pdf = view.current;
+    if (!pdf) return;
+    try {
+      const pages = [await renderPage(document.source, 0, {width: 280})];
+      for (let i = 1; i < 6; i++) pages.push(await pdf.renderPage(i, {width: 280}));
+      setImages(pages);
+    } catch (err) {
+      if (view.current === pdf) setError(String(err));
+    }
+  }
 
   async function showText() {
     setReading(true);
@@ -126,7 +142,8 @@ function Reader({document}: {document: (typeof documents)[number]}) {
           spacing={gap}
           minZoom={1}
           maxZoom={6}
-          backgroundColor="#d8deda"
+          nightMode={night}
+          backgroundColor={night ? '#272d38' : '#d8deda'}
           {...document.options}
           enableCopy={copy}
           onTextSelectionChanged={selection => setTap(selection?.text ?? '')}
@@ -144,12 +161,24 @@ function Reader({document}: {document: (typeof documents)[number]}) {
           onLoad={e => {
             setLocked('');
             setCount(e.pageCount);
+            if (document.tab === 'Images') void thumbnails();
             if (document.tab === 'Outline') void view.current?.getOutline().then(setOutline);
           }}
           onPageChanged={e => {setPage(e.page); setTap('');}}
           onTap={e => setTap(`Page ${e.page + 1}  ·  ${e.x.toFixed(1)}, ${e.y.toFixed(1)} pt`)}
           onError={e => setError(`${e.message} (${e.code})`)}
         />
+        {!!images.length && (
+          <ScrollView style={s.menu} contentContainerStyle={s.grid}>
+            {images.map((image, index) => (
+              <Pressable key={index} testID={`thumb-${index}`} style={s.thumbnail}
+                onPress={() => {setImages([]); view.current?.setPage(index);}}>
+                <Image source={{uri: image.uri}} style={s.image} resizeMode="contain" />
+                <Text style={s.count}>Page {index + 1}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
         {!!locked && (
           <View style={s.failure}>
             <Text style={s.menuTitle}>{locked}</Text>
@@ -190,6 +219,12 @@ function Reader({document}: {document: (typeof documents)[number]}) {
       <Text testID="hint" style={s.hint} numberOfLines={1}>
         {tap || progress || document.hint || 'Tap for coordinates  ·  Double tap to zoom'}
       </Text>
+      {document.tab === 'Dark' && (
+        <Button label={night ? 'Light mode' : 'Dark mode'} press={() => setNight(!night)} />
+      )}
+      {document.tab === 'Images' && !images.length && (
+        <Button label="Thumbnails" press={thumbnails} />
+      )}
       {document.tab === 'Positions' && (
         <Button label="Show boxes" press={async () => {
           const result = await view.current?.getPageText(page);
@@ -284,6 +319,9 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  grid: {flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'center', paddingVertical: 10},
+  thumbnail: {width: '44%', alignItems: 'center', padding: 6, backgroundColor: '#e7ece7', borderRadius: 8},
+  image: {width: '100%', height: 136, marginBottom: 6},
   search: {flex: 1, minWidth: 65, marginHorizontal: 12, borderRadius: 8, backgroundColor: '#e7ece7',
     padding: 9, fontSize: 15, color: '#182e25'},
   field: {fontSize: 17, color: '#182e25', borderWidth: 1, borderColor: '#bdd0c5',

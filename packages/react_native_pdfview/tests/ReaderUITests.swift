@@ -215,6 +215,35 @@ final class ReaderUITests: XCTestCase {
         capture("NoCopy")
     }
 
+    func testImages() {
+        demo("Images")
+        XCTAssertTrue(element("thumb-4").waitForExistence(timeout: 10), app.debugDescription)
+        capture("Thumbnails")
+        element("thumb-4").tap()
+        count("5 / 6")
+        capture("ThumbnailJump")
+        demo("Dark")
+        count("1 / 5")
+        capture("Dark")
+        action("Light mode")
+        capture("Light")
+        action("Dark mode")
+        capture("DarkAgain")
+    }
+
+    func testOpenWeb() {
+        demo("Links")
+        count("1 / 6")
+        point(104, 248, width: 400).tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 6))
+        app.alerts.buttons["Open"].tap()
+        let browser = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 12))
+        _ = browser.staticTexts["Example Domain"].waitForExistence(timeout: 8)
+        capture("Browser")
+        app.activate()
+    }
+
     func testCycles() {
         demo("Stress")
         capture("Running")

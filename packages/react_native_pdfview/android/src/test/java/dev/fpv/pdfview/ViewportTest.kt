@@ -37,6 +37,14 @@ class ViewportTest {
         assertEquals(2, view.hit(450.0, 200.0)?.page)
     }
 
+    @Test fun thumbnailsRespectAspectRatioAndAllocationBounds() {
+        assertEquals(396, imageHeight(PageSize(612.0, 792.0), 306))
+        assertNull(imageHeight(pages.first(), 0))
+        assertNull(imageHeight(pages.first(), 2049))
+        assertNull(imageHeight(PageSize(10.0, 8000.0), 300))
+        assertNull(imageHeight(PageSize(512.0, 800.0), 2048))
+    }
+
     @Test fun widthsFitAndGapsAreNotTappable() {
         assertEquals(1200.0, view.frame(0).height, 0.001)
         assertEquals(1224.0, view.frame(1).top, 0.001)

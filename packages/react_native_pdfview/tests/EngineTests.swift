@@ -42,6 +42,16 @@ struct EngineTests {
         precondition(book.snapped(from: 0, proposed: 580, zoom: 1) == 420)
         precondition(book.point(CGPoint(x: 1040, y: 100), pages: doc.pages)?.0 == 0)
         precondition(book.visible(in: CGRect(x: 420, y: 0, width: 400, height: 800)) == [1])
+        let png = try doc.thumbnail(page: 0, width: 306, dark: false)
+        let inverted = try doc.thumbnail(page: 0, width: 306, dark: true)
+        precondition(png.contains("data:image/png;base64,iVBOR") && png != inverted)
+        precondition(png.contains(#""height":396"#))
+        do {
+            _ = try doc.thumbnail(page: 0, width: 99999, dark: false)
+            fatalError("Unbounded thumbnail")
+        } catch let failure as PdfFailure {
+            precondition(failure.code == "argument")
+        }
         let layout = PageLayout(pages: doc.pages, width: 306, spacing: 8)
         precondition(layout.frames[1].minY == 404)
         precondition(layout.point(CGPoint(x: 50, y: 400), pages: doc.pages) == nil)

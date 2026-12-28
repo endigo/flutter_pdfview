@@ -1,7 +1,9 @@
 package dev.fpv.pdfview
 
 import android.graphics.Bitmap
+import android.util.Base64
 import android.util.JsonReader
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -16,7 +18,7 @@ internal object Engine {
     external fun close(handle: Int)
     external fun count(doc: Int): Int
     external fun sizes(doc: Int, sizes: FloatArray): Int
-    external fun render(doc: Int, page: Int, scale: Float, x: Int, y: Int, order: Int, bitmap: Bitmap): Int
+    external fun render(doc: Int, page: Int, scale: Float, x: Int, y: Int, order: Int, dark: Boolean, bitmap: Bitmap): Int
     external fun query(doc: Int, page: Int, kind: Int, status: IntArray): ByteArray?
 }
 
@@ -50,7 +52,9 @@ internal class Document(val handle: Int, val pages: List<PageSize>) : Closeable 
         if (references.decrementAndGet() == 0) ioWorkers.execute { Engine.close(handle) }
     }
 
-    fun query(kind: String, page: Int): String {
+    fun query(kind: String, page: Int, width: Int = 0): String {
+        if (kind == "plain") return text(page)
+        if (kind == "image" || kind == "darkImage") return thumbnail(page, width, kind == "darkImage")
         val operation = when (kind) {
             "text" -> 0
             "links" -> 1
@@ -63,7 +67,26 @@ internal class Document(val handle: Int, val pages: List<PageSize>) : Closeable 
         return checkNotNull(bytes).decodeToString()
     }
 
-    fun text(page: Int): String {
+    private fun thumbnail(page: Int, width: Int, dark: Boolean): String {
+        val size = pages.getOrNull(page) ?: throw PdfFailure("argument", "Invalid page")
+        val height = imageHeight(size, width) ?: throw PdfFailure("argument", "Invalid image dimensions")
+        val bitmap = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            throw PdfFailure("memory", "Could not allocate image")
+        }
+        try {
+            checked(Engine.render(handle, page, (width / size.width).toFloat(), 0, 0, 0, dark, bitmap))
+            val output = ByteArrayOutputStream()
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) checked(-100)
+            val data = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+            return """{"width":$width,"height":$height,"uri":"data:image/png;base64,$data"}"""
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun text(page: Int): String {
         JsonReader(query("text", page).reader()).use { reader ->
             reader.beginObject()
             while (reader.hasNext()) {

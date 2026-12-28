@@ -132,7 +132,11 @@ final class Document {
         pages = (0..<count).map { CGSize(width: CGFloat(values[2 * $0]), height: CGFloat(values[2 * $0 + 1])) }
     }
 
-    func query(_ kind: String, page: Int32) throws -> String {
+    func query(_ kind: String, page: Int32, width: Int = 0) throws -> String {
+        if kind == "plain" { return try text(page) }
+        if kind == "image" || kind == "darkImage" {
+            return try thumbnail(page: Int(page), width: width, dark: kind == "darkImage")
+        }
         var bytes: UnsafeMutablePointer<UInt8>?
         var count = 0
         switch kind {
@@ -152,21 +156,22 @@ final class Document {
         return try JSONDecoder().decode(TextPage.self, from: data).text
     }
 
-    func draw(_ tile: Tile, order: UInt32, into pixels: UnsafeMutablePointer<UInt8>) throws {
+    func draw(_ tile: Tile, order: UInt32, dark: Bool, into pixels: UnsafeMutablePointer<UInt8>) throws {
         try checked(fpv_render(handle.id, Int32(tile.page), Float(tile.scale), Int32(tile.x), Int32(tile.y),
-                               Int32(tile.width), Int32(tile.height), 0, order, pixels, tile.bytes))
+                               Int32(tile.width), Int32(tile.height), dark ? FPV_RENDER_DARK : 0, order, pixels, tile.bytes))
     }
 }
 
 @objc(FPVTextReader)
 public final class TextReader: NSObject {
-    @objc(read:page:password:completion:)
+    @objc(read:page:password:operation:width:completion:)
     public static func read(_ name: String, page: Int32, password: String?,
+                            operation: String, width: Int,
                             completion: @escaping (String?, String?, String?) -> Void) {
         Task.detached(priority: .userInitiated) {
             do {
                 let document = try await PdfSource(name).open(password: password)
-                completion(try document.text(page), nil, nil)
+                completion(try document.query(operation, page: page, width: width), nil, nil)
             } catch {
                 let failure = PdfFailure.from(error)
                 completion(nil, failure.code, failure.message)

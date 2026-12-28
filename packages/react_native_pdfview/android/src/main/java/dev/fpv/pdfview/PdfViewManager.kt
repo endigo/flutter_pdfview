@@ -22,6 +22,8 @@ internal class PdfViewManager : SimpleViewManager<PdfView>(), RNEnginePdfViewMan
     override fun setDisableSelection(view: PdfView, value: Boolean) { view.selectionEnabled = !value }
     override fun copyText(view: PdfView, text: String?) = view.copyText(text.orEmpty())
 
+    @ReactProp(name = "dark")
+    override fun setDark(view: PdfView, value: Boolean) { view.dark = value }
     @ReactProp(name = "horizontal")
     override fun setHorizontal(view: PdfView, value: Boolean) { view.options = view.options.copy(horizontal = value) }
     @ReactProp(name = "enablePaging")

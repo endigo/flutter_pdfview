@@ -4,6 +4,12 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
+internal fun imageHeight(size: PageSize, width: Int): Int? {
+    if (width !in 1..2048) return null
+    val height = ceil(size.height * width / size.width).toInt()
+    return height.takeIf { it in 1..4096 && it * width <= 4 * 1024 * 1024 }
+}
+
 internal data class Tile(
     val page: Int, val scale: Double, val x: Int, val y: Int,
     val width: Int, val height: Int, val preview: Boolean,

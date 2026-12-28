@@ -6,17 +6,20 @@ import com.facebook.react.module.annotations.ReactModule
 
 @ReactModule(name = NativePdfTextSpec.NAME)
 internal class PdfTextModule(context: ReactApplicationContext) : NativePdfTextSpec(context) {
-    override fun getPageText(source: String, page: Double, password: String, hasPassword: Boolean, promise: Promise) {
+    override fun read(source: String, page: Double, password: String, hasPassword: Boolean,
+                      operation: String, width: Double, promise: Promise) {
         ioWorkers.execute {
             try {
-                val text = PdfSource(reactApplicationContext, source).use { input ->
-                    input.open(if (hasPassword) password else null).use { it.text(page.toInt()) }
+                val result = PdfSource(reactApplicationContext, source).use { input ->
+                    input.open(if (hasPassword) password else null).use { it.query(operation, page.toInt(), width.toInt()) }
                 }
-                promise.resolve(text)
+                promise.resolve(result)
             } catch (error: PdfFailure) {
                 promise.reject(error.code, error.message)
+            } catch (_: OutOfMemoryError) {
+                promise.reject("memory", "Could not allocate image")
             } catch (_: Exception) {
-                promise.reject("internal", "Could not extract text")
+                promise.reject("internal", "Could not read PDF")
             }
         }
     }

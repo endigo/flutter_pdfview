@@ -22,6 +22,7 @@ export interface NativeProps extends ViewProps {
     x: CodegenTypes.Double;
     y: CodegenTypes.Double;
   }>>;
+  dark?: boolean;
   horizontal?: boolean;
   enablePaging?: boolean;
   rtl?: boolean;

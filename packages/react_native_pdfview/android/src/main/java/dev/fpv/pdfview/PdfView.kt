@@ -34,6 +34,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     private var dragging: String? = null
     var options = LayoutOptions()
     var doubleTap = true
+    var dark = false
     private var dragPage = 0
     var source = ""
     var requestedPage = 0
@@ -94,6 +95,10 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     }
 
     fun applyProps() {
+        if (renderer.dark != dark) {
+            renderer.dark = dark
+            refresh()
+        }
         val secret = if (hasPassword) password else null
         val changed = input?.source != source
         if (changed || openedWith != secret) {
@@ -192,11 +197,14 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         val doc = renderer.document?.retain()
         ioWorkers.execute {
             val result = runCatching {
-                doc?.use { it.query(operation, page) } ?: throw PdfFailure("notReady", "No open PDF")
+                doc?.use { it.query(operation, page, width) } ?: throw PdfFailure("notReady", "No open PDF")
             }
             main.post {
                 if (generation != ticket) return@post
-                val error = result.exceptionOrNull()
+                val error = when (val cause = result.exceptionOrNull()) {
+                    is OutOfMemoryError -> PdfFailure("memory", "Could not allocate image")
+                    else -> cause
+                }
                 emit("Result") {
                     putInt("requestId", id)
                     putString("value", result.getOrDefault(""))

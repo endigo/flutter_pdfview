@@ -49,7 +49,7 @@ JNIEXPORT jint JNICALL BRIDGE(sizes)(JNIEnv *env, jobject self, jint doc, jfloat
 }
 
 JNIEXPORT jint JNICALL BRIDGE(render)(JNIEnv *env, jobject self, jint doc, jint page, jfloat scale,
-                                      jint x, jint y, jint order, jobject bitmap) {
+                                      jint x, jint y, jint order, jboolean dark, jobject bitmap) {
     AndroidBitmapInfo info;
     void *pixels;
     if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
@@ -57,7 +57,8 @@ JNIEXPORT jint JNICALL BRIDGE(render)(JNIEnv *env, jobject self, jint doc, jint 
         AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
         return FPV_ERR_INTERNAL;
     }
-    jint result = fpv_render(doc, page, scale, x, y, info.width, info.height, 0, order,
+    jint result = fpv_render(doc, page, scale, x, y, info.width, info.height,
+                             dark ? FPV_RENDER_DARK : 0, order,
                              pixels, (size_t)info.height * info.stride);
     AndroidBitmap_unlockPixels(env, bitmap);
     return result;

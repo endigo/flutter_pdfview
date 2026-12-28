@@ -153,6 +153,12 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         }
     }
 
+    @objc public func setDark(_ dark: Bool) {
+        guard renderer.dark != dark else { return }
+        renderer.dark = dark
+        refresh()
+    }
+
     @objc public func setHighlights(_ highlights: String?, active: Int, handles: String?, enabled: Bool) {
         longPress.isEnabled = enabled
         marks.update(highlights: highlights, active: active, handles: handles)
@@ -300,7 +306,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         }
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) {
-                Result { try doc.query(operation, page: Int32(page)) }
+                Result { try doc.query(operation, page: Int32(page), width: width) }
             }.value
             guard let self, renderer.document === doc else { return }
             switch result {
@@ -482,7 +488,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
             }
             context.saveGState()
             context.clip(to: rect)
-            context.setFillColor(UIColor.white.cgColor)
+            context.setFillColor((renderer.dark ? UIColor.black : UIColor.white).cgColor)
             context.fill(rect)
             let scale = rect.width / document.pages[page].width
             for tile in renderer.layers where tile.page == page {

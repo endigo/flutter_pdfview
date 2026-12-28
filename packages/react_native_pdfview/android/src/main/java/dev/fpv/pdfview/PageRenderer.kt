@@ -24,6 +24,13 @@ internal class PageRenderer(
     private val reported = mutableSetOf<Int>()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var order = 0
+    var dark = false
+        set(value) {
+            if (field != value) {
+                field = value
+                reset(document?.retain())
+            }
+        }
     private val wanted get() = cache.wanted
     val sharp get() = cache.sharp
     var document: Document? = null
@@ -59,6 +66,7 @@ internal class PageRenderer(
             val job = Job(tile)
             active[tile] = job
             val sequence = ++order
+            val night = dark
             doc.retain()
             renderWorkers.execute {
                 var bitmap: Bitmap? = null
@@ -67,7 +75,7 @@ internal class PageRenderer(
                     if (!job.cancelled) {
                         bitmap = Bitmap.createBitmap(tile.width, tile.height, Bitmap.Config.ARGB_8888)
                         checked(Engine.render(doc.handle, tile.page, tile.scale.toFloat(),
-                            tile.x, tile.y, sequence, bitmap))
+                            tile.x, tile.y, sequence, night, bitmap))
                     }
                 } catch (error: PdfFailure) {
                     failure = error
@@ -106,7 +114,7 @@ internal class PageRenderer(
                 (left + frame.width).toFloat(), (top + frame.height).toFloat())
             canvas.save()
             canvas.clipRect(bounds)
-            canvas.drawColor(Color.WHITE)
+            canvas.drawColor(if (dark) Color.BLACK else Color.WHITE)
             for (tile in cache.layers) {
                 if (tile.page != frame.page) continue
                 val bitmap = cache[tile] ?: continue
