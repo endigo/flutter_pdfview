@@ -4,3 +4,5 @@ the engine. Only library sources, runtime assets and licenses are packaged.
 
 Box decoded programs to release spare inflate capacity. FontCache exposes
 the total bytes of resolved programs for the engine's page-turn budget.
+
+Apply pr/simple-glyph-map (ed8d5c92) to resolve simple font codes on demand.
