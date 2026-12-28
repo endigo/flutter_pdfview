@@ -9,21 +9,20 @@ internal class DiskCache(private val folder: File, identity: String) {
         .joinToString("") { "%02x".format(it) }
     private val index = File(folder, "$key.properties")
     private val data = File(folder, "$key.pdf")
-    private val saved = Properties()
+    private val saved = synchronized(lock) { metadata() }
 
-    init {
-        synchronized(lock) {
-            if (data.isFile && index.isFile) {
-                runCatching { index.inputStream().use(saved::load) }.onFailure { saved.clear() }
-            }
-        }
+    private fun metadata(): Properties? {
+        if (!data.isFile || !index.isFile) return null
+        val info = Properties()
+        runCatching { index.inputStream().use(info::load) }.getOrNull() ?: return null
+        return info.takeIf { it.getProperty("length")?.toLongOrNull() == data.length() }
     }
 
-    val etag: String? get() = saved.getProperty("etag")
-    val modified: String? get() = saved.getProperty("modified")
+    val etag: String? get() = saved?.getProperty("etag")
+    val modified: String? get() = saved?.getProperty("modified")
 
     fun <T> read(open: (File) -> T): T? = synchronized(lock) {
-        if (!data.isFile || saved.isEmpty() || !index.isFile) return null
+        metadata() ?: return null
         data.setLastModified(System.currentTimeMillis())
         open(data)
     }

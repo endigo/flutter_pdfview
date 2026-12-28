@@ -6,6 +6,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CacheTest {
+    @Test fun offlineReadSeesAnEntryStoredWhileTheRequestWasPending() {
+        val root = Files.createTempDirectory("reader").toFile()
+        try {
+            val pending = DiskCache(root, "book")
+            val input = File(root, "response").apply { writeText("new") }
+            DiskCache(root, "book").store(input, "v1", null)
+            assertEquals("new", pending.read { it.readText() })
+            root.listFiles()!!.single { it.extension == "properties" }.delete()
+            assertNull(pending.read { it.readText() })
+            assertNull(DiskCache(root, "book").read { it.readText() })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun validatesAndBoundsPrivateEntries() {
         val root = Files.createTempDirectory("reader").toFile()
         try {
