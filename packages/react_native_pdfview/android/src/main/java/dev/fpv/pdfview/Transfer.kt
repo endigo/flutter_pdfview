@@ -112,10 +112,17 @@ internal class Transfer(
         }
     }
 
+    /** Also removes files that a killed app left behind. */
+    private fun staging() = File(folder(), "fpv-staging").apply {
+        mkdirs()
+        val abandoned = System.currentTimeMillis() - 3_600_000
+        listFiles()?.filter { it.lastModified() < abandoned }?.forEach(File::delete)
+    }
+
     fun copy(input: InputStream, response: Response? = null, cache: DiskCache? = null): Int = input.use {
         val total = response?.body?.contentLength() ?: -1
         if (total > maxBytes) checked(-6)
-        val file = File.createTempFile("pdf-", ".tmp", folder())
+        val file = File.createTempFile("pdf-", ".tmp", staging())
         try {
             var length = 0L
             var lastUpdate = 0L

@@ -97,7 +97,7 @@ final class PdfSource {
                 throw PdfFailure("argument", "Invalid base64 data")
             }
             try Task.checkCancellation()
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let file = try stagingFile()
             defer { try? FileManager.default.removeItem(at: file) }
             try data.write(to: file)
             try Task.checkCancellation()

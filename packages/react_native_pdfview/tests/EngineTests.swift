@@ -204,7 +204,40 @@ private func testDelayedValidation(_ url: String) async throws {
     }
 }
 
+private func testRevokedCopy(_ url: String) async throws {
+    let source = NetworkSource(uri: url + "/revoked", headers: ["X-PDF-Test": "reader"], cache: true)
+    func read(failing: Bool = false) async throws {
+        try await downloadPDF(source, identity: "revoked", progress: { _, _, _ in }) { _, _ in
+            if failing { throw PdfFailure("invalid", "Snapshot failed") }
+        }
+    }
+    try await read()
+    do {
+        try await read(failing: true)
+        fatalError("The snapshot should fail")
+    } catch let failure as PdfFailure { precondition(failure.code == "invalid") }
+    do {
+        try await read()
+        fatalError("A no-store answer left the previous copy available offline")
+    } catch let failure as PdfFailure { precondition(failure.code == "network") }
+}
+
+private func testAbandonedDownload(_ url: String) async throws {
+    let fm = FileManager.default
+    let abandoned = try stagingFile(), recent = try stagingFile()
+    for file in [abandoned, recent] { try Data("pdf".utf8).write(to: file) }
+    try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: abandoned.path)
+    let source = NetworkSource(uri: url + "/normal", headers: ["X-PDF-Test": "reader"], cache: false)
+    try await downloadPDF(source, identity: "", progress: { _, _, _ in }) { _, _ in }
+    precondition(!fm.fileExists(atPath: abandoned.path) && fm.fileExists(atPath: recent.path))
+    let left = try fm.contentsOfDirectory(atPath: recent.deletingLastPathComponent().path)
+    precondition(left == [recent.lastPathComponent], "Leftover downloads: \(left)")
+    try fm.removeItem(at: recent)
+}
+
 func testNetwork(_ url: String) async throws {
+    try await testRevokedCopy(url)
+    try await testAbandonedDownload(url)
     try await testInterruptedStore(url)
     try await testDelayedValidation(url)
     precondition(sameOrigin(URL(string: "http://Example.org:80")!, URL(string: "http://example.org/path")!))

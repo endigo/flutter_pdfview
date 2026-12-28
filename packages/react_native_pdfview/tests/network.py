@@ -14,6 +14,8 @@ errors = []
 race = []
 replacements = []
 delayed = []
+revoked = []
+counting = threading.Lock()
 switched = []
 release = threading.Event()
 
@@ -51,8 +53,9 @@ class Fixture(BaseHTTPRequestHandler):
         elif self.headers.get("X-PDF-Test") != "reader":
             return self.send_error(403)
         if self.path == "/delayed":
-            delayed.append(tag)
-            number = len(delayed)
+            with counting:
+                delayed.append(tag)
+                number = len(delayed)
             if number == 2:
                 if not release.wait(10):
                     return self.send_error(500)
@@ -94,13 +97,15 @@ class Fixture(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path == "/slow":
             time.sleep(5)
-        if self.path == "/offline" and tag:
+        if self.path == "/revoked":
+            revoked.append(tag)
+        if self.path == "/offline" and tag or self.path == "/revoked" and len(revoked) > 2:
             self.connection.shutdown(socket.SHUT_RDWR)
             self.connection.close()
             return
         if self.path == "/race":
             race.append(tag)
-        elif tag == '"edition-1"':
+        elif tag == '"edition-1"' and self.path != "/revoked":
             self.send_response(304)
             if self.path == "/forget":
                 self.send_header("Cache-Control", "private")
@@ -111,7 +116,7 @@ class Fixture(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(pdf)))
         self.send_header("ETag", '"edition-1"')
         self.send_header("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")
-        if self.path == "/private":
+        if self.path == "/private" or self.path == "/revoked" and len(revoked) == 2:
             self.send_header("Cache-Control", "no-store")
             self.send_header("Cache-Control", "private")
         self.end_headers()

@@ -45,6 +45,16 @@ class DownloadTest {
         root.deleteRecursively()
     }
 
+    @Test fun removesDownloadsThatAKilledAppLeftBehind() {
+        val staging = root.resolve("fpv-staging").apply { mkdirs() }
+        val abandoned = staging.resolve("abandoned").apply { writeText("pdf") }
+        val recent = staging.resolve("recent").apply { writeText("pdf") }
+        assertTrue(abandoned.setLastModified(System.currentTimeMillis() - 7_200_000))
+        origin.enqueue(document())
+        assertEquals(1, transfer().download(source()))
+        assertEquals(listOf(recent), staging.listFiles()!!.toList())
+    }
+
     @Test fun aDelayed304CannotValidateAReplacementEvenWithTheSameTag() {
         val waiting = CountDownLatch(1)
         val release = CountDownLatch(1)

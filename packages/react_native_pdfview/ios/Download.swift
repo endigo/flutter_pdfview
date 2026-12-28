@@ -19,6 +19,19 @@ private func digest(_ value: String) -> String {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
 }
 
+/// Also removes files that a killed app left behind.
+func stagingFile() throws -> URL {
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent("fpv-staging", isDirectory: true)
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    let abandoned = Date(timeIntervalSinceNow: -3600)
+    for file in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) {
+        let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        if let modified, modified < abandoned { try? fm.removeItem(at: file) }
+    }
+    return folder.appendingPathComponent(UUID().uuidString)
+}
+
 private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let source: NetworkSource
     private let validators: CacheEntry?
@@ -97,7 +110,7 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
         downloaded = Result {
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let file = try stagingFile()
             try FileManager.default.moveItem(at: location, to: file)
             return file
         }
@@ -165,6 +178,8 @@ private struct DiskCache {
               FileManager.default.fileExists(atPath: folder.appendingPathComponent(saved.name).path) else { return nil }
         return saved
     }
+
+    func evict() { Self.lock.withLock { remove(CacheEntry.load(index)) } }
 
     private func remove(_ entry: CacheEntry?) {
         let fm = FileManager.default
@@ -264,6 +279,7 @@ func downloadPDF<T>(_ source: NetworkSource, identity: String, progress: @escapi
             throw PdfFailure("network", "Could not download PDF")
         }
         defer { try? FileManager.default.removeItem(at: file) }
+        if http.noStore, http.statusCode == 200 || Task.isCancelled { cache?.evict() }
         try Task.checkCancellation()
         if http.statusCode == 304, let sent = validators, let target = http.url,
            sent.resource == digest(target.absoluteString) {
