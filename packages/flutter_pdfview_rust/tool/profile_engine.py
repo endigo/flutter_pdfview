@@ -73,7 +73,7 @@ def build(target, extra=(), *, training=False):
     args += ["-C", "llvm-args=--inline-threshold=50"]
     if target == HOST:
         env["MACOSX_DEPLOYMENT_TARGET"] = "10.15"
-        extra = ["-C", "link-arg=-Wl,-headerpad_max_install_names", *extra]
+        extra = ["-C", "link-arg=-Wl,-headerpad_max_install_names", "-Cforce-unwind-tables=no", *extra]
     elif target == "aarch64-linux-android":
         host = "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
         clang = (

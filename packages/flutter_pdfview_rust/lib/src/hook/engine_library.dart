@@ -174,14 +174,14 @@ Future<File> _cargoBuild(
         if (code.targetOS == OS.macOS) ...<String, String>{
           'MACOSX_DEPLOYMENT_TARGET':
               '${code.macOS.deploymentVersion.major}.${code.macOS.deploymentVersion.minor}',
-          // Flutter rewrites the install name to a longer one.
-          'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names',
         },
         if (code.targetOS == OS.iOS) ...<String, String>{
           'IPHONEOS_DEPLOYMENT_TARGET':
               '${code.iOS.deploymentVersion.major}.${code.iOS.deploymentVersion.minor}',
-          'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names',
         },
+        // Flutter rewrites the install name to a longer one.
+        if (code.targetOS == OS.macOS || code.targetOS == OS.iOS)
+          'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names -Cforce-unwind-tables=no',
         if (code.targetOS == OS.android) ...androidCargoEnvironment(code, target),
       },
     );

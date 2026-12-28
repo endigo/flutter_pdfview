@@ -82,7 +82,7 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: '10.15'
           IPHONEOS_DEPLOYMENT_TARGET: '13.0'
           # Flutter rewrites the install name to a longer one.
-          RUSTFLAGS: ${{ contains(matrix.target, 'apple') && '-C link-arg=-Wl,-headerpad_max_install_names' || '' }}
+          RUSTFLAGS: ${{ contains(matrix.target, 'apple') && '-C link-arg=-Wl,-headerpad_max_install_names -Cforce-unwind-tables=no' || '' }}
         run: |
           target='${{ matrix.target }}'
           if [[ "$target" == *android* ]]; then

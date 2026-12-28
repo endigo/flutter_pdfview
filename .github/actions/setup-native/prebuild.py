@@ -19,7 +19,7 @@ def build(target):
     if "-apple-" in target:
         # Apple's python3 launcher can inject the host macOS SDK into an iOS link.
         env.pop("SDKROOT", None)
-        env["RUSTFLAGS"] = "-C link-arg=-Wl,-headerpad_max_install_names"
+        env["RUSTFLAGS"] = "-C link-arg=-Wl,-headerpad_max_install_names -Cforce-unwind-tables=no"
     # Leave one core for the SDK archive on the three-core Mac runners.
     jobs = 2 if "-apple-" in target else 3
     cargo = Path.cwd() / ".dart_tool/hooks_runner/shared" / package / "build/cargo"
