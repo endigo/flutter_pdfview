@@ -222,22 +222,60 @@ private func testRevokedCopy(_ url: String) async throws {
     } catch let failure as PdfFailure { precondition(failure.code == "network") }
 }
 
+private func testInterruptedRevocation(_ url: String) async throws {
+    let source = NetworkSource(uri: url + "/cut", headers: ["X-PDF-Test": "reader"], cache: true)
+    func read() async throws { try await downloadPDF(source, identity: "cut", progress: { _, _, _ in }) { _, _ in } }
+    try await read()
+    do {
+        try await read()
+        fatalError("An interrupted no-store answer opened the previous copy")
+    } catch let failure as PdfFailure { precondition(failure.code == "network") }
+}
+
+private func testPendingStore(_ url: String) async throws {
+    let source = NetworkSource(uri: url + "/pending", headers: ["X-PDF-Test": "reader"], cache: true)
+    @Sendable func read() async throws -> String {
+        try await downloadPDF(source, identity: "pending", progress: { _, _, _ in }) { file, _ in
+            try String(contentsOf: file, encoding: .utf8)
+        }
+    }
+    async let earlier = read()
+    _ = try await URLSession.shared.data(from: URL(string: url + "/pending-started")!)
+    let revoked = try await read()
+    precondition(revoked == "2")
+    _ = try await URLSession.shared.data(from: URL(string: url + "/release-pending")!)
+    let late = try await earlier
+    precondition(late == "1")
+    do {
+        _ = try await read()
+        fatalError("A pending download restored a revoked copy")
+    } catch let failure as PdfFailure { precondition(failure.code == "network") }
+}
+
 private func testAbandonedDownload(_ url: String) async throws {
     let fm = FileManager.default
-    let abandoned = try stagingFile(), recent = try stagingFile()
-    for file in [abandoned, recent] { try Data("pdf".utf8).write(to: file) }
-    try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: abandoned.path)
+    let folder = fm.temporaryDirectory.appendingPathComponent("fpv-staging")
+    try? fm.removeItem(at: folder)
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    let abandoned = folder.appendingPathComponent("abandoned"), active = folder.appendingPathComponent("active")
+    let hoursAgo = [FileAttributeKey.modificationDate: Date(timeIntervalSinceNow: -7200)]
+    for file in [abandoned, active] { try Data("pdf".utf8).write(to: file) }
+    try fm.setAttributes(hoursAgo, ofItemAtPath: abandoned.path)
     let source = NetworkSource(uri: url + "/normal", headers: ["X-PDF-Test": "reader"], cache: false)
-    try await downloadPDF(source, identity: "", progress: { _, _, _ in }) { _, _ in }
-    precondition(!fm.fileExists(atPath: abandoned.path) && fm.fileExists(atPath: recent.path))
-    let left = try fm.contentsOfDirectory(atPath: recent.deletingLastPathComponent().path)
-    precondition(left == [recent.lastPathComponent], "Leftover downloads: \(left)")
-    try fm.removeItem(at: recent)
+    for _ in 0..<2 {
+        try await downloadPDF(source, identity: "", progress: { _, _, _ in }) { _, _ in }
+        let left = try fm.contentsOfDirectory(atPath: folder.path)
+        precondition(left == ["active"], "Leftover downloads: \(left)")
+        try fm.setAttributes(hoursAgo, ofItemAtPath: active.path)
+    }
+    try fm.removeItem(at: active)
 }
 
 func testNetwork(_ url: String) async throws {
-    try await testRevokedCopy(url)
     try await testAbandonedDownload(url)
+    try await testRevokedCopy(url)
+    try await testInterruptedRevocation(url)
+    try await testPendingStore(url)
     try await testInterruptedStore(url)
     try await testDelayedValidation(url)
     precondition(sameOrigin(URL(string: "http://Example.org:80")!, URL(string: "http://example.org/path")!))

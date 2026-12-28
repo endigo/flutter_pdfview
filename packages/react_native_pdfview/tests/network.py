@@ -17,7 +17,11 @@ delayed = []
 revoked = []
 counting = threading.Lock()
 switched = []
+cut = []
+pending = []
 release = threading.Event()
+pending_started = threading.Event()
+pending_released = threading.Event()
 
 
 class Server(ThreadingHTTPServer):
@@ -35,8 +39,11 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         tag = self.headers.get("If-None-Match")
-        if self.path == "/release":
-            release.set()
+        if self.path in ("/release", "/release-pending", "/pending-started"):
+            if self.path == "/pending-started":
+                pending_started.wait(10)
+            else:
+                (release if self.path == "/release" else pending_released).set()
             self.send_response(204)
             self.end_headers()
             return
@@ -66,6 +73,33 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_header("ETag", '"unchanged"')
             self.end_headers()
             self.wfile.write(str(number).encode())
+            return
+        if self.path == "/pending":
+            pending.append(tag)
+            number = len(pending)
+            if number == 1:
+                pending_started.set()
+                if not pending_released.wait(10):
+                    return self.send_error(500)
+            if number > 2:
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return
+            self.send_response(200)
+            self.send_header("Cache-Control", "no-store" if number == 2 else "private")
+            self.end_headers()
+            self.wfile.write(str(number).encode())
+            return
+        if self.path == "/cut":
+            cut.append(tag)
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(pdf)))
+            if len(cut) > 1:
+                self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(pdf if len(cut) == 1 else pdf[:len(pdf) // 2])
+            self.wfile.flush()
+            if len(cut) > 1:
+                self.connection.shutdown(socket.SHUT_RDWR)
             return
         if self.path == "/replace":
             replacements.append(tag)

@@ -3,6 +3,7 @@ package dev.fpv.pdfview
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
@@ -112,11 +113,15 @@ internal class Transfer(
         }
     }
 
-    /** Also removes files that a killed app left behind. */
     private fun staging() = File(folder(), "fpv-staging").apply {
         mkdirs()
+        if (swept.add(this)) removeAbandonedDownloads(this)
+    }
+
+    /** Runs once, before this process has downloads of its own that could look abandoned. */
+    private fun removeAbandonedDownloads(staging: File) {
         val abandoned = System.currentTimeMillis() - 3_600_000
-        listFiles()?.filter { it.lastModified() < abandoned }?.forEach(File::delete)
+        staging.listFiles()?.filter { it.lastModified() < abandoned }?.forEach(File::delete)
     }
 
     fun copy(input: InputStream, response: Response? = null, cache: DiskCache? = null): Int = input.use {
@@ -158,6 +163,7 @@ internal class Transfer(
     }
 
     private companion object {
+        val swept: MutableSet<File> = ConcurrentHashMap.newKeySet()
         val cancellations = Executors.newSingleThreadExecutor()
         val client by lazy {
             OkHttpClient.Builder()

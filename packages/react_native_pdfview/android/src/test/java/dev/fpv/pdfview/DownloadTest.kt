@@ -53,6 +53,32 @@ class DownloadTest {
         origin.enqueue(document())
         assertEquals(1, transfer().download(source()))
         assertEquals(listOf(recent), staging.listFiles()!!.toList())
+        assertTrue(recent.setLastModified(System.currentTimeMillis() - 7_200_000))
+        origin.enqueue(document())
+        transfer().download(source())
+        assertTrue("Removed a download that may still be running", recent.exists())
+    }
+
+    @Test fun aPendingDownloadCannotRestoreARevokedCopy() {
+        val waiting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        origin.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (origin.requestCount > 1) return document().setHeader("Cache-Control", "no-store")
+                waiting.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return document()
+            }
+        }
+        val earlier = ioWorkers.submit<Int> { transfer().download(source()) }
+        try {
+            assertTrue(waiting.await(5, TimeUnit.SECONDS))
+            transfer().download(source())
+        } finally {
+            release.countDown()
+        }
+        assertEquals(1, earlier.get(5, TimeUnit.SECONDS))
+        assertFalse(root.walk().any { it.extension == "pdf" })
     }
 
     @Test fun aDelayed304CannotValidateAReplacementEvenWithTheSameTag() {

@@ -12,6 +12,7 @@ internal class DiskCache(private val folder: File, identity: String) {
     private val key = digest(identity)
     private val index = File(folder, "$key.properties")
     private val data = File(folder, "$key.pdf")
+    private val removalsAtStart = synchronized(lock) { removals[key] }
 
     data class Validators(val generation: String, val resource: String, val etag: String?, val modified: String?) {
         fun matches(url: String) = resource == digest(url)
@@ -46,11 +47,13 @@ internal class DiskCache(private val folder: File, identity: String) {
     }
 
     fun remove() = synchronized(lock) {
+        removals[key] = (removals[key] ?: 0) + 1
         data.delete()
         index.delete()
     }
 
     fun store(file: File, url: String, etag: String?, modified: String?): Unit = synchronized(lock) {
+        if (removals[key] != removalsAtStart) return
         if (file.length() > MAX_BYTES) {
             remove()
             return
@@ -86,6 +89,7 @@ internal class DiskCache(private val folder: File, identity: String) {
 
     companion object {
         private val lock = Any()
+        private val removals = mutableMapOf<String, Int>()
         private const val MAX_BYTES = 128L * 1024 * 1024
     }
 }

@@ -19,21 +19,29 @@ private func digest(_ value: String) -> String {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
 }
 
-/// Also removes files that a killed app left behind.
-func stagingFile() throws -> URL {
+private let stagingFolder = FileManager.default.temporaryDirectory
+    .appendingPathComponent("fpv-staging", isDirectory: true)
+
+/// Runs once, before this process has downloads of its own that could look abandoned.
+private let removeAbandonedDownloads: Void = {
     let fm = FileManager.default
-    let folder = fm.temporaryDirectory.appendingPathComponent("fpv-staging", isDirectory: true)
-    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     let abandoned = Date(timeIntervalSinceNow: -3600)
-    for file in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) {
+    let files = try? fm.contentsOfDirectory(at: stagingFolder, includingPropertiesForKeys: [.contentModificationDateKey])
+    for file in files ?? [] {
         let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         if let modified, modified < abandoned { try? fm.removeItem(at: file) }
     }
-    return folder.appendingPathComponent(UUID().uuidString)
+}()
+
+func stagingFile() throws -> URL {
+    _ = removeAbandonedDownloads
+    try FileManager.default.createDirectory(at: stagingFolder, withIntermediateDirectories: true)
+    return stagingFolder.appendingPathComponent(UUID().uuidString)
 }
 
 private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let source: NetworkSource
+    private let cache: DiskCache?
     private let validators: CacheEntry?
     private let progress: DownloadProgress
     private let limit: Int64 = 1 << 30
@@ -44,8 +52,9 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
     private var tooLarge = false
     private var downloaded: Result<URL, Error>?
 
-    init(_ source: NetworkSource, validators: CacheEntry?, progress: @escaping DownloadProgress) {
+    init(_ source: NetworkSource, cache: DiskCache?, validators: CacheEntry?, progress: @escaping DownloadProgress) {
         self.source = source
+        self.cache = cache
         self.validators = validators
         self.progress = progress
     }
@@ -121,7 +130,9 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
             defer { continuation = nil }
             return continuation
         }
-        if let http = task.response as? HTTPURLResponse, error == nil, !tooLarge, let downloaded {
+        let http = task.response as? HTTPURLResponse
+        if let http, http.statusCode == 200, http.noStore { cache?.evict() }
+        if let http, error == nil, !tooLarge, let downloaded {
             if http.statusCode == 304 && !trusted {
                 if let file = try? downloaded.get() { try? FileManager.default.removeItem(at: file) }
                 callback?.resume(throwing: PdfFailure("network", "Cross-origin validation"))
@@ -162,13 +173,16 @@ private struct CacheEntry: Codable {
 private struct DiskCache {
     private static let lock = NSLock()
     private static let budget = 128 * 1024 * 1024
+    private static var removals = [URL: Int]()
     private let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("fpv-downloads", isDirectory: true)
     private let index: URL
+    private let removalsAtStart: Int?
 
     init(_ identity: String) {
-        let key = digest(identity)
-        index = folder.appendingPathComponent(key + ".json")
+        let index = folder.appendingPathComponent(digest(identity) + ".json")
+        self.index = index
+        removalsAtStart = Self.lock.withLock { Self.removals[index] }
     }
 
     var validators: CacheEntry? {
@@ -179,10 +193,16 @@ private struct DiskCache {
         return saved
     }
 
-    func evict() { Self.lock.withLock { remove(CacheEntry.load(index)) } }
+    func evict(_ generation: UUID? = nil) {
+        Self.lock.withLock {
+            let saved = CacheEntry.load(index)
+            if generation == nil || generation == saved?.generation { remove(saved) }
+        }
+    }
 
     private func remove(_ entry: CacheEntry?) {
         let fm = FileManager.default
+        Self.removals[index, default: 0] += 1
         try? fm.removeItem(at: index)
         if let entry { try? fm.removeItem(at: folder.appendingPathComponent(entry.name)) }
     }
@@ -207,6 +227,7 @@ private struct DiskCache {
         Self.lock.lock()
         defer { Self.lock.unlock() }
         let fm = FileManager.default
+        guard Self.removals[index] == removalsAtStart else { return }
         guard length <= Self.budget, !response.noStore else {
             remove(CacheEntry.load(index))
             return
@@ -270,7 +291,7 @@ func downloadPDF<T>(_ source: NetworkSource, identity: String, progress: @escapi
         let file: URL
         let http: HTTPURLResponse
         do {
-            (file, http) = try await Transfer(source, validators: validators, progress: progress).run(url)
+            (file, http) = try await Transfer(source, cache: cache, validators: validators, progress: progress).run(url)
         } catch let failure as PdfFailure {
             throw failure
         } catch {
@@ -279,11 +300,16 @@ func downloadPDF<T>(_ source: NetworkSource, identity: String, progress: @escapi
             throw PdfFailure("network", "Could not download PDF")
         }
         defer { try? FileManager.default.removeItem(at: file) }
-        if http.noStore, http.statusCode == 200 || Task.isCancelled { cache?.evict() }
-        try Task.checkCancellation()
-        if http.statusCode == 304, let sent = validators, let target = http.url,
-           sent.resource == digest(target.absoluteString) {
-            if let old = try cache?.read(expected: sent.generation, noStore: http.noStore,
+        let confirmed = http.statusCode == 304 && validators?.resource == http.url.map { digest($0.absoluteString) }
+            ? validators : nil
+        do {
+            try Task.checkCancellation()
+        } catch {
+            if http.noStore, let confirmed { cache?.evict(confirmed.generation) }
+            throw error
+        }
+        if let confirmed {
+            if let old = try cache?.read(expected: confirmed.generation, noStore: http.noStore,
                                          progress: progress, open: open) { return old }
             validators = nil
             continue
