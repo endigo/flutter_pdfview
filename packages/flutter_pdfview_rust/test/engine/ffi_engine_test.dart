@@ -43,6 +43,14 @@ void main() {
     height: 600,
   );
 
+  test('a memory warning releases cached work without closing the document', () async {
+    final doc = await engine.open(fixture('demo-text.pdf'));
+    addTearDown(doc.close);
+    final first = await doc.render(firstPage).pixels;
+    await (doc as PdfRenderCache).trimMemory();
+    expect(await doc.render(firstPage).pixels, first);
+  });
+
   test('password retries keep the snapshot after the original is deleted', () async {
     final Directory dir = await Directory.systemTemp.createTemp('pdfview');
     addTearDown(() => dir.delete(recursive: true));

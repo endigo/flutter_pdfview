@@ -60,6 +60,12 @@ abstract interface class PdfEngineDocument {
   Future<void> close();
 }
 
+/// A document with disposable render state outside the Flutter image cache.
+abstract interface class PdfRenderCache implements PdfEngineDocument {
+  /// Asks the renderer to release its cached images, commands and fonts.
+  Future<void> trimMemory();
+}
+
 /// A document that can draw with fonts that the app supplies.
 ///
 /// Scripts are bits: `1 << index` of a [PdfScript].
@@ -128,6 +134,7 @@ final class PdfRenderRequest {
     this.x = 0,
     this.y = 0,
     this.dark = false,
+    this.background = false,
     this.tint,
   });
 
@@ -152,6 +159,9 @@ final class PdfRenderRequest {
   /// Whether to invert luminance and keep hue, as in `PdfColorMode.dark`.
   final bool dark;
 
+  /// Whether this speculative draw can wait behind other requests.
+  final bool background;
+
   /// Multiplied with every pixel, as in `PdfColorMode.sepia`.
   final Color? tint;
 }
@@ -160,6 +170,9 @@ final class PdfRenderRequest {
 abstract interface class PdfRenderTask {
   /// `width * height * 4` bytes of premultiplied RGBA, or null when cancelled.
   Future<Uint8List?> get pixels;
+
+  /// Gives a queued background render the priority of a visible page.
+  void promote();
 
   /// Drops the render if it has not started yet. Safe to call at any time.
   void cancel();

@@ -3,6 +3,7 @@
 - Chinese text whose font is not in the PDF shows all of its characters. The first such document on a
   device takes longer to open, while the engine makes a copy of the system's font that it can read
 - Hindi and Thai in form fields and notes are shaped correctly
+- Pages draw in about a quarter less time, and turning to the next page is almost instant
 
 ## 0.1.1
 

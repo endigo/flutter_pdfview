@@ -63,6 +63,9 @@ external int fpvAddFont(Pointer<Uint8> data, int len, int scripts);
 @Native<Int32 Function(Int32)>(symbol: 'fpv_missing_fonts')
 external int fpvMissingFonts(int doc);
 
+@Native<Int32 Function(Int32)>(symbol: 'fpv_trim_memory')
+external int fpvTrimMemory(int doc);
+
 @Native<Int32 Function(Int32)>(symbol: 'fpv_refresh_fonts')
 external int fpvRefreshFonts(int doc);
 

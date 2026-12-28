@@ -87,6 +87,32 @@ void main() {
     for (final FakeRenderTask task in download.document.tasks) task.request.pageIndex,
   };
 
+  testWidgets('memory pressure drops prepared tiles while a document grows', (tester) async {
+    await show(tester);
+    final next = download.requests.last.$2 + 1;
+    download
+      ..available.add(next)
+      ..grow();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 201));
+    expect(drawn(), {0, next});
+    expect(viewer.decoder.alive, 2);
+    tester.binding.handleMemoryPressure();
+    expect(viewer.decoder.alive, 1);
+  });
+
+  testWidgets('an evicted page is skipped when the idle timer fires', (tester) async {
+    await show(tester);
+    final next = download.requests.last.$2 + 1;
+    download
+      ..available.add(next)
+      ..grow();
+    await tester.pump();
+    download.available.remove(next);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(drawn(), {0});
+  });
+
   testWidgets('shows a page as soon as it is there', (WidgetTester tester) async {
     await show(tester);
     expect(viewer.events, containsAllInOrder(<String>['created', 'page 0/5', 'render 5']));

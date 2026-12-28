@@ -16,6 +16,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'viewer_frames.dart';
+
 /// The middle of the magenta square on each page of demo-outline.pdf as it is
 /// shown. Pages 3 and 5 are rotated, 4 and 5 cropped.
 const List<Offset> squares = <Offset>[
@@ -131,12 +133,6 @@ void main() {
   PDFViewController? controller;
   bool rendered = false;
 
-  Future<void> settle(WidgetTester tester) async {
-    for (int i = 0; i < 20; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-  }
-
   Future<void> show(
     WidgetTester tester,
     List<PdfAnnotation> annotations, {
@@ -163,12 +159,12 @@ void main() {
         ),
       ),
     );
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (!rendered) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'nothing was rendered');
       await tester.pump(const Duration(milliseconds: 50));
     }
-    await settle(tester);
+    await settleViewer(tester);
   }
 
   Future<Shot> screenshot() async {
@@ -182,13 +178,13 @@ void main() {
     return shot;
   }
 
-  /// Screenshots until [ready], for up to 30 seconds: the first pages after the
+  /// Screenshots until [ready], for up to [viewerTimeout]: the first pages after the
   /// app starts can take long to draw on a slow device.
   Future<Shot> screenshotWhen(WidgetTester tester, bool Function(Shot shot) ready) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     Shot shot = await screenshot();
     while (!ready(shot) && DateTime.now().isBefore(deadline)) {
-      await settle(tester);
+      await settleViewer(tester);
       shot = await screenshot();
     }
     return shot;
@@ -208,7 +204,7 @@ void main() {
         PdfMarker(id: '$page', pageIndex: page, position: squares[page], color: cyan, radius: 5),
       ]);
       await controller!.setPage(page);
-      await settle(tester);
+      await settleViewer(tester);
       // Marks are drawn at once, pages can take longer: wait until there is a
       // square under each marker. A marker in the wrong place still fails below.
       final Shot shot = await screenshotWhen(tester, squareUnderEachMarker);

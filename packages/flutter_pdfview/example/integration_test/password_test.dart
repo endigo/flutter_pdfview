@@ -14,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'viewer_frames.dart';
+
 const String userPassword = 'hunter2';
 const String ownerPassword = '0wn3r-s3cret';
 const int protectedPageCount = 2;
@@ -57,7 +59,7 @@ Future<File> copyAsset(String asset, String fileName) async {
 Future<bool> waitFor(
   WidgetTester tester,
   bool Function() condition, {
-  Duration timeout = const Duration(seconds: 20),
+  Duration timeout = viewerTimeout,
 }) async {
   final DateTime deadline = DateTime.now().add(timeout);
   while (DateTime.now().isBefore(deadline)) {

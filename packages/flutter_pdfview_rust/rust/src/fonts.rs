@@ -13,6 +13,7 @@ pub(crate) mod supplied;
 #[cfg(any(target_os = "ios", test))]
 mod truetype;
 
+use std::cell::OnceCell;
 use std::sync::{Arc, LazyLock};
 
 use hayro::hayro_interpret::InterpreterSettings;
@@ -116,6 +117,7 @@ pub(crate) fn candidates(script: Script, style: Style) -> Vec<FaceId> {
 pub(crate) struct Face {
     data: FontData,
     index: u32,
+    shaping_font: OnceCell<Option<harfrust::Font>>,
 }
 
 /// A glyph placed by its neighbours, in thousandths of the font size.
@@ -137,13 +139,21 @@ pub(crate) struct VerticalMetrics {
 }
 
 impl Face {
+    fn new(data: FontData, index: u32) -> Self {
+        Self {
+            data,
+            index,
+            shaping_font: OnceCell::new(),
+        }
+    }
+
     pub(crate) fn load(id: FaceId) -> Option<Self> {
         if let Some(face) = supplied::load(id) {
             return Some(face);
         }
         let (data, index) = system::load(id)?;
         FontRef::from_index((*data).as_ref(), index).ok()?;
-        Some(Self { data, index })
+        Some(Self::new(data, index))
     }
 
     fn font(&self) -> FontRef<'_> {
@@ -167,14 +177,17 @@ impl Face {
 
     /// Shapes a run of one left-to-right script, unless the face lacks a glyph for it.
     pub(crate) fn shape(&self, chars: &[char]) -> Option<Vec<ShapedGlyph>> {
-        let font = harfrust::Font::new(self.data.clone(), self.index)?;
+        let font = self
+            .shaping_font
+            .get_or_init(|| harfrust::Font::new(self.data.clone(), self.index))
+            .as_ref()?;
         let mut buffer = harfrust::Buffer::new();
         for (i, &c) in chars.iter().enumerate() {
             buffer.push(c.into(), i as u32);
         }
         buffer.guess_segment_properties();
         harfrust::shape(
-            &harfrust::ShaperFont::new(&font),
+            &harfrust::ShaperFont::new(font),
             &mut buffer,
             harfrust::ShapeOptions::new(),
         )

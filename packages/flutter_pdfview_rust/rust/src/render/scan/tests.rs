@@ -1,4 +1,5 @@
 use super::*;
+use crate::render::tests::document;
 use crate::render::{Local, Tile};
 use hayro::hayro_interpret::font::StandardFont;
 use hayro::hayro_syntax::Pdf;
@@ -265,22 +266,6 @@ fn unsupported_paint_discards_partial_draw_and_stays_on_hayro() {
     }
 }
 
-fn document(objects: &[(String, Vec<u8>)]) -> Pdf {
-    let mut bytes = b"%PDF-1.7\n".to_vec();
-    for (i, (dict, data)) in objects.iter().enumerate() {
-        bytes.extend(format!("{} 0 obj << {dict}", i + 1).bytes());
-        if data.is_empty() {
-            bytes.extend(b" >> endobj\n");
-        } else {
-            bytes.extend(format!(" /Length {} >> stream\n", data.len()).bytes());
-            bytes.extend(data);
-            bytes.extend(b"\nendstream endobj\n");
-        }
-    }
-    bytes.extend(b"trailer << /Root 1 0 R >>\n%%EOF");
-    Pdf::new(bytes).unwrap()
-}
-
 fn images(content: &str, images: Vec<(String, Vec<u8>)>) -> Pdf {
     let names: String = (0..images.len())
         .map(|i| format!("/I{i} {} 0 R ", i + 5))
@@ -336,6 +321,33 @@ fn jpeg_2000_samples_are_decoded_again_only_for_another_resolution() {
     let first = samples(&cached);
     cached.pixels(&doc, tile(1.5, 40));
     assert_eq!(samples(&cached), first);
+}
+
+#[test]
+fn rgba_sizes_saturate_before_they_can_wrap() {
+    assert_eq!(rgba_bytes(u32::MAX, u32::MAX), usize::MAX);
+    assert_eq!(
+        rgba_bytes(32768, 32768),
+        usize::try_from(1u64 << 32).unwrap_or(usize::MAX)
+    );
+    assert_eq!(rgba_bytes(640, 480), 640 * 480 * 4);
+}
+
+#[test]
+fn huge_image_dimensions_never_qualify_for_parallel_drawing() {
+    let image = |w, h| {
+        (
+            format!("/Type /XObject /Subtype /Image /Width {w} /Height {h}"),
+            vec![0],
+        )
+    };
+    let doc = images(
+        &"q Q ".repeat(16384),
+        vec![image(u32::MAX, u32::MAX), image(u32::MAX, 2), image(1, 1)],
+    );
+    let page = &doc.pages()[0];
+    assert!(!crate::render::is_worth_two_threads(page));
+    assert!(!Scan::new(page).unwrap().keeps_samples);
 }
 
 #[test]
@@ -422,5 +434,176 @@ fn magnified_rgb_respects_clipping_and_opacity() {
     ] {
         let doc = image_page(content, "RGB", false);
         compare(&doc, 1);
+    }
+}
+
+#[test]
+fn jpeg_2000_tiles_reconstruct_their_own_rows_and_columns() {
+    // Lossless RGB, 256-pixel tiles with a one-pixel last row and column.
+    let doc = document(&[
+        ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+        ("/Type /Pages /Kids [3 0 R] /Count 1".into(), vec![]),
+        (
+            "/Type /Page /Parent 2 0 R /MediaBox [0 0 1025 1025] /Contents 4 0 R \
+          /Resources << /XObject << /I 5 0 R >> >>"
+                .into(),
+            vec![],
+        ),
+        (String::new(), b"q 1025 0 0 1025 0 0 cm /I Do Q".to_vec()),
+        (
+            "/Type /XObject /Subtype /Image /Width 1025 /Height 1025 /Filter /JPXDecode".into(),
+            include_bytes!("tiled.jp2").to_vec(),
+        ),
+    ]);
+    let pixels = Local::default().pixels(
+        &doc,
+        Tile {
+            width: 1025,
+            height: 1025,
+            ..tile(1., 0)
+        },
+    );
+    for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = ((i % 1025 / 256) as u8, (i / 1025 / 256) as u8);
+        assert_eq!(*pixel, [37 * x, 29 * y, 255 - 19 * x - 32 * y, 255]);
+    }
+}
+
+fn photo(extra: &str) -> (String, Vec<u8>) {
+    (
+        format!(
+            "/Type /XObject /Subtype /Image /Width 32 /Height 24 /ColorSpace /DeviceRGB \
+            /BitsPerComponent 8 /Filter /DCTDecode {extra}"
+        ),
+        include_bytes!("pattern.jpg").to_vec(),
+    )
+}
+
+#[test]
+fn identical_photos_share_a_pixmap_and_keep_their_own_transform() {
+    let doc = images(
+        "q 32 0 0 24 0 0 cm /I0 Do Q q 32 0 0 24 32 0 cm /I1 Do Q",
+        vec![photo(""), photo("")],
+    );
+    compare(&doc, 2);
+    let mut local = Local::default();
+    let pixels = local.pixels(
+        &doc,
+        Tile {
+            width: 64,
+            height: 48,
+            ..tile(1., 0)
+        },
+    );
+    for row in pixels.as_chunks::<{ 64 * 4 }>().0 {
+        assert_eq!(row[..128], row[128..]);
+    }
+    let layers = &local.scan.unwrap().layers;
+    assert!(layers[0].image.is_some());
+    assert_eq!(layers[1].bytes(), 0);
+}
+
+#[test]
+fn different_decodes_and_different_streams_do_not_alias() {
+    let mut different = photo("");
+    different.1.push(0);
+    for other in [photo("/Decode [1 0 1 0 1 0]"), different] {
+        let doc = images(
+            "q 32 0 0 24 0 0 cm /I0 Do Q q 32 0 0 24 32 0 cm /I1 Do Q",
+            vec![photo(""), other],
+        );
+        assert!(Scan::new(&doc.pages()[0]).unwrap().photos.is_empty());
+        compare(&doc, 2);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn only_identical_single_photos_can_move_between_workers() {
+    let page = |image| {
+        (
+            format!(
+                "/Type /Page /Parent 2 0 R /MediaBox [0 0 32 24] /Contents 6 0 R \
+                 /Resources << /XObject << /I {image} 0 R >> >>"
+            ),
+            vec![],
+        )
+    };
+    let pdf = document(&[
+        ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+        (
+            "/Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3".into(),
+            vec![],
+        ),
+        page(7),
+        page(8),
+        page(9),
+        (String::new(), b"q 32 0 0 24 0 0 cm /I Do Q".to_vec()),
+        photo(""),
+        photo(""),
+        photo("/Decode [1 0 1 0 1 0]"),
+    ]);
+    let store = Store::default();
+    let mut local = Local::default();
+    let mut draw = |index, order, reused| {
+        let tile = Tile {
+            index,
+            width: 32,
+            height: 24,
+            ..tile(1., 0)
+        };
+        let mut pixels = vec![0; 32 * 24 * 4];
+        local
+            .draw(&pdf, tile, &mut pixels, |scan| {
+                let scan = scan.unwrap();
+                store.restore(index % 2, index, &pdf, scan);
+                assert_eq!(!scan.layers.is_empty(), reused);
+            })
+            .unwrap();
+        store.retain(index % 2, index, order, local.scan.as_mut().unwrap());
+        pixels
+    };
+    let first = draw(0, 1, false);
+    assert!(first == draw(1, 2, true));
+    assert!(first != draw(2, 3, false));
+    assert!(first == draw(1, 4, true));
+}
+
+#[test]
+fn cmyk_chunks_and_custom_decode_match_hayro() {
+    for decode in ["", "/Decode [1 0 1 0 1 0 1 0]"] {
+        let image = (
+            format!(
+                "/Type /XObject /Subtype /Image /Width 513 /Height 513 \
+                     /Filter /DCTDecode /ColorSpace /DeviceCMYK /BitsPerComponent 8 {decode}"
+            ),
+            include_bytes!("inks.jpg").to_vec(),
+        );
+        let doc = images("q 64 0 0 48 0 0 cm /I0 Do Q", vec![image]);
+        compare(&doc, 1);
+    }
+}
+
+#[test]
+fn one_image_replays_only_an_unmodified_placement() {
+    let image = photo("");
+    let doc = images("q 64 0 0 48 0 0 cm /I0 Do Q", vec![image]);
+    let scan = Scan::new(&doc.pages()[0]).unwrap();
+    assert_eq!(
+        scan.image_transform,
+        Some(Affine::scale_non_uniform(64., 48.))
+    );
+    compare(&doc, 1);
+    for content in [
+        "q 0 0 10 12 re W n 64 0 0 48 0 0 cm /I0 Do Q",
+        "q 64 0 0 48 0 0 cm /I0 Do /I0 Do Q",
+    ] {
+        let doc = images(content, vec![photo("")]);
+        assert!(
+            Scan::new(&doc.pages()[0])
+                .unwrap()
+                .image_transform
+                .is_none()
+        );
     }
 }

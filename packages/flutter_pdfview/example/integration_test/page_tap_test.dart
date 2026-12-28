@@ -13,6 +13,8 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'viewer_frames.dart';
+
 /// Which opt-in engine the example was built with; see text_layer_test.dart.
 const String engine = String.fromEnvironment('PDFVIEW_ENGINE', defaultValue: 'androidx');
 
@@ -57,22 +59,18 @@ void main() {
         ),
       ),
     );
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (!rendered) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'nothing was rendered');
       await tester.pump(const Duration(milliseconds: 50));
     }
     for (int page = 0; page < squares.length; page++) {
       await controller!.setPage(page);
-      for (int i = 0; i < 20; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await settleViewer(tester);
       final (Offset square, double pageWidth) = squares[page];
       taps.clear();
       await tester.tapAt(square * width / pageWidth);
-      for (int i = 0; i < 20; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await settleViewer(tester, afterTap: true);
       final (int tapped, Offset position) = taps.single;
       expect(tapped, page);
       expect((position - square).distance, lessThan(0.5), reason: 'page $page: $position');

@@ -1,17 +1,14 @@
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod budget_tests;
+mod paths;
 mod scan;
 
 use std::sync::Arc;
 
 use hayro::hayro_interpret::TransformExt;
 #[cfg(not(target_arch = "wasm32"))]
-use hayro::hayro_syntax::object::Name;
-use hayro::hayro_syntax::{
-    Pdf,
-    object::{Array, Dict, ObjectIdentifier, Stream},
-    page::Page,
-};
+use hayro::hayro_syntax::object::{Dict, Name, Stream};
+use hayro::hayro_syntax::{Pdf, page::Page};
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{
@@ -71,29 +68,38 @@ const PARALLEL_PIXELS: usize = 256 << 10;
 #[derive(Default)]
 struct Local<'a> {
     cache: RenderCache<'a>,
-    fonts: Fonts,
     page: usize,
     uses: u8,
     scan: Option<scan::Scan<'a>>,
+    paths: Option<paths::Paths>,
 }
 
 impl<'a> Local<'a> {
-    fn draw(&mut self, pdf: &'a Pdf, tile: Tile, out: &mut [u8]) -> Result<(), i32> {
+    fn draw(
+        &mut self,
+        pdf: &'a Pdf,
+        tile: Tile,
+        out: &mut [u8],
+        restore: impl FnOnce(Option<&mut scan::Scan<'a>>),
+    ) -> Result<(), i32> {
         let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
         let turned = self.page != tile.index;
         if turned || self.uses == 0 {
+            self.paths = None;
             self.scan = scan::Scan::new(page);
+            self.paths = scan::record_paths(page);
         }
+        restore(self.scan.as_mut());
         if turned {
             self.uses = self.uses.saturating_add(PAGE_USES);
         }
-        if self.uses >= MAX_USES || turned && self.fonts.bytes > FONT_BUDGET {
+        if self.uses >= MAX_USES || turned && self.cache.font_program_bytes() > FONT_BUDGET {
             self.cache = RenderCache::new();
-            self.fonts = Fonts::default();
             self.uses = 0;
         }
         if turned || self.uses == 0 {
-            self.fonts.add(page);
+            let record = self.paths.is_none() && self.scan.is_none();
+            self.cache.cache_page(record.then_some(page));
         }
         self.page = tile.index;
         self.uses += 1;
@@ -114,27 +120,32 @@ impl<'a> Local<'a> {
     #[cfg(test)]
     fn pixels(&mut self, pdf: &'a Pdf, tile: Tile) -> Vec<u8> {
         let mut out = vec![0x5a; usize::from(tile.width) * usize::from(tile.height) * 4];
-        self.draw(pdf, tile, &mut out).unwrap();
+        self.draw(pdf, tile, &mut out, |_| {}).unwrap();
         out
     }
 
     #[cfg(target_arch = "wasm32")]
     fn draw_page(&self, page: &'a Page<'a>, tile: Tile, out: &mut [u8]) {
-        draw_whole(page, &self.cache, &tile, out);
+        draw_whole(page, &self.cache, &tile, out, self.paths.as_ref());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn draw_page(&self, page: &'a Page<'a>, tile: Tile, out: &mut [u8]) {
+        let paths = self.paths.as_ref();
         if tile.height < 8 || !is_worth_two_threads(page) {
-            return draw_whole(page, &self.cache, &tile, out);
+            return draw_whole(page, &self.cache, &tile, out, paths);
         }
         let (upper, lower) = tile.halves();
         let (upper_out, lower_out) = out.split_at_mut(upper.bytes());
+        let Some(_permit) = pdfview_parallel::try_acquire() else {
+            draw_whole(page, &RenderCache::new(), &upper, upper_out, paths);
+            return draw_whole(page, &self.cache, &lower, lower_out, paths);
+        };
         std::thread::scope(|scope| {
             let helper = worker::thread().spawn_scoped(scope, || {
-                draw_whole(page, &RenderCache::new(), &upper, upper_out);
+                draw_whole(page, &RenderCache::new(), &upper, upper_out, paths);
             });
-            draw_whole(page, &self.cache, &lower, lower_out);
+            draw_whole(page, &self.cache, &lower, lower_out, paths);
             finish(helper);
         });
     }
@@ -153,63 +164,40 @@ fn finish(helper: std::io::Result<std::thread::ScopedJoinHandle<'_, ()>>) {
 #[cfg(not(target_arch = "wasm32"))]
 fn is_worth_two_threads(page: &Page<'_>) -> bool {
     let mut content = page.page_stream().unwrap_or_default().len();
-    let mut pixels = 0;
+    let mut pixels = 0usize;
     let objects = &page.resources().x_objects;
     for object in objects
         .keys()
         .filter_map(|name| objects.get::<Stream<'_>>(name))
     {
         let dict = object.dict();
-        let number = |key: &[u8]| dict.get::<u32>(key).unwrap_or_default() as usize;
         if dict.get::<Name<'_>>(b"Subtype").as_deref() == Some(b"Image") {
-            pixels += number(b"Width").saturating_mul(number(b"Height"));
+            let (Some(w), Some(h)) = (dict.get::<u32>(b"Width"), dict.get::<u32>(b"Height")) else {
+                return false;
+            };
+            pixels = pixels.saturating_add((w as usize).saturating_mul(h as usize));
         } else if dict
             .get::<Dict<'_>>(b"Resources")
             .is_some_and(|resources| resources.contains_key(b"XObject"))
         {
             return false;
         } else {
-            content += number(b"Length");
+            content = content.saturating_add(dict.get::<usize>(b"Length").unwrap_or_default());
         }
     }
     content >= PARALLEL_CONTENT && pixels <= PARALLEL_PIXELS
 }
 
-/// The font programs in a [`RenderCache`].
-#[derive(Default)]
-struct Fonts {
-    seen: Vec<ObjectIdentifier>,
-    bytes: usize,
-}
-
-impl Fonts {
-    fn add(&mut self, page: &Page<'_>) {
-        let fonts = &page.resources().fonts;
-        for font in fonts.keys().filter_map(|name| fonts.get::<Dict<'_>>(name)) {
-            let descendant = font
-                .get::<Array<'_>>(b"DescendantFonts")
-                .and_then(|fonts| fonts.iter::<Dict<'_>>().next());
-            let Some(program) = descendant
-                .unwrap_or(font)
-                .get::<Dict<'_>>(b"FontDescriptor")
-                .and_then(|descriptor| {
-                    [b"FontFile".as_slice(), b"FontFile2", b"FontFile3"]
-                        .into_iter()
-                        .find_map(|key| descriptor.get::<Stream<'_>>(key))
-                })
-            else {
-                continue;
-            };
-            if !self.seen.contains(&program.obj_id()) {
-                self.seen.push(program.obj_id());
-                let length = |key: &[u8]| program.dict().get::<u32>(key).unwrap_or_default();
-                self.bytes += length(b"Length1").max(length(b"Length")) as usize;
-            }
-        }
+fn draw_whole<'a>(
+    page: &'a Page<'a>,
+    cache: &RenderCache<'a>,
+    tile: &Tile,
+    out: &mut [u8],
+    paths: Option<&paths::Paths>,
+) {
+    if let Some(paths) = paths {
+        return paths.draw(page, tile, out);
     }
-}
-
-fn draw_whole<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, tile: &Tile, out: &mut [u8]) {
     let mut context = RenderContext::new(tile.width, tile.height);
     render_into(
         page,
@@ -251,7 +239,7 @@ fn rasterize_into(mut context: RenderContext, start: u16, out: &mut [u8]) {
 mod worker {
     use super::*;
     use std::sync::{
-        OnceLock,
+        Mutex, OnceLock, PoisonError,
         mpsc::{self, SyncSender},
     };
 
@@ -267,9 +255,7 @@ mod worker {
     unsafe impl Send for Output {}
 
     pub(super) fn thread() -> std::thread::Builder {
-        std::thread::Builder::new()
-            .name("fpv-render".into())
-            .stack_size(8 << 20)
+        pdfview_parallel::thread().name("fpv-render".into())
     }
 
     struct Worker {
@@ -277,12 +263,34 @@ mod worker {
         thread: std::thread::JoinHandle<()>,
     }
 
-    fn start(pdf: Arc<Pdf>, scans: Arc<scan::Store>, slot: usize) -> Option<Worker> {
+    fn start(
+        pdf: Arc<Pdf>,
+        scans: Arc<scan::Store>,
+        slot: usize,
+        second: pdfview_parallel::SecondWorker,
+    ) -> Option<Worker> {
         let (sender, rx) = mpsc::sync_channel::<Request>(1);
         let thread = thread()
             .spawn(move || {
+                if slot == 0 {
+                    second.lend();
+                }
                 let mut local = Local::default();
-                while let Ok(request) = rx.recv() {
+                loop {
+                    let request = if local.paths.is_some() {
+                        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                            Ok(request) => request,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                local.paths = None;
+                                continue;
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else if let Ok(request) = rx.recv() {
+                        request
+                    } else {
+                        break;
+                    };
                     let Request::Draw(tile, order, out, reply) = request else {
                         scans.clear(slot);
                         local = Local::default();
@@ -291,12 +299,15 @@ mod worker {
                     // SAFETY: `Cache::render` borrows them until the reply below.
                     let out = unsafe { &mut *out.0 };
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let index = tile.index;
+                        let result = local.draw(&pdf, tile, out, |scan| match scan {
+                            Some(scan) => scans.restore(slot, index, &pdf, scan),
+                            // Text pages share the primary font cache. Keep the
+                            // opposite page's scan for a turn back to its cover.
+                            None => scans.clear(index % 2),
+                        });
                         if let Some(scan) = &mut local.scan {
-                            scans.restore(slot, scan);
-                        }
-                        let result = local.draw(&pdf, tile, out);
-                        if let Some(scan) = &mut local.scan {
-                            scans.retain(slot, order, scan);
+                            scans.retain(slot, index, order, scan);
                         }
                         result
                     }))
@@ -313,11 +324,46 @@ mod worker {
 
     #[derive(Default)]
     pub(crate) struct Cache {
-        workers: [OnceLock<Option<Worker>>; 2],
+        workers: [OnceLock<Worker>; 2],
+        starting: Mutex<()>,
+        primary: Mutex<()>,
+        second: pdfview_parallel::SecondWorker,
         scans: Arc<scan::Store>,
     }
 
     impl Cache {
+        fn worker(
+            &self,
+            slot: usize,
+            start: impl FnOnce() -> Option<Worker>,
+        ) -> Result<&Worker, i32> {
+            let cell = &self.workers[slot];
+            if let Some(worker) = cell.get() {
+                return Ok(worker);
+            }
+            let _guard = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+            if cell.get().is_none() {
+                let worker = if slot == 1 {
+                    self.second.claim(start)
+                } else {
+                    start()
+                };
+                cell.set(worker.ok_or(ERR_INTERNAL)?)
+                    .map_err(|_| ERR_INTERNAL)?;
+            }
+            cell.get().ok_or(ERR_INTERNAL)
+        }
+
+        pub(crate) fn trim(&self) {
+            for slot in &self.workers {
+                if let Some(worker) = slot.get() {
+                    // The caller is a background isolate. Queue the trim
+                    // after any two outstanding draws, even on a full queue.
+                    let _ = worker.sender.send(Request::Trim);
+                }
+            }
+        }
+
         #[cfg(test)]
         pub(super) fn retained(&self) -> [usize; 2] {
             self.scans.sizes()
@@ -330,31 +376,33 @@ mod worker {
             order: u32,
             out: &mut [u8],
         ) -> Result<(), i32> {
-            // Match PageRenderer's alternating 1024 px bands on phones.
-            // Keep pages with image resources on the worker that decoded them.
-            let band = if cfg!(any(target_os = "android", target_os = "ios"))
-                && tile.y >= 1024
-                && pdf
-                    .pages()
-                    .get(tile.index)
-                    .is_some_and(|page| page.resources().x_objects.is_empty())
-            {
-                tile.y as usize / 1024
-            } else {
-                0
+            let page = pdf.pages().get(tile.index).ok_or(ERR_INTERNAL)?;
+            let no_images = page.resources().x_objects.is_empty();
+            // Reuse fonts and command buffers across sequential pages.
+            // Concurrent phone bands can still run on separate workers.
+            let primary = no_images.then(|| self.primary.try_lock());
+            let slot = match primary {
+                Some(Ok(_)) => 0,
+                Some(Err(_)) => 1,
+                // Run a decoder that can occupy all cores on one page at a
+                // time. Two simultaneous JPEG 2000 decodes also double peak RSS.
+                None if scan::parallel_image(page) => 0,
+                None => tile.index % self.workers.len(),
             };
-            let slot = (tile.index + band) % self.workers.len();
-            // Above the viewer's whole-page limit a crop may need a full
-            // resolution scan. Release the other worker's cached page.
+            // A zoom can require a full JPEG 2000 decode even for a small tile.
+            let (w, h) = page.render_dimensions();
+            if w * h * tile.scale * tile.scale > (2 << 20) as f32 {
+                self.scans.discard_other_fits(tile.index);
+            }
+            // A large output buffer also competes with the other worker's cache.
             if u32::from(tile.width) * u32::from(tile.height) > 2 << 20
-                && let Some(Some(other)) = self.workers[1 - slot].get()
+                && let Some(other) = self.workers[1 - slot].get()
             {
                 let _ = other.sender.try_send(Request::Trim);
             }
-            let worker = self.workers[slot]
-                .get_or_init(|| start(pdf.clone(), self.scans.clone(), slot))
-                .as_ref()
-                .ok_or(ERR_INTERNAL)?;
+            let worker = self.worker(slot, || {
+                start(pdf.clone(), self.scans.clone(), slot, self.second.clone())
+            })?;
             let (tx, rx) = mpsc::sync_channel(1);
             worker
                 .sender
@@ -364,13 +412,30 @@ mod worker {
         }
     }
 
+    #[test]
+    fn failed_worker_start_can_be_retried() {
+        let cache = Cache::default();
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let pdf = Arc::new(Pdf::new(bytes.to_vec()).unwrap());
+        for slot in 0..2 {
+            assert!(matches!(cache.worker(slot, || None), Err(ERR_INTERNAL)));
+            let _busy = (slot == 1).then(|| cache.primary.lock().unwrap());
+            let tile = Tile {
+                index: 0,
+                scale: 1.,
+                x: 0,
+                y: 0,
+                width: 10,
+                height: 10,
+            };
+            cache.render(&pdf, tile, 0, &mut [0; 400]).unwrap();
+            assert!(cache.workers[slot].get().is_some());
+        }
+    }
+
     impl Drop for Cache {
         fn drop(&mut self) {
-            for worker in self
-                .workers
-                .iter_mut()
-                .filter_map(|slot| slot.take().flatten())
-            {
+            for worker in self.workers.iter_mut().filter_map(OnceLock::take) {
                 drop(worker.sender);
                 let _ = worker.thread.join();
             }
@@ -420,13 +485,19 @@ mod worker {
                 }
                 let entry =
                     slot.get_or_insert_with(|| Entry::new(pdf.clone(), |_| Local::default()));
-                entry.with_dependent_mut(|pdf, local| local.draw(pdf, tile, out))
+                entry.with_dependent_mut(|pdf, local| local.draw(pdf, tile, out, |_| {}))
             })
         }
     }
 
     impl Drop for Cache {
         fn drop(&mut self) {
+            self.trim();
+        }
+    }
+
+    impl Cache {
+        pub(crate) fn trim(&self) {
             if let Some(pdf) = self.0.get() {
                 LAST.with_borrow_mut(|slot| {
                     if slot
@@ -457,6 +528,88 @@ pub(super) fn dark(pixels: &mut [u8]) {
 mod tests {
     use super::*;
 
+    pub(super) fn document(objects: &[(String, Vec<u8>)]) -> Pdf {
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        for (i, (dict, data)) in objects.iter().enumerate() {
+            bytes.extend(format!("{} 0 obj << {dict}", i + 1).bytes());
+            if data.is_empty() {
+                bytes.extend(b" >> endobj\n");
+            } else {
+                bytes.extend(format!(" /Length {} >> stream\n", data.len()).bytes());
+                bytes.extend(data);
+                bytes.extend(b"\nendstream endobj\n");
+            }
+        }
+        bytes.extend(b"trailer << /Root 1 0 R >>\n%%EOF");
+        Pdf::new(bytes).unwrap()
+    }
+
+    #[test]
+    fn oversized_decoded_fonts_do_not_survive_a_page_turn() {
+        use miniz_oxide::deflate::compress_to_vec_zlib;
+
+        let mut font = include_bytes!(
+            "../../../flutter_pdfview/example/assets/fonts/NotoSansThai-Regular.ttf"
+        )
+        .to_vec();
+        font.resize(5 << 20, 0);
+        let compressed = compress_to_vec_zlib(&font, 1);
+        assert!(compressed.len() < FONT_BUDGET);
+        let text = b"BT /F 10 Tf 1 5 Td (A) Tj ET";
+        let fonts = "/Font <</F 6 0 R>>";
+        for (resources, content) in [
+            (format!("/Resources <<{fonts}>>"), text.as_slice()),
+            ("/Resources <</XObject <</Fm 5 0 R>>>>".into(), b"/Fm Do"),
+            (
+                "/Annots [<</Subtype /Stamp /Rect [0 0 20 20] /AP <</N 5 0 R>>>>]".into(),
+                b"q Q",
+            ),
+        ] {
+            let pdf = document(&[
+                ("/Type/Catalog/Pages 2 0 R".into(), vec![]),
+                (
+                    "/Type/Pages/Kids[3 0 R 8 0 R]/Count 2/MediaBox[0 0 20 20]".into(),
+                    vec![],
+                ),
+                (
+                    format!("/Type/Page/Parent 2 0 R/Contents 4 0 R {resources}"),
+                    vec![],
+                ),
+                (String::new(), content.into()),
+                (
+                    format!("/Type/XObject/Subtype/Form/BBox[0 0 20 20]/Resources <<{fonts}>>"),
+                    text.to_vec(),
+                ),
+                (
+                    "/Type/Font/Subtype/TrueType/BaseFont/Test/FontDescriptor <</FontFile2 7 0 R>>"
+                        .into(),
+                    vec![],
+                ),
+                ("/Filter/FlateDecode".into(), compressed.clone()),
+                ("/Type/Page/Parent 2 0 R".into(), vec![]),
+            ]);
+            let mut local = Local::default();
+            for index in [0, 0, 1] {
+                local.pixels(
+                    &pdf,
+                    Tile {
+                        index,
+                        scale: 1.,
+                        x: 0,
+                        y: 0,
+                        width: 20,
+                        height: 20,
+                    },
+                );
+                if index == 0 {
+                    assert_eq!(local.cache.font_program_bytes(), font.len(), "{resources}");
+                }
+            }
+            assert_eq!(local.uses, 1, "{resources}");
+            assert_eq!(local.cache.font_program_bytes(), 0);
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn dropping_cache_releases_pdf() {
@@ -485,6 +638,86 @@ mod tests {
         assert!(weak.upgrade().is_some());
         drop(cache);
         assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn raster_workers_match_short_serial_bands_including_the_last_row() {
+        use hayro::kurbo::Rect;
+        use hayro::vello_cpu::color::AlphaColor;
+
+        let mut ctx = RenderContext::new(900, 809);
+        for i in 0..500 {
+            let x = f64::from(i * 37 % 903);
+            let y = f64::from(i * 71 % 817);
+            ctx.set_paint(AlphaColor::from_rgba8(i as u8, 70, 60, 150));
+            ctx.fill_rect(&Rect::new(x + 0.1, y + 0.3, x + 87.5, y + 91.2));
+        }
+        ctx.flush();
+        let mut serial = vec![0; 809 * 900 * 4];
+        for (i, band) in serial.chunks_mut(400 * 900 * 4).enumerate() {
+            let height = (band.len() / (900 * 4)) as u16;
+            ctx.render_with(
+                PixmapMut::new(900, height, band).unwrap(),
+                &mut Resources::default(),
+                RasterizerSettings {
+                    target_init: TargetInit::Clear(WHITE),
+                    offset: (0, -400 * i as i32),
+                    ..Default::default()
+                },
+            );
+        }
+        let mut whole = vec![0; serial.len()];
+        rasterize_into(ctx, 0, &mut whole);
+        assert!(whole == serial);
+    }
+
+    #[test]
+    fn recorded_text_dashes_clips_and_images_match_a_fresh_interpretation() {
+        let content = "q 1.1 0 0 0.9 0 2 cm 10 10 120 180 re W n
+            q 180 0 0 190 0 0 cm /Im Do Q
+            0 0 1 RG 2 w [3 2 4] 1 d 1 25 m 140 25 l S
+            0 0.4 0 rg BT /F 16 Tf 5 80 Td (Replayed glyphs) Tj ET
+            q 0.8 0.02 0.05 1 2 5 cm 11 40 m 60 45 l 130 95 l h W* n
+            0.4 g 0 0 150 150 re f Q Q";
+        let data = format!(
+            "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+             2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+             3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 160 200]/Contents 4 0 R\
+             /Resources<</Font<</F 5 0 R>>/XObject<</Im 6 0 R>>>>>>endobj\n\
+             4 0 obj<</Length {}>>stream\n{content}\nendstream endobj\n\
+             5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n\
+             6 0 obj<</Type/XObject/Subtype/Image/Width 2/Height 2/ColorSpace/DeviceRGB\
+             /BitsPerComponent 8/Length 12>>stream\nabcdefghijkl\nendstream endobj\n\
+             trailer<</Root 1 0 R>>\n%%EOF",
+            content.len()
+        );
+        let pdf = Pdf::new(data.into_bytes()).unwrap();
+        let mut local = Local::default();
+        for (scale, x, y) in [
+            (1.0, 0, 0),
+            (2.735, 73, 110),
+            (2.735, 220, 211),
+            (0.5, 0, 0),
+        ] {
+            let tile = Tile {
+                index: 0,
+                scale,
+                x,
+                y,
+                width: 160,
+                height: 200,
+            };
+            let mut reference = vec![0; 160 * 200 * 4];
+            draw_whole(
+                &pdf.pages()[0],
+                &RenderCache::new(),
+                &tile,
+                &mut reference,
+                None,
+            );
+            assert!(reference.iter().any(|c| *c != 255));
+            assert!(local.pixels(&pdf, tile) == reference);
+        }
     }
 
     #[test]
@@ -540,12 +773,7 @@ mod tests {
             assert!(local.uses > uses);
             uses = local.uses;
         }
-        local.fonts.bytes = FONT_BUDGET + 1;
-        local.pixels(&pdf, tile(1));
-        assert!(local.uses > uses, "a page with large fonts keeps its own");
-        local.pixels(&pdf, tile(0));
-        assert_eq!(local.uses, 1);
-        assert!(local.fonts.bytes <= FONT_BUDGET);
+        assert!((1..=FONT_BUDGET).contains(&local.cache.font_program_bytes()));
         for index in 0..100 {
             local.pixels(&pdf, tile(index % 2));
             assert!(local.uses <= MAX_USES);
@@ -582,7 +810,7 @@ mod tests {
                 height,
             };
             let mut whole = vec![0; tile.bytes()];
-            draw_whole(page, &RenderCache::new(), &tile, &mut whole);
+            draw_whole(page, &RenderCache::new(), &tile, &mut whole, None);
             assert!(Local::default().pixels(&pdf, tile) == whole);
         }
     }

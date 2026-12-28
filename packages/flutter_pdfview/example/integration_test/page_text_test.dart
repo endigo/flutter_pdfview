@@ -17,6 +17,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'page_tap_test.dart' show squares;
+import 'viewer_frames.dart';
 
 const bool byHand = bool.fromEnvironment('PDFVIEW_BY_HAND');
 
@@ -84,18 +85,12 @@ void main() {
         ),
       ),
     );
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+    final DateTime deadline = DateTime.now().add(viewerTimeout);
     while (!rendered) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'nothing was rendered');
       await tester.pump(const Duration(milliseconds: 50));
     }
     return controller!;
-  }
-
-  Future<void> settle(WidgetTester tester) async {
-    for (int i = 0; i < 20; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
   }
 
   testWidgets('every character has a box around its ink', (WidgetTester tester) async {
@@ -188,7 +183,7 @@ void main() {
       await controller.setScale(fitted * scale);
       for (int page = 0; page < squares.length; page++) {
         await controller.setPage(page);
-        await settle(tester);
+        await settleViewer(tester);
         final Offset inView = (await controller.pageToView(square(page)))!;
         final PdfPagePosition? onPage = await controller.viewToPage(inView);
         expect(onPage?.pageIndex, page, reason: 'x$scale, shown at $inView');
@@ -238,7 +233,7 @@ void main() {
         expect(chosenTitle, title);
         expect(selection.text, isNotEmpty);
         expect(selection.areas, isNotEmpty);
-        await settle(tester);
+        await settleViewer(tester);
         expect(await controller.getSelectedText(), anyOf(isNull, isEmpty));
       }
     } finally {

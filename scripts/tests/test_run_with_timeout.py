@@ -1,5 +1,6 @@
 """Process-level regressions for CI's timeout supervisor (no Flutter required)."""
 
+import io
 import os
 from pathlib import Path
 import select
@@ -14,6 +15,118 @@ from unittest import mock
 
 
 SUPERVISOR = Path(__file__).resolve().parents[1] / "run_with_timeout.py"
+
+
+class IOSWatchdogTest(unittest.TestCase):
+    def setUp(self):
+        self.wait = runpy.run_path(str(SUPERVISOR))["wait_for_ios"]
+        self.process = mock.Mock(args=["flutter"])
+        self.log = mock.Mock()
+        self.output = io.StringIO()
+        capture = mock.patch("sys.stdout", self.output)
+        capture.start()
+        self.addCleanup(capture.stop)
+
+    def test_only_silence_after_a_completed_build_has_a_shorter_deadline(self):
+        self.log.read_bytes.side_effect = [
+            b"00:00 +0: loading all_suites.dart\n", b"Running Xcode build...\n",
+            b"Xcode build done. 159.9s\n", b"Xcode build done. 159.9s\n",
+        ]
+        self.process.wait.side_effect = subprocess.TimeoutExpired("flutter", 1)
+        with mock.patch("time.monotonic", side_effect=[0, 1, 210, 300, 480]):
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                self.wait(self.process, 900, self.log)
+        self.assertEqual(raised.exception.timeout, 180)
+        self.assertEqual(self.process.wait.call_count, 3)
+
+    def test_first_test_disarms_launch_timer(self):
+        built = b"Xcode build done. 159.9s\n"
+        running = built + b"00:00 +0: layout a pair\n"
+        self.log.read_bytes.side_effect = [built, running, running + b"00:20 +1: next\n"]
+        self.process.wait.side_effect = [subprocess.TimeoutExpired("flutter", 1)] * 2 + [7]
+        with mock.patch("time.monotonic", side_effect=[0, 120, 290, 310]):
+            self.assertEqual(self.wait(self.process, 900, self.log), 7)
+
+    def test_launch_does_not_extend_total_timeout(self):
+        self.log.read_bytes.return_value = b"Xcode build done. 500s\n"
+        self.process.wait.side_effect = subprocess.TimeoutExpired("flutter", 1)
+        with mock.patch("time.monotonic", side_effect=[0, 539, 540]):
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                self.wait(self.process, 540, self.log)
+        self.assertEqual(raised.exception.timeout, 540)
+
+    def test_installed_app_waits_two_minutes_for_reporter_not_system_logs(self):
+        self.log.read_bytes.return_value = b"Runner: startup warning\n"
+        self.process.wait.side_effect = subprocess.TimeoutExpired("simctl", 1)
+        with mock.patch("time.monotonic", side_effect=[0, 1, 119, 120]):
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                self.wait(self.process, 900, self.log, installed=True)
+        self.assertEqual(raised.exception.timeout, 120)
+
+    def test_reporter_progress_does_not_extend_overall_deadline(self):
+        self.log.read_bytes.side_effect = [
+            b"00:00 +0: (setUpAll)\n", b"00:42 +1: first\n", b"01:24 +2: next\n",
+        ]
+        self.process.wait.side_effect = subprocess.TimeoutExpired("simctl", 1)
+        with mock.patch("time.monotonic", side_effect=[0, 30, 72, 114, 120]):
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                self.wait(self.process, 120, self.log, installed=True)
+        self.assertEqual(raised.exception.timeout, 120)
+        self.assertEqual(self.process.wait.call_count, 3)
+
+    def test_stalled_test_samples_only_its_app_then_fails_despite_other_output(self):
+        report = b"01:28 +30 ~1: page places on iOS at zoom 1.0\n"
+        self.log.read_bytes.side_effect = [
+            report, report + b"Runner: warning\n", report + b"Analysis of sampling Runner\n",
+            report + b"Runner: still busy\n", report + b"03:28 +31: incom",
+        ]
+        self.process.wait.side_effect = subprocess.TimeoutExpired("simctl", 1)
+        with mock.patch.dict(os.environ, SIMULATOR="phone"), \
+                mock.patch("time.monotonic", side_effect=[0, 88, 148, 151, 207, 208]), \
+                mock.patch("subprocess.check_output", side_effect=[
+                    "load", "busiest processes", "103\n", "stack trace\nBinary Images: omitted", "Runner events",
+                ]) as run:
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                self.wait(self.process, 900, self.log, installed=True)
+        self.assertEqual(raised.exception.timeout, 120)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual([command[0] for command in commands], ["sysctl", "ps", "pgrep", "sample", "xcrun"])
+        self.assertTrue(commands[2][-1].startswith("phone/"))
+        self.assertEqual(commands[3][1], "103")
+        self.assertIn("processIdentifier == 103", commands[4])
+        self.assertIn("busiest processes", self.output.getvalue())
+        self.assertTrue(all(call.kwargs["timeout"] > 0 for call in run.call_args_list))
+        self.assertIn("stack trace", self.output.getvalue())
+        self.assertIn("Runner events", self.output.getvalue())
+        self.assertNotIn("omitted", self.output.getvalue())
+        self.assertRegex(self.output.getvalue(), r"::error::.*page places on iOS at zoom 1\.0")
+
+    def test_progress_after_a_sample_gets_a_fresh_deadline(self):
+        first = b"00:00 +0: layout a pair\n"
+        second = first + b"01:03 +1: page places\n"
+        self.log.read_bytes.side_effect = [first, first, second, second]
+        self.process.wait.side_effect = [subprocess.TimeoutExpired("flutter", 1)] * 2 + [0]
+        with mock.patch("time.monotonic", side_effect=[0, 10, 70, 73, 131]), \
+                mock.patch.dict(os.environ, SIMULATOR="phone"), \
+                mock.patch("subprocess.check_output", side_effect=OSError("unavailable")) as run:
+            self.assertEqual(self.wait(self.process, 900, self.log), 0)
+        self.assertEqual([call.args[0][0] for call in run.call_args_list], ["sysctl", "ps", "pgrep"])
+
+    def test_sample_timeout_still_collects_events_and_fails(self):
+        self.log.read_bytes.return_value = b"00:00 +0: stuck\n"
+        self.process.wait.side_effect = subprocess.TimeoutExpired("simctl", 1)
+        with mock.patch.dict(os.environ, SIMULATOR="phone"), \
+                mock.patch("time.monotonic", side_effect=[0, 1, 61, 121]), \
+                mock.patch("subprocess.check_output", side_effect=[
+                    "load", "busiest processes", "103\n",
+                    subprocess.TimeoutExpired("sample", 25), "Runner events",
+                ]) as run:
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                self.wait(self.process, 900, self.log, installed=True)
+        self.assertEqual(raised.exception.timeout, 120)
+        self.assertEqual(run.call_count, 5)
+        self.assertIn("Runner events", self.output.getvalue())
+        self.assertIn("::error::iOS test stalled for 120s: 00:00 +0: stuck", self.output.getvalue())
 
 
 class TimeoutTest(unittest.TestCase):

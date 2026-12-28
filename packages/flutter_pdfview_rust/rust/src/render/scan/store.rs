@@ -1,57 +1,115 @@
-use super::{Layer, MAX_BYTES, Scan};
+use super::{Layer, MAX_BYTES, Scan, photos};
+use hayro::hayro_interpret::CacheKey;
+use hayro::hayro_syntax::{
+    Pdf,
+    object::{ObjectIdentifier, Stream},
+};
 use std::sync::Mutex;
 
 // Only owned pixels cross worker boundaries. Each worker takes its layers
 // out for the duration of a draw, keeping interpretation and rasterization
 // independent of the other worker.
 #[derive(Default)]
-pub(crate) struct Store(Mutex<[Entry; 2]>);
+pub(crate) struct Store(Mutex<Vec<Entry>>);
 
-#[derive(Default)]
 struct Entry {
+    slot: usize,
+    page: usize,
     order: u32,
+    photo: Option<ObjectIdentifier>,
     layers: Vec<Layer>,
 }
 
+impl Entry {
+    fn is_fit(&self) -> bool {
+        matches!(self.layers.as_slice(), [layer] if layer.samples.is_none()
+            && layer.scaled.is_some() && layer.bytes() <= super::MAX_FIT)
+    }
+}
+
 impl Store {
-    pub(crate) fn restore(&self, slot: usize, scan: &mut Scan<'_>) {
-        scan.layers = std::mem::take(&mut self.0.lock().unwrap()[slot].layers);
+    pub(crate) fn restore(&self, slot: usize, page: usize, pdf: &Pdf, scan: &mut Scan<'_>) {
+        let mut stored = self.0.lock().unwrap();
+        let found = stored.iter().position(|entry| entry.page == page);
+        if let Some(i) = found {
+            scan.layers = stored.swap_remove(i).layers;
+        } else if let Some(id) = scan.single_photo {
+            // Never consult the PDF under the cache lock. Resolving a stream
+            // can need I/O and can fail if the mapping has been revoked.
+            let candidate = stored.iter().find_map(|e| e.photo);
+            drop(stored);
+            let matching = candidate.and_then(|previous| {
+                let current = pdf.xref().get::<Stream<'_>>(id)?;
+                let old = pdf.xref().get::<Stream<'_>>(previous)?;
+                photos::same_photo(&old, &current).then(|| (previous, current.cache_key()))
+            });
+            stored = self.0.lock().unwrap();
+            if let Some((previous, key)) = matching
+                && let Some(i) = stored.iter().position(|e| e.photo == Some(previous))
+            {
+                scan.layers = stored.swap_remove(i).layers;
+                scan.layers[0].key = key;
+            }
+        }
+        stored.retain(|e| e.slot != slot || e.is_fit());
+    }
+
+    pub(crate) fn discard_other_fits(&self, page: usize) {
+        self.0
+            .lock()
+            .unwrap()
+            .retain(|e| e.page == page || !e.is_fit());
     }
 
     pub(crate) fn clear(&self, slot: usize) {
-        let layers = std::mem::take(&mut self.0.lock().unwrap()[slot]);
-        drop(layers);
+        self.0.lock().unwrap().retain(|e| e.slot != slot);
     }
 
-    pub(crate) fn retain(&self, slot: usize, order: u32, scan: &mut Scan<'_>) {
+    pub(crate) fn retain(&self, slot: usize, page: usize, order: u32, scan: &mut Scan<'_>) {
         let layers = std::mem::take(&mut scan.layers);
         let size = bytes(&layers);
         if size > MAX_BYTES {
             return;
         }
+        let photo = scan.single_photo.filter(|_| layers.len() == 1);
         let mut stored = self.0.lock().unwrap();
-        stored[slot] = Entry { order, layers };
-        if size + bytes(&stored[1 - slot].layers) > MAX_BYTES {
-            // A slower neighbor can finish after a more recent request.
-            let older = usize::from(stored[1].order < stored[0].order);
-            let evicted = std::mem::take(&mut stored[older]);
-            drop(stored);
-            drop(evicted);
+        stored.push(Entry {
+            slot,
+            page,
+            order,
+            layers,
+            photo,
+        });
+        // Allow one extra fit for going back. A slower neighbor may finish
+        // after a newer request, so evict by request order, not completion.
+        while stored.len() > 3 || stored.iter().map(|e| bytes(&e.layers)).sum::<usize>() > MAX_BYTES
+        {
+            let oldest = stored
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, e)| e.order)
+                .unwrap()
+                .0;
+            stored.swap_remove(oldest);
         }
     }
 
     #[cfg(test)]
     pub(crate) fn sizes(&self) -> [usize; 2] {
-        self.0
-            .lock()
-            .unwrap()
-            .each_ref()
-            .map(|entry| bytes(&entry.layers))
+        let mut sizes = [0; 2];
+        for entry in self.0.lock().unwrap().iter() {
+            sizes[entry.slot] += bytes(&entry.layers);
+        }
+        sizes
     }
 }
 
 fn bytes(layers: &Vec<Layer>) -> usize {
-    layers.capacity() * size_of::<Layer>() + layers.iter().map(Layer::bytes).sum::<usize>()
+    let storage = layers.capacity().saturating_mul(size_of::<Layer>());
+    layers
+        .iter()
+        .map(Layer::bytes)
+        .fold(storage, usize::saturating_add)
 }
 
 #[cfg(test)]
@@ -61,6 +119,37 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn going_back_can_claim_a_fit_until_it_is_evicted() {
+        use hayro::hayro_interpret::{ImageData, LumaData};
+
+        let bytes = include_bytes!("../../../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let pdf = Pdf::new(bytes.to_vec()).unwrap();
+        let store = Store::default();
+        let mut scan = Scan::default();
+        for page in 0..4 {
+            store.restore(page % 2, page, &pdf, &mut scan);
+            assert!(scan.layers.is_empty());
+            let mut layer = Layer::new(page as u128);
+            layer.scaled = Some(ImageData::Luma(LumaData {
+                data: vec![7; 32 * 24],
+                width: 32,
+                height: 24,
+                interpolate: false,
+                scale_factors: (1., 1.),
+            }));
+            scan.layers.push(layer);
+            store.retain(page % 2, page, page as u32, &mut scan);
+        }
+        store.restore(0, 0, &pdf, &mut scan);
+        assert!(scan.layers.is_empty());
+        store.discard_other_fits(1);
+        assert_eq!(store.sizes()[0], 0);
+        store.restore(1, 1, &pdf, &mut scan);
+        assert_eq!(scan.layers[0].key, 1);
+        assert!(scan.layers[0].scaled.is_some());
+    }
+
+    #[test]
     fn slower_neighbor_does_not_displace_the_last_requested_scan() {
         let store = Store::default();
         let mut scan = Scan::default();
@@ -68,7 +157,7 @@ mod tests {
             let mut layer = Layer::new(1);
             layer.image = Some(Arc::new(Pixmap::new(2500, 2000)));
             scan.layers.push(layer);
-            store.retain(slot, order, &mut scan);
+            store.retain(slot, slot, order, &mut scan);
         }
         let [current, neighbor] = store.sizes();
         assert!(current >= 20_000_000);

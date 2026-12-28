@@ -1,0 +1,81 @@
+name: Build the iOS simulator tests
+description: Share one debug app across simulator shards and reuse it on identical inputs.
+inputs:
+  engine:
+    required: true
+    description: pdfkit or rust
+  fast:
+    required: true
+    description: Allow a fast native profile on pull requests.
+outputs:
+  artifact:
+    description: Name of this attempt's simulator bundle.
+    value: ${{ steps.key.outputs.artifact }}
+runs:
+  using: composite
+  steps:
+    - id: sdk
+      uses: subosito/flutter-action@v2
+      with:
+        channel: stable
+        dry-run: true
+        cache-key: ':sha256:'
+    - id: key
+      shell: bash
+      env:
+        ENGINE: ${{ inputs.engine }}
+        FAST: ${{ inputs.fast }}
+        FLUTTER_ARCHIVE: ${{ steps.sdk.outputs.CACHE-KEY }}
+      run: bash "$GITHUB_ACTION_PATH/key.sh" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: build/simulator.tar.zst
+        key: ${{ steps.key.outputs.release }}
+        restore-keys: ${{ steps.key.outputs.build != steps.key.outputs.release && steps.key.outputs.build || '' }}
+    - id: bundle
+      shell: bash
+      env:
+        MATCH: ${{ steps.cache.outputs.cache-matched-key }}
+        RELEASE: ${{ steps.key.outputs.release }}
+        BUILD: ${{ steps.key.outputs.build }}
+      run: |
+        if [[ "$MATCH" == "$RELEASE" || "$MATCH" == "$BUILD" ]]; then
+          test -s build/simulator.tar.zst
+          echo 'hit=true' >> "$GITHUB_OUTPUT"
+        fi
+    - name: Install Rust for the simulator
+      if: steps.bundle.outputs.hit != 'true' && inputs.engine == 'rust'
+      shell: bash
+      env:
+        FAST: ${{ inputs.fast }}
+      run: |
+        rustup target add aarch64-apple-ios-sim
+        if [[ "$FAST" == true ]]; then
+          echo "CARGO_PROFILE_NATIVE_LTO=off" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_NATIVE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+        fi
+    - uses: ./.github/actions/setup-native
+      if: steps.bundle.outputs.hit != 'true'
+      with:
+        target: ${{ inputs.engine == 'rust' && 'aarch64-apple-ios-sim' || '' }}
+        flutter-version: ${{ steps.sdk.outputs.VERSION }}
+    - name: Build the simulator bundle
+      id: compile
+      if: steps.bundle.outputs.hit != 'true'
+      shell: bash
+      env:
+        ENGINE: ${{ inputs.engine }}
+      run: bash "$GITHUB_ACTION_PATH/build.sh"
+    - uses: actions/cache/save@v4
+      if: steps.compile.outputs.cacheable == 'true'
+      with:
+        path: build/simulator.tar.zst
+        key: ${{ steps.key.outputs.build }}
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.key.outputs.artifact }}
+        path: build/simulator.tar.zst
+        compression-level: 0
+        if-no-files-found: error
+        retention-days: 7

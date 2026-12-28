@@ -10,6 +10,7 @@ import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
 
 import '../../viewer/platform/platform_files_io.dart';
 import '../engine.dart';
+import '../work_queue.dart';
 import 'jobs.dart';
 import 'library.dart';
 import 'worker_pool.dart';
@@ -39,7 +40,7 @@ final class _FfiEngine implements PdfFileEngine {
   Future<PdfFileSnapshot> snapshotFile(String path) =>
       withDocumentPath(path, (String local, bool temporary) async {
         final int? handle = await _pool
-            .submit(SnapshotJob(local, temporary: temporary), urgent: true)
+            .submit(SnapshotJob(local, temporary: temporary), priority: WorkPriority.urgent)
             .result;
         return _FfiSnapshot(handle!);
       });
@@ -70,7 +71,7 @@ Future<T> _withShared<T>(Uint8List bytes, Future<T> Function(int address) use) a
 }
 
 Future<PdfEngineDocument> _open(OpenJob job) async {
-  final OpenedDocument? opened = await _pool.submit(job, urgent: true).result;
+  final OpenedDocument? opened = await _pool.submit(job, priority: WorkPriority.urgent).result;
   return _FfiDocument(opened!);
 }
 
@@ -85,11 +86,11 @@ final class _FfiSnapshot implements PdfFileSnapshot {
 
   @override
   Future<void> close() async {
-    await _pool.submit(CloseJob(_handle), urgent: true).result;
+    await _pool.submit(CloseJob(_handle), priority: WorkPriority.urgent).result;
   }
 }
 
-final class _FfiDocument implements PdfFontDocument {
+final class _FfiDocument implements PdfFontDocument, PdfRenderCache {
   _FfiDocument(OpenedDocument opened)
     : _handle = opened.handle,
       pageSizes = List<Size>.unmodifiable(opened.pageSizes),
@@ -116,8 +117,8 @@ final class _FfiDocument implements PdfFontDocument {
     'The document is closed.',
   );
 
-  WorkerTask<T> _submit<T>(WorkerJob<T> job, {bool urgent = false}) {
-    final WorkerTask<T> task = _pool.submit(job, urgent: urgent);
+  WorkerTask<T> _submit<T>(WorkerJob<T> job, {WorkPriority priority = WorkPriority.normal}) {
+    final WorkerTask<T> task = _pool.submit(job, priority: priority);
     _tasks.add(task);
     unawaited(
       task.result.then<void>((_) {}, onError: (_) {}).whenComplete(() => _tasks.remove(task)),
@@ -155,13 +156,20 @@ final class _FfiDocument implements PdfFontDocument {
   Future<void> refreshFonts() async => missingFonts = await _query(RefreshFontsJob(_handle));
 
   @override
+  Future<void> trimMemory() async {
+    if (_closing == null) {
+      await _submit(TrimMemoryJob(_handle), priority: WorkPriority.urgent).result;
+    }
+  }
+
+  @override
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
     for (final WorkerTask<Object?> task in _tasks.toList()) {
       task.cancel();
     }
-    await _pool.submit(CloseJob(_handle), urgent: true).result;
+    await _pool.submit(CloseJob(_handle), priority: WorkPriority.urgent).result;
   }
 }
 
@@ -169,17 +177,18 @@ final class _FfiRenderTask implements PdfRenderTask {
   _FfiRenderTask(_FfiDocument document, PdfRenderRequest request)
     : _task = document._submit(
         RenderJob(document._handle, request, document._renders++),
-        urgent: true,
+        priority: request.background ? WorkPriority.background : WorkPriority.urgent,
       ) {
     pixels = _task.result.then((int? address) {
       if (address == null) {
         return null;
       }
-      // Always adopted, even when cancelled meanwhile: the finalizer frees it.
-      final Uint8List bytes = Pointer<Uint8>.fromAddress(
-        address,
-      ).asTypedList(request.width * request.height * 4, finalizer: malloc.nativeFree);
-      return _cancelled ? null : bytes;
+      final Pointer<Uint8> pixels = Pointer<Uint8>.fromAddress(address);
+      if (_cancelled) {
+        malloc.free(pixels);
+        return null;
+      }
+      return pixels.asTypedList(request.width * request.height * 4, finalizer: malloc.nativeFree);
     });
   }
 
@@ -188,6 +197,9 @@ final class _FfiRenderTask implements PdfRenderTask {
 
   @override
   late final Future<Uint8List?> pixels;
+
+  @override
+  void promote() => _task.promote();
 
   @override
   void cancel() {
@@ -201,6 +213,9 @@ final class _ClosedRenderTask implements PdfRenderTask {
 
   @override
   Future<Uint8List?> get pixels => Future<Uint8List?>.error(_FfiDocument._closed);
+
+  @override
+  void promote() {}
 
   @override
   void cancel() {}

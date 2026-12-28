@@ -65,15 +65,238 @@ class Rig {
 }
 
 void main() {
-  test('opening draws a fitted page once, on the web after a preview', () async {
+  test('opening starts the fitted page immediately', () async {
     final Rig rig = Rig()..update(opening: true);
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request);
-    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [
-      if (kIsWeb) (0, 512, 768),
-      (0, 800, 1200),
-    ]);
+    expect(requests.map((r) => (r.pageIndex, r.width, r.height)), [(0, 800, 1200)]);
     rig.renderer.dispose();
+  });
+
+  test('a slow page never delays another page with a duplicate render', () async {
+    final rig = Rig();
+    addTearDown(rig.renderer.dispose);
+    final gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    gate.complete();
+    await rig.finish();
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    rig.update();
+    await rig.finish();
+    expect(rig.document.tasks.map((task) => task.request.height), [1200, 1200]);
+  });
+
+  test('a slow revisit can show a cached thumbnail without a second draw', () async {
+    final rig = Rig();
+    addTearDown(rig.renderer.dispose);
+    rig.decoder.realSize = true;
+    var gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    gate.complete();
+    await rig.finish();
+    rig.renderer.cache.clear();
+    gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    expect(rig.cached, isEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    expect(rig.renderer.cache.tilesOf(0).single.image.height, 192);
+    gate.complete();
+    await rig.finish();
+    expect(rig.document.tasks, hasLength(2));
+    expect(rig.renderer.cache.tilesOf(0).single.image.height, 1200);
+  });
+
+  Future<Rig> revisitSlowFit(WidgetTester tester) async {
+    final rig = Rig();
+    rig.decoder.realSize = true;
+    final gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await tester.pump(const Duration(milliseconds: 151));
+    gate.complete();
+    await tester.pump();
+    rig.renderer.cache.clear();
+    rig.engine.renderGate = Completer<void>();
+    rig.update();
+    return rig;
+  }
+
+  testWidgets('a pinch keeps the slow-fit thumbnail until the zoom is drawn', (tester) async {
+    final rig = await revisitSlowFit(tester);
+    await tester.pump(const Duration(milliseconds: 151));
+    final tile = rig.renderer.cache.tilesOf(0).single;
+    expect(tile.image.height, 192);
+    rig.viewport.zoomTo(1.5, const ui.Offset(200, 300));
+    rig.update(settled: false);
+    expect(rig.renderer.cache.pinned, contains(tile.key));
+    rig.engine.renderGate!.complete();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(0).single, same(tile));
+    expect(tile.image.debugDisposed, isFalse);
+    rig.update();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(0).any((t) => !t.key.isPreview), isTrue);
+    rig.renderer.dispose();
+    expect(tile.image.debugDisposed, isTrue);
+  });
+
+  testWidgets('dispose cancels a slow-fit timer before the engine replies', (tester) async {
+    final rig = await revisitSlowFit(tester);
+    rig.renderer.dispose();
+    expect(rig.document.tasks.last.cancelled, isTrue);
+  });
+
+  testWidgets('a thumbnail error leaves the sharp image owned by the cache', (tester) async {
+    final rig = Rig();
+    final sizes = rig.engine.pageSizes.toList();
+    rig.renderer.attach(rig.document, sizes);
+    rig.decoder.realSize = true;
+    final gate = rig.decoder.gate = Completer<void>();
+    rig.update();
+    await tester.pump(const Duration(milliseconds: 151));
+    sizes.clear();
+    gate.complete();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(0).single.image, same(rig.decoder.images.single));
+    rig.renderer.dispose();
+    expect(rig.decoder.alive, 0);
+  });
+
+  testWidgets('a page removed during a slow upload releases its image', (tester) async {
+    final rig = Rig();
+    rig.decoder.realSize = true;
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    final gate = rig.decoder.gate = Completer<void>();
+    rig.update();
+    await tester.pump(const Duration(milliseconds: 151));
+    rig.renderer.attach(rig.document, rig.engine.pageSizes.take(2).toList());
+    gate.complete();
+    await tester.pump();
+    expect(rig.decoder.images, isNotEmpty);
+    expect(rig.decoder.alive, 0);
+    expect(rig.renderer.cache.tilesOf(3), isEmpty);
+    rig.renderer.dispose();
+  });
+
+  test('a jump after an idle fit starts at full resolution', () async {
+    final rig = Rig();
+    addTearDown(rig.renderer.dispose);
+    final gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await Future<void>.delayed(const Duration(milliseconds: 70));
+    gate.complete();
+    await rig.finish();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await rig.finish();
+    expect(rig.document.tasks.last.request.background, isTrue);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(4));
+    rig.update();
+    await rig.finish();
+    final draws = rig.document.tasks.map((task) => task.request).where((r) => r.pageIndex == 4);
+    expect(draws.map((r) => r.height), [1200]);
+  });
+
+  test('discarding a changed page cancels the pending idle timer', () async {
+    final rig = Rig()..update();
+    addTearDown(rig.renderer.dispose);
+    await rig.finish();
+    rig.renderer.forget({1});
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(rig.document.tasks, hasLength(1));
+  });
+
+  test('memory pressure keeps visible pages and discards idle work', () async {
+    final rig = Rig()..update();
+    addTearDown(rig.renderer.dispose);
+    await rig.finish();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await rig.finish();
+    expect(rig.renderer.cache.tilesOf(1), isNotEmpty);
+    rig.renderer.didHaveMemoryPressure();
+    expect(rig.renderer.cache.tilesOf(1), isEmpty);
+    expect(rig.renderer.cache.tilesOf(0), isNotEmpty);
+  });
+
+  test('a pause prepares one page and turning reuses it', () async {
+    final rig = Rig()..update();
+    addTearDown(rig.renderer.dispose);
+    await rig.finish();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await rig.finish();
+    expect(rig.document.tasks.map((task) => task.request.pageIndex), [0, 1]);
+    expect(rig.document.tasks.last.request.background, isTrue);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(1));
+    rig.update();
+    await rig.finish();
+    expect(rig.document.tasks.where((t) => t.request.pageIndex == 1), hasLength(1));
+  });
+
+  testWidgets('a prepared page gains priority and a thumbnail timer when shown', (tester) async {
+    final rig = Rig();
+    rig.decoder.realSize = true;
+    rig.viewport.scrollTo(rig.viewport.pageOffset(1));
+    final gate = rig.engine.renderGate = Completer<void>();
+    rig.update();
+    await tester.pump(const Duration(milliseconds: 151));
+    gate.complete();
+    await tester.pump();
+    rig.renderer.cache.clear();
+    rig.viewport.scrollTo(rig.viewport.pageOffset(0));
+    rig.update();
+    await tester.pump();
+    rig.engine.renderGate = Completer<void>();
+    await tester.pump(const Duration(milliseconds: 201));
+    final task = rig.document.tasks.last;
+    expect(task.request.background, isTrue);
+    expect(task.request.pageIndex, 1);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(1));
+    rig.update();
+    expect(task.promoted, isTrue);
+    expect(task.cancelled, isFalse);
+    await tester.pump(const Duration(milliseconds: 151));
+    expect(rig.renderer.cache.tilesOf(1).single.image.height, 192);
+    rig.engine.renderGate!.complete();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(1).single.image.height, 1200);
+    expect(rig.document.tasks, hasLength(3));
+    rig.renderer.dispose();
+  });
+
+  testWidgets('a cancelled preparation immediately yields its slot to a jump', (tester) async {
+    final rig = Rig()..update();
+    await tester.pump();
+    final gate = rig.engine.renderGate = Completer<void>();
+    await tester.pump(const Duration(milliseconds: 201));
+    final pending = rig.document.tasks.last;
+    expect(pending.request.pageIndex, 1);
+    rig.engine.renderGate = null;
+    rig.viewport.scrollTo(rig.viewport.pageOffset(3));
+    rig.update();
+    await tester.pump();
+    expect(pending.cancelled, isTrue);
+    expect(rig.renderer.cache.tilesOf(3), isNotEmpty);
+    gate.complete();
+    await tester.pump();
+    expect(rig.renderer.cache.tilesOf(1), isEmpty);
+    rig.renderer.dispose();
+  });
+
+  test('a jump immediately cancels a speculative draw and skips its upload', () async {
+    final rig = Rig()..update();
+    addTearDown(rig.renderer.dispose);
+    await rig.finish();
+    final gate = rig.engine.renderGate = Completer<void>();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    final pending = rig.document.tasks.last;
+    expect(pending.request.background, isTrue);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(4));
+    rig.update();
+    expect(pending.cancelled, isTrue);
+    gate.complete();
+    await rig.finish();
+    expect(rig.renderer.cache.tilesOf(1), isEmpty);
+    expect(rig.errors, isEmpty);
   });
 
   test('a jump waits for scrolling before prefetching', () async {
@@ -175,6 +398,7 @@ void main() {
     await rig.finish();
     final requests = rig.document.tasks.map((task) => task.request).where((r) => r.scale == 5);
     expect(requests.length, greaterThan(1));
+    expect(rig.document.tasks, hasLength(requests.length));
     expect(requests.every((r) => r.width <= 1024 && r.height <= 1024), isTrue);
     expect(requests.fold<int>(0, (total, r) => total + r.width * r.height), 2000 * 3000);
     rig.renderer.dispose();

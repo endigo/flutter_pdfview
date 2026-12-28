@@ -1,0 +1,30 @@
+name: Set up Android builds
+description: Install Java and reuse the default branch's Gradle cache.
+inputs:
+  java-version:
+    required: true
+    description: JDK version for this build.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}
+        cache: ${{ github.ref == 'refs/heads/main' && 'gradle' || '' }}
+    - id: gradle
+      shell: bash
+      run: |
+        echo "home=$HOME/.gradle" >> "$GITHUB_OUTPUT"
+        mkdir -p ~/.gradle/init.d
+        cp .github/gradle/maven-central-mirror.init.gradle ~/.gradle/init.d/
+    # Match setup-java's absolute cache paths. A changed build script on a PR
+    # can still use main's dependencies without writing another 3 GiB entry.
+    - uses: actions/cache/restore@v4
+      if: github.ref != 'refs/heads/main'
+      with:
+        path: |
+          ${{ steps.gradle.outputs.home }}/caches
+          ${{ steps.gradle.outputs.home }}/wrapper
+        key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'buildSrc/**/Versions.kt', 'buildSrc/**/Dependencies.kt', 'gradle/*.versions.toml', '**/versions.properties') }}
+        restore-keys: setup-java-Linux-x64-gradle-

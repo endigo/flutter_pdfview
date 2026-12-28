@@ -12,6 +12,7 @@ without a font in the PDF. Both with the Rust engine.
   downloading, if the server supports range requests. On the web and desktop, and on phones with
   `flutter_pdfview_android_rust` or `flutter_pdfview_ios_rust`; elsewhere the document opens once it is
   downloaded. See [Download progress and caching](README.md#download-progress-and-caching)
+- **Rust engine**: pages draw in about a quarter less time, and turning to the next page is almost instant
 - **Rust engine**: Hindi and Thai in form fields and notes are written correctly, with joined letters and
   marks in their places
 - **Rust engine on Android**: Hindi in form fields and notes shows on Android 12 and later, instead of boxes

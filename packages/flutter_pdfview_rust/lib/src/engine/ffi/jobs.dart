@@ -186,6 +186,24 @@ final class RefreshFontsJob extends WorkerJob<int> {
   int run() => _check(fpvRefreshFonts(handle));
 }
 
+/// Releases cached render data on a background isolate.
+final class TrimMemoryJob extends WorkerJob<void> {
+  /// Schedules a trim after any draws already in progress on [handle].
+  const TrimMemoryJob(this.handle);
+
+  /// The document.
+  final int handle;
+
+  @override
+  void run() {
+    try {
+      fpvTrimMemory(handle);
+    } on ArgumentError {
+      // ABI 5 builds predating cache trimming have no such symbol.
+    }
+  }
+}
+
 /// Closes a document.
 final class CloseJob extends WorkerJob<void> {
   /// Closes [handle].

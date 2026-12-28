@@ -3,6 +3,8 @@
 
 import argparse
 import os
+from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -55,10 +57,81 @@ def positive_seconds(value):
     return seconds
 
 
+IOS_REPORT = re.compile(
+    rb"^(?:\d+:)+\d+ \+\d+(?: ~\d+)?(?: -\d+)?: (?!loading )[^\r\n]+(?=\r?\n)", re.MULTILINE,
+)
+
+
+def ios_diagnostics():
+    def output(command, timeout):
+        try:
+            return subprocess.check_output(command, timeout=timeout, text=True, errors="replace")
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"--- diagnostic failed: {error}", flush=True)
+            return ""
+
+    # simctl itself hangs when the Mac is overloaded, so look from outside the simulator.
+    device = os.environ["SIMULATOR"]
+    print(output(["sysctl", "vm.loadavg", "vm.swapusage"], 10), flush=True)
+    print("\n".join(output(["ps", "-Aro", "pid,pcpu,rss,time,comm"], 10).splitlines()[:10]), flush=True)
+    apps = output(["pgrep", "-f", f"{device}/data/Containers/Bundle/Application/"], 10).split()
+    if not apps:
+        print(f"--- no running app in simulator {device}", flush=True)
+        return
+    pid = apps[0]
+    sample = output(["sample", pid, "2", "10", "-file", "/dev/stdout"], 25)
+    print(sample.partition("Binary Images:")[0], flush=True)
+    events = output(["xcrun", "simctl", "spawn", device, "log", "show", "--last", "2m", "--style", "compact",
+                     "--predicate", f"processIdentifier == {pid}"], 15)
+    print("\n".join(events.splitlines()[-80:]), flush=True)
+
+
+def wait_for_ios(process, timeout, log, *, installed=False):
+    """Bound launch silence and stalled tests independently of the overall deadline."""
+    start = time.monotonic()
+    deadline = start + timeout
+    launch_timeout = 120 if installed else 180
+    launch_deadline = start + launch_timeout if installed else None
+    last_report = None
+    while True:
+        now = time.monotonic()
+        if now >= deadline:
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        output = log.read_bytes()
+        reports = IOS_REPORT.findall(output)
+        if reports:
+            if reports[-1] != last_report:
+                last_report = reports[-1]
+                progress = now
+                sampled = False
+            elapsed = now - progress
+            if elapsed >= 60 and not sampled:
+                print(f"--- 60s without progress: {last_report.decode(errors='replace')}", flush=True)
+                ios_diagnostics()
+                sampled = True
+                continue
+            if elapsed >= 120:
+                print(f"::error::iOS test stalled for 120s: {last_report.decode(errors='replace')}", flush=True)
+                raise subprocess.TimeoutExpired(process.args, 120)
+        elif installed or output.rstrip().split(b"\n")[-1].startswith(b"Xcode build done."):
+            if launch_deadline is None:
+                launch_deadline = now + launch_timeout
+            if now >= launch_deadline:
+                phase = "app install" if installed else "Xcode build"
+                print(f"--- no output for {launch_timeout}s after {phase}", flush=True)
+                raise subprocess.TimeoutExpired(process.args, launch_timeout)
+        try:
+            return process.wait(timeout=min(1, deadline - now))
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=positive_seconds, default=600)
     parser.add_argument("--kill-after", type=positive_seconds, default=30)
+    parser.add_argument("--ios-launch-log", type=Path)
+    parser.add_argument("--ios-installed", action="store_true")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command
@@ -94,10 +167,15 @@ def main():
         if pending_signal is not None:
             raise SystemExit(128 + pending_signal)
         try:
-            result = process.wait(timeout=args.timeout)
-        except subprocess.TimeoutExpired:
+            if args.ios_launch_log:
+                result = wait_for_ios(
+                    process, args.timeout, args.ios_launch_log, installed=args.ios_installed,
+                )
+            else:
+                result = process.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired as error:
             print(
-                f"--- command exceeded {args.timeout:g}s; stopping process group "
+                f"--- command exceeded {error.timeout:g}s; stopping process group "
                 f"{process.pid} (SIGKILL after {args.kill_after:g}s)",
                 file=sys.stderr,
                 flush=True,

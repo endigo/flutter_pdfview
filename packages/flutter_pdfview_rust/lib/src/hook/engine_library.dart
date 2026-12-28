@@ -142,10 +142,11 @@ Future<File> _cargoBuild(
   output.dependencies.addAll(<Uri>[
     rust.resolve('Cargo.toml'),
     rust.resolve('Cargo.lock'),
-    await for (final FileSystemEntity entity in Directory.fromUri(
-      rust.resolve('src/'),
-    ).list(recursive: true))
-      if (entity is File) entity.uri,
+    for (final String directory in <String>['src/', 'vendor/'])
+      await for (final FileSystemEntity entity in Directory.fromUri(
+        rust.resolve(directory),
+      ).list(recursive: true))
+        if (entity is File) entity.uri,
   ]);
 
   final CodeConfig code = input.config.code;

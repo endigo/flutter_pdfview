@@ -16,7 +16,8 @@ import 'pdf_page_extractor.dart';
 /// Each page is taken out of the file as a document of its own. What cannot be
 /// had that way waits for the complete file: hard pages, the outline, and the
 /// text of pages that were not shown.
-class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, PdfPartialDocument {
+class DownloadingDocument extends ChangeNotifier
+    implements PdfGrowingDocument, PdfPartialDocument, PdfRenderCache {
   DownloadingDocument._(this._pages, this._engine, this._createEngine);
 
   /// Opens [file] once [page], or the last one if there is no such page, is ready.
@@ -73,7 +74,11 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
   List<Size> get pageSizes => _sizes;
 
   @override
-  bool isAvailable(int pageIndex) => whole != null || _open.containsKey(pageIndex);
+  bool isAvailable(int pageIndex) =>
+      !_closed &&
+      pageIndex >= 0 &&
+      pageIndex < _sizes.length &&
+      (whole != null || _open.containsKey(pageIndex));
 
   @override
   void request(int first, int last) {
@@ -186,8 +191,9 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
   /// index there, as soon as there is one.
   Future<T> _use<T>(
     int pageIndex,
-    Future<T> Function(PdfEngineDocument document, int page) action,
-  ) async {
+    Future<T> Function(PdfEngineDocument document, int page) action, {
+    T Function()? ifMissing,
+  }) async {
     while (true) {
       if (_closed) throw const PdfEngineException(PdfEngineError.invalidArgument, 'closed');
       if (whole case final PdfEngineDocument document) return action(document, pageIndex);
@@ -199,6 +205,7 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
           continue;
         }
       }
+      if (ifMissing != null) return ifMissing();
       if (failure case final String reason) {
         throw PdfEngineException(PdfEngineError.invalid, reason);
       }
@@ -228,6 +235,16 @@ class DownloadingDocument extends ChangeNotifier implements PdfGrowingDocument, 
   }
 
   @override
+  Future<void> trimMemory() async {
+    if (_closed) return;
+    await Future.wait([
+      for (final page in _open.values)
+        if (page.document case final PdfRenderCache doc) doc.trimMemory(),
+      if (whole case final PdfRenderCache doc) doc.trimMemory(),
+    ]);
+  }
+
+  @override
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
@@ -254,7 +271,7 @@ class _Render implements PdfRenderTask {
   _Render(DownloadingDocument document, this._request) {
     unawaited(
       document
-          ._use(_request.pageIndex, _draw)
+          ._use(_request.pageIndex, _draw, ifMissing: _request.background ? () => null : null)
           .then(
             _finish,
             onError: (Object error, StackTrace stack) {
@@ -267,6 +284,7 @@ class _Render implements PdfRenderTask {
   final PdfRenderRequest _request;
   final Completer<Uint8List?> _pixels = Completer<Uint8List?>();
   PdfRenderTask? _task;
+  late bool _background = _request.background;
 
   @override
   Future<Uint8List?> get pixels => _pixels.future;
@@ -282,6 +300,7 @@ class _Render implements PdfRenderTask {
         width: _request.width,
         height: _request.height,
         dark: _request.dark,
+        background: _background,
         tint: _request.tint,
       ),
     )).pixels;
@@ -289,6 +308,12 @@ class _Render implements PdfRenderTask {
 
   void _finish(Uint8List? pixels) {
     if (!_pixels.isCompleted) _pixels.complete(pixels);
+  }
+
+  @override
+  void promote() {
+    _background = false;
+    _task?.promote();
   }
 
   @override
