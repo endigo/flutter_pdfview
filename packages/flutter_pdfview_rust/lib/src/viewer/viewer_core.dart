@@ -178,6 +178,8 @@ class ViewerCore {
       if (document.filePath != null) _onDocumentGrew();
     } else {
       _fonts = DocumentFonts(document, onChanged: _onFontsChanged);
+      // The worker can paint while we wait for the first frame's callbacks.
+      if (viewport.layout != null) _renderViewport(opening: true);
     }
   }
 
@@ -226,6 +228,18 @@ class ViewerCore {
   }
 
   void _onPageError(int page, Object error) {
+    if (_renderPending && !_loadReported) {
+      // An early draw can fail before onRender and onLoadComplete.
+      final PdfEngineDocument? opened = document;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed && identical(document, opened)) _reportPageError(page, error);
+      });
+      return;
+    }
+    _reportPageError(page, error);
+  }
+
+  void _reportPageError(int page, Object error) {
     final bool becameUnreadable =
         !_isUnreadable && error is PdfEngineException && error.error == PdfEngineError.unreadable;
     // Set first, so that a callback can already reload.

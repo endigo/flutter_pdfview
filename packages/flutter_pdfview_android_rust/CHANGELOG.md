@@ -1,5 +1,7 @@
 ## Unreleased
 
+- The Rust viewer starts drawing as soon as a document opens and the view has a size. The first
+  page no longer waits for the next frame to start rendering.
 - The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
   layers on annotations.
 

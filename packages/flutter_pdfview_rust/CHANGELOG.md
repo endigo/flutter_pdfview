@@ -1,5 +1,9 @@
 ## Unreleased
 
+- The Rust viewer starts drawing as soon as a document opens and the view has a size. The first
+  page no longer waits for the next frame to start rendering.
+- Reuse page geometry and skip text extraction tables when painting. Search and selection still
+  use the full Unicode maps.
 - The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
   layers on annotations.
 - Update the vendored Hayro renderer to `67029208` and vello_cpu to 0.5.0. The native and web
