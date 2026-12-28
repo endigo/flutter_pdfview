@@ -20,3 +20,7 @@ For a glyph whose snapped origin is outside the tile, cache the transformed
 control box until a tile intersects it. Use the exact path bounds for
 rasterization. The origin includes the integer translation only, with the
 fractional offset already in the path transform.
+
+Pass owned channel buffers to the resizer. Once a smaller plane is ready
+its full-size source can be freed before expanding the result to RGBA.
+This preserves the Hermite filter and the order of premultiplication.

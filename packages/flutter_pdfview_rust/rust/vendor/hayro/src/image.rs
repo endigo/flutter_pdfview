@@ -140,7 +140,7 @@ impl Renderer<'_> {
         let rgba = match (image, alpha) {
             (ImageData::Luma(luma), None) => {
                 let luma = match target {
-                    Some(target) => resize_luma(scaler, &luma.data, size, target),
+                    Some(target) => resize_luma(scaler, luma.data, size, target),
                     None => luma.data,
                 };
 
@@ -152,13 +152,10 @@ impl Renderer<'_> {
             }
             (ImageData::Luma(luma), Some(alpha)) => match target {
                 Some(target) => {
-                    let luma = {
-                        let mut luma = luma.data;
-                        premultiply_with_alpha::<1>(level, &mut luma, &alpha.data);
-                        resize_luma(scaler, &luma, size, target)
-                    };
-                    let resized_alpha = resize_luma(scaler, &alpha.data, size, target);
-                    drop(alpha);
+                    let mut luma = luma.data;
+                    premultiply_with_alpha::<1>(level, &mut luma, &alpha.data);
+                    let luma = resize_luma(scaler, luma, size, target);
+                    let resized_alpha = resize_luma(scaler, alpha.data, size, target);
 
                     luma.iter()
                         .zip(resized_alpha)
@@ -178,7 +175,7 @@ impl Renderer<'_> {
             },
             (ImageData::Rgb(rgb), None) => {
                 let rgb = match target {
-                    Some(target) => resize_rgb(scaler, &rgb.data, size, target),
+                    Some(target) => resize_rgb(scaler, rgb.data, size, target),
                     None => rgb.data,
                 };
 
@@ -190,13 +187,10 @@ impl Renderer<'_> {
             }
             (ImageData::Rgb(rgb), Some(alpha)) => match target {
                 Some(target) => {
-                    let rgb = {
-                        let mut rgb = rgb.data;
-                        premultiply_with_alpha::<3>(level, &mut rgb, &alpha.data);
-                        resize_rgb(scaler, &rgb, size, target)
-                    };
-                    let resized_alpha = resize_luma(scaler, &alpha.data, size, target);
-                    drop(alpha);
+                    let mut rgb = rgb.data;
+                    premultiply_with_alpha::<3>(level, &mut rgb, &alpha.data);
+                    let rgb = resize_rgb(scaler, rgb, size, target);
+                    let resized_alpha = resize_luma(scaler, alpha.data, size, target);
 
                     rgb.as_chunks::<3>()
                         .0
@@ -229,7 +223,7 @@ impl Renderer<'_> {
         let target = self.resize_target(size);
 
         let alpha = match target {
-            Some(target) => resize_luma(&self.global.scaler, &alpha.data, size, target),
+            Some(target) => resize_luma(&self.global.scaler, alpha.data, size, target),
             None => alpha.data,
         };
 
@@ -365,14 +359,15 @@ impl Renderer<'_> {
 // Hermite has no negative weights, so resampled premultiplied color never exceeds alpha.
 pub(super) const RESAMPLING_FUNCTION: ResamplingFunction = ResamplingFunction::Hermite;
 
-fn resize_luma(scaler: &Scaler, data: &[u8], from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
-    resize::<1>(data, from, to, |source, target| {
+// Release the source before allocating four channels for the resized pixels.
+fn resize_luma(scaler: &Scaler, data: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
+    resize::<1>(&data, from, to, |source, target| {
         scaler.plan_planar_resampling(source, target)
     })
 }
 
-fn resize_rgb(scaler: &Scaler, data: &[u8], from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
-    resize::<3>(data, from, to, |source, target| {
+fn resize_rgb(scaler: &Scaler, data: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
+    resize::<3>(&data, from, to, |source, target| {
         scaler.plan_rgb_resampling(source, target)
     })
 }
