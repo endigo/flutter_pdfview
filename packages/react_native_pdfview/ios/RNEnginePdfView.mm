@@ -4,7 +4,11 @@
 #import <react/renderer/components/PdfViewSpec/EventEmitters.h>
 #import <react/renderer/components/PdfViewSpec/Props.h>
 #import <react/renderer/components/PdfViewSpec/RCTComponentViewHelpers.h>
+#if __has_include(<RNPdfView/RNPdfView-Swift.h>)
+#import <RNPdfView/RNPdfView-Swift.h>
+#else
 #import "RNPdfView-Swift.h"
+#endif
 
 using namespace facebook::react;
 
