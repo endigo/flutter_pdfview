@@ -75,6 +75,10 @@ def build(target, extra=(), *, training=False):
         env["MACOSX_DEPLOYMENT_TARGET"] = "10.15"
         extra = ["-C", "link-arg=-Wl,-headerpad_max_install_names", "-Cforce-unwind-tables=no", *extra]
     elif target == "aarch64-linux-android":
+        args += [
+            "-Cllvm-args=--enable-machine-outliner=always",
+            "-Cllvm-args=--outliner-benefit-threshold=192",
+        ]
         host = "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
         clang = (
             Path(env["ANDROID_NDK_HOME"])

@@ -163,6 +163,11 @@ Future<File> _cargoBuild(
     '--',
     '-C',
     'llvm-args=--inline-threshold=50',
+    if (target == 'aarch64-linux-android') ...<String>[
+      // Outlining small instruction sequences costs more in calls and unwind records.
+      '-Cllvm-args=--enable-machine-outliner=always',
+      '-Cllvm-args=--outliner-benefit-threshold=192',
+    ],
   ];
   final ProcessResult result;
   try {

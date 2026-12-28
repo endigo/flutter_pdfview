@@ -36,11 +36,15 @@ def build(tree, target_dir, clang):
     env = dict(os.environ, CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=str(clang),
                RUSTFLAGS="-C link-arg=--target=aarch64-linux-android24 "
                          "-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android")
+    codegen = ["-C", "llvm-args=--inline-threshold=50"]
     if tree == ROOT / ENGINE:
         env["RUSTFLAGS"] += ",--icf=all -Cforce-unwind-tables=no"
+        codegen += [
+            "-Cllvm-args=--enable-machine-outliner=always",
+            "-Cllvm-args=--outliner-benefit-threshold=192",
+        ]
     run("cargo", "rustc", "--locked", "--lib", "--crate-type=cdylib", "--profile=native",
-        "--target", TARGET, "--target-dir", target_dir, "--", "-C",
-        "llvm-args=--inline-threshold=50", cwd=tree, env=env)
+        "--target", TARGET, "--target-dir", target_dir, "--", *codegen, cwd=tree, env=env)
     return target_dir / TARGET / "native/libflutter_pdfview_engine.so"
 
 
