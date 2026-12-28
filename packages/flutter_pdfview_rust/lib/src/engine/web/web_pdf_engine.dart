@@ -13,6 +13,7 @@ import '../engine.dart';
 import '../outline_codec.dart';
 import '../work_queue.dart';
 import 'abi_codec.dart';
+import 'buffer.dart';
 
 // Independent of the wasm ABI. Must match WORKER_PROTOCOL_VERSION in pdf_worker.js.
 const int _workerProtocolVersion = 1;
@@ -761,7 +762,7 @@ final class _WebPdfDocument implements PdfFontDocument, PdfRenderCache {
   }
 }
 
-final class _WebPdfRenderTask implements PdfRenderTask {
+final class _WebPdfRenderTask implements PdfUploadTask {
   _WebPdfRenderTask(this._engine, this._op, Future<_WorkerReply> replyFuture) {
     unawaited(
       replyFuture.then(
@@ -770,6 +771,7 @@ final class _WebPdfRenderTask implements PdfRenderTask {
             return;
           }
           if (_op.cancelled) {
+            if (reply.pixels case final buffer?) releaseBuffer(buffer.toDart.asUint8List());
             _completer.complete(null);
             return;
           }
@@ -800,8 +802,30 @@ final class _WebPdfRenderTask implements PdfRenderTask {
   final _QueuedOp _op;
   final Completer<Uint8List?> _completer = Completer<Uint8List?>();
 
+  bool? _forUpload;
+  Uint8List? _upload;
+
   @override
-  Future<Uint8List?> get pixels => _completer.future;
+  Future<Uint8List?> get pixels {
+    if (_forUpload == true) throw StateError('Pixels already taken for upload.');
+    _forUpload = false;
+    return _completer.future;
+  }
+
+  @override
+  Future<Uint8List?> takePixels() {
+    if (_forUpload != null) throw StateError('Pixels already requested.');
+    _forUpload = true;
+    return _completer.future.then((pixels) => _upload = pixels);
+  }
+
+  @override
+  void releasePixels() {
+    if (_upload case final pixels?) {
+      _upload = null;
+      releaseBuffer(pixels);
+    }
+  }
 
   @override
   void promote() => _engine._queue.promote(_op);

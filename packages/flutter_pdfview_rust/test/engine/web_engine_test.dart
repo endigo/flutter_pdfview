@@ -232,6 +232,26 @@ void main() {
       expect(links, isA<List<PdfPageLink>>());
     });
 
+    test('only an exclusive upload releases its transferred pixels', () async {
+      final doc = await engine.open(_demoLandscapePdf);
+      addTearDown(doc.close);
+      const request = PdfRenderRequest(pageIndex: 0, scale: 1, width: 4, height: 4);
+      final upload = doc.render(request) as PdfUploadTask;
+      final view = (await upload.takePixels())!;
+      expect(view, hasLength(64));
+      expect(() => upload.pixels, throwsStateError);
+      upload.releasePixels();
+      upload.releasePixels();
+      expect(view.buffer.toJS.toDart.lengthInBytes, 0);
+
+      final ordinary = doc.render(request) as PdfUploadTask;
+      final pixels = await ordinary.pixels;
+      expect(ordinary.takePixels, throwsStateError);
+      ordinary.releasePixels();
+      expect(pixels, hasLength(64));
+      expect(await ordinary.pixels, same(pixels));
+    });
+
     test('handles password-protected PDF without detaching caller bytes', () async {
       final bytes = Uint8List.fromList(_demoProtectedPdf);
 

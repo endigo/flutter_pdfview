@@ -30,7 +30,7 @@ void main() {
     expect(asset, [1, 2, 3]);
     expect(await viewer.controller!.unlock('secret'), isTrue);
     expect(loads, 1);
-    expect(asset.length, 0);
+    expect(asset.buffer.toJS.toDart.lengthInBytes, 0);
 
     final caller = Uint8List.fromList([1, 2, 3]).toJS.toDart;
     await ViewerTester(tester).pump(
