@@ -20,8 +20,7 @@ extension Document {
         }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw PdfFailure("internal", "Could not encode PNG") }
-        let uri = "data:image/png;base64," + data.base64EncodedString()
-        return #"{"width":\#(width),"height":\#(Int(height)),"uri":"\#(uri)"}"#
+        return #"{"width":\#(width),"height":\#(Int(height)),"uri":"data:image/png;base64,\#(data.base64EncodedString())"}"#
     }
 
     func image(_ tile: Tile, order: UInt32, dark: Bool = false) throws -> CGImage {

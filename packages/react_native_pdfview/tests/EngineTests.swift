@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 
 private func rawSource(_ uri: String) -> PdfSource {
     let data = try! JSONEncoder().encode(["kind": "raw", "uri": uri])
@@ -91,7 +92,13 @@ struct EngineTests {
         let png = try doc.thumbnail(page: 0, width: 306, dark: false)
         let inverted = try doc.thumbnail(page: 0, width: 306, dark: true)
         precondition(png.contains("data:image/png;base64,iVBOR") && png != inverted)
-        precondition(png.contains(#""height":396"#))
+        let thumbnail = try JSONSerialization.jsonObject(with: Data(png.utf8)) as! [String: Any]
+        let uri = thumbnail["uri"] as! String
+        let payload = Data(base64Encoded: String(uri.dropFirst("data:image/png;base64,".count)))!
+        let encoded = CGImageSourceCreateWithData(payload as CFData, nil)!
+        let decoded = CGImageSourceCreateImageAtIndex(encoded, 0, nil)!
+        precondition(decoded.width == 306 && decoded.height == 396)
+        precondition(thumbnail["width"] as? Int == decoded.width && thumbnail["height"] as? Int == decoded.height)
         do {
             _ = try doc.thumbnail(page: 0, width: 99999, dark: false)
             fatalError("Unbounded thumbnail")
