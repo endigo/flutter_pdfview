@@ -3,6 +3,8 @@ package dev.fpv.pdfview
 import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
@@ -53,6 +55,13 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
     private val renderer = PageRenderer(
         { invalidate() }, ::report, react.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
     )
+    private var visible = false
+    private val memory = object : ComponentCallbacks2 {
+        override fun onTrimMemory(level: Int) = renderer.discardHistory()
+        @Deprecated("Use onTrimMemory")
+        override fun onLowMemory() = renderer.discardHistory()
+        override fun onConfigurationChanged(newConfig: Configuration) {}
+    }
     private val scroller = OverScroller(context)
     private var sourceIdentity: Any? = null
     private var input: PdfSource? = null
@@ -301,18 +310,33 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             if (pinching) main.postDelayed(settle, 120)
         }
         previousZoom = view.zoom
-        if (isAttachedToWindow) renderer.update(view, frames, renderZoom)
+        if (visible) renderer.update(view, frames, renderZoom)
         invalidate()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        refresh()
+        context.applicationContext.registerComponentCallbacks(memory)
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        visible = isVisible
+        if (isVisible) refresh() else suspendRendering()
+    }
+
+    private fun suspendRendering() {
+        stopMotion()
+        touching = false
+        pinching = false
+        dragging = null
+        renderer.stop()
     }
 
     override fun onDetachedFromWindow() {
-        stopMotion()
-        renderer.stop()
+        context.applicationContext.unregisterComponentCallbacks(memory)
+        visible = false
+        suspendRendering()
         super.onDetachedFromWindow()
     }
 

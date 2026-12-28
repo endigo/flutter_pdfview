@@ -146,16 +146,22 @@ internal class TileCache<T>(private val lowRam: Boolean = false) {
         }
     }
 
+    fun discardHistory() {
+        budget = 0
+        trim()
+    }
+
     fun stop() {
+        discardHistory()
         view = null
         frames = emptyList()
         plan = TilePlan()
-        layers = emptyList()
     }
 
     fun clear() {
-        stop()
         images.clear()
         bytes = 0
+        layers = emptyList()
+        stop()
     }
 }

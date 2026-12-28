@@ -128,6 +128,35 @@ class ZoomTest {
         assertTrue(cache.sharp)
     }
 
+    @Test fun pressureAndHidingDropHistoryButKeepTheCurrentFrame() {
+        val cache = TileCache<Any>()
+        fun draw() {
+            cache.update(view, view.visible(), view.zoom)
+            for (tile in cache.wanted) cache.put(tile, Any())
+        }
+        draw()
+        view.jump(1)
+        draw()
+        val visible = cache.layers.associateWith { cache[it] }
+        val bytes = visible.keys.sumOf { it.bytes }
+        assertTrue(cache.bytes > bytes)
+        cache.discardHistory()
+        assertEquals(bytes, cache.bytes)
+        assertTrue(cache.sharp)
+        repeat(2) { cache.stop() }
+        assertTrue(cache.wanted.isEmpty())
+        cache.update(view, view.visible(), view.zoom)
+        assertTrue(cache.sharp)
+        for ((tile, image) in visible) assertSame(image, cache[tile])
+        view.jump(2)
+        draw()
+        cache.stop()
+        assertEquals(cache.layers.sumOf { it.bytes }, cache.bytes)
+        cache.clear()
+        assertTrue(cache.layers.isEmpty())
+        assertEquals(0, cache.bytes)
+    }
+
     @Test fun sharpCropsStayUntilTheirReplacementIsReady() {
         val cache = TileCache<Unit>()
         view.zoomAt(2.0, 540.0, 700.0)

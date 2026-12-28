@@ -38,7 +38,7 @@ internal class PageRenderer(
         private set
 
     fun reset(next: Document?) {
-        stop()
+        cancelJobs()
         cache.clear()
         order = 0
         reported.clear()
@@ -46,9 +46,15 @@ internal class PageRenderer(
         document = next
     }
 
+    fun discardHistory() = cache.discardHistory()
+
     fun stop() {
-        active.values.forEach { it.cancelled = true }
+        cancelJobs()
         cache.stop()
+    }
+
+    private fun cancelJobs() {
+        active.values.forEach { it.cancelled = true }
         failed.clear()
     }
 
