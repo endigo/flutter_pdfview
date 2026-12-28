@@ -14,3 +14,9 @@ their PDF starting point and direction.
 
 RenderCache selects InterpreterCache::for_rendering to avoid building
 Unicode extraction tables while drawing.
+
+After the offscreen-glyph change, hash outline identities by reference.
+For a glyph whose snapped origin is outside the tile, cache the transformed
+control box until a tile intersects it. Use the exact path bounds for
+rasterization. The origin includes the integer translation only, with the
+fractional offset already in the path transform.

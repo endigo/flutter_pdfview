@@ -67,7 +67,7 @@ impl Renderer<'_> {
     ) {
         match glyph {
             Glyph::Outline(glyph) => {
-                let id = glyph.identifier().glyph_key();
+                let id = glyph.glyph_key();
                 let (outline, transform, _) =
                     self.fill_outline(glyph, id, props.transform * transform, hint);
                 let props = DrawProps { transform, ..props };
@@ -91,7 +91,7 @@ impl Renderer<'_> {
     ) {
         match glyph {
             Glyph::Outline(glyph) => {
-                let outline = self.cached_outline(glyph, glyph.identifier().glyph_key());
+                let outline = self.cached_outline(glyph, glyph.glyph_key());
                 self.stroke_path(
                     &(transform * outline.as_ref().clone()),
                     props,
@@ -124,7 +124,7 @@ impl Renderer<'_> {
                         continue;
                     };
 
-                    let id = outline.identifier().glyph_key();
+                    let id = outline.glyph_key();
                     let (path, transform, hinted) =
                         self.fill_outline(outline, id, props.transform * glyph.transform(), hint);
 
@@ -184,7 +184,7 @@ impl Renderer<'_> {
 
                 let (path, glyph_transform, _) = self.fill_outline(
                     outline,
-                    outline.identifier().glyph_key(),
+                    outline.glyph_key(),
                     transform * glyph.transform(),
                     hint,
                 );
@@ -202,7 +202,7 @@ impl Renderer<'_> {
                     return None;
                 };
 
-                let outline = self.cached_outline(outline, outline.identifier().glyph_key());
+                let outline = self.cached_outline(outline, outline.glyph_key());
                 Some(glyph.transform() * outline.as_ref().clone())
             })
             .collect()

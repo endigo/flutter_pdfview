@@ -20,3 +20,6 @@ and face match. The key holds a weak reference so eviction frees the font.
 FontCache::for_rendering omits ToUnicode maps used solely for extraction.
 CID fonts with a substitute program still need Unicode to select glyphs.
 The ordinary font cache continues to resolve all maps.
+
+OutlineGlyph::glyph_key hashes the same fields as GlyphIdentifier by
+reference, avoiding a font program clone for every glyph lookup.

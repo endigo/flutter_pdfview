@@ -251,6 +251,11 @@ impl OutlineGlyph {
         }
     }
 
+    /// Hash the same fields as [`GlyphIdentifier`] without cloning the font program.
+    pub fn glyph_key(&self) -> u128 {
+        hash128(&(&self.source, (!self.hidden).then_some(self.id)))
+    }
+
     /// Return the identifier of the glyph.
     pub fn identifier(&self) -> GlyphIdentifier {
         GlyphIdentifier {
@@ -531,6 +536,7 @@ mod tests {
         };
         assert_eq!(glyph_a.as_unicode(), Some(BfString::Char('A')));
         assert_eq!(glyph_a.advance_width(), Some(667.0));
+        assert_eq!(glyph_a.glyph_key(), glyph_a.identifier().glyph_key());
         assert!(glyph_a.outline().is_empty());
         assert!(glyph_a.hinted_outline(12.0, &hinting).unwrap().is_empty());
         assert!(glyph_a.font_data().is_none());

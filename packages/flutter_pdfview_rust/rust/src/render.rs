@@ -759,24 +759,21 @@ mod tests {
     fn adjacent_tiles_join_like_a_single_render() {
         let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
         let pdf = Pdf::new(bytes.to_vec()).unwrap();
-        let mut local = Local::default();
-        let mut draw = |x, y, width, height| {
-            local.pixels(
-                &pdf,
-                Tile {
-                    index: 0,
-                    scale: 2700. / 612.,
-                    x,
-                    y,
-                    width,
-                    height,
-                },
-            )
+        let tile = |x, y, width, height| Tile {
+            index: 0,
+            scale: 2700. / 612.,
+            x,
+            y,
+            width,
+            height,
         };
-        let whole = draw(512, 256, 1536, 128);
+        let whole = Local::default().pixels(&pdf, tile(512, 256, 1536, 128));
+        let mut local = Local::default();
+        // The first tile misses the text. Later tiles must still paint those glyphs.
+        local.pixels(&pdf, tile(0, 0, 32, 32));
         for (x, width) in [(0, 256), (256, 1280)] {
             for (y, height) in [(0, 32), (32, 96)] {
-                let tile = draw(512 + x, 256 + y, width, height);
+                let tile = local.pixels(&pdf, tile(512 + x, 256 + y, width, height));
                 let stride = usize::from(width) * 4;
                 for (row, pixels) in tile.chunks_exact(stride).enumerate() {
                     let start = ((y as usize + row) * 1536 + x as usize) * 4;

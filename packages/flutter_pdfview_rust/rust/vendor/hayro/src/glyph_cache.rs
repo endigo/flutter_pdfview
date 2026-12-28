@@ -1,8 +1,7 @@
 use crate::Renderer;
 use ab_glyph_rasterizer::{Rasterizer, point};
-use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
+use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape, Vec2};
 use rustc_hash::FxHashMap;
-use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use vello_cpu::color::palette::css::BLACK;
 use vello_cpu::color::{AlphaColor, Srgb};
@@ -35,42 +34,50 @@ impl Renderer<'_> {
         let offset = f64::from(subpixel) / SUBPIXEL_STEPS;
         let transform = Affine::new([a, b, c, d, offset, 0.0]);
         let mut cache = self.global.glyph_cache.borrow_mut();
-        let mut path = None;
-        let cached = match cache.entry(key) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                let transformed = transform * outline;
-                let bbox = transformed.bounding_box();
-                if bbox.width() > MAX_CACHED_SIZE || bbox.height() > MAX_CACHED_SIZE {
-                    return false;
+        let origin = Vec2::new(f64::from(x), f64::from(y));
+        let cached = cache.entry(key).or_insert_with(|| {
+            if !self.target().contains(origin.to_point()) {
+                // A large glyph can fall back to an unsnapped path. Allow for rounding.
+                let bbox = transform
+                    .transform_rect_bbox(outline.control_box())
+                    .inflate(1.0, 1.0);
+                if bbox.is_finite() {
+                    return Some(CachedGlyph { bbox, pixmap: None });
                 }
-
-                path = Some(transformed);
-                entry.insert(
-                    (bbox.is_finite() && !bbox.is_zero_area()).then(|| CachedGlyph {
-                        bbox: bbox.expand(),
-                        pixmap: None,
-                    }),
-                )
             }
-        };
-
-        let Some(cached) = cached else {
+            Some(CachedGlyph {
+                bbox: Rect::ZERO,
+                pixmap: None,
+            })
+        });
+        let Some(glyph) = cached else {
             return true;
         };
-
-        let bbox = cached.bbox;
-        let x = f64::from(x) + f64::from(bbox.x0 as i32);
-        let y = f64::from(y) + f64::from(bbox.y0 as i32);
-        if self.misses_target(Rect::from_origin_size((x, y), bbox.size())) {
+        if glyph.bbox != Rect::ZERO && self.misses_target(glyph.bbox + origin) {
             return true;
         }
-
-        let pixmap = cached.pixmap.get_or_insert_with(|| {
-            let path = path.unwrap_or_else(|| transform * outline);
-            Arc::new(rasterize(&path, bbox))
-        });
-        self.ctx.set_transform(Affine::translate((x, y)));
+        let pixmap = if let Some(pixmap) = &glyph.pixmap {
+            pixmap
+        } else {
+            let path = transform * outline;
+            let bbox = path.bounding_box();
+            if bbox.width() > MAX_CACHED_SIZE || bbox.height() > MAX_CACHED_SIZE {
+                cache.remove(&key);
+                return false;
+            }
+            if !bbox.is_finite() || bbox.is_zero_area() {
+                *cached = None;
+                return true;
+            }
+            glyph.bbox = bbox.expand();
+            if self.misses_target(glyph.bbox + origin) {
+                return true;
+            }
+            glyph.pixmap.insert(Arc::new(rasterize(&path, glyph.bbox)))
+        };
+        let bbox = glyph.bbox;
+        self.ctx
+            .set_transform(Affine::translate(bbox.origin().to_vec2() + origin));
         self.ctx.set_paint_transform(Affine::IDENTITY);
         self.ctx.set_paint(Image {
             image: ImageSource::Pixmap(pixmap.clone()),
