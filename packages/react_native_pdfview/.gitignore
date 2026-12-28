@@ -4,8 +4,6 @@ node_modules/
 .kotlin/
 local.properties
 *.keystore
-Pods/
-*.xcworkspace/
 *.xcuserstate
 xcuserdata/
 .xcode.env.local
