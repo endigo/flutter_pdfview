@@ -67,7 +67,7 @@ internal class PdfSource(
                     snapshot(File(uri.path ?: ""))
                 }
                 "asset" -> transfer.copy(context.assets.open(assetPath(name)))
-                "content" -> transfer.copy(context.contentResolver.openInputStream(uri) ?: throw IOException())
+                "content" -> transfer.copyContent(context.contentResolver.openInputStream(uri) ?: throw IOException())
                 "data" -> {
                     if (!name.startsWith(DATA)) checked(-5)
                     transfer.copy(Base64InputStream(name.substring(DATA.length).byteInputStream(), Base64.DEFAULT))

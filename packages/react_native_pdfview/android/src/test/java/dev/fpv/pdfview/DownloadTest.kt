@@ -1,5 +1,6 @@
 package dev.fpv.pdfview
 
+import java.io.InputStream
 import java.net.CookieHandler
 import java.net.CookieManager
 import java.net.HttpCookie
@@ -8,6 +9,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -145,5 +149,47 @@ class DownloadTest {
         } finally {
             release.countDown()
         }
+    }
+
+    private class BlockedStream : InputStream() {
+        val reading = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        override fun read(): Int {
+            reading.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            return -1
+        }
+
+        override fun close() {
+            closed.countDown()
+            release.countDown()
+        }
+    }
+
+    @Test fun cancellingHttpLeavesBodyClosureToTheReader() {
+        val http = transfer()
+        val body = BlockedStream()
+        val response = Response.Builder().request(Request.Builder().url(url).build())
+            .protocol(Protocol.HTTP_1_1).code(200).message("OK").build()
+        val provider = transfer()
+        val content = BlockedStream()
+        val reader = ioWorkers.submit { runCatching { http.copy(body, response) } }
+        val otherReader = ioWorkers.submit { runCatching { provider.copyContent(content) } }
+        try {
+            assertTrue(body.reading.await(3, TimeUnit.SECONDS))
+            assertTrue(content.reading.await(3, TimeUnit.SECONDS))
+            http.cancel()
+            provider.cancel()
+            assertTrue(content.closed.await(2, TimeUnit.SECONDS))
+            assertEquals("Body closed during read", 1L, body.closed.count)
+        } finally {
+            body.release.countDown()
+            content.release.countDown()
+            reader.get(3, TimeUnit.SECONDS)
+            otherReader.get(3, TimeUnit.SECONDS)
+        }
+        assertEquals(0L, body.closed.count)
     }
 }

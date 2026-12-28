@@ -24,15 +24,15 @@ internal class Transfer(
 ) {
     @Volatile private var cancelled = false
     @Volatile private var call: Call? = null
-    @Volatile private var stream: InputStream? = null
+    @Volatile private var cancelContent: (() -> Unit)? = null
 
     fun cancel() {
         cancelled = true
         val active = call
-        val reading = stream
-        if (active != null || reading != null) cancellations.execute {
+        val content = cancelContent
+        if (active != null || content != null) cancellations.execute {
             active?.cancel()
-            runCatching { reading?.close() }
+            runCatching { content?.invoke() }
         }
     }
 
@@ -91,11 +91,19 @@ internal class Transfer(
         }
     }
 
+    fun copyContent(input: InputStream): Int {
+        cancelContent = input::close
+        try {
+            return copy(input)
+        } finally {
+            cancelContent = null
+        }
+    }
+
     fun copy(input: InputStream, response: Response? = null, cache: DiskCache? = null): Int = input.use {
         val total = response?.body?.contentLength() ?: -1
         if (total > maxBytes) checked(-6)
         val file = File.createTempFile("pdf-", ".tmp", folder())
-        stream = input
         try {
             var length = 0L
             var lastUpdate = 0L
@@ -125,7 +133,6 @@ internal class Transfer(
             }
             result
         } finally {
-            stream = null
             file.delete()
         }
     }
