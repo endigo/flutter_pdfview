@@ -17,7 +17,7 @@ delayed = []
 revoked = []
 counting = threading.Lock()
 switched = []
-cut = []
+cut = {"/cut": 0, "/denied": 0}
 pending = []
 release = threading.Event()
 pending_started = threading.Event()
@@ -89,16 +89,17 @@ class Fixture(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(str(number).encode())
             return
-        if self.path == "/cut":
-            cut.append(tag)
-            self.send_response(200)
+        if self.path in cut:
+            cut[self.path] += 1
+            interrupted = cut[self.path] > 1
+            self.send_response(403 if interrupted and self.path == "/denied" else 200)
             self.send_header("Content-Length", str(len(pdf)))
-            if len(cut) > 1:
+            if interrupted and self.path == "/cut":
                 self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(pdf if len(cut) == 1 else pdf[:len(pdf) // 2])
+            self.wfile.write(pdf[:len(pdf) // 2] if interrupted else pdf)
             self.wfile.flush()
-            if len(cut) > 1:
+            if interrupted:
                 self.connection.shutdown(socket.SHUT_RDWR)
             return
         if self.path == "/replace":

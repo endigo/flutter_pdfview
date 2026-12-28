@@ -166,6 +166,7 @@ private final class ProgressLog: @unchecked Sendable {
 private func testInterruptedStore(_ url: String) async throws {
     let fm = FileManager.default
     let folder = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("fpv-downloads")
+    try? fm.removeItem(at: folder)
     let source = NetworkSource(uri: url + "/replace", headers: ["X-PDF-Test": "reader"], cache: true)
     func read() async throws -> String {
         try await downloadPDF(source, identity: "replace", progress: { _, _, _ in }) { file, _ in
@@ -232,6 +233,16 @@ private func testInterruptedRevocation(_ url: String) async throws {
     } catch let failure as PdfFailure { precondition(failure.code == "network") }
 }
 
+private func testInterruptedDenial(_ url: String) async throws {
+    let source = NetworkSource(uri: url + "/denied", headers: ["X-PDF-Test": "reader"], cache: true)
+    func read() async throws { try await downloadPDF(source, identity: "denied", progress: { _, _, _ in }) { _, _ in } }
+    try await read()
+    do {
+        try await read()
+        fatalError("An interrupted denial opened the saved copy")
+    } catch let failure as PdfFailure { precondition(failure.code == "network") }
+}
+
 private func testPendingStore(_ url: String) async throws {
     let source = NetworkSource(uri: url + "/pending", headers: ["X-PDF-Test": "reader"], cache: true)
     @Sendable func read() async throws -> String {
@@ -275,6 +286,7 @@ func testNetwork(_ url: String) async throws {
     try await testAbandonedDownload(url)
     try await testRevokedCopy(url)
     try await testInterruptedRevocation(url)
+    try await testInterruptedDenial(url)
     try await testPendingStore(url)
     try await testInterruptedStore(url)
     try await testDelayedValidation(url)

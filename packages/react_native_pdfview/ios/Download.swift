@@ -41,20 +41,18 @@ func stagingFile() throws -> URL {
 
 private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let source: NetworkSource
-    private let cache: DiskCache?
     private let validators: CacheEntry?
     private let progress: DownloadProgress
     private let limit: Int64 = 1 << 30
     private let lock = NSLock()
     private var trusted = true
-    private var continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>?
+    private var continuation: CheckedContinuation<(HTTPURLResponse, Result<URL, Error>), Error>?
     private var lastUpdate = DispatchTime.now().uptimeNanoseconds
     private var tooLarge = false
     private var downloaded: Result<URL, Error>?
 
-    init(_ source: NetworkSource, cache: DiskCache?, validators: CacheEntry?, progress: @escaping DownloadProgress) {
+    init(_ source: NetworkSource, validators: CacheEntry?, progress: @escaping DownloadProgress) {
         self.source = source
-        self.cache = cache
         self.validators = validators
         self.progress = progress
     }
@@ -71,7 +69,8 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
         return request
     }
 
-    func run(_ url: URL) async throws -> (URL, HTTPURLResponse) {
+    /// The response is also returned when its body did not arrive.
+    func run(_ url: URL) async throws -> (HTTPURLResponse, Result<URL, Error>) {
         try Task.checkCancellation()
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
@@ -130,20 +129,18 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
             defer { continuation = nil }
             return continuation
         }
-        let http = task.response as? HTTPURLResponse
-        if let http, http.statusCode == 200, http.noStore { cache?.evict() }
-        if let http, error == nil, !tooLarge, let downloaded {
-            if http.statusCode == 304 && !trusted {
-                if let file = try? downloaded.get() { try? FileManager.default.removeItem(at: file) }
-                callback?.resume(throwing: PdfFailure("network", "Cross-origin validation"))
-            } else {
-                callback?.resume(with: downloaded.map { ($0, http) })
-            }
+        let failure = tooLarge ? PdfFailure("tooLarge", "PDF exceeds 1 GiB") : error
+        if failure != nil, let file = try? downloaded?.get() { try? FileManager.default.removeItem(at: file) }
+        guard let http = task.response as? HTTPURLResponse else {
+            callback?.resume(throwing: failure ?? PdfFailure("network", "Missing response"))
+            return
+        }
+        let body = failure.map(Result.failure) ?? downloaded ?? .failure(PdfFailure("network", "Missing PDF"))
+        if http.statusCode == 304 && !trusted {
+            if let file = try? body.get() { try? FileManager.default.removeItem(at: file) }
+            callback?.resume(throwing: PdfFailure("network", "Cross-origin validation"))
         } else {
-            if let file = try? downloaded?.get() { try? FileManager.default.removeItem(at: file) }
-            let failure = tooLarge ? PdfFailure("tooLarge", "PDF exceeds 1 GiB") :
-                error ?? PdfFailure("network", "Missing response")
-            callback?.resume(throwing: failure)
+            callback?.resume(returning: (http, body))
         }
     }
 }
@@ -286,27 +283,38 @@ func downloadPDF<T>(_ source: NetworkSource, identity: String, progress: @escapi
         throw PdfFailure("argument", "Invalid network source")
     }
     let cache = source.cache ? DiskCache(identity) : nil
+    func offlineCopy() throws -> T {
+        try Task.checkCancellation()
+        if let old = try cache?.read(progress: progress, open: open) { return old }
+        throw PdfFailure("network", "Could not download PDF")
+    }
     var validators = cache?.validators
     while true {
-        let file: URL
         let http: HTTPURLResponse
+        let body: Result<URL, Error>
         do {
-            (file, http) = try await Transfer(source, cache: cache, validators: validators, progress: progress).run(url)
+            (http, body) = try await Transfer(source, validators: validators, progress: progress).run(url)
         } catch let failure as PdfFailure {
             throw failure
         } catch {
-            try Task.checkCancellation()
-            if let old = try cache?.read(progress: progress, open: open) { return old }
-            throw PdfFailure("network", "Could not download PDF")
+            return try offlineCopy()
         }
-        defer { try? FileManager.default.removeItem(at: file) }
+        defer { if let file = try? body.get() { try? FileManager.default.removeItem(at: file) } }
         let confirmed = http.statusCode == 304 && validators?.resource == http.url.map { digest($0.absoluteString) }
             ? validators : nil
+        guard http.statusCode == 200 || confirmed != nil else {
+            try Task.checkCancellation()
+            throw PdfFailure("network", "HTTP \(http.statusCode)")
+        }
+        if http.statusCode == 200, http.noStore { cache?.evict() }
+        let file: URL
         do {
             try Task.checkCancellation()
+            file = try body.get()
         } catch {
             if http.noStore, let confirmed { cache?.evict(confirmed.generation) }
-            throw error
+            if let failure = error as? PdfFailure { throw failure }
+            return try offlineCopy()
         }
         if let confirmed {
             if let old = try cache?.read(expected: confirmed.generation, noStore: http.noStore,
@@ -314,7 +322,6 @@ func downloadPDF<T>(_ source: NetworkSource, identity: String, progress: @escapi
             validators = nil
             continue
         }
-        guard http.statusCode == 200 else { throw PdfFailure("network", "HTTP \(http.statusCode)") }
         let length = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         let result = try open(file, cache == nil)
         try Task.checkCancellation()
