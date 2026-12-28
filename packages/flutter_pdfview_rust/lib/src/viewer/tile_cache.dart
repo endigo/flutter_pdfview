@@ -117,11 +117,12 @@ class TileCache {
     trim();
   }
 
-  /// Evicts the least recently used tiles until the limit is met.
-  void trim() {
-    if (_bytes <= maxBytes) return;
+  /// Evicts the least recently used tiles down to [targetBytes] or the limit.
+  void trim({int? targetBytes}) {
+    final limit = targetBytes ?? maxBytes;
+    if (_bytes <= limit) return;
     for (final TileKey key in _tiles.keys.toList()) {
-      if (_bytes <= maxBytes) return;
+      if (_bytes <= limit) return;
       if (!pinned.contains(key)) _remove(key);
     }
   }

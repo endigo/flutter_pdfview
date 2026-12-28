@@ -266,7 +266,14 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       _watchFit(job);
     }
     wanted.keys.forEach(cache.touch);
-    cache.trim();
+    // Fitted pages need less history than a pan. Keep the entire prefetch area
+    // even when tiles straddling its edges exceed two screens.
+    final wantedBytes = cache.maxBytes - remaining;
+    cache.trim(
+      targetBytes: settled && _zoom == 1
+          ? (viewBytes * 2).round().clamp(wantedBytes, cache.maxBytes)
+          : null,
+    );
     _stale.removeWhere((TileKey key) => !cache.contains(key));
     _grids.removeWhere((id, _) {
       final (page, scale) = id;

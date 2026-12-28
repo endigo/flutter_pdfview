@@ -65,6 +65,27 @@ class Rig {
 }
 
 void main() {
+  test('a settled fit sheds old pages and keeps the last turn and the next fit', () async {
+    final rig = Rig(ratio: 1);
+    addTearDown(rig.renderer.dispose);
+    rig.decoder.realSize = true;
+    for (int page = 0; page < 4; page++) {
+      rig.viewport.scrollTo(rig.viewport.pageOffset(page));
+      rig.update();
+      await rig.finish();
+      rig.update();
+    }
+    expect(rig.cached.map((key) => key.page), [2, 3]);
+    expect(rig.decoder.alive, 2);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await rig.finish();
+    expect(rig.cached.map((key) => key.page), [2, 3, 4]);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(4));
+    rig.update();
+    await rig.finish();
+    expect(rig.document.tasks.map((task) => task.request.pageIndex), [0, 1, 2, 3, 4]);
+  });
+
   test('opening starts the fitted page immediately', () async {
     final Rig rig = Rig()..update(opening: true);
     await rig.finish();
