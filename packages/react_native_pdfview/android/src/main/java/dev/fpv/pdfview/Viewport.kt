@@ -71,6 +71,8 @@ internal class Viewport(
         contentHeight = if (horizontal) cross else cursor - spacing
     }
 
+    fun fitScale(page: Int) = fits[page]
+
     fun frame(page: Int): Frame {
         val size = pages[page]
         val scale = fits[page]

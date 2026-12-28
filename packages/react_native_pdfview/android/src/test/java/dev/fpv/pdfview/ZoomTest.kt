@@ -9,6 +9,16 @@ class ZoomTest {
     private val view = Viewport(pages, 1080.0, 1766.0, 33.0)
     private val touch = TouchTransform(12.0)
 
+    @Test fun movingZoomKeepsPreviewAndFixedDetailKeys() {
+        fun keys(zoom: Double): List<Tile> {
+            view.zoomAt(zoom, 0.0, 0.0)
+            return Tiles.plan(view, view.visible(), 2.0).tiles.filter { it.page == 0 && it.x == 0 && it.y == 0 }
+        }
+        val initial = keys(1.0)
+        assertEquals(2, initial.size)
+        for (zoom in listOf(1.2, 1.3, 1.7)) assertEquals(initial, keys(zoom))
+    }
+
     private fun assertAnchor(point: PagePoint, x: Double, y: Double) {
         val hit = view.hit(x, y)!!
         assertEquals(point.page, hit.page)

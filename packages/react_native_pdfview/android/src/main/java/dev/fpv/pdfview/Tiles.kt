@@ -49,7 +49,7 @@ internal object Tiles {
         val sharpen = mutableListOf<Frame>()
         for (frame in frames) {
             val size = frame.size
-            val fit = frame.scale / view.zoom
+            val fit = view.fitScale(frame.page)
             val fitWidth = ceil(size.width * fit)
             val fitHeight = ceil(size.height * fit)
             val whole = fitWidth <= 4096 && fitHeight <= 4096 &&
@@ -60,7 +60,7 @@ internal object Tiles {
         }
         val ratio = renderZoom / view.zoom
         for (frame in sharpen) {
-            val scale = frame.scale * ratio
+            val scale = view.fitScale(frame.page) * renderZoom
             val width = pixels(frame.size.width * scale)
             val height = pixels(frame.size.height * scale)
             val right = min(width, pixels((view.width - frame.left) * ratio))
