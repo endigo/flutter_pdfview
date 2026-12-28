@@ -672,6 +672,41 @@ mod tests {
     }
 
     #[test]
+    fn only_round_caps_paint_zero_length_lines() {
+        let pdf = document(&[
+            ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+            ("/Type /Pages /Count 1 /Kids [3 0 R]".into(), vec![]),
+            (
+                "/Type /Page /Parent 2 0 R /MediaBox [0 0 60 20] /Contents 4 0 R".into(),
+                vec![],
+            ),
+            (
+                String::new(),
+                b"10 w 0 J 10 10 m 10 10 l S 1 J 30 10 m 30 10 l S 2 J 50 10 m 50 10 l S".to_vec(),
+            ),
+        ]);
+        let tile = Tile {
+            index: 0,
+            scale: 1.0,
+            x: 0,
+            y: 0,
+            width: 60,
+            height: 20,
+        };
+        let pixels = Local::default().pixels(&pdf, tile);
+        for row in pixels.as_chunks::<{ 60 * 4 }>().0 {
+            assert!(
+                row[..20 * 4]
+                    .iter()
+                    .chain(&row[40 * 4..])
+                    .all(|&v| v == 255)
+            );
+        }
+        let middle = (10 * 60 + 30) * 4;
+        assert_eq!(&pixels[middle..middle + 4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
     fn recorded_text_dashes_clips_and_images_match_a_fresh_interpretation() {
         let content = "q 1.1 0 0 0.9 0 2 cm 10 10 120 180 re W n
             q 180 0 0 190 0 0 cm /Im Do Q

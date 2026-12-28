@@ -1,3 +1,10 @@
+## Unreleased
+
+- The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
+  layers on annotations.
+- Update the vendored Hayro renderer to `67029208` and vello_cpu to 0.5.0. The native and web
+  engines keep ABI 5.
+
 ## 0.1.11
 
 For `flutter_pdfview` 2.10.0.

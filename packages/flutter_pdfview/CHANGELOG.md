@@ -1,3 +1,8 @@
+## Unreleased
+
+- The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
+  layers on annotations.
+
 ## 2.10.0
 
 Large online documents show their first pages while they download, and Chinese, Hindi and Thai text shows

@@ -422,6 +422,13 @@
       "spec": "PDF 1.7 §12.7.3.3",
       "max_diff_pct": 2.0,
       "notes": "The field value has a private-use character that only the page's embedded font has. Rust draws it from that font, the last resort before the standard fonts and the web's only one besides them; PDFium leaves it out."
+    },
+    "zero_length_caps:p0": {
+      "classification": "pdfium_wrong",
+      "source": "pdfium",
+      "spec": "ISO 32000-2 §8.5.3.2",
+      "max_diff_pct": 0.8,
+      "notes": "Only a round cap paints a dot on a zero-length subpath. PDFium also draws a hairline and a square."
     }
   }
 }
