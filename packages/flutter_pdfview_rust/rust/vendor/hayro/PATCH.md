@@ -4,3 +4,6 @@ the engine. Only library sources, runtime assets and licenses are packaged.
 
 RenderCache forwards decoded font bytes and opts into one page of
 hayro-interpret recording. The engine evicts this on page and settings changes.
+
+Apply final/offscreen-glyphs (0a7cb595) from the local hayro clone to skip
+glyph masks outside the viewport before rasterization.
