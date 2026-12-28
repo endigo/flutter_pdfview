@@ -66,5 +66,6 @@ int main(int argc, char **argv) {
     assert(fpv_page_count(doc) == 2);
     fpv_close(id);
     fpv_close(doc);
-    puts("ABI v4: snapshot, concurrent text and crop, ownership and password retries passed");
+    printf("ABI v%u snapshot, concurrent text and crop, ownership and password retries passed\n",
+           fpv_abi_version());
 }
