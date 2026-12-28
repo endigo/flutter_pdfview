@@ -1,7 +1,7 @@
 const React = require('react');
 const {act, create} = require('react-test-renderer');
 
-const mockCommands = {query: jest.fn(), goToPoint: jest.fn(), setPage: jest.fn()};
+const mockCommands = {query: jest.fn(), goToPoint: jest.fn(), setPage: jest.fn(), copyText: jest.fn()};
 jest.mock('react-native', () => ({
   codegenNativeComponent: name => name,
   codegenNativeCommands: () => mockCommands,
@@ -231,4 +231,26 @@ test('a resolved link reply is ignored if the document changes before navigation
   await act(async () => tapLink());
   expect(onPressLink).toHaveBeenCalledTimes(1);
   expect(mockCommands.setPage.mock.lastCall[1]).toBe(2);
+});
+
+test('reset listeners see neither a selection to copy nor a match to visit', async () => {
+  const search = jest.fn(), select = jest.fn();
+  const {ref, send, answer, update} = mount({onSearchResultChanged: search, onTextSelectionChanged: select});
+  send('Load', {pageCount: 1});
+  await act(async () => {
+    const finding = ref.current.searchText('A');
+    answer();
+    await finding;
+    send('Select', {action: 'word', x: 5, y: 6, page: 0});
+    answer();
+  });
+  const reader = ref.current;
+  mockCommands.goToPoint.mockClear();
+  search.mockImplementationOnce(() => reader.copySelection());
+  select.mockImplementationOnce(() => [reader.copySelection(), reader.nextMatch().matches.length]);
+  update({source: 'b.pdf'});
+  expect(search.mock.results[1].value).toBe(false);
+  expect(select.mock.results[1].value).toEqual([false, 0]);
+  expect(mockCommands.copyText).not.toHaveBeenCalled();
+  expect(mockCommands.goToPoint).not.toHaveBeenCalled();
 });

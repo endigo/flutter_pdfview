@@ -49,12 +49,14 @@ export function useText(options: TextOptions, version: number) {
     if (documentVersion.current === version) return;
     documentVersion.current = version;
     count.current = 0;
-    if (result.current.matches.length || result.current.truncated) latest.current.onSearchResultChanged?.(empty);
-    if (selected.current) latest.current.onTextSelectionChanged?.(null);
+    const hadSearch = result.current.matches.length > 0 || result.current.truncated;
+    const hadSelection = selected.current != null;
     result.current = empty;
     data.current = selected.current = undefined;
     setSearch(empty);
     setSelection(undefined);
+    if (hadSearch) latest.current.onSearchResultChanged?.(empty);
+    if (hadSelection) latest.current.onTextSelectionChanged?.(null);
   }, [version]);
 
   const select = useCallback((value?: PdfSelection) => {
