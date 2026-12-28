@@ -615,7 +615,7 @@ fn volatile_photo_matches_normal_decode_on_fit_reuse_and_replacement() {
     let page = &pdf.pages()[0];
     let mut scan = Scan::new(page).unwrap();
     let store = Store::default();
-    for (order, scale) in [0.25, 1., 0.25].into_iter().enumerate() {
+    for (order, scale) in [0.25, 1., 0.25, 0.375, 1.].into_iter().enumerate() {
         store.restore(0, 0, order as u32, &pdf, &mut scan);
         if order == 2 {
             // The replacement must refill the donated allocation even if it survived.

@@ -615,10 +615,9 @@ impl Layer {
         #[cfg(target_vendor = "apple")]
         if let Some(rgb) = &self.rgb {
             if (w, h) != (placement.width.into(), placement.height.into()) {
+                // A large fit can use both planes while drawing. Trim the
+                // scaled pixels first so a zoom can reuse the volatile RGB.
                 self.scaled = Some(resample_rgb(rgb.data(), self.source, placement, false)?);
-                if rgb.len > budget - bytes {
-                    self.rgb = None;
-                }
             }
             return Some(placement);
         }
