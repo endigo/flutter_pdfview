@@ -483,7 +483,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
           background: !job.visible,
         ),
       );
-      return await task.pixels;
+      return await (task is PdfUploadTask ? task.takePixels() : task.pixels);
     } finally {
       if (_rendering[job.worker] == job) {
         _rendering[job.worker] = null;
@@ -593,6 +593,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
         if (_reportedPages.add(job.key.page)) onPageError(job.key.page, error);
       }
     } finally {
+      if (job.task case final PdfUploadTask task) task.releasePixels();
       job.timer?.cancel();
       pending?.dispose();
       if (job.temporary case final Tile tile) cache.removeIfUnpinned(tile);

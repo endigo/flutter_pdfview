@@ -178,6 +178,15 @@ abstract interface class PdfRenderTask {
   void cancel();
 }
 
+/// A native render that can lend its buffer to a single image decoder.
+abstract interface class PdfUploadTask implements PdfRenderTask {
+  /// Use instead of [pixels]. The view is valid only until [releasePixels].
+  Future<Uint8List?> takePixels();
+
+  /// Called once the decoder has finished, including on cancellation or error.
+  void releasePixels();
+}
+
 /// A link on a page: exactly one of [uri] and [pageIndex] is set.
 final class PdfPageLink {
   /// Creates a link.

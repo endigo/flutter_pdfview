@@ -173,13 +173,13 @@ final class _FfiDocument implements PdfFontDocument, PdfRenderCache {
   }
 }
 
-final class _FfiRenderTask implements PdfRenderTask {
+final class _FfiRenderTask implements PdfUploadTask {
   _FfiRenderTask(_FfiDocument document, PdfRenderRequest request)
     : _task = document._submit(
         RenderJob(document._handle, request, document._renders++),
         priority: request.background ? WorkPriority.background : WorkPriority.urgent,
       ) {
-    pixels = _task.result.then((int? address) {
+    _pixels = _task.result.then((int? address) {
       if (address == null) {
         return null;
       }
@@ -188,15 +188,42 @@ final class _FfiRenderTask implements PdfRenderTask {
         malloc.free(pixels);
         return null;
       }
-      return pixels.asTypedList(request.width * request.height * 4, finalizer: malloc.nativeFree);
+      final length = request.width * request.height * 4;
+      if (_forUpload == true) {
+        _allocation = pixels;
+        return pixels.asTypedList(length);
+      }
+      return pixels.asTypedList(length, finalizer: malloc.nativeFree);
     });
   }
 
   final WorkerTask<int> _task;
+  late final Future<Uint8List?> _pixels;
+  Pointer<Uint8>? _allocation;
+  bool? _forUpload;
   bool _cancelled = false;
 
   @override
-  late final Future<Uint8List?> pixels;
+  Future<Uint8List?> get pixels {
+    if (_forUpload == true) throw StateError('Pixels already taken for upload.');
+    _forUpload = false;
+    return _pixels;
+  }
+
+  @override
+  Future<Uint8List?> takePixels() {
+    if (_forUpload != null) throw StateError('Pixels already requested.');
+    _forUpload = true;
+    return _pixels;
+  }
+
+  @override
+  void releasePixels() {
+    if (_allocation case final allocation?) {
+      _allocation = null;
+      malloc.free(allocation);
+    }
+  }
 
   @override
   void promote() => _task.promote();

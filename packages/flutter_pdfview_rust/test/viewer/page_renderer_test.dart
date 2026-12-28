@@ -633,21 +633,26 @@ void main() {
     runZonedGuarded(rig.update, (Object error, _) => uncaught.add(error));
     await pumpEventQueue();
     expect(uncaught.toSet(), <Object>{'no image'});
+    expect(rig.document.tasks.single.releases, 1);
     rig.decoder.error = null;
     rig.update();
     await rig.finish();
     expect(rig.cached.map((TileKey key) => key.page), contains(0));
+    expect(rig.document.tasks.last.releases, 1);
     rig.renderer.dispose();
   });
 
-  test('disposing while images decode leaks none', () async {
+  test('disposing during decode releases the pixels only after the decoder returns', () async {
     final Rig rig = Rig();
     final Completer<void> gate = rig.decoder.gate = Completer<void>();
     rig.update();
     await pumpEventQueue();
     rig.renderer.dispose();
+    final task = rig.document.tasks.single;
+    expect(task.uploading, isTrue);
     gate.complete();
     await pumpEventQueue();
+    expect(task.releases, 1);
     expect(rig.decoder.images, isNotEmpty);
     expect(rig.decoder.alive, 0);
   });
