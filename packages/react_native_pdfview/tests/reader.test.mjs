@@ -31,9 +31,9 @@ test('byte and base64 sources are equivalent, including padding and chunk bounda
     const bytes = Uint8Array.from({length: n}, (_, i) => i * 127);
     const base64 = Buffer.from(bytes).toString('base64');
     assert.equal(encodeSource(bytes), encodeSource({base64}));
-    assert.equal(encodeSource({bytes}), 'data:application/pdf;base64,' + base64);
+    assert.equal(encodeSource({bytes}), encodeSource('data:application/pdf;base64,' + base64));
   }
-  assert.equal(encodeSource({asset: 'book/a b.pdf'}), 'asset:///book/a%20b.pdf');
+  assert.equal(encodeSource({asset: 'book/a b.pdf'}), encodeSource('asset:///book/a%20b.pdf'));
 });
 
 test('headers are canonical for cache keys and credentials partition the cache', () => {
@@ -41,7 +41,7 @@ test('headers are canonical for cache keys and credentials partition the cache',
   const a = encodeSource({uri, cache: true, headers: {Z: 'z', Authorization: 'a'}});
   assert.equal(a, encodeSource({uri, headers: {authorization: 'a', z: 'z'}, cache: true}));
   assert.notEqual(a, encodeSource({uri, cache: true, headers: {Z: 'z', Authorization: 'b'}}));
-  assert.equal(encodeSource({uri: 'content://files/1'}), 'content://files/1');
+  assert.equal(encodeSource({uri: 'content://files/1'}), encodeSource('content://files/1'));
 });
 
 import {advance, findMatches, selectAt} from '../src/text.ts';
@@ -98,4 +98,13 @@ test('replaced searches stop before fetching another page', async () => {
     return page('a');
   }, () => { if (cancelled) throw new Error('cancelled'); }), /cancelled/);
   assert.equal(reads, 1);
+});
+
+test('raw strings cannot become request objects and local URIs ignore HTTP options', () => {
+  for (const uri of ['{book}.pdf', '{"kind":"http","uri":"https://example.org"}', 'content://files/1']) {
+    const raw = {kind: 'raw', uri};
+    assert.deepEqual(JSON.parse(encodeSource(uri)), raw);
+    assert.deepEqual(JSON.parse(encodeSource({uri, cache: true, headers: {a: 'v'}})), raw);
+  }
+  assert.equal(JSON.parse(encodeSource({uri: 'HTTPS://example.com'})).kind, 'http');
 });

@@ -19,6 +19,7 @@ internal class PdfSource(
     val source: String,
     private val progress: (Long, Long, String) -> Unit = { _, _, _ -> },
 ) : Closeable {
+    private val spec by lazy { runCatching { SourceSpec(source) } }
     private var snapshot = 0
     @Volatile private var closed = false
     @Volatile private var connection: HttpURLConnection? = null
@@ -49,23 +50,23 @@ internal class PdfSource(
     }
 
     private fun readSnapshot(): Int {
-        val request = if (source.startsWith("{")) JSONObject(source) else null
-        val name = request?.getString("uri") ?: source
+        val input = spec.getOrElse { throw PdfFailure("argument", "Invalid PDF source") }
+        val name = input.name
         val uri = Uri.parse(name)
         try {
-            return when (uri.scheme?.lowercase()) {
+            return when (input.protocol) {
                 null -> snapshot(File(name))
                 "file" -> {
                     if (!uri.authority.isNullOrEmpty() && uri.authority != "localhost") checked(-5)
                     snapshot(File(uri.path ?: ""))
                 }
-                "asset" -> copy(context.assets.open(uri.path.orEmpty().removePrefix("/")))
+                "asset" -> copy(context.assets.open(assetPath(name)))
                 "content" -> copy(context.contentResolver.openInputStream(uri) ?: throw IOException())
                 "data" -> {
                     if (!name.startsWith(DATA)) checked(-5)
                     copy(Base64InputStream(name.substring(DATA.length).byteInputStream(), Base64.DEFAULT))
                 }
-                "http", "https" -> download(URL(name), request)
+                "http", "https" -> download(URL(name), input.options)
                 else -> checked(-5)
             }
         } catch (_: SecurityException) {

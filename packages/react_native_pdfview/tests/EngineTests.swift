@@ -1,6 +1,31 @@
 import CoreGraphics
 import Foundation
 
+private func rawSource(_ uri: String) -> PdfSource {
+    let data = try! JSONEncoder().encode(["kind": "raw", "uri": uri])
+    return PdfSource(String(decoding: data, as: UTF8.self))
+}
+
+private func testAssets() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    let folder = root.appendingPathComponent("App.bundle")
+    let book = folder.appendingPathComponent("books/a b.pdf")
+    try fm.createDirectory(at: book.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let outside = root.appendingPathComponent("secret.pdf")
+    try Data([1]).write(to: book)
+    try Data([2]).write(to: outside)
+    try fm.createSymbolicLink(at: folder.appendingPathComponent("alias.pdf"), withDestinationURL: outside)
+    let bundle = Bundle(url: folder)!
+    let asset = try bundledAsset(URL(string: "asset:///books/a%20b.pdf")!, in: bundle)
+    precondition(asset.path == book.resolvingSymlinksInPath().path)
+    for path in ["/..%2Fsecret.pdf", "/books/%2e%2e/secret.pdf", "/books%2Fa%20b.pdf",
+                 "/books/..%5Csecret.pdf", "/./alias.pdf", "/alias.pdf", "foreign/books/a%20b.pdf"] {
+        precondition((try? bundledAsset(URL(string: "asset://" + path)!, in: bundle)) == nil, path)
+    }
+}
+
 @main
 struct EngineTests {
     @MainActor
@@ -8,21 +33,33 @@ struct EngineTests {
         if CommandLine.arguments.dropFirst().first == "--network" {
             return try await testNetwork(CommandLine.arguments[2])
         }
+        try testAssets()
         let folder = URL(fileURLWithPath: "../flutter_pdfview/example/assets", isDirectory: true)
         let url = folder.appendingPathComponent("demo-text.pdf")
+        let brace = "{report-\(UUID().uuidString)}.pdf"
+        try FileManager.default.copyItem(at: url, to: URL(fileURLWithPath: brace))
+        defer { try? FileManager.default.removeItem(atPath: brace) }
+        let braceDoc = try await rawSource(brace).open(password: nil)
+        precondition(braceDoc.pages.count == 3)
+        for value in [#"{"kind":"http","uri":"file:///tmp/doc.pdf"}"#, #"{"uri":"file:///tmp/doc.pdf"}"#] {
+            do {
+                _ = try await PdfSource(value).open(password: nil)
+                fatalError("Unexpected HTTP source")
+            } catch let failure as PdfFailure { precondition(failure.code == "argument") }
+        }
         let data = try Data(contentsOf: url).base64EncodedString()
-        let bytes = try await PdfSource("data:application/pdf;base64," + data).open(password: nil)
+        let bytes = try await rawSource("data:application/pdf;base64," + data).open(password: nil)
         precondition(bytes.pages.count == 3)
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("PDF \(UUID().uuidString).pdf")
         try FileManager.default.copyItem(at: url, to: copy)
-        let source = PdfSource(copy.absoluteString)
+        let source = rawSource(copy.absoluteString)
         let doc = try await source.open(password: nil)
         try FileManager.default.removeItem(at: copy)
         let text = try doc.text(0)
         precondition(text == "Alpha searchable Beta" && doc.pages.count == 3)
         let second = try await source.open(password: nil)
         precondition(second.pages == doc.pages)
-        let secured = PdfSource(folder.appendingPathComponent("demo-protected.pdf").path)
+        let secured = rawSource(folder.appendingPathComponent("demo-protected.pdf").path)
         do {
             _ = try await secured.open(password: nil)
             fatalError("Expected password error")
@@ -32,7 +69,7 @@ struct EngineTests {
         let unlocked = try await secured.open(password: "hunter2")
         precondition(unlocked.pages.count == 2)
 
-        let guide = try await PdfSource(folder.appendingPathComponent("demo-outline.pdf").path).open(password: nil)
+        let guide = try await rawSource(folder.appendingPathComponent("demo-outline.pdf").path).open(password: nil)
         let outline = try guide.query("outline", page: 0)
         let links = try guide.query("links", page: 0)
         precondition(outline.contains("Growth rings") && links.contains("https://example.com/"))
@@ -93,7 +130,7 @@ struct EngineTests {
         renderer.reset(nil)
         precondition(renderer.image(for: tiles[0]) == nil)
         if CommandLine.arguments.count > 1 {
-            let remote = try await PdfSource(CommandLine.arguments[1]).open(password: nil)
+            let remote = try await rawSource(CommandLine.arguments[1]).open(password: nil)
             precondition(remote.pages.count == 6)
         }
         print("Swift host checks passed")
@@ -119,7 +156,7 @@ private final class ProgressLog: @unchecked Sendable {
 
 func testNetwork(_ url: String) async throws {
     func network(_ path: String, log: ProgressLog) -> PdfSource {
-        let json = #"{"uri":"\#(url)/\#(path)","headers":{"X-PDF-Test":"reader"},"cache":true}"#
+        let json = #"{"kind":"http","uri":"\#(url)/\#(path)","headers":{"X-PDF-Test":"reader"},"cache":true}"#
         return PdfSource(json) { _, _, status in log.append(status) }
     }
     for (path, status) in [("normal", "validated"), ("offline", "offline"), ("private", "downloaded")] {

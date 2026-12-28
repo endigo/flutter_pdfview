@@ -25,14 +25,17 @@ function base64(bytes: Uint8Array) {
 }
 
 export function encodeSource(source: PdfSource): string {
-  if (typeof source === 'string') return source;
-  if ('asset' in source) return 'asset:///' + source.asset.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+  if (typeof source === 'string') return JSON.stringify({kind: 'raw', uri: source});
+  if ('asset' in source) {
+    const path = source.asset.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+    return encodeSource('asset:///' + path);
+  }
   if ('uri' in source) {
-    if (!/^https?:\/\//i.test(source.uri)) return source.uri;
+    if (!/^https?:\/\//i.test(source.uri)) return encodeSource(source.uri);
     const pairs = Object.entries(source.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value]);
     pairs.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-    return JSON.stringify({uri: source.uri, headers: Object.fromEntries(pairs), cache: !!source.cache});
+    return JSON.stringify({kind: 'http', uri: source.uri, headers: Object.fromEntries(pairs), cache: !!source.cache});
   }
   const data = 'base64' in source ? source.base64 : base64('bytes' in source ? source.bytes : source);
-  return 'data:application/pdf;base64,' + data;
+  return encodeSource('data:application/pdf;base64,' + data);
 }

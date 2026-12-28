@@ -70,12 +70,23 @@ final class PdfSource {
         return try Document(handle: result)
     }
 
-    private static func read(_ source: String, progress: @escaping DownloadProgress) async throws -> Handle {
+    private static func read(_ encoded: String, progress: @escaping DownloadProgress) async throws -> Handle {
         try Task.checkCancellation()
-        if source.hasPrefix("{") {
-            let request = try JSONDecoder().decode(NetworkSource.self, from: Data(source.utf8))
-            return try await downloadPDF(request, identity: source, progress: progress, open: local)
+        struct Source: Decodable {
+            let kind: String
+            let uri: String
+            let headers: [String: String]?
+            let cache: Bool?
         }
+        guard let input = try? JSONDecoder().decode(Source.self, from: Data(encoded.utf8)) else {
+            throw PdfFailure("argument", "Invalid PDF source")
+        }
+        let source = input.uri
+        if input.kind == "http" {
+            let request = NetworkSource(uri: source, headers: input.headers ?? [:], cache: input.cache ?? false)
+            return try await downloadPDF(request, identity: encoded, progress: progress, open: local)
+        }
+        guard input.kind == "raw" else { throw PdfFailure("argument", "Unknown PDF source") }
         let prefix = "data:application/pdf;base64,"
         if source.hasPrefix(prefix) {
             guard let data = Data(base64Encoded: String(source.dropFirst(prefix.count))) else {
@@ -98,13 +109,7 @@ final class PdfSource {
             }
             return try local(url)
         case "asset":
-            let directory = String(url.deletingLastPathComponent().path.dropFirst())
-            guard !url.pathComponents.contains(".."),
-                  let file = Bundle.main.url(forResource: url.lastPathComponent, withExtension: nil,
-                                              subdirectory: directory.isEmpty ? nil : directory) else {
-                throw PdfFailure("file", "Missing bundled PDF")
-            }
-            return try local(file)
+            return try local(bundledAsset(url))
         case "http", "https":
             return try await downloadPDF(NetworkSource(uri: source, headers: [:], cache: false),
                                          identity: source, progress: progress, open: local)
@@ -178,4 +183,24 @@ public final class TextReader: NSObject {
             }
         }
     }
+}
+
+func bundledAsset(_ url: URL, in bundle: Bundle = .main) throws -> URL {
+    let missing = PdfFailure("file", "Missing bundled PDF")
+    guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          parts.host?.isEmpty != false, parts.user == nil, parts.password == nil, parts.port == nil,
+          parts.percentEncodedPath.hasPrefix("/") else { throw missing }
+    let segments = try parts.percentEncodedPath.dropFirst().split(separator: "/", omittingEmptySubsequences: false).map {
+        guard let name = $0.removingPercentEncoding, !name.isEmpty, name != ".", name != "..",
+              !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { throw missing }
+        return name
+    }
+    let directory = segments.dropLast().joined(separator: "/")
+    guard let name = segments.last,
+          let file = bundle.url(forResource: name, withExtension: nil, subdirectory: directory.isEmpty ? nil : directory)
+    else { throw missing }
+    let root = bundle.bundleURL.resolvingSymlinksInPath().standardizedFileURL
+    let resolved = file.resolvingSymlinksInPath().standardizedFileURL
+    guard resolved.path.hasPrefix(root.path + "/") else { throw missing }
+    return resolved
 }
