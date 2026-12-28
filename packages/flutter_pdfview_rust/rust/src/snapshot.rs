@@ -65,7 +65,40 @@ pub(super) fn load(path: &Path, cache: Option<&Path>, temporary: bool) -> Result
             file.rewind().map_err(|_| ERR_FILE)?;
         }
     }
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    // Reading into anonymous pages keeps the first draw off the disk
+    // write path. Dropping them later returns the full range to the OS.
+    if (16 << 20..COPY_THRESHOLD).contains(&len)
+        && let Ok(mut bytes) = memmap2::MmapMut::map_anon(len as usize)
+    {
+        use std::os::unix::fs::FileExt;
+        let mid = bytes.len() / 2;
+        let (start, end) = bytes.split_at_mut(mid);
+        let result = std::thread::scope(|scope| {
+            let first =
+                std::thread::Builder::new().spawn_scoped(scope, || file.read_exact_at(start, 0));
+            file.read_exact_at(end, mid as u64)?;
+            first?.join().unwrap()
+        });
+        if result.is_err() {
+            file.read_exact(&mut bytes).map_err(|_| ERR_FILE)?;
+        }
+        let data = hayro::hayro_syntax::PdfData::from(Arc::new(bytes));
+        let dir = cache.map(Path::to_owned).unwrap_or_else(cache_dir);
+        return Ok(Input {
+            backing: Backing::Staged(data.clone(), dir),
+            data,
+        });
+    }
     read(file, len)
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
+pub(crate) fn store(bytes: &[u8], directory: &Path) -> io::Result<Input> {
+    use std::io::Write;
+    let mut file = tempfile::tempfile_in(directory)?;
+    file.write_all(bytes)?;
+    map_private(&file, bytes.len() as u64)
 }
 
 fn cache_dir() -> PathBuf {

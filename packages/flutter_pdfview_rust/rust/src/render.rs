@@ -332,6 +332,11 @@ mod worker {
     }
 
     impl Cache {
+        #[cfg(any(target_vendor = "apple", target_os = "android"))]
+        pub(crate) fn reuse_scans(&mut self, previous: &Self) {
+            self.scans.clone_from(&previous.scans);
+        }
+
         fn worker(
             &self,
             slot: usize,
