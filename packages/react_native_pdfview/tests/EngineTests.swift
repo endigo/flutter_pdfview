@@ -119,6 +119,7 @@ struct EngineTests {
         precondition(tiles[1].width == 512 && tiles[3].y == 512)
         precondition(tiles.reduce(0) { $0 + $1.bytes } <= Tile.budget)
         try await testTileHistory(doc)
+        try await testIdlePreviews(doc)
         let renderer = PageRenderer()
         renderer.reset(doc)
         renderer.update(tiles)
@@ -203,6 +204,46 @@ private func testTileHistory(_ doc: Document) async throws {
     precondition(renderer.layers == [tiles[2]] && renderer.bytes == one)
     renderer.reset(nil)
     precondition(renderer.document == nil && renderer.layers.isEmpty && renderer.bytes == 0)
+}
+
+@MainActor
+private func testIdlePreviews(_ doc: Document) async throws {
+    let tiles = (0...1).map {
+        Tile(page: $0, scale: 0.5, x: 0, y: 0, width: 306, height: 396, preview: true)
+    }
+    let renderer = PageRenderer()
+    renderer.reset(doc)
+    for dark in [false, true] {
+        renderer.dark = dark
+        renderer.update(tiles)
+        for _ in 0..<500 {
+            if renderer.layers.count == tiles.count { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let original = tiles.map { renderer.image(for: $0)!.dataProvider!.data! as Data }
+        let expanded = tiles.reduce(0) { $0 + $1.bytes }
+        precondition(renderer.bytes == expanded)
+        renderer.compactWhenIdle()
+        for _ in 0..<500 {
+            if renderer.bytes < expanded / 2 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        precondition(renderer.bytes < expanded / 2 && Set(renderer.layers) == Set(tiles))
+        renderer.suspend()
+        renderer.update(tiles)
+        for (tile, pixels) in zip(tiles, original) {
+            precondition(renderer.image(for: tile)!.dataProvider!.data! as Data == pixels)
+        }
+        precondition(renderer.bytes == expanded)
+        renderer.compactWhenIdle()
+        renderer.update([tiles[1]], historyBytes: 0)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        precondition(renderer.bytes == tiles[1].bytes && renderer.image(for: tiles[0]) == nil)
+    }
+    renderer.compactWhenIdle()
+    renderer.reset(nil)
+    try await Task.sleep(nanoseconds: 500_000_000)
+    precondition(renderer.bytes == 0 && renderer.layers.isEmpty)
 }
 
 private final class ProgressLog: @unchecked Sendable {

@@ -556,5 +556,6 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
             marks.draw(in: context, page: page, rect: rect, scale: scale)
             context.restoreGState()
         }
+        if !moving && !backgrounded && window != nil { renderer.compactWhenIdle() }
     }
 }
