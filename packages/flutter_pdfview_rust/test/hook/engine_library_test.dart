@@ -160,8 +160,15 @@ void main() {
             contains('max-page-size=16384'),
             contains('--pack-dyn-relocs=android,'),
             contains('--icf=all'),
+            isNot(contains('force-unwind-tables')),
           ),
         );
+        final arm64 = androidCargoEnvironment(
+          input.config.code,
+          rustTarget(OS.android, Architecture.arm64)!,
+        );
+        expect(arm64['RUSTFLAGS'], contains('-Cforce-unwind-tables=no'));
+        expect(arm64['RUSTFLAGS'], isNot(contains('panic=abort')));
       }),
       targetOS: OS.android,
       targetArchitecture: Architecture.arm,

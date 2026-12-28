@@ -214,10 +214,13 @@ Map<String, String> androidCargoEnvironment(CodeConfig code, String target) {
   final String clangTarget = target.replaceFirst('armv7-', 'armv7a-');
   return <String, String>{
     'CARGO_TARGET_${target.toUpperCase().replaceAll('-', '_')}_LINKER': clang.toFilePath(),
-    'RUSTFLAGS':
-        '-C link-arg=--target=$clangTarget${code.android.targetNdkApi} '
-        // Android 15 devices may have memory pages of 16 KB.
-        '-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android,--icf=all',
+    'RUSTFLAGS': <String>[
+      '-C link-arg=--target=$clangTarget${code.android.targetNdkApi}',
+      // Android 15 devices may have memory pages of 16 KB.
+      '-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android,--icf=all',
+      // Keep the tables needed for panic unwinding, without forcing them on every function.
+      if (target == 'aarch64-linux-android') '-Cforce-unwind-tables=no',
+    ].join(' '),
   };
 }
 

@@ -35,7 +35,9 @@ def run(*args, **kwargs):
 def build(tree, target_dir, clang):
     env = dict(os.environ, CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=str(clang),
                RUSTFLAGS="-C link-arg=--target=aarch64-linux-android24 "
-                         "-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android,--icf=all")
+                         "-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android")
+    if tree == ROOT / ENGINE:
+        env["RUSTFLAGS"] += ",--icf=all -Cforce-unwind-tables=no"
     run("cargo", "rustc", "--locked", "--lib", "--crate-type=cdylib", "--profile=native",
         "--target", TARGET, "--target-dir", target_dir, "--", "-C",
         "llvm-args=--inline-threshold=50", cwd=tree, env=env)
