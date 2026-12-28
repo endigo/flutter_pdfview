@@ -34,3 +34,20 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run lint
+
+  swiftpm:
+    name: React Native (SwiftPM packaging and autolinking)
+    runs-on: macos-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: packages/react_native_pdfview
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: packages/react_native_pdfview/example/package-lock.json
+      - run: npm ci --prefix example --ignore-scripts
+      - run: bash tests/spm.sh
