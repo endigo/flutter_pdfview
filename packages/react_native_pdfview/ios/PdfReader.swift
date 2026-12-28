@@ -370,9 +370,13 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         guard value.isFinite else { return }
         stopZoom()
         targetZoom = max(minimum, min(maximum, value))
-        guard layout != nil, window != nil, scroll.zoomScale != targetZoom else { return refresh() }
+        guard layout != nil, window != nil else { return }
         scroll.setContentOffset(scroll.contentOffset, animated: false)
-        pinnedPage = nil
+        pinnedPage = options.paging ? lastPage : nil
+        if scroll.zoomScale == targetZoom {
+            settleZoom()
+            return refresh()
+        }
         self.focus = focus
         anchor = surface.convert(focus, from: self)
         startZoom = scroll.zoomScale
@@ -389,9 +393,21 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         scroll.zoomScale = t == 1 ? targetZoom : startZoom * pow(targetZoom / startZoom, eased)
         centerContent()
         place(anchor, at: focus)
+        settleZoom()
         changing = false
         if t == 1 { stopZoom() }
         refresh()
+    }
+
+    private func settleZoom(animated: Bool = false) {
+        guard options.paging, let layout, let page = pinnedPage else { return }
+        var target = scroll.contentOffset
+        if options.horizontal {
+            target.x = layout.rest(page, target.x, zoom: scroll.zoomScale)
+        } else {
+            target.y = layout.rest(page, target.y, zoom: scroll.zoomScale)
+        }
+        if target != scroll.contentOffset { scroll.setContentOffset(target, animated: animated) }
     }
 
     @objc private func doubleTap(_ gesture: UITapGestureRecognizer) {
@@ -407,7 +423,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     public func viewForZooming(in scrollView: UIScrollView) -> UIView? { surface }
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         dragPage = lastPage ?? 0
-        pinnedPage = nil
+        if !pinching { pinnedPage = nil }
     }
 
     public func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
@@ -428,7 +444,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     public func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
         if !changing {
             pinching = true
-            pinnedPage = nil
+            pinnedPage = options.paging ? lastPage : nil
             refresh()
         }
     }
@@ -443,6 +459,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     public func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         guard !changing else { return }
         pinching = false
+        settleZoom(animated: true)
         refresh()
     }
 

@@ -70,12 +70,16 @@ internal class ZoomMotion(
     private val to: Double,
     private val x: Double,
     private val y: Double,
-    val spring: Boolean = false,
+    private val spring: Boolean = false,
 ) {
+    private var page: Int? = null
+
     fun step(view: Viewport, elapsedMs: Double): Boolean {
+        if (view.options.paging && page == null) page = view.current(view.visible())
         val t = (elapsedMs / if (spring) 260 else 200).coerceIn(0.0, 1.0)
         val eased = if (spring) 1 - (1 + 9 * t) * exp(-9 * t) else t * t * (3 - 2 * t)
         view.zoomAt(if (t == 1.0) to else from * (to / from).pow(eased), x, y)
+        page?.let(view::settleZoom)
         return t == 1.0
     }
 }

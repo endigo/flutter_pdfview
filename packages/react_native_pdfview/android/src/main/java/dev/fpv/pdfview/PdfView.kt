@@ -247,6 +247,7 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         targetZoom = to
         val view = viewport ?: return
         if (view.zoom == to) {
+            if (options.paging) view.settleZoom(view.current(view.visible()))
             refresh()
             return
         }
@@ -262,7 +263,6 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
             if (startNanos == 0L) startNanos = time
             if (animation.step(view, (time - startNanos) / 1e6)) {
                 motion = null
-                if (options.paging && animation.spring) snap(0.0)
             } else Choreographer.getInstance().postFrameCallback(this)
             refresh()
         }

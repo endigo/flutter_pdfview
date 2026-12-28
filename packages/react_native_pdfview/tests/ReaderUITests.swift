@@ -143,6 +143,43 @@ final class ReaderUITests: XCTestCase {
         capture("ZoomMin")
     }
 
+    func testPagingZoom() {
+        demo("Paging")
+        count("3 / 6")
+        let pdf = element("pdf")
+        let scale = min(pdf.frame.width / 400, pdf.frame.height / 600)
+        func tapAt(_ x: CGFloat) -> XCUICoordinate {
+            pdf.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .withOffset(CGVector(dx: (x - 200) * scale, dy: 0))
+        }
+        let left = tapAt(20)
+        let right = tapAt(380)
+        func checkPage(_ name: String, x: CGFloat) {
+            capture(name)
+            let previous = element("hint").label
+            tapAt(x).tap()
+            wait("hint", "label != %@", previous)
+            hint("Page 3")
+            let hit = element("hint").label
+            let coordinate = hit.components(separatedBy: "·").last?.split(separator: ",").first
+            let value = coordinate.flatMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            XCTAssertEqual(value ?? -1, Double(x), accuracy: 2, hit)
+            count("3 / 6")
+        }
+        left.doubleTap()
+        capture("PagingIn")
+        right.doubleTap()
+        checkPage("PagingDoubleTap", x: 80)
+        left.doubleTap()
+        capture("PagingBeforeReset")
+        action("1×")
+        checkPage("PagingSetZoom", x: 120)
+        right.doubleTap()
+        capture("PagingBeforePinch")
+        pdf.pinch(withScale: 0.25, velocity: -2)
+        checkPage("PagingPinch", x: 160)
+    }
+
     func testSources() {
         demo("Password")
         XCTAssertTrue(element("password").waitForExistence(timeout: 5))

@@ -114,6 +114,12 @@ internal class Viewport(
         return value.coerceIn(0.0, if (horizontal) maxX else maxY)
     }
 
+    fun settleZoom(page: Int) {
+        val target = rest(page, offset)
+        if (horizontal) move(target, y) else move(x, target)
+        pinned = page
+    }
+
     fun snapped(from: Int, proposed: Double): Double {
         val edge = rest(from, proposed)
         val delta = proposed - edge

@@ -147,4 +147,20 @@ class ZoomTest {
             }
         }
     }
+
+    @Test fun pagingKeepsTheZoomedPageAcrossDifferentFocalPoints() {
+        for (horizontal in listOf(false, true)) {
+            for (end in listOf(380.0, 200.0)) {
+                val book = Viewport(List(3) { PageSize(400.0, 400.0) }, 400.0, 400.0, 8.0,
+                    LayoutOptions(horizontal = horizontal, paging = true))
+                book.jump(1)
+                assertTrue(ZoomMotion(1.0, 2.5, 20.0, 20.0).step(book, 200.0))
+                assertEquals(1050.0, book.offset, 0.001)
+                val out = ZoomMotion(2.5, 1.0, end, end)
+                for (ms in 0..200 step 10) out.step(book, ms.toDouble())
+                assertEquals(408.0, book.offset, 0.001)
+                assertEquals(1, book.current(book.visible()))
+            }
+        }
+    }
 }
