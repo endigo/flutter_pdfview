@@ -1,6 +1,6 @@
 [package]
 name = "flutter_pdfview_engine"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -18,6 +18,7 @@ skrifa = "0.50.0"
 miniz_oxide = "0.8.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+harfrust = { version = "0.16.2", default-features = false, features = ["std"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 self_cell = "1"
@@ -41,5 +42,6 @@ inherits = "release"
 [profile.native.package]
 moxcms.opt-level = "s"
 pxfm.opt-level = "s"
+harfrust.opt-level = "z"
 
 [workspace]

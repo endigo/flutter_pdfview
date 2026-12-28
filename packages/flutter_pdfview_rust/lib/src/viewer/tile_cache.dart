@@ -92,6 +92,9 @@ class TileCache {
   /// The number of tiles held.
   int get length => _tiles.length;
 
+  /// What is held.
+  Iterable<TileKey> get keys => _tiles.keys;
+
   /// Whether [key] is held. Does not count as a use.
   bool contains(TileKey key) => _tiles.containsKey(key);
 

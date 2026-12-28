@@ -1,4 +1,11 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart'
+    show PdfPartialFile;
+
+import 'slow_download.dart';
 
 int _nextDownloadId = 0;
 
@@ -29,6 +36,8 @@ int? httpStatusOf(Object error) => error is _HttpStatusException ? error.statusC
 
 /// Starts downloading [url] to a new file, in [directory] or a temporary folder.
 ///
+/// If it is a slow one, [onPartial] gets the file while it is downloading.
+///
 /// Throws an [HttpException] for a non-2xx response; partial files are removed
 /// on failure or cancellation.
 PdfDownload startDownloadToTemporaryFile(
@@ -36,6 +45,7 @@ PdfDownload startDownloadToTemporaryFile(
   Map<String, String>? headers,
   void Function(int received, int? total)? onProgress,
   void Function(Uri servedBy, String? Function(String name) header)? onHeaders,
+  void Function(PdfPartialFile file)? onPartial,
   String? directory,
   Duration connectionTimeout = const Duration(seconds: 30),
   Duration? idleTimeout,
@@ -48,6 +58,7 @@ PdfDownload startDownloadToTemporaryFile(
     headers: headers,
     onProgress: onProgress,
     onHeaders: onHeaders,
+    onPartial: onPartial,
     directory: directory ?? '${Directory.systemTemp.path}/flutter_pdfview',
     idleTimeout: idleTimeout,
     isCancelled: () => cancelled,
@@ -64,6 +75,7 @@ Future<String?> _download(
   Map<String, String>? headers,
   required void Function(int, int?)? onProgress,
   required void Function(Uri servedBy, String? Function(String name) header)? onHeaders,
+  required void Function(PdfPartialFile file)? onPartial,
   required String directory,
   required Duration? idleTimeout,
   required bool Function() isCancelled,
@@ -96,11 +108,20 @@ Future<String?> _download(
         ? response.contentLength
         : null;
     Stream<List<int>> data = idleTimeout == null ? response : response.timeout(idleTimeout);
-    if (onProgress != null) {
+    final String? version = onPartial == null ? null : _versionOf(response);
+    final SlowDownload? slow =
+        onPartial == null || total == null || version == null || status != HttpStatus.ok
+        ? null
+        : SlowDownload(
+            total,
+            () => onPartial(_PartialFile(client, url, headers, file, total, version)),
+          );
+    if (onProgress != null || slow != null) {
       int received = 0;
       data = data.map((List<int> chunk) {
         received += chunk.length;
-        onProgress(received, total);
+        onProgress?.call(received, total);
+        slow?.update(received);
         return chunk;
       });
     }
@@ -118,7 +139,79 @@ Future<String?> _download(
     await deleteDownloadedFile(file.path);
     rethrow;
   } finally {
-    client.close();
+    // Also ends requests for parts.
+    client.close(force: true);
+  }
+}
+
+/// What the server calls the version of the document it sent.
+String? _versionOf(HttpClientResponse response) => versionOf(
+  etag: response.headers[HttpHeaders.etagHeader]?.join(', '),
+  lastModified: switch (response.headers[HttpHeaders.lastModifiedHeader]) {
+    [final String date] => date,
+    _ => null,
+  },
+);
+
+/// A download in progress. What has not arrived yet comes from requests of its own.
+class _PartialFile implements PdfPartialFile {
+  _PartialFile(this._client, this._url, this._headers, this._file, this.length, this._version);
+
+  final HttpClient _client;
+  final Uri _url;
+  final Map<String, String>? _headers;
+  final File _file;
+  final String _version;
+
+  static const Duration _patience = Duration(seconds: 30);
+
+  /// Whether the server does not send parts of this document.
+  bool _isRefused = false;
+
+  @override
+  final int length;
+
+  @override
+  Future<Uint8List> read(int start, int end) async {
+    if (await _file.length() >= end) {
+      final RandomAccessFile file = await _file.open();
+      try {
+        await file.setPosition(start);
+        return await file.read(end - start);
+      } finally {
+        await file.close();
+      }
+    }
+    if (_isRefused) throw const HttpException('The server does not send parts');
+    final HttpClientRequest request = await _client.getUrl(_url).timeout(_patience);
+    _headers?.forEach(request.headers.set);
+    request.headers
+      ..set(HttpHeaders.rangeHeader, 'bytes=$start-${end - 1}')
+      ..set(HttpHeaders.acceptEncodingHeader, 'identity');
+    final HttpClientResponse response = await request.close().timeout(
+      _patience,
+      onTimeout: () {
+        request.abort();
+        throw const HttpException('The server does not answer');
+      },
+    );
+    if (response.statusCode != HttpStatus.partialContent ||
+        response.headers.value(HttpHeaders.contentRangeHeader) !=
+            'bytes $start-${end - 1}/$length' ||
+        _versionOf(response) != _version) {
+      _isRefused = true;
+      unawaited(response.listen(null).cancel());
+      throw const HttpException('The server did not send the part');
+    }
+    final Uint8List bytes = Uint8List(end - start);
+    int received = 0;
+    await for (final List<int> chunk in response.timeout(_patience)) {
+      if (received + chunk.length > bytes.length) throw const HttpException('Too many bytes');
+      bytes.setAll(received, chunk);
+      received += chunk.length;
+    }
+    if (received != bytes.length) throw const HttpException('Bytes are missing');
+    return bytes;
   }
 }
 

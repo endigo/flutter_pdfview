@@ -53,7 +53,7 @@ hooks:
 
 ## Web
 
-- The WebAssembly module is 5 MB, about 2 MB with gzip. Browsers fetch it when the first
+- The WebAssembly module is about 6 MB, 2.5 MB with gzip. Browsers fetch it when the first
   document opens, not when your app starts.
 - `PdfSource.network` is subject to CORS: the server must allow your site to read the file.
 - To open a file the user picks, see
@@ -105,8 +105,8 @@ header but the `.js` files do not.
 - Form fields are drawn but cannot be filled in.
 - Text without an embedded font uses the fonts of the system. The web has none: there, letters
   outside the Latin alphabet show as boxes in form fields and notes, and Chinese, Japanese and Korean
-  page text without its font stays blank. On iOS such Chinese text misses some characters.
-- In form fields and notes the viewer has to draw itself, Hindi and Thai are not fully shaped.
+  page text without its font stays blank, unless you [supply a font](/guides/fonts/).
+- In form fields and notes the viewer has to draw itself, Thai can break into lines inside a word.
 - Text can be searched and selected only if the document contains it. Scanned pages without a
   text layer have none.
 - Text in right-to-left scripts is found in the order the document stores it.

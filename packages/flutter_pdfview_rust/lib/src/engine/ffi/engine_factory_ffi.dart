@@ -29,16 +29,10 @@ final class _FfiEngine implements PdfFileEngine {
     if (bytes.length > maxDocumentMiB << 20) throw documentTooLarge;
     if (bytes.isEmpty) throw const PdfEngineException(PdfEngineError.invalid);
     checkLibrary();
-    final Pointer<Uint8> data = fpvAlloc(bytes.length);
-    if (data == nullptr) {
-      throw const PdfEngineException(PdfEngineError.internal, 'Cannot allocate PDF buffer.');
-    }
-    try {
-      data.asTypedList(bytes.length).setAll(0, bytes);
-      return await _open(OpenJob.buffer(data.address, bytes.length, password));
-    } finally {
-      fpvFree(data, bytes.length);
-    }
+    return _withShared(
+      bytes,
+      (int address) => _open(OpenJob.buffer(address, bytes.length, password, offeredFonts)),
+    );
   }
 
   @override
@@ -61,6 +55,20 @@ final class _FfiEngine implements PdfFileEngine {
   }
 }
 
+/// Copies [bytes] into memory that the engine can keep.
+Future<T> _withShared<T>(Uint8List bytes, Future<T> Function(int address) use) async {
+  final Pointer<Uint8> data = fpvAlloc(bytes.length);
+  if (data == nullptr) {
+    throw const PdfEngineException(PdfEngineError.internal, 'Cannot allocate PDF buffer.');
+  }
+  try {
+    data.asTypedList(bytes.length).setAll(0, bytes);
+    return await use(data.address);
+  } finally {
+    fpvFree(data, bytes.length);
+  }
+}
+
 Future<PdfEngineDocument> _open(OpenJob job) async {
   final OpenedDocument? opened = await _pool.submit(job, urgent: true).result;
   return _FfiDocument(opened!);
@@ -72,7 +80,8 @@ final class _FfiSnapshot implements PdfFileSnapshot {
   final int _handle;
 
   @override
-  Future<PdfEngineDocument> open({String? password}) => _open(OpenJob.snapshot(_handle, password));
+  Future<PdfEngineDocument> open({String? password}) =>
+      _open(OpenJob.snapshot(_handle, password, offeredFonts));
 
   @override
   Future<void> close() async {
@@ -80,10 +89,11 @@ final class _FfiSnapshot implements PdfFileSnapshot {
   }
 }
 
-final class _FfiDocument implements PdfEngineDocument {
+final class _FfiDocument implements PdfFontDocument {
   _FfiDocument(OpenedDocument opened)
     : _handle = opened.handle,
-      pageSizes = List<Size>.unmodifiable(opened.pageSizes);
+      pageSizes = List<Size>.unmodifiable(opened.pageSizes),
+      missingFonts = opened.missingFonts;
 
   final int _handle;
 
@@ -97,6 +107,9 @@ final class _FfiDocument implements PdfEngineDocument {
 
   @override
   final List<Size> pageSizes;
+
+  @override
+  int missingFonts;
 
   static const PdfEngineException _closed = PdfEngineException(
     PdfEngineError.invalidArgument,
@@ -131,6 +144,15 @@ final class _FfiDocument implements PdfEngineDocument {
 
   @override
   Future<List<PdfOutlineEntry>> outline() => _query(OutlineJob(_handle));
+
+  @override
+  Future<void> addFont(Uint8List font, int scripts) => _withShared(
+    font,
+    (int address) => _pool.submit(AddFontJob(address, font.length, scripts)).result,
+  );
+
+  @override
+  Future<void> refreshFonts() async => missingFonts = await _query(RefreshFontsJob(_handle));
 
   @override
   Future<void> close() => _closing ??= _close();

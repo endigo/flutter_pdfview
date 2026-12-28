@@ -150,6 +150,7 @@ class Viewer {
               child: PDFView(
                 source: const PdfSource.asset('assets/demo-outline.pdf'),
                 backgroundColor: gutter,
+                colorMode: PdfColorMode.light,
                 enableSwipe: layout.swipe,
                 swipeHorizontal: layout.horizontal,
                 animatePageChanges: layout.animated,

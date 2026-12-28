@@ -445,7 +445,10 @@ mod shared {
         let (path, input) = shared(dir.path());
         let pdf = hayro::hayro_syntax::Pdf::new(input.data).unwrap();
         truncate(&path);
-        assert_eq!(input.backing.prepare(pdf, "").err(), Some(ERR_FILE));
+        assert_eq!(
+            input.backing.prepare(pdf, "").map(|_| ()).err(),
+            Some(ERR_FILE)
+        );
     }
 
     #[test]

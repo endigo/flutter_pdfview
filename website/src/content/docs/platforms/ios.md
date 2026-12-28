@@ -14,7 +14,7 @@ instead. Add its package next to `flutter_pdfview`:
 
 ```yaml title="pubspec.yaml"
 dependencies:
-  flutter_pdfview: ^2.7.0
+  flutter_pdfview: ^2.10.0
   flutter_pdfview_ios_rust: ^0.1.0
 ```
 
@@ -30,7 +30,6 @@ need Rust: the first build downloads the engine and checks its SHA-256 sum.
 | `setPage(withAnimation:)` | Ignored | ✅ |
 | Right-to-left pairs of pages with different sizes | Drawn in the wrong places in some modes | ✅ |
 | Form fields without an appearance | Usually drawn | Drawn, except signatures |
-| Chinese text whose font is not in the PDF | ✅ | Some characters are missing |
 
 App Store Connect may ask why the engine reads details of files. See the
 [package's limitations](https://pub.dev/packages/flutter_pdfview_ios_rust#limitations).

@@ -1,3 +1,9 @@
+## 0.1.2
+
+- Chinese text whose font is not in the PDF shows all of its characters. The first such document on a
+  device takes longer to open, while the engine makes a copy of the system's font that it can read
+- Hindi and Thai in form fields and notes are shaped correctly
+
 ## 0.1.1
 
 - Add an example that puts a color filter on a document, and a link to the

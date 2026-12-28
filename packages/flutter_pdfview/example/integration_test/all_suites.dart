@@ -9,6 +9,7 @@ import 'page_text_test.dart' as page_text;
 import 'paging_test.dart' as paging;
 import 'password_test.dart' as password;
 import 'pdf_document_test.dart' as pdf_document;
+import 'progressive_test.dart' as progressive;
 import 'sources_test.dart' as sources;
 import 'text_layer_test.dart' as text_layer;
 import 'zoom_test.dart' as zoom;
@@ -23,6 +24,7 @@ void main() {
   group('page text', page_text.main);
   group('paging', paging.main);
   group('pdf document', pdf_document.main);
+  group('progressive', progressive.main);
   group('sources', sources.main);
   group('text layer', text_layer.main);
   group('zoom', zoom.main);

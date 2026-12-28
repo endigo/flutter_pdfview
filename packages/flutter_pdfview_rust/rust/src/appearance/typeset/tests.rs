@@ -55,7 +55,7 @@ fn composes_latin_letters_from_standard_accents() {
     assert!(matches!(
         dotless[0],
         Mark::Glyph {
-            text: '\u{131}',
+            text: Some('\u{131}'),
             ..
         }
     ));
@@ -204,4 +204,102 @@ fn long_neutral_runs_keep_line_order_and_wrap_within_the_budget() {
     assert_eq!(levels, vec![1; MAX_CHARS]);
     let lines = wrap(&clusters, 1200., 2);
     assert_eq!(lines, [0..1, MAX_CHARS - 1..MAX_CHARS]);
+}
+
+fn glyphs(cluster: &Cluster) -> Vec<(Code, f32, f32)> {
+    cluster
+        .marks
+        .iter()
+        .map(|mark| match *mark {
+            Mark::Glyph { code, dx, dy, .. } => (code, dx, dy),
+            Mark::Missing { .. } => panic!("a missing glyph"),
+        })
+        .collect()
+}
+
+#[test]
+fn draws_a_hindi_vowel_before_its_consonant() {
+    if !system_font_for('क') {
+        return;
+    }
+    let vowel_after = shaped(None, b"Helv", "कि");
+    assert_eq!(vowel_after.len(), 1);
+    let consonant = glyphs(&shaped(None, b"Helv", "क")[0])[0].0;
+    let drawn = glyphs(&vowel_after[0]);
+    assert_eq!(drawn.len(), 2);
+    assert_ne!(drawn[0].0, consonant, "the vowel comes first");
+    assert_eq!(drawn[1].0, consonant);
+    assert!(drawn[1].1 > drawn[0].1);
+}
+
+#[test]
+fn joins_hindi_consonants() {
+    if !system_font_for('क') {
+        return;
+    }
+    let width = |text: &str| width(&shaped(None, b"Helv", text));
+    assert_eq!(shaped(None, b"Helv", "क्ष").len(), 1);
+    assert!(width("क्ष") < width("क") + width("ष"));
+    assert!(!has_missing(&shaped(
+        None,
+        b"Helv",
+        "हिन्दी में प्रार्थना, श्रीमती"
+    )));
+}
+
+#[test]
+fn stacks_thai_marks() {
+    if !system_font_for('ก') {
+        return;
+    }
+    let tone = |text: &str| {
+        let clusters = shaped(None, b"Helv", text);
+        assert_eq!(clusters.len(), 1, "{text}");
+        assert_eq!(clusters[0].advance, width(&shaped(None, b"Helv", "ก")));
+        *glyphs(&clusters[0]).last().unwrap()
+    };
+    assert_ne!(tone("ก่"), tone("กี่"), "a tone mark moves above a vowel");
+}
+
+#[test]
+fn keeps_a_thai_leading_vowel_on_the_line_of_its_consonant() {
+    if !system_font_for('ก') {
+        return;
+    }
+    let clusters = shaped(None, b"Helv", "กเก");
+    assert_eq!(clusters.len(), 3);
+    let limit = clusters[0].advance + clusters[1].advance + 1.;
+    assert_eq!(wrap(&clusters, limit, 9), [0..1, 1..3]);
+}
+
+#[test]
+fn shapes_each_script_of_a_mixed_line() {
+    if !system_font_for('क') || !system_font_for('ก') {
+        return;
+    }
+    let clusters = shaped(None, b"Helv", "Name: नाम ชื่อ 7");
+    assert!(!has_missing(&clusters));
+    let spaces = clusters.iter().filter(|c| c.kind == Kind::Space).count();
+    assert_eq!(spaces, 3);
+}
+
+#[test]
+fn a_joiner_keeps_to_the_letters_before_it() {
+    let scripts = complex_scripts(&"aक्\u{200D}ष\u{200C}ก1".chars().collect::<Vec<_>>());
+    let [hindi, thai] = [Some(Script::Devanagari), Some(Script::Thai)];
+    assert_eq!(
+        scripts,
+        [None, hindi, hindi, hindi, hindi, hindi, thai, None]
+    );
+}
+
+#[test]
+fn keeps_a_thai_vowel_on_the_line_of_the_consonant_before_it() {
+    if !system_font_for('ก') {
+        return;
+    }
+    let clusters = shaped(None, b"Helv", "กหน้า");
+    assert_eq!(clusters.len(), 4);
+    let limit = clusters[..3].iter().map(|c| c.advance).sum::<f32>() + 1.;
+    assert_eq!(wrap(&clusters, limit, 9), [0..2, 2..4]);
 }

@@ -48,8 +48,9 @@ struct AppearanceStream {
     system_glyphs: SystemGlyphs,
 }
 
-/// Glyphs drawn from a system face, with the character and advance of each.
-type FaceGlyphs = BTreeMap<u16, (char, f32)>;
+/// Glyphs drawn from a system face, with the character and advance of each. Hayro looks up
+/// the glyph of the character, if there is one, instead of drawing the glyph itself.
+type FaceGlyphs = BTreeMap<u16, (Option<char>, f32)>;
 type SystemGlyphs = BTreeMap<FaceId, FaceGlyphs>;
 
 /// Opacity and blending, given to the content as the graphics state named GS0.
@@ -72,7 +73,7 @@ impl AppearanceStream {
         }
     }
 
-    fn use_system_glyph(&mut self, face: FaceId, glyph: u16, text: char, advance: f32) {
+    fn use_system_glyph(&mut self, face: FaceId, glyph: u16, text: Option<char>, advance: f32) {
         self.system_glyphs
             .entry(face)
             .or_default()
@@ -131,14 +132,14 @@ pub(super) fn prepare(pdf: &Pdf) -> Result<Option<Vec<u8>>, i32> {
     crate::limits::check_pages(pdf, |index, page| {
         let resources = page.resources();
         let fonts = resources.fonts.data();
-        let check_fonts = crate::fonts::has_system_faces()
+        let check_fonts = crate::fonts::can_substitute()
             && !fonts.is_empty()
             && !std::ptr::eq(fonts, last_fonts)
             && (fonts.len() > 4096 || fonts != last_fonts);
         if check_fonts {
             last_fonts = fonts;
         }
-        let check_forms = crate::fonts::has_system_faces() && !resources.x_objects.is_empty();
+        let check_forms = crate::fonts::can_substitute() && !resources.x_objects.is_empty();
         if check_fonts || check_forms || page.raw().contains_key(b"Annots") {
             candidates.push((index, check_fonts));
         }
@@ -161,7 +162,7 @@ fn generate(pdf: &Pdf, candidates: Vec<(usize, bool)>, limit: usize) -> Option<V
         if check_fonts {
             scan.fonts(&resources.fonts);
         }
-        if crate::fonts::has_system_faces() && !resources.x_objects.is_empty() {
+        if crate::fonts::can_substitute() && !resources.x_objects.is_empty() {
             scan.xobjects(&resources.x_objects);
         }
         if remaining == 0 {
@@ -588,7 +589,9 @@ impl<'a> Writer<'a> {
             self.update.object(id, type0.as_bytes());
             self.update.object(descendant, &cid_font);
             self.update.object(descriptor, font_descriptor.as_bytes());
-            let codes = glyphs.iter().map(|(&glyph, &(c, _))| (u32::from(glyph), c));
+            let codes = glyphs
+                .iter()
+                .filter_map(|(&glyph, &(c, _))| Some((u32::from(glyph), c?)));
             self.update
                 .stream(to_unicode, b"", &to_unicode_cmap(2, codes));
         }

@@ -3,7 +3,25 @@ import 'dart:ui' show Color;
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class _Downloading implements PdfPartialDocument {
+  @override
+  void complete(String filePath) {}
+
+  @override
+  Future<void> close() async {}
+}
+
 void main() {
+  test('a document that is still downloading is not sent to native views', () {
+    final PdfPartialDocument document = _Downloading();
+    final PdfViewCreationParams params = PdfViewCreationParams(
+      partialDocument: document,
+      settings: PdfViewSettings(),
+    );
+    expect(params.partialDocument, same(document));
+    expect(params.toMap().keys, isNot(contains('partialDocument')));
+  });
+
   group('PdfViewSettings.toMap', () {
     test('serializes every setting under its wire-format key', () {
       final PdfViewSettings settings = PdfViewSettings(

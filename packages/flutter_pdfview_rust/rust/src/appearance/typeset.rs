@@ -15,7 +15,7 @@ use super::AppearanceStream;
 use super::content::Color;
 use super::shaping::{self, Direction};
 use super::text::{FontSource, standard_font, standard_font_dict, vertical_metrics};
-use crate::fonts::{self, Face, FaceId, Script, Style};
+use crate::fonts::{self, Face, FaceId, Script, ShapedGlyph, Style};
 
 pub(super) const MAX_CHARS: usize = 20_000;
 const MISSING_WIDTH: f32 = 600.;
@@ -43,7 +43,8 @@ pub(super) enum Mark {
     Glyph {
         slot: usize,
         code: Code,
-        text: char,
+        /// Left out of a glyph that its character alone does not give.
+        text: Option<char>,
         advance: f32,
         dx: f32,
         dy: f32,
@@ -69,6 +70,8 @@ pub(super) struct Cluster {
     pub(super) advance: f32,
     pub(super) kind: Kind,
     direction: Direction,
+    /// Whether a line must not end here, as between a Thai consonant and its vowel.
+    joins_next: bool,
 }
 
 struct Glyph {
@@ -257,6 +260,19 @@ impl<'a> FontLibrary<'a> {
         })
     }
 
+    fn shape(&self, id: FaceId, chars: &[char]) -> Option<Vec<ShapedGlyph>> {
+        let mut system = self.system.borrow_mut();
+        let face = system.entry(id).or_insert_with(|| Face::load(id));
+        face.as_ref()?.shape(chars)
+    }
+
+    fn ascent(&self, id: FaceId) -> f32 {
+        match self.system.borrow().get(&id) {
+            Some(Some(face)) => face.vertical_metrics().ascent,
+            _ => 0.,
+        }
+    }
+
     /// The advance of a ZapfDingbats symbol in thousandths of the font size.
     pub(super) fn symbol_width(&self, code: u8) -> f32 {
         let source = FontSource::Standard("ZapfDingbats");
@@ -294,6 +310,8 @@ pub(super) struct Typesetter<'l, 'a> {
     capital_raise: f32,
     slots: Vec<FontSource>,
     pub(super) ascent: f32,
+    /// The ascent with that of the system fonts of scripts with marks above their letters.
+    pub(super) tallest_ascent: f32,
     pub(super) descent: f32,
 }
 
@@ -343,6 +361,7 @@ impl<'l, 'a> Typesetter<'l, 'a> {
             capital_raise: standard.capital_raise,
             slots: Vec::new(),
             ascent,
+            tallest_ascent: ascent,
             descent,
         }
     }
@@ -378,23 +397,36 @@ impl<'l, 'a> Typesetter<'l, 'a> {
             .or_else(|| self.pdf_glyph(self.standard.as_ref(), c))
     }
 
-    fn system_glyph(&self, c: char) -> Option<Glyph> {
-        let script = match fonts::script_of(c) {
+    fn missing(&self, c: char) -> Mark {
+        fonts::supplied::note_missing(self.script_of(c));
+        Mark::Missing {
+            width: MISSING_WIDTH,
+        }
+    }
+
+    fn script_of(&self, c: char) -> Script {
+        match fonts::script_of(c) {
             Some(Script::Simplified) => self.han_script,
             Some(script) => script,
             None => Script::Latin,
-        };
-        fonts::candidates(script, self.style)
+        }
+    }
+
+    fn system_glyph(&self, c: char) -> Option<Glyph> {
+        let script = self.script_of(c);
+        let (id, glyph) = fonts::candidates(script, self.style)
             .into_iter()
             .chain(fonts::candidates(Script::Other, self.style))
-            .find_map(|id| self.library.system_glyph(id, c))
+            .find_map(|id| Some((id, self.library.system_glyph(id, c)?)))?;
+        fonts::supplied::note_use(id, script);
+        Some(glyph)
     }
 
     fn mark(&mut self, glyph: Glyph, text: char, dx: f32, dy: f32) -> Mark {
         Mark::Glyph {
             slot: self.slot(glyph.source),
             code: glyph.code,
-            text,
+            text: Some(text),
             advance: glyph.advance,
             dx,
             dy,
@@ -412,7 +444,66 @@ impl<'l, 'a> Typesetter<'l, 'a> {
         }
         self.han_script = han_script(&chars);
         let mut clusters: Vec<Cluster> = Vec::with_capacity(chars.len());
-        for unit in shaping::shape(&chars) {
+        let mut rest = &chars[..];
+        for scripts in complex_scripts(&chars).chunk_by(PartialEq::eq) {
+            let (run, after) = rest.split_at(scripts.len());
+            rest = after;
+            match scripts[0].and_then(|script| self.shape_complex(script, run)) {
+                Some(shaped) => clusters.extend(shaped),
+                None => self.shape_simple(run, &mut clusters),
+            }
+        }
+        Some(clusters)
+    }
+
+    /// Lets a system font place and join the letters of a script that needs it.
+    fn shape_complex(&mut self, script: Script, chars: &[char]) -> Option<Vec<Cluster>> {
+        let (face, glyphs) = fonts::candidates(script, self.style)
+            .into_iter()
+            .find_map(|face| Some((face, self.library.shape(face, chars)?)))?;
+        let slot = self.slot(FontSource::System(face));
+        self.tallest_ascent = self.tallest_ascent.max(self.library.ascent(face));
+        let mut clusters: Vec<Cluster> = glyphs
+            .chunk_by(|a, b| a.char_index == b.char_index)
+            .map(|glyphs| {
+                let mut pen = 0.;
+                let marks = glyphs
+                    .iter()
+                    .map(|glyph| {
+                        let mark = Mark::Glyph {
+                            slot,
+                            code: Code::Two(glyph.id),
+                            text: None,
+                            advance: glyph.width,
+                            dx: pen + glyph.dx,
+                            dy: glyph.dy,
+                        };
+                        pen += glyph.advance;
+                        mark
+                    })
+                    .collect();
+                Cluster {
+                    marks,
+                    mirrored: None,
+                    advance: pen,
+                    kind: Kind::Text,
+                    direction: Direction::Left,
+                    joins_next: false,
+                }
+            })
+            .collect();
+        let firsts: Vec<char> = glyphs
+            .chunk_by(|a, b| a.char_index == b.char_index)
+            .map(|glyphs| chars[glyphs[0].char_index])
+            .collect();
+        for (cluster, pair) in clusters.iter_mut().zip(firsts.windows(2)) {
+            cluster.joins_next = is_thai_leading_vowel(pair[0]) || is_thai_following_sign(pair[1]);
+        }
+        Some(clusters)
+    }
+
+    fn shape_simple(&mut self, chars: &[char], clusters: &mut Vec<Cluster>) {
+        for unit in shaping::shape(chars) {
             if unit.shown == '\n' {
                 clusters.push(Cluster {
                     marks: Vec::new(),
@@ -420,6 +511,7 @@ impl<'l, 'a> Typesetter<'l, 'a> {
                     advance: 0.,
                     kind: Kind::Break,
                     direction: Direction::Neutral,
+                    joins_next: false,
                 });
                 continue;
             }
@@ -436,9 +528,7 @@ impl<'l, 'a> Typesetter<'l, 'a> {
                         };
                         self.mark(glyph, unit.shown, dx, 0.)
                     }
-                    None => Mark::Missing {
-                        width: MISSING_WIDTH,
-                    },
+                    None => self.missing(unit.shown),
                 };
                 let base = clusters.last_mut().expect("checked above");
                 if let Mark::Missing { width } = mark {
@@ -450,7 +540,6 @@ impl<'l, 'a> Typesetter<'l, 'a> {
             let cluster = self.cluster(unit);
             clusters.push(cluster);
         }
-        Some(clusters)
     }
 
     fn cluster(&mut self, unit: shaping::Unit) -> Cluster {
@@ -467,6 +556,7 @@ impl<'l, 'a> Typesetter<'l, 'a> {
             advance,
             kind,
             direction,
+            joins_next: false,
         };
         if let Some(glyph) = self.lookup(unit.shown) {
             let advance = glyph.advance;
@@ -505,12 +595,7 @@ impl<'l, 'a> Typesetter<'l, 'a> {
         if let Some((marks, advance)) = self.composed(first) {
             return cluster(marks, advance);
         }
-        cluster(
-            vec![Mark::Missing {
-                width: MISSING_WIDTH,
-            }],
-            MISSING_WIDTH,
-        )
+        cluster(vec![self.missing(first)], MISSING_WIDTH)
     }
 
     /// A Latin letter drawn from a standard font's base letter and spacing accent.
@@ -702,8 +787,12 @@ pub(super) fn wrap(clusters: &[Cluster], limit: f32, max_lines: usize) -> Vec<Ra
             }
             for j in i..word_end {
                 if j > line && span(&trimmed(line, j + 1)) > limit {
-                    lines.push(trimmed(line, j));
-                    line = j;
+                    let next = (line + 1..=j)
+                        .rev()
+                        .find(|&end| !clusters[end - 1].joins_next)
+                        .unwrap_or(j);
+                    lines.push(trimmed(line, next));
+                    line = next;
                 }
             }
             if lines.len() >= max_lines {
@@ -746,6 +835,31 @@ fn han_script(chars: &[char]) -> Script {
         }
     }
     han
+}
+
+/// The script of each character whose form or place depends on its neighbours in ways that
+/// only its font describes. Zero width joiners belong to the letter before them.
+fn complex_scripts(chars: &[char]) -> Vec<Option<Script>> {
+    let mut previous = None;
+    let scripts = chars.iter().map(|&c| {
+        if !matches!(c, '\u{200C}' | '\u{200D}') {
+            previous = fonts::script_of(c)
+                .filter(|script| matches!(script, Script::Thai | Script::Devanagari));
+        }
+        previous
+    });
+    scripts.collect()
+}
+
+fn is_thai_leading_vowel(c: char) -> bool {
+    matches!(c, '\u{E40}'..='\u{E44}')
+}
+
+fn is_thai_following_sign(c: char) -> bool {
+    matches!(
+        c,
+        '\u{E2F}' | '\u{E30}' | '\u{E32}' | '\u{E33}' | '\u{E45}' | '\u{E46}'
+    )
 }
 
 fn is_combining(c: char) -> bool {

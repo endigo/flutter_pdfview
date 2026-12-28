@@ -59,6 +59,25 @@ void main() {
     expect(content.textOf(40), isNull);
   });
 
+  test('a search that is replaced at once reads nothing', () async {
+    final DocumentSearch search = DocumentSearch();
+    addTearDown(search.dispose);
+    int loaded = 0;
+    Future<List<SearchMatch>?> find() => search.find(
+      'x',
+      caseSensitive: true,
+      pageCount: () => 1,
+      loadText: (_) async {
+        loaded++;
+        return layOutText('x');
+      },
+    );
+    final Future<List<SearchMatch>?> replaced = find();
+    expect(await find(), hasLength(1));
+    expect(await replaced, isNull);
+    expect(loaded, 1);
+  });
+
   test('a broad search stops at the limit and keeps the first results in order', () async {
     final DocumentSearch search = DocumentSearch();
     addTearDown(search.dispose);
@@ -67,7 +86,7 @@ void main() {
     final results = await search.find(
       'x',
       caseSensitive: true,
-      pageCount: 200,
+      pageCount: () => 200,
       loadText: (int page) async {
         loaded++;
         return text;
@@ -81,7 +100,7 @@ void main() {
     expect(search.matchesOn(99).last, 99999);
     expect(search.matchesOn(100), isEmpty);
     expect(
-      await search.find('x', caseSensitive: true, pageCount: 1, loadText: (_) async => text),
+      await search.find('x', caseSensitive: true, pageCount: () => 1, loadText: (_) async => text),
       hasLength(1001),
     );
   });

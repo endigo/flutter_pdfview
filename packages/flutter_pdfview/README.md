@@ -18,6 +18,7 @@ choose [on Android](#android-engines) and [on iOS](#ios-engines).
 - **Offline:** downloads can stay on the device, and are checked for changes ([Caching](#download-progress-and-caching))
 - **Text layer:** search with highlights, text selection, and control over copying ([Text layer](#text-layer))
 - **Password-protected PDFs,** with a callback to prompt the user and retry ([Passwords](#password-protected-documents))
+- **Every script:** Chinese, Hindi, Thai and other text shows, also with fonts that you supply ([Fonts](#fonts-for-other-scripts))
 - **Dark mode** that follows your app's theme, without turning photos into negatives, and sepia pages
 - **Two pages side by side** on tablets and wide windows, and right-to-left reading ([Page layout](#page-layout))
 - **Table of contents** read from the document ([Contents](#contents-outline))
@@ -31,7 +32,7 @@ The [documentation site](https://endigo.github.io/flutter_pdfview/) has search a
 | Section | Pages |
 |:--------|:------|
 | **Start** | [Installation](https://endigo.github.io/flutter_pdfview/start/installation/) · [Quick start](https://endigo.github.io/flutter_pdfview/start/quick-start/) · [Migrating from 1.x](https://endigo.github.io/flutter_pdfview/start/migrating/) · [Compared with other packages](https://endigo.github.io/flutter_pdfview/start/comparison/) |
-| **Guides** | [Loading documents](https://endigo.github.io/flutter_pdfview/guides/loading-documents/) · [Downloads and caching](https://endigo.github.io/flutter_pdfview/guides/downloads/) · [Navigation and zoom](https://endigo.github.io/flutter_pdfview/guides/navigation/) · [Page layout](https://endigo.github.io/flutter_pdfview/guides/page-layout/) · [Reader controls](https://endigo.github.io/flutter_pdfview/guides/reader-controls/) · [Text layer](https://endigo.github.io/flutter_pdfview/guides/text-layer/) · [Text of a page](https://endigo.github.io/flutter_pdfview/guides/page-text/) · [Highlights](https://endigo.github.io/flutter_pdfview/guides/annotations/) · [Widgets on pages](https://endigo.github.io/flutter_pdfview/guides/page-widgets/) · [Passwords](https://endigo.github.io/flutter_pdfview/guides/passwords/) · [Pages as images](https://endigo.github.io/flutter_pdfview/guides/pages-as-images/) |
+| **Guides** | [Loading documents](https://endigo.github.io/flutter_pdfview/guides/loading-documents/) · [Downloads and caching](https://endigo.github.io/flutter_pdfview/guides/downloads/) · [Navigation and zoom](https://endigo.github.io/flutter_pdfview/guides/navigation/) · [Page layout](https://endigo.github.io/flutter_pdfview/guides/page-layout/) · [Reader controls](https://endigo.github.io/flutter_pdfview/guides/reader-controls/) · [Text layer](https://endigo.github.io/flutter_pdfview/guides/text-layer/) · [Text of a page](https://endigo.github.io/flutter_pdfview/guides/page-text/) · [Highlights](https://endigo.github.io/flutter_pdfview/guides/annotations/) · [Widgets on pages](https://endigo.github.io/flutter_pdfview/guides/page-widgets/) · [Passwords](https://endigo.github.io/flutter_pdfview/guides/passwords/) · [Pages as images](https://endigo.github.io/flutter_pdfview/guides/pages-as-images/) · [Fonts](https://endigo.github.io/flutter_pdfview/guides/fonts/) |
 | **Platforms** | [Android](https://endigo.github.io/flutter_pdfview/platforms/android/) · [iOS](https://endigo.github.io/flutter_pdfview/platforms/ios/) · [Web and desktop](https://endigo.github.io/flutter_pdfview/platforms/web-desktop/) |
 | **Reference** | [Options](https://endigo.github.io/flutter_pdfview/reference/options/) · [Controller](https://endigo.github.io/flutter_pdfview/reference/controller/) · [Troubleshooting](https://endigo.github.io/flutter_pdfview/help/troubleshooting/) · [Limitations](https://endigo.github.io/flutter_pdfview/help/limitations/) |
 
@@ -76,7 +77,7 @@ feature; its **Playground** screen shows the `PDFView(...)` code for whatever op
 - [Navigating and zooming](#navigating-and-zooming) · [Page layout](#page-layout) · [Contents](#contents-outline)
 - [Android engines](#android-engines) · [iOS engines](#ios-engines) · [Web and desktop](#web-and-desktop)
 - [All options](#all-options) · [Controller methods](#controller-methods)
-- [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer) · [Text of a page](#text-of-a-page) · [Widgets on pages](#widgets-on-pages) · [Highlights and markers](#highlights-and-markers) · [Pages as images](#pages-as-images)
+- [Password-protected documents](#password-protected-documents) · [Text layer](#text-layer) · [Text of a page](#text-of-a-page) · [Widgets on pages](#widgets-on-pages) · [Highlights and markers](#highlights-and-markers) · [Pages as images](#pages-as-images) · [Fonts for other scripts](#fonts-for-other-scripts)
 - [Migrating from 1.x](#migrating-from-1x)
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
@@ -270,6 +271,15 @@ request headers. Use a separate cache per account and call `cache.clear()` on
 sign-out, especially when authentication uses browser cookies. Clearing leaves
 open viewers readable. Responses with `no-store` or `no-cache` are skipped
 and a shorter `max-age` limits retention. The cache does not revalidate files.
+
+With the Rust engine, a large document can show its first pages while it is still downloading, if the
+server supports range requests:
+
+```dart
+PDFView(source: PdfSource.network(url, progressive: true))
+```
+
+See [Show pages while the document downloads](https://endigo.github.io/flutter_pdfview/guides/downloads/#show-pages-while-the-document-downloads).
 
 To open documents again after a restart, or offline, save them on the device:
 
@@ -549,7 +559,7 @@ PDFKit, which is part of iOS, draws the pages unless your app chooses the engine
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.7.0
+  flutter_pdfview: ^2.10.0
   flutter_pdfview_ios_rust: ^0.1.0
 ```
 
@@ -565,7 +575,6 @@ unaffected.
 | `setPage(withAnimation:)` | Ignored | ✅ |
 | Right-to-left pairs of pages with different sizes | Drawn in the wrong places in some modes | ✅ |
 | Form fields without an appearance | Usually drawn | Drawn, except signatures |
-| Chinese text whose font is not in the PDF | ✅ | Some characters are missing |
 
 ### Speed, memory and size on iOS
 
@@ -610,8 +619,8 @@ app. Mobile apps do not contain the renderer, unless they opt in on
 | Linux | x64 and arm64, glibc 2.35 or later |
 | Web | Browsers that Flutter supports |
 
-The renderer adds about 6 MB per architecture to a macOS app. On the web it is 5 MB
-(2 MB with gzip), fetched when the first document opens.
+The renderer adds about 6 MB per architecture to a macOS app. On the web it is about 6 MB
+(2.5 MB with gzip), fetched when the first document opens.
 
 The viewer has what desktop users expect: wheel and trackpad scrolling, zoom with
 Ctrl or Cmd and the wheel, text selection with the mouse, a right-click menu, and
@@ -1041,6 +1050,39 @@ An empty password counts as no password. If `open` or a render’s `image` fails
 `PdfDocument.isSupported()` is `false` with `flutter_pdfview_android_pdfium`. The example app's
 [`pages_screen.dart`](example/lib/src/pages_screen.dart) shows every page in a grid, and opens the
 reader at the page you tap.
+
+## Fonts for other scripts
+
+*On the docs site: [Fonts for other scripts](https://endigo.github.io/flutter_pdfview/guides/fonts/)*
+
+Most PDFs contain their fonts. For text that comes without one, the [Rust engine](#web-and-desktop) uses the fonts of the
+system. The web has none: there, Chinese, Japanese and Korean page text stays blank, and form
+fields and notes show boxes for letters outside the Latin alphabet. Supply a font for the writing systems your
+documents use, before you open them:
+
+```dart
+void main() {
+  PdfFonts.register(
+    PdfFont.asset('assets/NotoSansThai-Regular.ttf', scripts: {PdfScript.thai}),
+  );
+  PdfFonts.register(
+    PdfFont.network(
+      Uri.parse('https://example.com/fonts/NotoSansSC-Regular.otf'),
+      scripts: {PdfScript.simplifiedChinese},
+    ),
+  );
+  runApp(const MyApp());
+}
+```
+
+- **Loaded when needed:** a font is read only when a document has text for it. The document shows at
+  once, and is drawn again when the font is there.
+- **Never in the way:** if a font is missing, damaged or slow, the document shows as it would without it,
+  and the debug log says why.
+- **Which file:** the Regular `.ttf` or `.otf`, such as the free [Noto fonts](https://github.com/notofonts), not a
+  variable font or WOFF2.
+
+The default engines of Android and iOS always use the fonts of the system, and ignore yours.
 
 ## Detecting taps (`onTap`)
 

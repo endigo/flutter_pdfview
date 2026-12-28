@@ -46,6 +46,9 @@ class PageRenderer extends ChangeNotifier {
   int _pendingPixels = 0;
   List<_Job> _queue = <_Job>[];
   final Set<TileKey> _failed = <TileKey>{};
+
+  /// Images that are shown only until there is a new one.
+  final Set<TileKey> _stale = <TileKey>{};
   final Set<int> _reportedPages = <int>{};
   final Map<(int, double), _Grid> _grids = {};
   double? _lastOffset;
@@ -60,6 +63,25 @@ class PageRenderer extends ChangeNotifier {
   void attach(PdfEngineDocument document, List<ui.Size> pageSizes) {
     _document = document;
     _pageSizes = pageSizes;
+  }
+
+  /// Drops the images of [pages], which look different now.
+  void forget(Set<int> pages) {
+    if (pages.isEmpty) return;
+    for (final _Job job in _active.values.toList()) {
+      if (pages.contains(job.key.page)) _cancel(job);
+    }
+    _grids.removeWhere(((int, double) id, _) => pages.contains(id.$1));
+    cache.removeWhere((TileKey key) => pages.contains(key.page));
+  }
+
+  /// Renders everything again. The images there are stay until then.
+  void redraw() {
+    _queue = <_Job>[];
+    _active.values.toList().forEach(_cancel);
+    _failed.clear();
+    _reportedPages.clear();
+    _stale.addAll(cache.keys);
   }
 
   /// Stops rendering until the next [attach].
@@ -185,14 +207,19 @@ class PageRenderer extends ChangeNotifier {
     }
     wanted.keys.forEach(cache.touch);
     cache.trim();
+    _stale.removeWhere((TileKey key) => !cache.contains(key));
     _grids.removeWhere((id, _) {
       final (page, scale) = id;
       bool matches(TileKey key) => key.page == page && !key.isPreview && key.scale == scale;
       return !wanted.keys.any(matches) && !cache.tilesOf(page).any((tile) => matches(tile.key));
     });
+    final PdfEngineDocument document = _document!;
     _queue = <_Job>[
       for (final _Job job in wanted.values)
-        if (!cache.contains(job.key) && !_active.containsKey(job.key) && !_failed.contains(job.key))
+        if ((!cache.contains(job.key) || _stale.contains(job.key)) &&
+            !_active.containsKey(job.key) &&
+            !_failed.contains(job.key) &&
+            (document is! PdfGrowingDocument || document.isAvailable(job.key.page)))
           job,
     ];
     // Request the current page last so its scan can stay decoded for zoom.
@@ -346,6 +373,7 @@ class PageRenderer extends ChangeNotifier {
           image.dispose();
         } else {
           final double scale = job.key.scale;
+          _stale.remove(job.key);
           cache.put(
             Tile(
               job.key,
@@ -358,6 +386,7 @@ class PageRenderer extends ChangeNotifier {
     } on Exception catch (error) {
       if (!job.cancelled) {
         _failed.add(job.key);
+        cache.removeWhere((TileKey key) => key.page == job.key.page && _stale.contains(key));
         if (job.fitted && job.pixels > 1) {
           final fallback = _fallback(job)..visible = job.visible;
           if (cache.pinned.add(fallback.key) && !cache.contains(fallback.key)) {
@@ -394,6 +423,7 @@ class PageRenderer extends ChangeNotifier {
     _lastOffset = null;
     _prefetch = _jump = false;
     _failed.clear();
+    _stale.clear();
     _reportedPages.clear();
     cache.clear();
   }

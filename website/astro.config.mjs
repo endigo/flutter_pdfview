@@ -68,6 +68,7 @@ export default defineConfig({
 						{ label: 'Page layout', slug: 'guides/page-layout' },
 						{ label: 'Colors and spacing', slug: 'guides/appearance' },
 						{ label: 'Contents (outline)', slug: 'guides/outline' },
+						{ label: 'Fonts for other scripts', slug: 'guides/fonts' },
 						{ label: 'Passwords', slug: 'guides/passwords' },
 						{ label: 'Text layer', slug: 'guides/text-layer' },
 						{ label: 'Text of a page', slug: 'guides/page-text' },

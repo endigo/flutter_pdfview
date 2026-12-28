@@ -6,7 +6,7 @@ const wasm = readFileSync('target/wasm32-unknown-unknown/release/flutter_pdfview
 const module = new WebAssembly.Module(wasm);
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const api = new WebAssembly.Instance(module).exports;
-assert.equal(api.fpv_abi_version(), 4);
+assert.equal(api.fpv_abi_version(), 5);
 assert.equal(api.fpv_open(api.memory.buffer.byteLength, 10, 0, 0), -5);
 
 function copy(bytes) {
@@ -109,17 +109,20 @@ const objects = [
   '<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [10 40 90 60] /DA (/Helv 12 Tf 0 g) /V <FEFF041604430439> >>',
   '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
 ];
-let form = '%PDF-1.7\n';
-const offsets = objects.map((body, i) => {
-  const offset = form.length;
-  form += (i + 1) + ' 0 obj\n' + body + '\nendobj\n';
-  return offset;
-});
-const xref = form.length;
-form += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
-form += offsets.map(offset => String(offset).padStart(10, '0') + ' 00000 n \n').join('');
-form += 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
-const formBytes = Buffer.from(form, 'ascii');
+function pdf(objects) {
+  let file = '%PDF-1.7\n';
+  const offsets = objects.map((body, i) => {
+    const offset = file.length;
+    file += (i + 1) + ' 0 obj\n' + body + '\nendobj\n';
+    return offset;
+  });
+  const xref = file.length;
+  file += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
+  file += offsets.map(offset => String(offset).padStart(10, '0') + ' 00000 n \n').join('');
+  file += 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+  return Buffer.from(file, 'ascii');
+}
+const formBytes = pdf(objects);
 const formPtr = copy(formBytes);
 const formDoc = api.fpv_open(formPtr, formBytes.length, 0, 0);
 api.fpv_free(formPtr, formBytes.length);
@@ -153,4 +156,40 @@ const packed = await ask({ type: 'pageText', doc, page: 0, packed: true });
 const { text, boxes } = JSON.parse((await ask({ type: 'pageText', doc, page: 0 })).json);
 assert.equal(packed.text, text);
 assert.deepEqual(new Float32Array(packed.edges), Float32Array.from(boxes));
+
+// Fonts that the app supplies. squares.ttf draws 中, 글, 한, ก and ข as squares.
+const korean = 1 << 10;
+const thai = 1 << 5;
+const squares = readFileSync('tests/fixtures/squares.ttf');
+const page = pdf([
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>',
+  '<< /Length 36 >> stream\nBT /F 40 Tf 5 40 Td <D55CAE00> Tj ET\nendstream',
+  '<< /Type /Font /Subtype /Type0 /BaseFont /Batang /Encoding /UniKS-UTF16-H /DescendantFonts [6 0 R] >>',
+  '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Batang /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 1 >> /FontDescriptor << /Type /FontDescriptor /FontName /Batang /Flags 6 >> >>',
+]);
+const refused = async message => {
+  await worker.onmessage({ data: { id: 1, ...message } });
+  const reply = replies.pop();
+  assert(!reply.ok && !reply.trapped, JSON.stringify(reply));
+};
+const darkness = async document => {
+  const { pixels } = await ask({ type: 'render', doc: document, page: 0, scale: 1, x: 0, y: 0, width: 100, height: 100, flags: 0 });
+  return new Uint8Array(pixels).filter((value, i) => i % 4 === 0 && value < 128).length;
+};
+const load = (bytes, fonts) => ask({ type: 'open', data: new Uint8Array(bytes).buffer, fonts });
+assert.equal((await load(page)).missingFonts, 0, 'nothing is looked for unless fonts are offered');
+assert.equal((await load(formBytes, korean)).missingFonts, 0);
+const waiting = await load(page, korean | thai);
+assert.equal(waiting.missingFonts, korean);
+assert.equal(await darkness(waiting.doc), 0);
+const addFont = (bytes, fonts) => ({ type: 'addFont', data: new Uint8Array(bytes).buffer, fonts });
+await refused(addFont(Buffer.from('wOF2 font'), korean));
+await refused(addFont(squares, 1 << 3));
+await refused({ type: 'refreshFonts', doc: 12345 });
+await ask(addFont(squares, korean));
+assert.equal((await ask({ type: 'refreshFonts', doc: waiting.doc })).missingFonts, 0);
+assert(await darkness(waiting.doc) > 1500, 'the page shows its text');
+assert.equal((await load(page, korean)).missingFonts, 0);
 console.log('Verified zero imports and', pages, 'pages');

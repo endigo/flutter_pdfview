@@ -59,7 +59,7 @@ def build_rust_lib() -> Path:
 
 
 class RustEngine:
-    """Thin ctypes wrapper matching include/flutter_pdfview_engine.h (ABI v4)."""
+    """Thin ctypes wrapper matching include/flutter_pdfview_engine.h (ABI v5)."""
 
     def __init__(self, lib_path: Path) -> None:
         lib = ctypes.CDLL(str(lib_path.resolve()))
@@ -96,8 +96,8 @@ class RustEngine:
         lib.fpv_render.restype = ctypes.c_int32
 
         version = lib.fpv_abi_version()
-        if version != 4:
-            raise RuntimeError(f"Expected fpv_abi_version == 4, got {version}")
+        if version != 5:
+            raise RuntimeError(f"Expected fpv_abi_version == 5, got {version}")
 
     def render_pdf(self, pdf_bytes: bytes, scale: float) -> list[tuple[tuple[float, float], Image.Image]]:
         doc = self.lib.fpv_open(pdf_bytes, len(pdf_bytes), None, 0)

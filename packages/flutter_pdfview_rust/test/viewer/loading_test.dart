@@ -20,6 +20,24 @@ void main() {
     expect(await viewer.controller!.getCurrentPageSize(), const Size(400, 600));
   });
 
+  testWidgets('draws again when a font arrives', (WidgetTester tester) async {
+    addTearDown(PdfFonts.reset);
+    final Completer<Uint8List> font = Completer<Uint8List>();
+    PdfFonts.register(PdfFont(() => font.future, scripts: <PdfScript>{PdfScript.thai}));
+    final FakeEngine engine = FakeEngine()..missingFonts = PdfScript.thai.bit;
+    final ViewerTester viewer = ViewerTester(tester, engine: engine);
+    await viewer.pump();
+    expect(viewer.events, <String>['created', 'page 0/5', 'render 5', 'load 5']);
+    final int drawn = engine.document.tasks.length;
+    expect(drawn, greaterThan(0));
+
+    font.complete(Uint8List(4));
+    await tester.pumpAndSettle();
+    expect(engine.document.missingFonts, 0);
+    expect(engine.document.tasks.length, greaterThan(drawn));
+    expect(viewer.events, hasLength(4));
+  });
+
   testWidgets('opens on the default page', (WidgetTester tester) async {
     final ViewerTester viewer = ViewerTester(tester);
     await viewer.pump(settings: PdfViewSettings(defaultPage: 3));

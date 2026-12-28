@@ -71,6 +71,29 @@ final int Function(int, Pointer<Uint8>, int) fpvOpenSnapshot =
     >('fpv_open_snapshot') ??
     native.fpvOpenSnapshot;
 
+/// `fpv_offer_fonts`.
+final void Function(int) fpvOfferFonts =
+    _phone?.lookupFunction<Void Function(Uint32), void Function(int)>('fpv_offer_fonts') ??
+    native.fpvOfferFonts;
+
+/// `fpv_add_font`.
+final int Function(Pointer<Uint8>, int, int) fpvAddFont =
+    _phone?.lookupFunction<
+      Int32 Function(Pointer<Uint8>, Size, Uint32),
+      int Function(Pointer<Uint8>, int, int)
+    >('fpv_add_font') ??
+    native.fpvAddFont;
+
+/// `fpv_missing_fonts`.
+final int Function(int) fpvMissingFonts =
+    _phone?.lookupFunction<Int32 Function(Int32), int Function(int)>('fpv_missing_fonts') ??
+    native.fpvMissingFonts;
+
+/// `fpv_refresh_fonts`.
+final int Function(int) fpvRefreshFonts =
+    _phone?.lookupFunction<Int32 Function(Int32), int Function(int)>('fpv_refresh_fonts') ??
+    native.fpvRefreshFonts;
+
 /// `fpv_close`.
 final void Function(int) fpvClose =
     _phone?.lookupFunction<Void Function(Int32), void Function(int)>('fpv_close') ??

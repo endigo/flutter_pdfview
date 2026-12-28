@@ -5,11 +5,13 @@ import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
 
 import 'document/document_opener.dart';
 import 'document/rust_pdf_document.dart';
+import 'partial/downloading_document.dart';
 import 'viewer/rust_pdf_view.dart';
 import 'viewer/viewer_services.dart';
 
 /// The Rust-engine implementation of [FlutterPdfViewPlatform].
-class FlutterPdfViewRust extends FlutterPdfViewPlatform implements PdfPageWidgetsPlatform {
+class FlutterPdfViewRust extends FlutterPdfViewPlatform
+    implements PdfPageWidgetsPlatform, PdfPartialDocumentPlatform {
   /// Creates the implementation; [services] replaces the engine in tests.
   FlutterPdfViewRust({@visibleForTesting this.services = const ViewerServices()});
 
@@ -41,6 +43,16 @@ class FlutterPdfViewRust extends FlutterPdfViewPlatform implements PdfPageWidget
       layoutDirection: layoutDirection,
       services: services,
     );
+  }
+
+  @override
+  Future<PdfPartialDocument?> openPartialDocument(PdfPartialFile file, {required int page}) async {
+    try {
+      return await DownloadingDocument.open(file, page: page, createEngine: services.createEngine);
+    } on Object catch (_) {
+      // A file that cannot be read in parts may well open once it is complete.
+      return null;
+    }
   }
 
   @override

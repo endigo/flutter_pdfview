@@ -91,7 +91,8 @@ flutter build apk
 ### Publishing
 
 Publish by pushing a tag; `.github/workflows/publish.yml` publishes one package per tag, after
-checking that the tag's version matches the package's `pubspec.yaml`:
+checking that the tag's version matches the package's `pubspec.yaml`, then creates its GitHub
+release with the notes of the package's `CHANGELOG.md`:
 
 | Tag | Package |
 |---|---|
@@ -275,6 +276,7 @@ measures scans and large files.
 `example/integration_test/` drives the real native viewers end to end (`password_test.dart`,
 `text_layer_test.dart`, `layout_test.dart`, `page_tap_test.dart`, `outline_test.dart`, `annotation_test.dart`, `pdf_document_test.dart`); `all_suites.dart`
 runs them all, so add new files there. Fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`,
+`scripts/make_fonts_pdf.py` → `assets/demo-fonts.pdf` (Chinese, Hindi and Thai without fonts),
 `scripts/make_outline_pdf.py` → `assets/demo-outline.pdf` (outline, rotated, cropped and wide pages).
 
 The example app is a showcase, one screen per file under `example/lib/src/`:

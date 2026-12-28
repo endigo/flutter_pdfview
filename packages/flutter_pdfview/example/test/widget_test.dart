@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pdfview_example/src/annotate_screen.dart';
 import 'package:flutter_pdfview_example/src/demo_documents.dart';
+import 'package:flutter_pdfview_example/src/demo_fonts.dart';
 import 'package:flutter_pdfview_example/src/form_screen.dart';
 import 'package:flutter_pdfview_example/src/home_screen.dart';
 import 'package:flutter_pdfview_example/src/page_text_screen.dart';
@@ -85,6 +86,15 @@ void main() {
   });
 
   final TargetPlatformVariant iOS = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+  test('the fonts of the demo are in the app', () async {
+    addTearDown(PdfFonts.reset);
+    registerDemoFonts();
+    expect(PdfFonts.registered, hasLength(3));
+    for (final PdfFont font in PdfFonts.registered) {
+      expect(await font.load(), isNotEmpty, reason: '$font');
+    }
+  });
 
   testWidgets('a selection becomes a highlight, and a tap removes it', (WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: AnnotateScreen()));
