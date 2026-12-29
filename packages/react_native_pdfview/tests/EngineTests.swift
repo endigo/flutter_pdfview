@@ -120,6 +120,8 @@ struct EngineTests {
         precondition(tiles.reduce(0) { $0 + $1.bytes } <= Tile.budget)
         try await testTileHistory(doc)
         try testPadding(doc)
+        try await testFallback(doc)
+        try await testReturn(doc)
         try await testIdlePreviews(doc)
         let renderer = PageRenderer()
         renderer.reset(doc)
@@ -227,14 +229,49 @@ private func pixels(_ bitmap: Bitmap) -> Data {
     return rows
 }
 
+/// A page whose sharper picture cannot be drawn keeps the one on screen.
+@MainActor
+private func testFallback(_ doc: Document) async throws {
+    let shown = Tile(page: 0, scale: 0.5, x: 0, y: 0, width: 306, height: 396, preview: true)
+    let broken = Tile(page: 0, scale: 1, x: 0, y: 0, width: 1_000_000, height: 792, preview: false)
+    let renderer = PageRenderer()
+    var failures = 0
+    renderer.onFailure = { _ in failures += 1 }
+    renderer.reset(doc)
+    renderer.update([shown])
+    try await wait { renderer.layers == [shown] }
+    renderer.update([broken])
+    try await wait { failures == 1 }
+    try await Task.sleep(nanoseconds: 600_000_000)
+    precondition(renderer.layers == [shown] && renderer.bitmap(for: shown) != nil)
+}
+
+/// A view that returns shows the restored picture, not a second copy of it.
+@MainActor
+private func testReturn(_ doc: Document) async throws {
+    let tile = Tile(page: 0, scale: 0.5, x: 0, y: 0, width: 306, height: 396, preview: true)
+    let renderer = PageRenderer()
+    renderer.reset(doc)
+    renderer.update([tile])
+    try await wait { renderer.layers == [tile] }
+    renderer.suspend(visible: false)
+    try await wait { renderer.layers.isEmpty }
+    renderer.update([tile])
+    renderer.restore()
+    let surface = renderer.bitmap(for: tile)!.surface
+    try await Task.sleep(nanoseconds: 300_000_000)
+    precondition(renderer.bitmap(for: tile)!.surface === surface)
+}
+
 /// A width that needs padded rows, to compare with the engine's own rows.
 @MainActor
 private func testPadding(_ doc: Document) throws {
     let tile = Tile(page: 0, scale: 0.5, x: 0, y: 0, width: 301, height: 396, preview: true)
-    var expected = [UInt8](repeating: 0, count: tile.bytes)
+    var expected = [UInt8](repeating: 0, count: tile.width * tile.height * 4)
     try expected.withUnsafeMutableBufferPointer { try doc.draw(tile, order: 0, dark: true, into: $0.baseAddress!) }
     for i in stride(from: 0, to: expected.count, by: 4) { expected.swapAt(i, i + 2) }
     let bitmap = try Bitmap(doc, tile, order: 0, dark: true)
+    precondition(tile.bytes == bitmap.surface.bytesPerRow * tile.height)
     precondition(pixels(bitmap) == Data(expected))
     let restored = try Bitmap(tile, compressed: bitmap.compressed()!)
     precondition(pixels(restored) == Data(expected))

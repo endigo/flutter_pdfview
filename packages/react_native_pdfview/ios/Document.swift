@@ -172,7 +172,7 @@ final class Document {
     func draw(_ tile: Tile, order: UInt32, dark: Bool, into pixels: UnsafeMutablePointer<UInt8>) throws {
         try handle.withID { id -> Void in
             try checked(fpv_render(id, Int32(tile.page), Float(tile.scale), Int32(tile.x), Int32(tile.y),
-                                   Int32(tile.width), Int32(tile.height), dark ? FPV_RENDER_DARK : 0, order, pixels, tile.bytes))
+                                   Int32(tile.width), Int32(tile.height), dark ? FPV_RENDER_DARK : 0, order, pixels, tile.width * tile.height * 4))
         }
     }
 }

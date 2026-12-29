@@ -50,9 +50,8 @@ struct Bitmap {
     let surface: IOSurface
 
     private init(_ tile: Tile, fill: (UnsafeMutableRawPointer, Int) throws -> Void) throws {
-        let row = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, tile.width * 4)
         guard let surface = IOSurface(properties: [
-            .width: tile.width, .height: tile.height, .bytesPerElement: 4, .bytesPerRow: row,
+            .width: tile.width, .height: tile.height, .bytesPerElement: 4, .bytesPerRow: tile.rowBytes,
             .pixelFormat: kCVPixelFormatType_32BGRA,
         ]) else { throw PdfFailure("memory", "Could not allocate a PDF tile") }
         if let space = CGColorSpace(name: CGColorSpace.sRGB)?.copyPropertyList() {
@@ -129,6 +128,7 @@ final class PageRenderer {
     private var near = [Tile]()
     private var moving = false
     private var zooming = false
+    private var visible = true
     private var pinned = Set<Tile>()
     private var jobs = [Tile: Task<Void, Never>]()
     private var failed = Set<Tile>()
@@ -173,6 +173,7 @@ final class PageRenderer {
     /// Stops drawing. Keeps only what is on screen, compressed unless it stays `visible`.
     func suspend(visible: Bool = true) {
         for work in jobs.values { work.cancel() }
+        self.visible = visible
         layers.removeAll { near.contains($0) }
         wanted = visible ? layers : []
         pinned = Set(wanted)
@@ -193,6 +194,7 @@ final class PageRenderer {
         idle?.cancel()
         self.moving = moving
         self.zooming = zooming
+        visible = true
         self.near = near
         wanted = tiles
         pinned = Set(tiles).union(near)
@@ -211,6 +213,7 @@ final class PageRenderer {
     func restore() {
         for (tile, entry) in cache where wanted.contains(tile) {
             if case .compressed(let data) = entry.content, let bitmap = try? Bitmap(tile, compressed: data) {
+                jobs[tile]?.cancel()
                 cache[tile]?.content = .bitmap(bitmap)
             }
         }
@@ -245,11 +248,13 @@ final class PageRenderer {
     }
 
     private func compact() async {
-        for tile in cache.keys where !wanted.contains(tile) {
+        let shown = visible ? Set(wanted).union(layers).subtracting(near) : []
+        for tile in cache.keys where !shown.contains(tile) {
             guard !Task.isCancelled else { return }
             guard let bitmap = bitmap(for: tile) else { continue }
             let data = await Task.detached(priority: .utility) { bitmap.compressed() }.value
-            guard !Task.isCancelled, !wanted.contains(tile), cache[tile] != nil else { continue }
+            guard !Task.isCancelled, cache[tile] != nil else { continue }
+            // Without a copy, a page that does not compress would come back blank.
             if let data { cache[tile]?.content = .compressed(data) }
         }
         selectLayers()

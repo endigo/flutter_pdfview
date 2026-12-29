@@ -15,6 +15,7 @@ final class TextMarks {
 
     private var highlights = [Int: [Match]]()
     private var selection: Selection?
+    var selectedPage: Int? { selection?.page }
     private let start = UIView()
     private let end = UIView()
     private let copy = UIButton(type: .system)

@@ -583,7 +583,10 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         let zoom = scroll.zoomScale
         let settled = !pinching && animation == nil
         let present = Set(visible).union(renderer.layers.map(\.page))
-        if shown == renderer.layers, shownZoom == zoom || !settled, present == Set(pages.keys) { return }
+        if shown == renderer.layers, shownZoom == zoom || !settled, present == Set(pages.keys) {
+            if shownZoom != zoom, let page = marks.selectedPage { showMarks(on: page) }
+            return
+        }
         let resized = shownZoom != zoom
         shown = renderer.layers
         if settled { shownZoom = zoom }
