@@ -1,8 +1,40 @@
+import IOSurface
 import UIKit
 
-private final class PageCanvas: UIView {
-    var paint: (() -> Void)?
-    override func draw(_ rect: CGRect) { paint?() }
+@MainActor
+private final class PageLayer {
+    let layer = CALayer()
+    let marks = CALayer()
+    private var tiles = [Tile: CALayer]()
+
+    init() {
+        layer.masksToBounds = true
+        layer.addSublayer(marks)
+    }
+
+    func show(_ shown: [Tile], from renderer: PageRenderer) {
+        for (tile, old) in tiles where !shown.contains(tile) {
+            old.removeFromSuperlayer()
+            tiles[tile] = nil
+        }
+        for (index, tile) in shown.enumerated() {
+            guard let surface = renderer.bitmap(for: tile)?.surface else { continue }
+            let child = tiles[tile] ?? CALayer()
+            if tiles[tile] == nil {
+                child.isOpaque = true
+                tiles[tile] = child
+            }
+            if child.contents as? IOSurface !== surface { child.contents = surface }
+            if layer.sublayers?.firstIndex(of: child) != index { layer.insertSublayer(child, at: UInt32(index)) }
+        }
+    }
+
+    func place(_ frame: CGRect, scale: CGFloat) {
+        layer.frame = frame
+        for (tile, child) in tiles {
+            child.frame = tile.region.applying(CGAffineTransform(scaleX: scale, y: scale))
+        }
+    }
 }
 
 private final class TouchObserver: UIGestureRecognizer {
@@ -32,7 +64,10 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     private let longPress = UILongPressGestureRecognizer()
     private let scroll = UIScrollView()
     private let surface = UIView()
-    private let canvas = PageCanvas()
+    private var pages = [Int: PageLayer]()
+    private var shown = [Tile]()
+    private var shownZoom: CGFloat = 0
+    private var marksZoom: CGFloat = 0
     private let renderer = PageRenderer()
     private var input: PdfSource?
     private var opening: Task<Void, Never>?
@@ -47,6 +82,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     private var pendingPoint: CGPoint?
     private var lastPage: Int?
     private var pinnedPage: Int?
+    private var backgrounded = false
     private var changing = false
     private var pinching = false
     private var animation: CADisplayLink?
@@ -73,11 +109,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         scroll.addGestureRecognizer(observer)
         scroll.addSubview(surface)
         addSubview(scroll)
-        canvas.isUserInteractionEnabled = false
-        canvas.isOpaque = false
-        addSubview(canvas)
-        canvas.paint = { [weak self] in self?.paint() }
-        renderer.onImage = { [weak self] in self?.canvas.setNeedsDisplay() }
+        renderer.onImage = { [weak self] in self?.show() }
         renderer.onFailure = { [weak self] in self?.onError?($0.code, $0.message) }
         marks.attach(to: self)
         marks.action = { [weak self] action, position in self?.select(action, at: position) }
@@ -90,6 +122,13 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         single.require(toFail: longPress)
         scroll.addGestureRecognizer(single)
         scroll.addGestureRecognizer(double)
+        let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(memoryWarning),
+                                  name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(enterBackground),
+                                  name: UIApplication.didEnterBackgroundNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(enterForeground),
+                                  name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
     public required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
@@ -162,7 +201,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         longPress.isEnabled = enabled
         marks.update(highlights: highlights, active: active, handles: handles)
         positionHandles()
-        canvas.setNeedsDisplay()
+        for index in pages.keys { showMarks(on: index) }
     }
 
     private func positionHandles() {
@@ -206,7 +245,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         pinnedPage = nil
         pinching = false
         scroll.setContentOffset(.zero, animated: false)
-        canvas.setNeedsDisplay()
+        show()
     }
 
     public override func layoutSubviews() {
@@ -217,11 +256,30 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
-            stopZoom()
-            renderer.update([])
+            suspendRendering(visible: false)
         } else {
             refresh()
+            renderer.restore()
         }
+    }
+
+    @objc private func memoryWarning() { renderer.discardHistory() }
+
+    @objc private func enterBackground() {
+        backgrounded = true
+        suspendRendering()
+    }
+
+    @objc private func enterForeground() {
+        backgrounded = false
+        refresh()
+        renderer.restore()
+    }
+
+    private func suspendRendering(visible: Bool = true) {
+        stopZoom()
+        pinching = false
+        renderer.suspend(visible: visible)
     }
 
     private var viewport: CGRect { surface.convert(scroll.bounds, from: scroll) }
@@ -236,7 +294,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         let next = PageLayout(pages: document.pages, width: bounds.width, spacing: spacing,
                               height: bounds.height, options: options)
         layout = next
-        canvas.frame = bounds
+        shownZoom = 0
         scroll.frame = bounds
         scroll.minimumZoomScale = min(1, minimum)
         scroll.maximumZoomScale = max(1, maximum)
@@ -437,9 +495,10 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         }
     }
     public func scrollViewDidScroll(_ scrollView: UIScrollView) { refresh() }
-    public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { canvas.setNeedsDisplay() }
+    public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { refresh() }
+    public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { refresh() }
     public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { canvas.setNeedsDisplay() }
+        if !decelerate { refresh() }
     }
 
     public func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
@@ -465,7 +524,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     }
 
     private func refresh() {
-        guard !changing, let layout, let document = renderer.document, window != nil else { return }
+        guard !changing, !backgrounded, let layout, let document = renderer.document, window != nil else { return }
         let area = viewport
         visible = layout.visible(in: area)
         positionHandles()
@@ -497,38 +556,83 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
             }
         }
         previousZoom = zoom
+        let density = traitCollection.displayScale
         let tiles = Tile.plan(layout: layout, pages: document.pages, visible: priority, viewport: area,
-                              density: canvas.contentScaleFactor, zoom: renderZoom)
-        renderer.update(tiles, zooming: renderZoom != zoom)
-        canvas.setNeedsDisplay()
+                              density: density, zoom: renderZoom)
+        let reach = options.horizontal ? area.insetBy(dx: -area.width / 2, dy: 0) : area.insetBy(dx: 0, dy: -area.height / 2)
+        var room = Tile.budget - tiles.reduce(0) { $0 + $1.bytes }
+        let near = Tile.plan(layout: layout, pages: document.pages, visible: layout.visible(in: reach),
+                             viewport: reach, density: density, zoom: min(1, renderZoom)).filter { tile in
+            guard tile.preview || renderZoom <= 1, !tiles.contains(tile), tile.bytes <= room else { return false }
+            room -= tile.bytes
+            return true
+        }
+        let moving = pinching || animation != nil || scroll.isDragging || scroll.isDecelerating
+        renderer.update(tiles, near: near, moving: moving, zooming: renderZoom != zoom,
+                        historyBytes: Tile.historyBytes(size: bounds.size, density: density))
+        show()
     }
 
-    private func paint() {
-        guard let layout, let document = renderer.document, let context = UIGraphicsGetCurrentContext() else { return }
-        let density = canvas.contentScaleFactor
-        let moving = pinching || animation != nil || scroll.isDragging || scroll.isDecelerating
-        context.setShouldAntialias(false)
-        for page in visible {
-            var rect = surface.convert(layout.frames[page], to: canvas)
-            if !moving {
-                rect.origin.x = (rect.minX * density).rounded() / density
-                rect.origin.y = (rect.minY * density).rounded() / density
+    /// Puts the drawn tiles on screen. Scrolling and zooming then move them without drawing again.
+    private func show() {
+        guard let layout, let document = renderer.document else {
+            for page in pages.values { page.layer.removeFromSuperlayer() }
+            pages.removeAll()
+            shown.removeAll()
+            return
+        }
+        let zoom = scroll.zoomScale
+        let settled = !pinching && animation == nil
+        let present = Set(visible).union(renderer.layers.map(\.page))
+        let stretched = marksZoom != zoom
+        marksZoom = zoom
+        if shown == renderer.layers, shownZoom == zoom || !settled, present == Set(pages.keys) {
+            if stretched, let page = marks.selectedPage { showMarks(on: page) }
+            return
+        }
+        let resized = shownZoom != zoom
+        shown = renderer.layers
+        if settled { shownZoom = zoom }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for (index, page) in pages where !present.contains(index) {
+            page.layer.removeFromSuperlayer()
+            pages[index] = nil
+        }
+        let grid = zoom * traitCollection.displayScale
+        for index in present {
+            let isNew = pages[index] == nil
+            let page = pages[index] ?? PageLayer()
+            if isNew {
+                pages[index] = page
+                surface.layer.addSublayer(page.layer)
             }
-            context.saveGState()
-            context.clip(to: rect)
-            context.setFillColor((renderer.dark ? UIColor.black : UIColor.white).cgColor)
-            context.fill(rect)
-            let scale = rect.width / document.pages[page].width
-            for tile in renderer.layers where tile.page == page {
-                guard let image = renderer.image(for: tile) else { continue }
-                let ratio = scale / tile.scale
-                let dest = tile.preview ? rect : CGRect(
-                    x: rect.minX + CGFloat(tile.x) * ratio, y: rect.minY + CGFloat(tile.y) * ratio,
-                    width: CGFloat(tile.width) * ratio, height: CGFloat(tile.height) * ratio)
-                UIImage(cgImage: image).draw(in: dest)
+            page.layer.backgroundColor = (renderer.dark ? UIColor.black : UIColor.white).cgColor
+            page.show(shown.filter { $0.page == index }, from: renderer)
+            var frame = layout.frames[index]
+            if settled {
+                frame.origin.x = (frame.minX * grid).rounded() / grid
+                frame.origin.y = (frame.minY * grid).rounded() / grid
+            } else if !isNew {
+                frame = page.layer.frame
             }
-            marks.draw(in: context, page: page, rect: rect, scale: scale)
-            context.restoreGState()
+            page.place(frame, scale: frame.width / document.pages[index].width)
+            if isNew || resized || stretched { showMarks(on: index) }
+        }
+    }
+
+    private func showMarks(on index: Int) {
+        guard let layout, let document = renderer.document, let page = pages[index] else { return }
+        let scale = layout.frames[index].width / document.pages[index].width
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        page.marks.sublayers = marks.boxes(on: index, line: 2 / (scale * scroll.zoomScale)).map { rect, color in
+            let box = CALayer()
+            box.frame = rect.applying(CGAffineTransform(scaleX: scale, y: scale))
+            box.backgroundColor = color.cgColor
+            return box
         }
     }
 }

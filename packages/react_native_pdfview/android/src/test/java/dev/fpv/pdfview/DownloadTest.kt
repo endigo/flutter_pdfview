@@ -318,7 +318,7 @@ class DownloadTest {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             val open = CountDownLatch(2)
             repeat(2) {
-                executeSource(spec, snapshotReady = true) {
+                executeSource(null) {
                     open.countDown()
                     release.await(10, TimeUnit.SECONDS)
                 }

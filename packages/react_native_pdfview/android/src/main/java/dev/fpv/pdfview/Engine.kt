@@ -19,6 +19,8 @@ internal object Engine {
     external fun count(doc: Int): Int
     external fun sizes(doc: Int, sizes: FloatArray): Int
     external fun render(doc: Int, page: Int, scale: Float, x: Int, y: Int, order: Int, dark: Boolean, bitmap: Bitmap): Int
+    external fun renderHardware(doc: Int, page: Int, scale: Float, x: Int, y: Int,
+                                order: Int, dark: Boolean, buffer: Any): Int
     external fun query(doc: Int, page: Int, kind: Int, status: IntArray): ByteArray?
 }
 
@@ -39,6 +41,10 @@ internal fun checked(value: Int): Int {
 }
 
 internal val ioWorkers = Executors.newFixedThreadPool(2)
+
+private class PngBuffer : ByteArrayOutputStream() {
+    fun base64(): String = Base64.encodeToString(buf, 0, count, Base64.NO_WRAP)
+}
 
 internal class Document(val handle: Int, val pages: List<PageSize>) : Closeable {
     private val references = AtomicInteger(1)
@@ -77,10 +83,9 @@ internal class Document(val handle: Int, val pages: List<PageSize>) : Closeable 
         }
         try {
             checked(Engine.render(handle, page, (width / size.width).toFloat(), 0, 0, 0, dark, bitmap))
-            val output = ByteArrayOutputStream()
+            val output = PngBuffer()
             if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) checked(-100)
-            val data = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-            return """{"width":$width,"height":$height,"uri":"data:image/png;base64,$data"}"""
+            return """{"width":$width,"height":$height,"uri":"data:image/png;base64,${output.base64()}"}"""
         } finally {
             bitmap.recycle()
         }

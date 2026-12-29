@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import IOSurface
 
 struct LayoutOptions: Equatable {
     var horizontal = false
@@ -104,8 +105,15 @@ struct Tile: Hashable {
     let scale: CGFloat
     let x, y, width, height: Int
     let preview: Bool
-    var bytes: Int { width * height * 4 }
+    var rowBytes: Int { IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4) }
+    var bytes: Int { rowBytes * height }
     static let budget = 48 * 1024 * 1024
+
+    static func historyBytes(size: CGSize, density: CGFloat) -> Int {
+        let screen = Tile(page: 0, scale: density, x: 0, y: 0, width: Int(size.width * density),
+                          height: Int(size.height * density), preview: true)
+        return min(budget, screen.bytes)
+    }
 
     var region: CGRect {
         CGRect(x: CGFloat(x) / scale, y: CGFloat(y) / scale,
