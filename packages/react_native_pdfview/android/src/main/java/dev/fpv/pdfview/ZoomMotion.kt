@@ -82,4 +82,6 @@ internal class ZoomMotion(
         page?.let(view::settleZoom)
         return t == 1.0
     }
+
+    fun finish(view: Viewport) = step(view, Double.POSITIVE_INFINITY)
 }

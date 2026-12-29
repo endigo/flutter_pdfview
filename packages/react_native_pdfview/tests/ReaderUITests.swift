@@ -229,6 +229,25 @@ final class ReaderUITests: XCTestCase {
         app.alerts.buttons.firstMatch.tap()
     }
 
+    func testBackgroundRestoresZoomedPage() {
+        element("tab-Guide").tap()
+        count("1 / 36")
+        action("Next")
+        count("2 / 36")
+        action("3×")
+        Thread.sleep(forTimeInterval: 0.8)
+        let reader = element("pdf")
+        let before = reader.screenshot().pngRepresentation
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.activate()
+        count("2 / 36")
+        XCTAssertEqual(reader.screenshot().pngRepresentation, before)
+        action("1×")
+        action("Next")
+        count("3 / 36")
+    }
+
     func testHideAndShow() {
         demo("Search")
         count("1 / 3")

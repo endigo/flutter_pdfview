@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 
 private func rawSource(_ uri: String) -> PdfSource {
     let data = try! JSONEncoder().encode(["kind": "raw", "uri": uri])
@@ -91,7 +92,13 @@ struct EngineTests {
         let png = try doc.thumbnail(page: 0, width: 306, dark: false)
         let inverted = try doc.thumbnail(page: 0, width: 306, dark: true)
         precondition(png.contains("data:image/png;base64,iVBOR") && png != inverted)
-        precondition(png.contains(#""height":396"#))
+        let thumbnail = try JSONSerialization.jsonObject(with: Data(png.utf8)) as! [String: Any]
+        let uri = thumbnail["uri"] as! String
+        let payload = Data(base64Encoded: String(uri.dropFirst("data:image/png;base64,".count)))!
+        let encoded = CGImageSourceCreateWithData(payload as CFData, nil)!
+        let decoded = CGImageSourceCreateImageAtIndex(encoded, 0, nil)!
+        precondition(decoded.width == 306 && decoded.height == 396)
+        precondition(thumbnail["width"] as? Int == decoded.width && thumbnail["height"] as? Int == decoded.height)
         do {
             _ = try doc.thumbnail(page: 0, width: 99999, dark: false)
             fatalError("Unbounded thumbnail")
@@ -111,18 +118,23 @@ struct EngineTests {
         precondition(tiles.count == 7 && tiles.first!.preview)
         precondition(tiles[1].width == 512 && tiles[3].y == 512)
         precondition(tiles.reduce(0) { $0 + $1.bytes } <= Tile.budget)
+        try await testTileHistory(doc)
+        try testPadding(doc)
+        try await testFallback(doc)
+        try await testReturn(doc)
+        try await testIdlePreviews(doc)
         let renderer = PageRenderer()
         renderer.reset(doc)
         renderer.update(tiles)
         renderer.update([])
         renderer.update(tiles)
         for _ in 0..<500 {
-            if tiles.allSatisfy({ renderer.image(for: $0) != nil }) { break }
+            if tiles.allSatisfy({ renderer.bitmap(for: $0) != nil }) { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         for tile in tiles {
-            let image = renderer.image(for: tile)!
-            precondition(image.width == tile.width && image.height == tile.height)
+            let surface = renderer.bitmap(for: tile)!.surface
+            precondition(surface.width == tile.width && surface.height == tile.height)
         }
         let next = Tile.plan(layout: layout, pages: doc.pages, visible: visible, viewport: rect,
                              density: 2, zoom: 3.2)
@@ -131,19 +143,174 @@ struct EngineTests {
         renderer.update(next)
         precondition(tiles.allSatisfy { renderer.layers.contains($0) })
         for _ in 0..<500 {
-            if next.allSatisfy({ renderer.image(for: $0) != nil }) { break }
+            if next.allSatisfy({ renderer.bitmap(for: $0) != nil }) { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         precondition(Set(renderer.layers) == Set(next))
         precondition(renderer.bytes <= Tile.budget)
         renderer.reset(nil)
-        precondition(renderer.image(for: tiles[0]) == nil)
+        precondition(renderer.bitmap(for: tiles[0]) == nil)
         if CommandLine.arguments.count > 1 {
             let remote = try await rawSource(CommandLine.arguments[1]).open(password: nil)
             precondition(remote.pages.count == 6)
         }
         print("Swift host checks passed")
     }
+}
+
+@MainActor
+private func testTileHistory(_ doc: Document) async throws {
+    let view = CGSize(width: 153, height: 198)
+    let history = Tile.historyBytes(size: view, density: 2)
+    let tiles = doc.pages.indices.map {
+        Tile(page: $0, scale: 0.5, x: 0, y: 0, width: 306, height: 396, preview: true)
+    }
+    let one = tiles[0].bytes
+    precondition(history == one)
+    precondition(Tile.historyBytes(size: CGSize(width: 2048, height: 2048), density: 3) == Tile.budget)
+    let renderer = PageRenderer()
+    renderer.reset(doc)
+    for tile in tiles {
+        renderer.update([tile], moving: true, historyBytes: history)
+        for _ in 0..<500 {
+            if renderer.bitmap(for: tile) != nil { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        precondition(renderer.bitmap(for: tile) != nil)
+    }
+    precondition(renderer.bytes == one * 2 && renderer.bitmap(for: tiles[0]) == nil)
+    let previous = renderer.bitmap(for: tiles[1])?.surface
+    precondition(previous != nil)
+    let detail = Tile(page: 2, scale: 1, x: 0, y: 0, width: 256, height: 256, preview: false)
+    renderer.update([tiles[2], detail], moving: true, historyBytes: history)
+    for _ in 0..<500 {
+        if renderer.bitmap(for: detail) != nil { break }
+        try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    precondition(renderer.bitmap(for: detail) != nil)
+    renderer.update([tiles[2]], moving: true, historyBytes: history)
+    precondition(renderer.bitmap(for: detail) == nil && renderer.bitmap(for: tiles[1])?.surface === previous)
+    renderer.update([tiles[1]], moving: true, historyBytes: history)
+    precondition(renderer.layers == [tiles[1]] && renderer.bitmap(for: tiles[1])?.surface === previous)
+    renderer.update([tiles[2]], moving: true, historyBytes: history)
+    let current = renderer.bitmap(for: tiles[2])?.surface
+    renderer.discardHistory()
+    precondition(renderer.bytes == one && renderer.layers == [tiles[2]])
+    renderer.suspend()
+    renderer.suspend()
+    precondition(renderer.bytes == one && renderer.document === doc)
+    renderer.update([tiles[2]], moving: true, historyBytes: history)
+    precondition(renderer.bitmap(for: tiles[2])?.surface === current)
+    renderer.update(tiles, moving: true, historyBytes: 0)
+    renderer.suspend()
+    try await Task.sleep(nanoseconds: 50_000_000)
+    precondition(renderer.layers == [tiles[2]] && renderer.bytes == one)
+    renderer.reset(nil)
+    precondition(renderer.document == nil && renderer.layers.isEmpty && renderer.bytes == 0)
+}
+
+@MainActor
+private func wait(_ done: () -> Bool) async throws {
+    for _ in 0..<500 {
+        if done() { return }
+        try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    preconditionFailure("Timed out")
+}
+
+private func pixels(_ bitmap: Bitmap) -> Data {
+    let surface = bitmap.surface
+    surface.lock(options: .readOnly, seed: nil)
+    defer { surface.unlock(options: .readOnly, seed: nil) }
+    var rows = Data()
+    for y in 0..<surface.height {
+        rows.append(Data(bytes: surface.baseAddress + y * surface.bytesPerRow, count: surface.width * 4))
+    }
+    return rows
+}
+
+/// A page whose sharper picture cannot be drawn keeps the one on screen.
+@MainActor
+private func testFallback(_ doc: Document) async throws {
+    let shown = Tile(page: 0, scale: 0.5, x: 0, y: 0, width: 306, height: 396, preview: true)
+    let broken = Tile(page: 0, scale: 1, x: 0, y: 0, width: 1_000_000, height: 792, preview: false)
+    let renderer = PageRenderer()
+    var failures = 0
+    renderer.onFailure = { _ in failures += 1 }
+    renderer.reset(doc)
+    renderer.update([shown])
+    try await wait { renderer.layers == [shown] }
+    renderer.update([broken])
+    try await wait { failures == 1 }
+    try await Task.sleep(nanoseconds: 600_000_000)
+    precondition(renderer.layers == [shown] && renderer.bitmap(for: shown) != nil)
+}
+
+/// A view that returns shows the restored picture, not a second copy of it.
+@MainActor
+private func testReturn(_ doc: Document) async throws {
+    let tile = Tile(page: 0, scale: 0.5, x: 0, y: 0, width: 306, height: 396, preview: true)
+    let renderer = PageRenderer()
+    renderer.reset(doc)
+    renderer.update([tile])
+    try await wait { renderer.layers == [tile] }
+    renderer.suspend(visible: false)
+    try await wait { renderer.layers.isEmpty }
+    renderer.update([tile])
+    renderer.restore()
+    let surface = renderer.bitmap(for: tile)!.surface
+    try await Task.sleep(nanoseconds: 300_000_000)
+    precondition(renderer.bitmap(for: tile)!.surface === surface)
+}
+
+/// A width that needs padded rows, to compare with the engine's own rows.
+@MainActor
+private func testPadding(_ doc: Document) throws {
+    let tile = Tile(page: 0, scale: 0.5, x: 0, y: 0, width: 301, height: 396, preview: true)
+    var expected = [UInt8](repeating: 0, count: tile.width * tile.height * 4)
+    try expected.withUnsafeMutableBufferPointer { try doc.draw(tile, order: 0, dark: true, into: $0.baseAddress!) }
+    for i in stride(from: 0, to: expected.count, by: 4) { expected.swapAt(i, i + 2) }
+    let bitmap = try Bitmap(doc, tile, order: 0, dark: true)
+    precondition(tile.bytes == bitmap.surface.bytesPerRow * tile.height)
+    precondition(pixels(bitmap) == Data(expected))
+    let restored = try Bitmap(tile, compressed: bitmap.compressed()!)
+    precondition(pixels(restored) == Data(expected))
+}
+
+@MainActor
+private func testIdlePreviews(_ doc: Document) async throws {
+    let tiles = (0...1).map {
+        Tile(page: $0, scale: 0.5, x: 0, y: 0, width: 306, height: 396, preview: true)
+    }
+    let one = tiles[0].bytes
+    let renderer = PageRenderer()
+    renderer.reset(doc)
+    for dark in [false, true] {
+        renderer.dark = dark
+        renderer.update([tiles[0]], near: [tiles[1]], moving: true)
+        try await wait { renderer.layers.count == 2 }
+        let original = pixels(renderer.bitmap(for: tiles[1])!)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        precondition(renderer.bytes == one * 2, "Compressed a page while the reader moved")
+        renderer.update([tiles[0]], near: [tiles[1]])
+        try await wait { renderer.bytes < one * 3 / 2 }
+        precondition(renderer.layers == [tiles[0]] && renderer.bitmap(for: tiles[1]) == nil)
+        renderer.update([tiles[0]], near: [tiles[1]], moving: true)
+        try await wait { renderer.layers.count == 2 }
+        precondition(pixels(renderer.bitmap(for: tiles[1])!) == original && renderer.bytes == one * 2)
+        renderer.suspend()
+        precondition(renderer.layers == [tiles[0]] && renderer.bytes == one)
+        renderer.suspend(visible: false)
+        try await wait { renderer.layers.isEmpty }
+        precondition(renderer.bytes < one / 2)
+        renderer.update([tiles[0]])
+        renderer.restore()
+        precondition(renderer.layers == [tiles[0]] && renderer.bytes == one)
+    }
+    renderer.update([tiles[0]], near: [tiles[1]])
+    renderer.reset(nil)
+    try await Task.sleep(nanoseconds: 500_000_000)
+    precondition(renderer.bytes == 0 && renderer.layers.isEmpty)
 }
 
 private final class ProgressLog: @unchecked Sendable {

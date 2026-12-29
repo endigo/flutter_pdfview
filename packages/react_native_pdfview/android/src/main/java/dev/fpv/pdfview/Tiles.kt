@@ -79,13 +79,14 @@ internal object Tiles {
     private fun pixels(length: Double) = max(1, ceil(length - 0.00001).toInt())
 }
 
-internal class TileCache<T> {
+internal class TileCache<T>(private val lowRam: Boolean = false) {
     private val images = LinkedHashMap<Tile, T>(16, 0.75f, true)
     private var view: Viewport? = null
     private var frames = emptyList<Frame>()
     private var renderZoom = 1.0
     var bytes = 0
         private set
+    private var budget = 0
     private var plan = TilePlan()
     val wanted get() = plan.tiles
     var layers = emptyList<Tile>()
@@ -98,7 +99,12 @@ internal class TileCache<T> {
         this.frames = frames
         this.renderZoom = renderZoom
         plan = Tiles.plan(view, frames, renderZoom)
+        // Keep enough history to pan and return to fit without rerendering the next page.
+        val screens = if (lowRam && view.zoom <= 1) 1 else 2
+        val history = view.width * view.height * 4 * screens
+        budget = min(Tiles.CACHE_BYTES, (history + wanted.sumOf { it.bytes }).toInt())
         selectLayers()
+        trim()
     }
 
     private fun selectLayers() {
@@ -126,25 +132,36 @@ internal class TileCache<T> {
         images[tile] = image
         bytes += tile.bytes
         selectLayers()
-        while (bytes > Tiles.CACHE_BYTES) {
-            val victim = images.keys.firstOrNull { it !in wanted && it !in layers }
-                ?: layers.first { it !in wanted }
+        trim()
+    }
+
+    private fun trim() {
+        // Allow visible fallback layers to overlap their replacements up to the hard limit.
+        while (bytes > budget) {
+            val victim = images.keys.firstOrNull { it !in layers }
+                ?: if (bytes > Tiles.CACHE_BYTES) layers.first { it !in wanted } else break
             images.remove(victim)
             bytes -= victim.bytes
             if (victim in layers) layers = layers - victim
         }
     }
 
+    fun discardHistory() {
+        budget = 0
+        trim()
+    }
+
     fun stop() {
+        discardHistory()
         view = null
         frames = emptyList()
         plan = TilePlan()
-        layers = emptyList()
     }
 
     fun clear() {
-        stop()
         images.clear()
         bytes = 0
+        layers = emptyList()
+        stop()
     }
 }

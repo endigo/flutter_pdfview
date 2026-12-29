@@ -2,16 +2,22 @@ package dev.fpvtest.rnpdf.test;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -22,17 +28,26 @@ import android.view.WindowManager;
 import android.widget.TextView;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.views.text.PreparedLayoutTextView;
+import dev.fpv.pdfview.Document;
+import dev.fpv.pdfview.Engine;
 import dev.fpv.pdfview.Frame;
 import dev.fpv.pdfview.PageSize;
-import dev.fpv.pdfview.PdfViewManager;
+import dev.fpv.pdfview.PdfFailure;
+import dev.fpv.pdfview.PdfSource;
 import dev.fpv.pdfview.PdfView;
+import dev.fpv.pdfview.PdfViewManager;
 import dev.fpvtest.rnpdf.MainActivity;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -48,9 +63,12 @@ public final class ReaderInstrumentation extends Instrumentation {
     private float density;
     private long downTime;
     private WindowTrace trace;
+    private boolean memory;
+    private long launch;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        memory = args != null && "1".equals(args.getString("memory"));
         start();
     }
 
@@ -60,6 +78,7 @@ public final class ReaderInstrumentation extends Instrumentation {
         try {
             check("dev.fpvtest.rnpdf".equals(getTargetContext().getPackageName()), "Unexpected target");
             check(Build.VERSION.SDK_INT >= 26, "Window capture needs Android 8+");
+            launch = uptimeMillis();
             activity = startActivitySync(new Intent(getTargetContext(), MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             ui(() -> {
@@ -67,7 +86,7 @@ public final class ReaderInstrumentation extends Instrumentation {
                 return null;
             });
             density = activity.getResources().getDisplayMetrics().density;
-            exercise();
+            if (memory) memoryRun(); else exercise();
             result.putString(REPORT_KEY_STREAMRESULT, "FPVRN PASS\n");
             Log.i(TAG, "PASS");
             code = Activity.RESULT_OK;
@@ -77,6 +96,182 @@ public final class ReaderInstrumentation extends Instrumentation {
         } finally {
             if (activity != null) runOnMainSync(activity::finish);
             finish(code, result);
+        }
+    }
+
+    private void memoryRun() throws Exception {
+        ready("1 / 3");
+        metric("launchToSharpMs=" + (uptimeMillis() - launch) + " readerPx=" + paper.width() + "x" + paper.height());
+        checkpoint("text");
+        long start = uptimeMillis();
+        press("tab-Guide");
+        ready("1 / 36");
+        metric("guideToSharpMs=" + (uptimeMillis() - start));
+        checkpoint("guide");
+        start = uptimeMillis();
+        press("action-Next");
+        ready("2 / 36");
+        metric("nextToSharpMs=" + (uptimeMillis() - start));
+        checkpoint("next");
+        measure("3x", 3, () -> press("action-3×"));
+        checkpoint("zoom");
+        measure("1x", 1, () -> press("action-1×"));
+        float span = paper.width() * 0.4f;
+        measure("spread", 2, () -> pinch(span, span * 2));
+        measure("close", 1, () -> pinch(span * 2, span));
+
+        int peak = 0;
+        Debug.MemoryInfo info = new Debug.MemoryInfo();
+        for (int page = 3; page <= 14; page++) {
+            press("action-Next");
+            ready(page + " / 36");
+            Debug.getMemoryInfo(info);
+            peak = Math.max(peak, info.getTotalPss());
+        }
+        metric("maxSharpPagePssKiB=" + peak);
+        checkpoint("read");
+        ui(() -> { pdf().setVisibility(View.INVISIBLE); return null; });
+        checkpoint("hidden");
+        ui(() -> { pdf().setVisibility(View.VISIBLE); return null; });
+        ready("14 / 36");
+        checkpoint("restored");
+        press("tab-More");
+        await("reader removed", () -> pdf() == null && find("demo-Links") != null);
+        checkpoint("closed");
+        press("tab-Guide");
+        ready("1 / 36");
+        checkpoint("reopened");
+        // Keep PixelCopy's allocation out of all the memory samples.
+        pixels("fit");
+        measure("3x-again", 3, () -> press("action-3×"));
+        pixels("zoom");
+        resetZoom();
+        checkSoftwareSnapshot();
+        retryBase64Source();
+    }
+
+    private void checkSoftwareSnapshot() throws Exception {
+        Bitmap image = Bitmap.createBitmap(paper.width(), paper.height(), Bitmap.Config.ARGB_8888);
+        try {
+            ui(() -> { pdf().draw(new Canvas(image)); return null; });
+            for (int y = 0; y < image.getHeight() / 2; y += 8) {
+                for (int x = 0; x < image.getWidth(); x += 8) {
+                    int pixel = image.getPixel(x, y);
+                    if (Color.alpha(pixel) == 255 && Color.red(pixel) < 192) return;
+                }
+            }
+            throw new AssertionError("Software snapshot of Guide is blank");
+        } finally {
+            image.recycle();
+        }
+    }
+
+    private void retryBase64Source() throws Exception {
+        ByteArrayOutputStream pdf = new ByteArrayOutputStream();
+        try (InputStream in = getTargetContext().getAssets().open("demo-protected.pdf")) {
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = in.read(buffer)) != -1) pdf.write(buffer, 0, n);
+        }
+        String data = "data:application/pdf;base64," + Base64.encodeToString(pdf.toByteArray(), Base64.NO_WRAP);
+        String json = new org.json.JSONObject().put("kind", "raw").put("uri", data).toString();
+        try (PdfSource source = new PdfSource(getTargetContext(), json, (n, total, status) -> kotlin.Unit.INSTANCE)) {
+            try (Document ignored = source.open("wrong")) {
+                throw new AssertionError("Wrong password opened a PDF");
+            } catch (Exception error) {
+                check(error instanceof PdfFailure && "passwordIncorrect".equals(((PdfFailure) error).getCode()),
+                    "Expected password error, got " + error);
+            }
+            try (Document document = source.open("hunter2")) {
+                check(document.getPages().size() == 2, "Failed to reopen base64 snapshot");
+                if (Build.VERSION.SDK_INT >= 29) checkHardwareTiles(document);
+                org.json.JSONObject result = new org.json.JSONObject(document.query("image", 0, 306));
+                String uri = result.getString("uri");
+                String prefix = "data:image/png;base64,";
+                check(uri.startsWith(prefix), "Expected a PNG data URI");
+                byte[] bytes = Base64.decode(uri.substring(prefix.length()), Base64.NO_WRAP);
+                Bitmap image = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                check(image != null && image.getWidth() == 306 && image.getHeight() == result.getInt("height"),
+                    "Invalid thumbnail");
+                image.recycle();
+            }
+        }
+    }
+
+    @androidx.annotation.RequiresApi(29)
+    private void checkHardwareTiles(Document document) {
+        long usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_CPU_READ_OFTEN |
+            HardwareBuffer.USAGE_CPU_WRITE_OFTEN;
+        int width = 307;
+        int height = 397;
+        if (!HardwareBuffer.isSupported(width, height, HardwareBuffer.RGBA_8888, 1, usage)) return;
+        for (boolean dark : new boolean[]{false, true}) {
+            Bitmap expected = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            int doc = document.getHandle();
+            check(Engine.INSTANCE.render(doc, 0, 0.5f, 0, 0, 1, dark, expected) == 0, "Software render failed");
+            Bitmap hardware;
+            try (HardwareBuffer buffer = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, usage)) {
+                check(Engine.INSTANCE.renderHardware(doc, 0, 0.5f, 0, 0, 1, dark, buffer) == 0, "Hardware render failed");
+                hardware = Bitmap.wrapHardwareBuffer(buffer, null);
+            }
+            check(hardware != null, "Hardware bitmap was not wrapped");
+            Bitmap readback = hardware.copy(Bitmap.Config.ARGB_8888, false);
+            check(readback != null && expected.sameAs(readback), "Hardware bitmap pixels differ");
+            readback.recycle();
+            hardware.recycle();
+            expected.recycle();
+        }
+    }
+
+    private void metric(String value) {
+        Bundle data = new Bundle();
+        data.putString("metric", value);
+        sendStatus(1, data);
+    }
+
+    private void checkpoint(String name) {
+        sleep(2000);
+        CountDownLatch sampled = new CountDownLatch(1);
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) { sampled.countDown(); }
+        };
+        IntentFilter filter = new IntentFilter("dev.fpvtest.SAMPLED." + name);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getTargetContext().registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            getTargetContext().registerReceiver(receiver, filter);
+        }
+        try {
+            Bundle data = new Bundle();
+            data.putString("step", name);
+            sendStatus(1, data);
+            check(sampled.await(30, TimeUnit.SECONDS), "No sample acknowledged at " + name);
+        } catch (InterruptedException error) {
+            throw new AssertionError(error);
+        } finally {
+            getTargetContext().unregisterReceiver(receiver);
+        }
+    }
+
+    private void pixels(String name) throws Exception {
+        sleep(300);
+        CompletableFuture<Integer> copied = new CompletableFuture<>();
+        Bitmap image = Bitmap.createBitmap(paper.width(), paper.height(), Bitmap.Config.ARGB_8888);
+        runOnMainSync(() -> PixelCopy.request(activity.getWindow(), new Rect(paper), image,
+            copied::complete, new Handler(Looper.getMainLooper())));
+        check(copied.get(5, TimeUnit.SECONDS) == PixelCopy.SUCCESS, "PixelCopy failed");
+        try {
+            MessageDigest hash = MessageDigest.getInstance("SHA-256");
+            ByteBuffer row = ByteBuffer.allocate(4 * image.getWidth());
+            int[] colors = new int[image.getWidth()];
+            for (int y = 0; y < image.getHeight(); y++) {
+                image.getPixels(colors, 0, colors.length, 0, y, colors.length, 1);
+                row.asIntBuffer().put(colors);
+                hash.update(row.array());
+            }
+            metric(name + "ArgbSha256=" + Base64.encodeToString(hash.digest(), Base64.NO_WRAP));
+        } finally {
+            image.recycle();
         }
     }
 
@@ -196,7 +391,8 @@ public final class ReaderInstrumentation extends Instrumentation {
             sleep(100);
         } finally {
             runOnMainSync(trace::detach);
-            trace.report();
+            String summary = trace.report();
+            if (memory) metric(summary);
             trace = null;
         }
     }
