@@ -35,7 +35,7 @@ Raise `version` in `package.json`, add it to `CHANGELOG.md`, merge, and push the
 
 npm accepts the workflow only as a trusted publisher of a package that exists, so the first version is published by hand from the merged `main`:
 
-1. `npm login`, then `npm ci --prefix example --ignore-scripts`, `npm pack` and `npm publish react-native-pdfview-<version>.tgz --access public`.
+1. `npm login` and `unset PDFVIEW_BUILD_FROM_SOURCE`, then `npm ci --prefix example --ignore-scripts`, `npm pack` and `npm publish react-native-pdfview-<version>.tgz --access public`.
 2. In the package's settings on npmjs.com, add a trusted publisher: GitHub Actions, `endigo`, `flutter_pdfview`, `publish-npm.yml`, and allow `npm publish`.
 3. Push the tag, which creates the GitHub release.
 
