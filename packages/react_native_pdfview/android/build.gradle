@@ -1,7 +1,7 @@
 apply plugin: "com.android.library"
-def agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0] as int
-def builtIn = providers.gradleProperty("android.builtInKotlin").map { it.toBoolean() }.getOrElse(agpMajor >= 9)
-if (!builtIn) pluginManager.apply("org.jetbrains.kotlin.android")
+if (!providers.gradleProperty("android.builtInKotlin").map { it.toBoolean() }.getOrElse(true)) {
+    pluginManager.apply("org.jetbrains.kotlin.android")
+}
 apply plugin: "com.facebook.react"
 
 def engineDir = layout.buildDirectory.dir("engine")

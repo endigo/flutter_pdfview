@@ -1,4 +1,5 @@
 import IOSurface
+import PdfReaderAPI
 import UIKit
 
 @MainActor
@@ -47,7 +48,7 @@ private final class TouchObserver: UIGestureRecognizer {
 }
 
 @objc(FPVReader)
-public final class PdfReader: UIView, UIScrollViewDelegate {
+public final class PdfReader: UIView, UIScrollViewDelegate, FPVReading {
     @objc public var onProgress: ((Double, Double, String) -> Void)?
     private var sourceID = UUID()
     @objc public var onLoad: ((Int) -> Void)?

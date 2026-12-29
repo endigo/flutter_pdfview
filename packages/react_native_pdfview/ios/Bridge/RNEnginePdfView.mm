@@ -4,11 +4,7 @@
 #import <react/renderer/components/PdfViewSpec/EventEmitters.h>
 #import <react/renderer/components/PdfViewSpec/Props.h>
 #import <react/renderer/components/PdfViewSpec/RCTComponentViewHelpers.h>
-#if __has_include(<RNPdfView/RNPdfView-Swift.h>)
-#import <RNPdfView/RNPdfView-Swift.h>
-#else
-#import "RNPdfView-Swift.h"
-#endif
+#import "Reader.h"
 
 using namespace facebook::react;
 
@@ -20,7 +16,7 @@ static NSString *stringFromUTF8(const std::string &value) {
 @end
 
 @implementation RNEnginePdfView {
-    FPVReader *_reader;
+    UIView<FPVReading> *_reader;
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider {
@@ -36,7 +32,7 @@ static NSString *stringFromUTF8(const std::string &value) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _props = std::make_shared<const RNEnginePdfViewProps>();
-        _reader = [[FPVReader alloc] initWithFrame:self.bounds];
+        _reader = FPVCreateReader(self.bounds);
         self.contentView = _reader;
         __weak RNEnginePdfView *weakSelf = self;
         _reader.onResult = ^(NSInteger request, NSString *value, NSString *code, NSString *message) {
@@ -120,11 +116,10 @@ static NSString *stringFromUTF8(const std::string &value) {
 - (void)read:(NSString *)source page:(double)page password:(NSString *)password hasPassword:(BOOL)hasPassword
           operation:(NSString *)operation width:(double)width
             resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
-    [FPVTextReader read:source page:(int32_t)page password:hasPassword ? password : nil
-              operation:operation width:(NSInteger)width
-             completion:^(NSString *text, NSString *code, NSString *message) {
+    FPVRead(source, (int32_t)page, hasPassword ? password : nil, operation, (NSInteger)width,
+            ^(NSString *text, NSString *code, NSString *message) {
         if (code) reject(code, message, nil);
         else resolve(text);
-    }];
+    });
 }
 @end

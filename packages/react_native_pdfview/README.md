@@ -1,18 +1,43 @@
 # react-native-pdfview
 
-A private New Architecture PDF reader for React Native 0.88+ on Android and iOS. The Fabric view and TurboModule use the same Rust renderer as the Flutter viewer. The package needs no Flutter runtime.
+A private New Architecture PDF reader for React Native **0.89.0 or later** and React 19.3+. The Fabric view and TurboModule use the same Rust renderer as the Flutter viewer. The package needs no Flutter runtime.
 
 ## Install
 
-From this directory run `npm ci --prefix example --ignore-scripts` and then `npm pack`. The prepack step builds CommonJS and TypeScript declarations in `lib/`. Metro uses the source entry for React Native Codegen. Install that tarball in the app with `npm install /path/to/react-native-pdfview-0.0.1.tgz`. Run `pod install` in the app's iOS directory. With Expo SDK 58, run `npx expo prebuild` and build a native app. Autolinking handles both registrations without a config plugin. Expo Go does not include the renderer.
+Install the tarball from the app root. The package has no install script.
 
-The app build needs Node, curl, and the platform tools. Android requires API 24 or later, an NDK and a macOS or Linux build host. Supported ABIs are arm64-v8a, armeabi-v7a and x86_64. Exclude 32-bit x86 from the app's architectures. On iOS use Xcode and CocoaPods with an app deployment target of at least 15.1 or the React Native minimum, whichever is higher.
+```sh
+npm install /path/to/react-native-pdfview-0.0.1.tgz
+```
 
-Gradle and CocoaPods download the [engine 0.5.0 release](https://github.com/endigo/flutter_pdfview/releases/tag/flutter_pdfview_rust-engine-v0.5.0) and verify SHA-256 against `engine/prebuilt.json`. The included header and manifest allow a packed install outside the Flutter checkout. Gradle compiles a small JNI adapter. Pod installation assembles the device arm64 and simulator arm64/x86_64 frameworks, sets their install names and adds the privacy manifest. CocoaPods embeds the correct framework and signs it as part of a signed app build.
+**iOS** requires Xcode, Swift Package Manager and iOS 15.1 or the app framework's minimum, whichever is higher. New [React Native 0.89 Community CLI apps](https://reactnative.dev/blog/2026/12/09/react-native-0.89) use SwiftPM by default. Run `npx react-native run-ios`. For a fresh checkout or a direct Xcode build, first run `npx react-native spm update` in the app root, then build the app's `.xcodeproj`. Use React Native's `npx react-native spm add --deintegrate` to migrate an existing app. Autolinking and Codegen handle both native registrations. No scaffolding, framework downloads for the viewer or Xcode project edits are needed.
 
-Both platforms share a versioned download cache under `~/.cache/react-native-pdfview`. Set `PDFVIEW_CACHE_DIR` to change its root. After warming it once for the requested targets, use Gradle `--offline` or `PDFVIEW_OFFLINE=1` for the engine. npm, Gradle and CocoaPods also need their own dependencies available offline. Set `reactNativeArchitectures` to the Android ABIs your app needs, for example `arm64-v8a`. With AGP 9 the library follows the app's `android.builtInKotlin` setting.
+**Android** requires API 24+, the NDK, Node and curl on macOS or Linux. Set `reactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64` in `android/gradle.properties` or choose a subset. The engine has no 32-bit x86 build. The library follows the app's AGP 9 built-in Kotlin setting. Gradle downloads the requested engine libraries and compiles the JNI adapter.
 
-For a local source build set `PDFVIEW_BUILD_FROM_SOURCE=1` before Gradle or pod installation. By default this uses the adjacent `../flutter_pdfview_rust/rust` crate. Set `PDFVIEW_RUST_DIR` to its absolute path for an external checkout, also passing the path as an Xcode build setting for iOS. Install the matching Rust targets for all three Android architectures or the requested Apple architectures. Reinstall pods when switching modes. The released binaries use ABI 5.
+### Expo
+
+Use a native build. Expo Go does not include this renderer.
+
+- **SDK 58 is unsupported.** Its [SwiftPM preview](https://expo.dev/changelog/sdk-58) uses React Native 0.88 by default. npm rejects that peer version. Even with React Native 0.89.1 and `experiments.swiftPackageManager: true`, the generated app failed to compile the `sourceURL(for:)` override in AppDelegate.swift.
+- **[SDK 59 beta](https://expo.dev/changelog/sdk-59-beta)** worked in the iOS simulator with Expo 59.0.7 and React Native 0.89.0. Set `expo.ios.useCocoaPods` to `false` in app.json and run `npx expo prebuild --platform ios` followed by a native build. SDK 59 no longer uses the experimental flag. No viewer config plugin is needed.
+
+### Building the tarball and engine
+
+Run these commands in this directory on a Mac with Xcode, curl and Node 22 (22.13 or later), 24 (24.3 or later) or 26 and later.
+
+```sh
+npm ci --prefix example --ignore-scripts
+npm pack
+```
+
+The prepack step builds CommonJS and declarations in `lib/` and prepares the iOS XCFramework. Metro and Codegen use `src/`. The tarball is about 10 MB and includes the device arm64 and simulator arm64/x86_64 binaries. SwiftPM checks the prepared slices' SHA-256 digests when it evaluates the manifest. Xcode embeds the framework and the reader's privacy resource.
+
+iOS preparation and Gradle check downloads from [engine 0.5.0](https://github.com/endigo/flutter_pdfview/releases/tag/flutter_pdfview_rust-engine-v0.5.0) against `engine/prebuilt.json` (ABI 5). Set `PDFVIEW_CACHE_DIR` to change the cache root from `~/.cache/react-native-pdfview`. Once the targets are cached, use `PDFVIEW_OFFLINE=1` or Gradle `--offline`. Other dependencies need their own caches.
+
+For **source builds**, install Rust and the matching targets. The default crate is `../flutter_pdfview_rust/rust`. Set `PDFVIEW_RUST_DIR` to its absolute path when preparing an installed package or using another checkout.
+
+- On iOS, install `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`. Run `PDFVIEW_BUILD_FROM_SOURCE=1 npm run prepare:ios` in the package directory before resolving Swift packages, or use `PDFVIEW_BUILD_FROM_SOURCE=1 npm pack` to distribute a local build. Repeat preparation after Rust edits. To switch back, run `npm run prepare:ios` with the flag unset. Run `npx react-native spm update` from the app after changing engines.
+- On Android, set `PDFVIEW_BUILD_FROM_SOURCE=1` when invoking Gradle and install the Rust targets for the requested ABIs.
 
 ## Reader
 
@@ -125,12 +150,14 @@ bash tests/abi.sh
 bash tests/swift.sh
 SWIFT_TEST_FLAGS="-sanitize=thread -g" bash tests/swift.sh
 bash tests/framework.sh
-(cd example/ios && pod install && xcodebuild -workspace PdfExample.xcworkspace \
+bash tests/spm.sh
+(cd example && npx react-native spm update)
+(cd example/ios && xcodebuild -project PdfExample.xcodeproj \
   -scheme PdfExample -configuration Release -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath build/derived -jobs 4 ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build)
 ```
 
-The host checks need macOS, Xcode and Python 3. The Swift suite starts a loopback HTTP fixture. With the release app installed on a dedicated simulator, run `ruby /absolute/path/to/tests/ui.rb` from a scratch directory with the CocoaPods xcodeproj gem available. Then run `xcodebuild -project Check.xcodeproj -scheme Check -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -jobs 4 test`. The UI tests save screenshots, open a browser, copy sample text and run 300 source replacement cycles.
+For the linked example alone, run `npm run prepare:ios` before `spm update` to create the local framework. The host checks need macOS, Xcode and Python 3. The Swift suite starts a loopback HTTP fixture. With the release app installed on a dedicated simulator, run `ruby /absolute/path/to/tests/ui.rb` from a scratch directory with the `xcodeproj` gem available. Then run `xcodebuild -project Check.xcodeproj -scheme Check -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -jobs 4 test`. The UI tests save screenshots, open a browser, copy sample text and run 300 source replacement cycles.
 
 For the existing Android gesture test, connect one unlocked arm64 Android 8+ device with internet access and run the following from this package.
 
