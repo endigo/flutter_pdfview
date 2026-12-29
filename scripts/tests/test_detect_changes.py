@@ -22,7 +22,7 @@ class DetectChangesTest(unittest.TestCase):
         self.assertEqual(
             self.active([
                 "README.md",
-                "CLAUDE.md",
+                "AGENTS.md",
                 "packages/flutter_pdfview/CHANGELOG.md",
                 "doc/screenshots/ios.png",
                 "website/src/pages/index.astro",
