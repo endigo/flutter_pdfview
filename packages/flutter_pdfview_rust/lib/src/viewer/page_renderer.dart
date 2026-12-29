@@ -124,6 +124,11 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     if (!enabled) didHaveMemoryPressure();
   }
 
+  PdfEngineDocument? get _renderDocument {
+    final document = _document;
+    return document is PdfGrowingDocument ? document.whole ?? document : document;
+  }
+
   @override
   void didHaveMemoryPressure() {
     _clearThumbnails();
@@ -135,9 +140,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     _queue.removeWhere((job) => !job.visible);
     if (_preparing case final job? when !job.cancelled) _cancel(job);
     cache.removeWhere((key) => !cache.pinned.contains(key));
-    final document = _document;
-    final target = document is PdfGrowingDocument ? document.whole ?? document : document;
-    if (target is PdfRenderCache) {
+    if (_renderDocument case final PdfRenderCache target) {
       // Closing a worker can race a memory warning.
       target.trimMemory().ignore();
     }
@@ -163,6 +166,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   }) {
     if (_document == null || viewport.layout == null || _disposed) return;
     _stopIdle();
+    if (_renderDocument case final PdfViewActivity activity) activity.deferIdleWork();
     if (dark != _dark) {
       _clearThumbnails();
       _dark = dark;

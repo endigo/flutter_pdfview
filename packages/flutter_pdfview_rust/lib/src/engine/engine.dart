@@ -72,6 +72,12 @@ abstract interface class PdfRenderCache implements PdfEngineDocument {
   Future<void> trimMemory();
 }
 
+/// A document that postpones idle work while the viewer paints cached tiles.
+abstract interface class PdfViewActivity {
+  /// Restarts the quiet period, even when no new renders are needed.
+  void deferIdleWork();
+}
+
 /// A document that can draw with fonts that the app supplies.
 ///
 /// Scripts are bits: `1 << index` of a [PdfScript].

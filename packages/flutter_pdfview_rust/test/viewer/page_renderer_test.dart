@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
+import 'package:flutter_pdfview_rust/src/engine/engine.dart' show PdfViewActivity;
 import 'package:flutter_pdfview_rust/src/viewer/page_layout.dart';
 import 'package:flutter_pdfview_rust/src/viewer/page_renderer.dart';
 import 'package:flutter_pdfview_rust/src/viewer/tile_cache.dart';
@@ -64,7 +65,29 @@ class Rig {
   }
 }
 
+class _ActivityDocument extends FakeDocument implements PdfViewActivity {
+  _ActivityDocument(super.engine);
+
+  int updates = 0;
+
+  @override
+  void deferIdleWork() => updates++;
+}
+
 void main() {
+  test('a cached viewport update still defers idle work', () async {
+    final rig = Rig();
+    addTearDown(rig.renderer.dispose);
+    final document = _ActivityDocument(rig.engine);
+    rig.renderer.attach(document, rig.engine.pageSizes);
+    rig.update();
+    await rig.finish();
+    final renders = document.tasks.length;
+    rig.update();
+    expect(document.tasks, hasLength(renders));
+    expect(document.updates, 2);
+  });
+
   test('a settled fit sheds old pages and keeps the last turn and the next fit', () async {
     final rig = Rig(ratio: 1);
     addTearDown(rig.renderer.dispose);
