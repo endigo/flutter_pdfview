@@ -7,6 +7,7 @@ from pathlib import Path
 
 PACKAGES = Path(__file__).resolve().parent.parent / "packages"
 REPOSITORY = "https://github.com/endigo/flutter_pdfview"
+NPM_PACKAGES = {"react_native_pdfview": "react-native-pdfview"}
 
 
 def section(changelog: str, version: str) -> str:
@@ -33,6 +34,8 @@ def notes(package: str, version: str, changelog: str) -> str:
     changes = absolute_links(changes, package, version)
     is_prerelease = "-" in version.partition("+")[0]
     constraint = version if is_prerelease else f"^{version}"
+    if package in NPM_PACKAGES:
+        return f"{changes}\n\n```sh\nnpm install {NPM_PACKAGES[package]}@{constraint}\n```\n"
     return f"{changes}\n\n```yaml\ndependencies:\n  {package}: {constraint}\n```\n"
 
 

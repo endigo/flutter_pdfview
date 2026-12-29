@@ -51,3 +51,61 @@ jobs:
           cache-dependency-path: packages/react_native_pdfview/example/package-lock.json
       - run: npm ci --prefix example --ignore-scripts
       - run: bash tests/spm.sh
+
+  package:
+    name: React Native (package)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/react_native_pdfview
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: packages/react_native_pdfview/example/package-lock.json
+      - run: npm ci --prefix example --ignore-scripts
+      - name: Check the licenses of the engine
+        run: python3 ../flutter_pdfview_rust/tool/third_party_licenses.py | cmp - THIRD_PARTY_LICENSES.txt
+      - run: npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: react-native-pdfview
+          path: packages/react_native_pdfview/*.tgz
+          if-no-files-found: error
+
+  install:
+    name: React Native (new ${{ matrix.platform }} app on ${{ matrix.os }})
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, platform: android}
+          - {os: windows-latest, platform: android}
+          - {os: macos-latest, platform: ios}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: matrix.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/download-artifact@v4
+        with:
+          name: react-native-pdfview
+          path: package
+      - name: Install the package in a new app and build it
+        env:
+          WORK_DIR: ${{ matrix.os == 'windows-latest' && 'D:/' || '' }}
+        run: bash packages/react_native_pdfview/tests/install.sh package/*.tgz ${{ matrix.platform }}

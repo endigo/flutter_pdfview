@@ -1,73 +1,94 @@
 # react-native-pdfview
 
-A private New Architecture PDF reader for React Native **0.89.0 or later** and React 19.3+. The Fabric view and TurboModule use the same Rust renderer as the Flutter viewer. The package needs no Flutter runtime.
+A fast PDF viewer for React Native on **iOS and Android**. Open a file, a URL or bytes, then read,
+search, select and copy text, follow links and jump through the table of contents.
+
+It draws pages with its own engine, written in Rust, so a document looks and works the same on both
+platforms. It is the engine of [flutter_pdfview](https://pub.dev/packages/flutter_pdfview).
+
+<p>
+  <img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/packages/react_native_pdfview/doc/reader.png" width="160" alt="A page of an illustrated Arabic story, read from right to left">
+  <img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/packages/react_native_pdfview/doc/search.png" width="160" alt="A found word highlighted on a page">
+  <img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/packages/react_native_pdfview/doc/contents.png" width="160" alt="The table of contents of a document">
+  <img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/packages/react_native_pdfview/doc/thumbnails.png" width="160" alt="Six pages as thumbnails">
+  <img src="https://raw.githubusercontent.com/endigo/flutter_pdfview/main/packages/react_native_pdfview/doc/dark.png" width="160" alt="A page in dark mode">
+</p>
+
+- Vertical and horizontal scrolling, one page at a time, right to left
+- Pinch and double tap to zoom, with your own limits
+- Search with highlights, text selection and copying
+- Table of contents, links inside the document and to the web
+- Password-protected documents, dark mode, page thumbnails
+- Downloads with progress, request headers and an offline cache
+- The text of a page, with the place of every character
+
+**This is an early version.** The API can still change before 1.0. Please
+[report what does not work](https://github.com/endigo/flutter_pdfview/issues).
+
+## Requirements
+
+| | |
+| --- | --- |
+| React Native | 0.89 or later, with the New Architecture |
+| React | 19.3 or later |
+| iOS | 15.1 or later, with Swift Package Manager (CocoaPods is not supported) |
+| Android | 7.0 (API 24) or later, on ARM and 64-bit x86. 32-bit x86 emulators do not work |
+| Expo | A development build with SDK 59, which is in beta. SDK 58 and Expo Go do not work |
 
 ## Install
 
-Install the tarball from the app root. The package has no install script.
-
 ```sh
-npm install /path/to/react-native-pdfview-0.0.1.tgz
+npm install react-native-pdfview
 ```
 
-**iOS** requires Xcode, Swift Package Manager and iOS 15.1 or the app framework's minimum, whichever is higher. New [React Native 0.89 Community CLI apps](https://reactnative.dev/blog/2026/12/09/react-native-0.89) use SwiftPM by default. Run `npx react-native run-ios`. For a fresh checkout or a direct Xcode build, first run `npx react-native spm update` in the app root, then build the app's `.xcodeproj`. Use React Native's `npx react-native spm add --deintegrate` to migrate an existing app. Autolinking and Codegen handle both native registrations. No scaffolding, framework downloads for the viewer or Xcode project edits are needed.
+**Android** needs no setup.
 
-**Android** requires API 24+, the NDK, Node and curl on macOS or Linux. Set `reactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64` in `android/gradle.properties` or choose a subset. The engine has no 32-bit x86 build. The library follows the app's AGP 9 built-in Kotlin setting. Gradle downloads the requested engine libraries and compiles the JNI adapter.
+**iOS**: apps created with React Native 0.89 use Swift Package Manager, and `npx react-native run-ios`
+finds the package. Before you build in Xcode itself, run `npx react-native spm update`. An older app
+that still uses CocoaPods moves over with `npx react-native spm add --deintegrate`.
 
-### Expo
+**Expo SDK 59 beta**: set `expo.ios.useCocoaPods` to `false` in `app.json`, then run
+`npx expo prebuild` and make a native build. No config plugin is needed. We have tried this in the iOS
+simulator only.
 
-Use a native build. Expo Go does not include this renderer.
+The engine adds about 5 MB to an app for each processor architecture.
 
-- **SDK 58 is unsupported.** Its [SwiftPM preview](https://expo.dev/changelog/sdk-58) uses React Native 0.88 by default. npm rejects that peer version. Even with React Native 0.89.1 and `experiments.swiftPackageManager: true`, the generated app failed to compile the `sourceURL(for:)` override in AppDelegate.swift.
-- **[SDK 59 beta](https://expo.dev/changelog/sdk-59-beta)** worked in the iOS simulator with Expo 59.0.7 and React Native 0.89.0. Set `expo.ios.useCocoaPods` to `false` in app.json and run `npx expo prebuild --platform ios` followed by a native build. SDK 59 no longer uses the experimental flag. No viewer config plugin is needed.
-
-### Building the tarball and engine
-
-Run these commands in this directory on a Mac with Xcode, curl and Node 22 (22.13 or later), 24 (24.3 or later) or 26 and later.
-
-```sh
-npm ci --prefix example --ignore-scripts
-npm pack
-```
-
-The prepack step builds CommonJS and declarations in `lib/` and prepares the iOS XCFramework. Metro and Codegen use `src/`. The tarball is about 10 MB and includes the device arm64 and simulator arm64/x86_64 binaries. SwiftPM checks the prepared slices' SHA-256 digests when it evaluates the manifest. Xcode embeds the framework and the reader's privacy resource.
-
-iOS preparation and Gradle check downloads from [engine 0.6.0](https://github.com/endigo/flutter_pdfview/releases/tag/flutter_pdfview_rust-engine-v0.6.0) against `engine/prebuilt.json` (ABI 5). Set `PDFVIEW_CACHE_DIR` to change the cache root from `~/.cache/react-native-pdfview`. Once the targets are cached, use `PDFVIEW_OFFLINE=1` or Gradle `--offline`. Other dependencies need their own caches.
-
-For **source builds**, install Rust and the matching targets. The default crate is `../flutter_pdfview_rust/rust`. Set `PDFVIEW_RUST_DIR` to its absolute path when preparing an installed package or using another checkout.
-
-- On iOS, install `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`. Run `PDFVIEW_BUILD_FROM_SOURCE=1 npm run prepare:ios` in the package directory before resolving Swift packages, or use `PDFVIEW_BUILD_FROM_SOURCE=1 npm pack` to distribute a local build. Repeat preparation after Rust edits. To switch back, run `npm run prepare:ios` with the flag unset. Run `npx react-native spm update` from the app after changing engines.
-- On Android, set `PDFVIEW_BUILD_FROM_SOURCE=1` when invoking Gradle and install the Rust targets for the requested ABIs.
-
-## Reader
+## Use
 
 ```tsx
-import React, {useRef} from 'react';
-import {PdfView, type PdfViewRef} from 'react-native-pdfview';
+import {PdfView} from 'react-native-pdfview';
 
-export function Reader({uri}: {uri: string}) {
-  const pdf = useRef<PdfViewRef>(null);
+export function Reader() {
   return (
     <PdfView
-      ref={pdf}
       style={{flex: 1}}
-      source={{uri, cache: true, headers: {Accept: 'application/pdf'}}}
-      initialPage={0}
-      horizontal
-      enablePaging
-      fitPolicy="page"
-      spacing={12}
-      minZoom={1}
-      maxZoom={5}
-      onLoad={({pageCount}) => console.log(pageCount)}
-      onPageChanged={({page}) => console.log(page)}
-      onTap={({page, x, y}) => console.log(page, x, y)}
-      onPressLink={link => !link.uri}
+      source={{uri: 'https://example.com/guide.pdf', cache: true}}
+      onLoad={({pageCount}) => console.log(pageCount, 'pages')}
       onError={({code, message}) => console.warn(code, message)}
     />
   );
 }
 ```
+
+The view needs a size, such as `flex: 1`. Use a ref to control it:
+
+```tsx
+import {useRef} from 'react';
+import {Button} from 'react-native';
+import {PdfView, type PdfViewRef} from 'react-native-pdfview';
+
+export function PagedReader({path}: {path: string}) {
+  const pdf = useRef<PdfViewRef>(null);
+  return (
+    <>
+      <PdfView ref={pdf} style={{flex: 1}} source={path} horizontal enablePaging fitPolicy="page" />
+      <Button title="First page" onPress={() => pdf.current?.setPage(0)} />
+    </>
+  );
+}
+```
+
+## Pages, zoom and links
 
 Pages start at **0**. Coordinates are PDF points measured from the top left of the rotated crop box. Rectangles are `[left, top, right, bottom]`. The view needs a nonzero size.
 
@@ -86,7 +107,7 @@ Pages start at **0**. Coordinates are PDF points measured from the top left of t
 | Memory | `source={bytes}` for a Uint8Array, `source={{bytes}}`, `source={{base64}}` or a PDF base64 data URI |
 | HTTP(S) GET | `source={{uri, headers: {Authorization: token}, cache: true}}` |
 
-Put assets in Android's `src/main/assets` and Xcode's Copy Bundle Resources. The host needs read permission for content URIs. Prefer a file to large byte arrays because bytes cross the React Native boundary as base64. HTTP depends on the host's transport policy. For HTTP(S) sources on Android add `<uses-permission android:name="android.permission.INTERNET" />` inside the app manifest's `<manifest>` element. Local sources need no internet permission.
+Put assets in Android's `src/main/assets` and Xcode's Copy Bundle Resources. The host needs read permission for content URIs. Prefer a file to large byte arrays because bytes cross the React Native boundary as base64. HTTP depends on the host's transport policy. HTTP(S) sources need the internet permission on Android, which new React Native apps already have.
 
 Plain strings are always paths or URIs. Only HTTP(S) requests accept headers and caching. Downloads use separate workers and send no ambient cookies. Once a redirect changes scheme, host or effective port, the remaining requests omit custom headers and validators, including on a return to the original origin. A 304 on that part of the chain is an error.
 
@@ -137,36 +158,9 @@ Use a named `PdfView` import. The following mapping covers the [published reader
 | `onLoadProgress(fraction)` | Compute `loaded / total` when total is positive. |
 | `onError(error)` | `onError({code, message})`. |
 
-## Development and verification
+## License
 
-The example uses React Native 0.89.1, Java 17, Android SDK 37, NDK 28.2.13676358 and an arm64 release APK signed with the local debug key. Its PDF assets come from the Flutter example. The Online and cache screens use a pinned public revision of the same repository.
-
-```sh
-(cd example && npm ci --ignore-scripts && npm run typecheck && npm run lint && npm test)
-(cd example/android && ./gradlew --max-workers=4 :react-native-pdfview:testDebugUnitTest \
-  :react-native-pdfview:lintRelease :app:lintRelease :app:assembleRelease :app:assembleReleaseAndroidTest)
-bash tests/apk.sh
-bash tests/abi.sh
-bash tests/swift.sh
-SWIFT_TEST_FLAGS="-sanitize=thread -g" bash tests/swift.sh
-bash tests/framework.sh
-bash tests/spm.sh
-(cd example && npx react-native spm update)
-(cd example/ios && xcodebuild -project PdfExample.xcodeproj \
-  -scheme PdfExample -configuration Release -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath build/derived -jobs 4 ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build)
-```
-
-For the linked example alone, run `npm run prepare:ios` before `spm update` to create the local framework. The host checks need macOS, Xcode and Python 3. The Swift suite starts a loopback HTTP fixture. With the release app installed on a dedicated simulator, run `ruby /absolute/path/to/tests/ui.rb` from a scratch directory with the `xcodeproj` gem available. Then run `xcodebuild -project Check.xcodeproj -scheme Check -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -jobs 4 test`. The UI tests save screenshots, open a browser, copy sample text and run 300 source replacement cycles.
-
-For the existing Android gesture test, connect one unlocked arm64 Android 8+ device with internet access and run the following from this package.
-
-```sh
-out=example/android/app/build/outputs/apk
-adb install -r "$out/release/app-release.apk"
-adb install -r -t "$out/androidTest/release/app-release-androidTest.apk"
-adb shell am instrument -w dev.fpvtest.rnpdf.test/.ReaderInstrumentation
-adb logcat -d -s FPVRN:I '*:S'
-```
-
-The runner exercises Text, Guide and Online. It checks taps, zoom, flings and rapid switching and logs frame durations, zoom samples, sharpness latency and PSS. The other demos are under More. A reader retains up to 48 MiB of tile pixels and can have two tile renders in flight. Engine, image export, JavaScript and GPU allocations are additional.
+MIT. The engine contains other open source software: see
+[THIRD_PARTY_LICENSES.txt](https://github.com/endigo/flutter_pdfview/blob/main/packages/react_native_pdfview/THIRD_PARTY_LICENSES.txt).
+To work on this package, see
+[CONTRIBUTING.md](https://github.com/endigo/flutter_pdfview/blob/main/packages/react_native_pdfview/CONTRIBUTING.md).

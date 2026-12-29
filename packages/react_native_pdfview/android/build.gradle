@@ -4,7 +4,10 @@ if (!providers.gradleProperty("android.builtInKotlin").map { it.toBoolean() }.ge
 }
 apply plugin: "com.facebook.react"
 
-def engineDir = layout.buildDirectory.dir("engine")
+def source = providers.environmentVariable("PDFVIEW_BUILD_FROM_SOURCE").orNull == "1"
+def prebuilt = file("prebuilt")
+def usePrebuilt = !source && prebuilt.directory
+def engineDir = usePrebuilt ? prebuilt : layout.buildDirectory.dir("engine").get().asFile
 android {
     namespace = "dev.fpv.pdfview"
     compileSdk = rootProject.ext.has("compileSdkVersion") ? rootProject.ext.compileSdkVersion : 37
@@ -13,10 +16,9 @@ android {
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
     }
-    sourceSets.main.jniLibs.srcDir(engineDir.get().asFile)
+    sourceSets.main.jniLibs.srcDir(engineDir)
 }
 
-def source = providers.environmentVariable("PDFVIEW_BUILD_FROM_SOURCE").orNull == "1"
 def rustDir = providers.environmentVariable("PDFVIEW_RUST_DIR").getOrElse("../../flutter_pdfview_rust/rust")
 def engine = projectDir.canonicalFile.toPath().resolve(rustDir).normalize().toFile()
 def architectures = providers.gradleProperty("reactNativeArchitectures")
@@ -32,9 +34,9 @@ def buildEngine = tasks.register("buildEngine", Exec) {
     outputs.dir(engineDir)
     if (!source) outputs.upToDateWhen { false }
     if (offline) environment("PDFVIEW_OFFLINE", "1")
-    commandLine("bash", "build-engine.sh", ndk.get().asFile, engineDir.get().asFile, architectures.join(","))
+    commandLine("bash", "build-engine.sh", ndk.get().asFile, engineDir, architectures.join(","))
 }
-preBuild.dependsOn(buildEngine)
+if (!usePrebuilt) preBuild.dependsOn(buildEngine)
 
 dependencies {
     implementation("com.facebook.react:react-android")

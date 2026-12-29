@@ -1,0 +1,103 @@
+name: Publish to npm
+
+# Publishes packages/react_native_pdfview as react-native-pdfview for a tag like
+# react_native_pdfview-v0.1.0, then creates its GitHub release. npm must have this workflow
+# as a trusted publisher of the package, so no token is stored here. A version that is
+# already on npm only gets its GitHub release.
+
+on:
+  push:
+    tags:
+      - 'react_native_pdfview-v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+
+env:
+  VERSION_PREFIX: react_native_pdfview-v
+
+jobs:
+  pack:
+    runs-on: macos-latest # the iOS framework needs Xcode
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/react_native_pdfview
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the version
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#"$VERSION_PREFIX"}"
+          declared="$(node -p "require('./package.json').version")"
+          if [ "$declared" != "$version" ]; then
+            echo "::error::The tag is for $version, but package.json declares $declared"
+            exit 1
+          fi
+          python3 ../../scripts/release_notes.py react_native_pdfview "$version" > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check the engine and its licenses
+        run: |
+          cmp engine/prebuilt.json ../flutter_pdfview_rust/prebuilt.json
+          cmp engine/flutter_pdfview_engine.h ../flutter_pdfview_rust/rust/include/flutter_pdfview_engine.h
+          python3 ../flutter_pdfview_rust/tool/third_party_licenses.py | cmp - THIRD_PARTY_LICENSES.txt
+      - run: npm ci --prefix example --ignore-scripts
+      - run: npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: packages/react_native_pdfview/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # npm authenticates the workflow with an OIDC token
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+      - name: Publish
+        env:
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          published="${VERSION%%+*}" # npm drops build metadata
+          if npm view "react-native-pdfview@$published" version 2> /dev/null | grep -qxF "$published"; then
+            echo "$published is already on npm"
+            exit 0
+          fi
+          tag=latest
+          if [[ "${VERSION%%+*}" == *-* ]]; then tag=next; fi
+          npm publish ./*.tgz --access public --tag "$tag"
+
+  github-release:
+    needs: [pack, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME already has a release"
+            exit 0
+          fi
+          python3 scripts/release_notes.py react_native_pdfview "$VERSION" > notes.md
+          prerelease=false
+          if [[ "${VERSION%%+*}" == *-* ]]; then prerelease=true; fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "react-native-pdfview $VERSION" \
+            --notes-file notes.md --latest=false --prerelease="$prerelease"
