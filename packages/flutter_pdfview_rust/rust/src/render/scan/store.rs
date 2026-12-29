@@ -70,11 +70,11 @@ impl Store {
                 // Release an older scan before decoding its replacement when the
                 // two sets of native samples cannot coexist in the cache.
                 stored.retain_mut(|e| {
-                    if e.order >= order || bytes(&e.layers) <= MAX_BYTES.saturating_sub(incoming) {
-                        return true;
-                    }
+                    let keep =
+                        e.order >= order || bytes(&e.layers) <= MAX_BYTES.saturating_sub(incoming);
                     #[cfg(target_vendor = "apple")]
-                    if scan.image_transform.is_some()
+                    if !keep
+                        && scan.image_transform.is_some()
                         && let [old] = e.layers.as_mut_slice()
                         && old.rgb.as_ref().is_some_and(|p| p.len == incoming)
                     {
@@ -82,7 +82,7 @@ impl Store {
                         empty.rgb = old.rgb.take();
                         scan.layers.push(empty);
                     }
-                    false
+                    keep
                 });
             }
         }
