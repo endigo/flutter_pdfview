@@ -87,27 +87,21 @@ final class TextMarks {
         copy.isHidden = !selection.copy || last.y < 0 || first.y >= bounds.height || !bounds.contains(copy.center)
     }
 
-    func draw(in context: CGContext, page: Int, rect: CGRect, scale: CGFloat) {
-        context.saveGState()
-        context.translateBy(x: rect.minX, y: rect.minY)
-        context.scaleBy(x: scale, y: scale)
-        for mark in highlights[page] ?? [] {
-            let color = mark.index == active ? UIColor.systemOrange : .systemYellow
-            context.setFillColor(color.withAlphaComponent(0.55).cgColor)
-            context.fill(mark.rect)
+    /// What to show over `page`, in its points, with selection edges as wide as `line`.
+    func boxes(on page: Int, line: CGFloat) -> [(CGRect, UIColor)] {
+        var boxes = (highlights[page] ?? []).map { mark in
+            (mark.rect, (mark.index == active ? UIColor.systemOrange : .systemYellow).withAlphaComponent(0.55))
         }
-        if let selection, selection.page == page {
-            context.setFillColor(UIColor.systemBlue.withAlphaComponent(0.3).cgColor)
-            for box in selection.rects {
-                context.fill(CGRect(x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1]))
-            }
-            if let a = selection.rects.first, let b = selection.rects.last {
-                context.setStrokeColor(UIColor.systemBlue.cgColor)
-                context.setLineWidth(2 / scale)
-                context.strokeLineSegments(between: [CGPoint(x: a[0], y: a[1]), CGPoint(x: a[0], y: a[3]),
-                                                      CGPoint(x: b[2], y: b[1]), CGPoint(x: b[2], y: b[3])])
+        guard let selection, selection.page == page else { return boxes }
+        for box in selection.rects {
+            let rect = CGRect(x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1])
+            boxes.append((rect, UIColor.systemBlue.withAlphaComponent(0.3)))
+        }
+        if let a = selection.rects.first, let b = selection.rects.last {
+            for (x, top, bottom) in [(a[0], a[1], a[3]), (b[2], b[1], b[3])] {
+                boxes.append((CGRect(x: x - line / 2, y: top, width: line, height: bottom - top), .systemBlue))
             }
         }
-        context.restoreGState()
+        return boxes
     }
 }
