@@ -40,6 +40,12 @@ class ReleaseNotesTest(unittest.TestCase):
             notes("some_package", "2.1.0-beta.1", CHANGELOG),
         )
 
+    def test_shows_how_to_install_an_npm_package(self):
+        self.assertIn(
+            "\nnpm install react-native-pdfview@^2.0.0\n",
+            notes("react_native_pdfview", "2.0.0", CHANGELOG),
+        )
+
     def test_build_metadata_makes_no_prerelease(self):
         self.assertIn("^2.0.0+build-1\n", notes("a", "2.0.0+build-1", "## 2.0.0+build-1\n\n- A\n"))
 

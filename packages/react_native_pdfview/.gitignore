@@ -9,4 +9,5 @@ xcuserdata/
 .xcode.env.local
 .DS_Store
 /ios/Engine/
+/android/prebuilt/
 /lib/

@@ -1,7 +1,15 @@
 {
   "name": "react-native-pdfview",
-  "version": "0.0.1",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Fast PDF viewer for React Native on iOS and Android, with search, text selection, outlines, links and thumbnails",
+  "keywords": ["react-native", "pdf", "pdf-viewer", "pdf-reader", "viewer", "ios", "android", "fabric", "turbomodule", "rust"],
+  "homepage": "https://github.com/endigo/flutter_pdfview/tree/main/packages/react_native_pdfview#readme",
+  "bugs": "https://github.com/endigo/flutter_pdfview/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/endigo/flutter_pdfview.git",
+    "directory": "packages/react_native_pdfview"
+  },
   "license": "MIT",
   "main": "./lib/index.js",
   "react-native": "./src/index.tsx",
@@ -9,12 +17,15 @@
   "scripts": {
     "build": "example/node_modules/.bin/tsc -p tsconfig.build.json",
     "prepare:ios": "node ios/framework.cjs",
-    "prepack": "npm run build && npm run prepare:ios"
+    "prepare:android": "node android/prebuild.cjs",
+    "prepack": "npm run build && npm run prepare:ios && npm run prepare:android",
+    "postpack": "node -e \"fs.rmSync('android/prebuilt', {recursive: true, force: true})\""
   },
   "files": [
     "lib", "src", "engine", "RNPdfView.podspec",
     "ios/*.swift", "ios/Bridge", "ios/ReaderAPI", "ios/*.cjs", "ios/*.xcprivacy", "ios/EngineABI", "ios/Engine",
-    "android/src/main", "android/build.gradle", "android/build-engine.sh", "android/consumer-rules.pro"
+    "THIRD_PARTY_LICENSES.txt", "CHANGELOG.md",
+    "android/src/main", "android/prebuilt", "android/build.gradle", "android/build-engine.sh", "android/consumer-rules.pro"
   ],
   "peerDependencies": {
     "react": ">=19.3.0",
