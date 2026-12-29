@@ -6,7 +6,14 @@
   use the full Unicode maps.
 - The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
   layers on annotations.
-- Uses version 0.6.0 of the engine library, which is about 5% smaller and draws a little faster.
+- Uses much less memory. On an older Android phone a page of large drawings takes 174 instead of 357 MB
+  and a 100 MB file 191 instead of 325 MB, both including the app itself.
+- **Android**: memory that a document no longer needs goes back to the system while the reader rests and
+  after the document closes
+- **iOS**: decoded scans are kept in memory that the system can take back
+- **Web**: the browser no longer keeps extra copies of a document and of finished page images
+- Uses version 0.6.0 of the engine library, which is about 15% smaller on 64-bit Android and 13% on the
+  web.
 - Opens PDFs with Brotli-compressed streams, up to 256 MiB per stream.
 - Update the vendored Hayro renderer to `67029208` and vello_cpu to 0.5.0. The native and web
   engines keep ABI 5.
