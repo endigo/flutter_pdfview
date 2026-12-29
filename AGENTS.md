@@ -8,7 +8,7 @@ This is a Flutter plugin that shows PDFs on iOS, Android, web, macOS, Windows an
 - **iOS**: Uses native PDFKit (iOS 13.0+), implemented in Swift. `packages/flutter_pdfview_ios_rust` is an opt-in override that uses the Rust engine below
 - **Android**: Uses Jetpack androidx.pdf (Android's own renderer, `PdfView` + `SandboxedPdfLoader`), implemented in Kotlin. The 1.x AndroidPdfViewer/PDFium engine lives on as the deprecated, opt-in `packages/flutter_pdfview_android_pdfium` package (no new features; federated override: an app that depends on it directly gets it instead). `packages/flutter_pdfview_android_rust` is opt-in the same way and uses the Rust engine below
 - **Web, macOS, Windows, Linux**: `packages/flutter_pdfview_rust`, a Rust engine ([hayro](https://github.com/LaurenzV/hayro)) with a viewer written in Flutter. Endorsed, so apps get it without adding it
-- **React Native** (iOS and Android): `packages/react_native_pdfview`, a separate viewer on the same Rust engine. It is an npm package and not part of the Dart workspace; see its `CONTRIBUTING.md` or `README.md`
+- **React Native** (iOS and Android): `packages/react_native_pdfview`, a separate viewer on the same Rust engine. It is an npm package and not part of the Dart workspace; see its `README.md`
 
 ## Repository Layout
 
