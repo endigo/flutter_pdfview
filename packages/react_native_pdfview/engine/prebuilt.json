@@ -1,0 +1,17 @@
+{
+  "release": "flutter_pdfview_rust-engine-v0.5.0",
+  "sha256": {
+    "aarch64-apple-darwin": "546dd7029ea235b6fb0ee3b6872f0ba038e5d7275b54d9a7980a5a492f55c17c",
+    "aarch64-apple-ios-sim": "681a75bba892b8b9492617d7870c347224666088cd0ce1b70a52055eb13c444d",
+    "aarch64-apple-ios": "d1b697e1199b5928aeb9efd3ce65583463da1c605300d18c0d3a2cd02cc5744a",
+    "aarch64-linux-android": "6299386003d289a04e98e4293c2295da1548c20ae6f4271242a5da61584d2de3",
+    "aarch64-pc-windows-msvc": "77d9630f0f024ffd02a80b9a2f769fba10e016fc40305aec67b0e1d283be8cb2",
+    "aarch64-unknown-linux-gnu": "81252c35cc6461998160b723c0de0e0a40d48d47991c5f556dd48a3dc505c73e",
+    "armv7-linux-androideabi": "d04f467342b5e394c903bbfa1bcdb4a6debf3be245691791b921aab5bb26864c",
+    "x86_64-apple-darwin": "b8c9431c12bb41a1fe48923fe1c7ed46cb92f75c744c79385b04ba87e0be4faf",
+    "x86_64-apple-ios": "c1268aabe1ed9d0a40b3c38c105f06481270d8d76dde58e7279255168b030c06",
+    "x86_64-linux-android": "18b385369064c2bb81bd7c5a38338afb21e64e632c771e673f3c5cf38ca6648e",
+    "x86_64-pc-windows-msvc": "305199fac0122ac1b1d908870ccc0fd2186201fe26dd7dc1d26c06e15e681343",
+    "x86_64-unknown-linux-gnu": "8b1154865f21c44b779b4aba7aab57705fbb9756f5903e8df453e6d2b9e82ea0"
+  }
+}
