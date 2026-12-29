@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import subprocess
-import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -23,7 +22,6 @@ def measure(adb, package, runner, expected):
                 continue
             step = line.strip().split("=", 1)[1]
             seen.append(step)
-            start = time.monotonic()
             for service in ("meminfo", "gfxinfo"):
                 print(f"--- {package} {step} dumpsys {service} ---", flush=True)
                 output = subprocess.check_output([*adb, "shell", "dumpsys", service, package],
@@ -31,8 +29,8 @@ def measure(adb, package, runner, expected):
                 print(output, flush=True)
                 if not output.strip() or "No process found" in output:
                     raise SystemExit(f"Missing {service} for {package}")
-            if time.monotonic() - start >= 6:
-                raise SystemExit(f"Slow adb at {step}, retry to avoid mixed samples")
+            subprocess.run([*adb, "shell", "am", "broadcast", "-a", f"dev.fpvtest.SAMPLED.{step}",
+                            "-p", package], check=True, stdout=subprocess.DEVNULL, timeout=15)
         if process.wait() or not passed or seen != expected:
             raise SystemExit(f"Incomplete run for {package}, captured {seen}")
 

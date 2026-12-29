@@ -2,7 +2,10 @@ package dev.fpvtest.rnpdf.test;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -44,6 +47,7 @@ import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -227,10 +231,26 @@ public final class ReaderInstrumentation extends Instrumentation {
 
     private void checkpoint(String name) {
         sleep(2000);
-        Bundle data = new Bundle();
-        data.putString("step", name);
-        sendStatus(1, data);
-        sleep(6000);
+        CountDownLatch sampled = new CountDownLatch(1);
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) { sampled.countDown(); }
+        };
+        IntentFilter filter = new IntentFilter("dev.fpvtest.SAMPLED." + name);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getTargetContext().registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            getTargetContext().registerReceiver(receiver, filter);
+        }
+        try {
+            Bundle data = new Bundle();
+            data.putString("step", name);
+            sendStatus(1, data);
+            check(sampled.await(30, TimeUnit.SECONDS), "No sample acknowledged at " + name);
+        } catch (InterruptedException error) {
+            throw new AssertionError(error);
+        } finally {
+            getTargetContext().unregisterReceiver(receiver);
+        }
     }
 
     private void pixels(String name) throws Exception {
