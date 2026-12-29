@@ -24,7 +24,7 @@ case "$platform" in
   android)
     cd android
     ./gradlew --no-daemon assembleRelease -PreactNativeArchitectures=arm64-v8a
-    unzip -l app/build/outputs/apk/release/app-release.apk > files.txt
+    "$JAVA_HOME/bin/jar" tf app/build/outputs/apk/release/app-release.apk > files.txt
     grep -q lib/arm64-v8a/libflutter_pdfview_engine.so files.txt
     grep -q lib/arm64-v8a/libpdfview_jni.so files.txt
     test ! -e ../node_modules/react-native-pdfview/android/build/engine

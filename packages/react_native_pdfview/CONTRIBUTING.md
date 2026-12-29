@@ -31,7 +31,13 @@ Install Rust and the targets you need. `PDFVIEW_RUST_DIR` is the absolute path o
 
 ## Releasing
 
-Raise `version` in `package.json`, add it to `CHANGELOG.md`, merge, and push the tag `react_native_pdfview-v<version>`. `publish-npm.yml` packs the package, publishes it to npm and creates the GitHub release. npm must allow that workflow as a trusted publisher of the package. A version that is already on npm is not published again and only gets its GitHub release.
+Raise `version` in `package.json`, add it to `CHANGELOG.md`, merge, and push the tag `react_native_pdfview-v<version>`. `publish-npm.yml` packs the package, publishes it to npm and creates the GitHub release. A version that is already on npm is not published again and only gets its GitHub release.
+
+npm accepts the workflow only as a trusted publisher of a package that exists, so the first version is published by hand from the merged `main`:
+
+1. `npm login`, then `npm ci --prefix example --ignore-scripts`, `npm pack` and `npm publish react-native-pdfview-<version>.tgz --access public`.
+2. In the package's settings on npmjs.com, add a trusted publisher: GitHub Actions, `endigo`, `flutter_pdfview`, `publish-npm.yml`, and allow `npm publish`.
+3. Push the tag, which creates the GitHub release.
 
 ## Tests
 
@@ -67,4 +73,4 @@ adb logcat -d -s FPVRN:I '*:S'
 
 The runner exercises Text, Guide and Online. It checks taps, zoom, flings and rapid switching and logs frame durations, zoom samples, sharpness latency and PSS. The other demos are under More. A reader retains up to 48 MiB of tile pixels and can have two tile renders in flight. Engine, image export, JavaScript and GPU allocations are additional.
 
-`tests/install.sh <package.tgz> android|ios` installs the packed package in a new React Native app and builds it.
+`bash tests/install.sh <package.tgz> android` or `ios` installs the packed package in a new React Native app and builds it.

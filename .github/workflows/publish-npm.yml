@@ -71,8 +71,9 @@ jobs:
         env:
           VERSION: ${{ needs.pack.outputs.version }}
         run: |
-          if npm view "react-native-pdfview@$VERSION" version 2> /dev/null | grep -qxF "$VERSION"; then
-            echo "$VERSION is already on npm"
+          published="${VERSION%%+*}" # npm drops build metadata
+          if npm view "react-native-pdfview@$published" version 2> /dev/null | grep -qxF "$published"; then
+            echo "$published is already on npm"
             exit 0
           fi
           tag=latest

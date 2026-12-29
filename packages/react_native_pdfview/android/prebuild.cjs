@@ -9,5 +9,12 @@ const ndk = path.join(sdk, 'ndk', version);
 const output = path.join(__dirname, 'prebuilt');
 
 if (!fs.existsSync(ndk)) throw Error(`Install NDK ${version} or set ANDROID_HOME`);
-fs.rmSync(output, {recursive: true, force: true});
-execFileSync('bash', [path.join(__dirname, 'build-engine.sh'), ndk, output], {stdio: 'inherit'});
+const temp = fs.mkdtempSync(path.join(__dirname, 'build-'));
+try {
+  execFileSync('bash', [path.join(__dirname, 'build-engine.sh'), ndk, temp], {stdio: 'inherit'});
+  fs.chmodSync(temp, 0o755);
+  fs.rmSync(output, {recursive: true, force: true});
+  fs.renameSync(temp, output);
+} finally {
+  fs.rmSync(temp, {recursive: true, force: true});
+}
