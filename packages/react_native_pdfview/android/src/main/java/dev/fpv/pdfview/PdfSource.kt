@@ -42,12 +42,13 @@ internal class PdfSource(
     @Synchronized
     fun open(password: String?): Document {
         check(!closed)
-        val input = snapshot.getAndSet(0).takeIf { it != 0 } ?: readSnapshot().also { pending = null }
+        val input = snapshot.getAndSet(0).takeIf { it != 0 } ?: readSnapshot()
         try {
             check(!closed)
             return Document.open(input, password)
         } finally {
             snapshot.set(input)
+            pending = null
             if (closed) releaseSnapshot()
         }
     }
