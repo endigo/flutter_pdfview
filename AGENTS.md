@@ -104,7 +104,7 @@ release with the notes of the package's `CHANGELOG.md`:
 | `flutter_pdfview_rust-v<version>` | `packages/flutter_pdfview_rust` |
 | `flutter_pdfview_android_rust-v<version>` | `packages/flutter_pdfview_android_rust` |
 | `flutter_pdfview_ios_rust-v<version>` | `packages/flutter_pdfview_ios_rust` |
-| `react_native_pdfview-v<version>` | `packages/react_native_pdfview`, to npm as `react-native-pdfview` with `publish-npm.yml` |
+| `react_native_pdfview-v<version>` | `packages/react_native_pdfview`, to npm as `@endigo/react-native-pdfview` with `publish-npm.yml` |
 
 Push the interface's tag first when a release needs a new interface version. Publish
 `flutter_pdfview_rust` before a `flutter_pdfview` that needs it, and its engine release
