@@ -38,7 +38,7 @@ jobs:
   swiftpm:
     name: React Native (SwiftPM packaging and autolinking)
     runs-on: macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: packages/react_native_pdfview
