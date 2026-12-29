@@ -1,17 +1,17 @@
 {
-  "release": "flutter_pdfview_rust-engine-v0.5.0",
+  "release": "flutter_pdfview_rust-engine-v0.6.0",
   "sha256": {
-    "aarch64-apple-darwin": "546dd7029ea235b6fb0ee3b6872f0ba038e5d7275b54d9a7980a5a492f55c17c",
-    "aarch64-apple-ios-sim": "681a75bba892b8b9492617d7870c347224666088cd0ce1b70a52055eb13c444d",
-    "aarch64-apple-ios": "d1b697e1199b5928aeb9efd3ce65583463da1c605300d18c0d3a2cd02cc5744a",
-    "aarch64-linux-android": "6299386003d289a04e98e4293c2295da1548c20ae6f4271242a5da61584d2de3",
-    "aarch64-pc-windows-msvc": "77d9630f0f024ffd02a80b9a2f769fba10e016fc40305aec67b0e1d283be8cb2",
-    "aarch64-unknown-linux-gnu": "81252c35cc6461998160b723c0de0e0a40d48d47991c5f556dd48a3dc505c73e",
-    "armv7-linux-androideabi": "d04f467342b5e394c903bbfa1bcdb4a6debf3be245691791b921aab5bb26864c",
-    "x86_64-apple-darwin": "b8c9431c12bb41a1fe48923fe1c7ed46cb92f75c744c79385b04ba87e0be4faf",
-    "x86_64-apple-ios": "c1268aabe1ed9d0a40b3c38c105f06481270d8d76dde58e7279255168b030c06",
-    "x86_64-linux-android": "18b385369064c2bb81bd7c5a38338afb21e64e632c771e673f3c5cf38ca6648e",
-    "x86_64-pc-windows-msvc": "305199fac0122ac1b1d908870ccc0fd2186201fe26dd7dc1d26c06e15e681343",
-    "x86_64-unknown-linux-gnu": "8b1154865f21c44b779b4aba7aab57705fbb9756f5903e8df453e6d2b9e82ea0"
+    "aarch64-apple-darwin": "6aeabc9b71f508ab2297520b49eef2a4a34621e4b2436076def02b5e1ddb9cf2",
+    "aarch64-apple-ios-sim": "17dcba87aa9e52fda096e634cfa4dc3637bca95c3e4adb0c3382d658007ea1a5",
+    "aarch64-apple-ios": "5530934d14f6e56c7984f9a537a1005f6612b1498887264051ceb26c7bc81d56",
+    "aarch64-linux-android": "1ee72c66047d9ae98e3d0af944ff45180f3af047760e005d72551d4016f67916",
+    "aarch64-pc-windows-msvc": "a3fe4bc1cba7286857640f4a06cd8e6ca96992a164eb09f3caacdc0cbb75ec57",
+    "aarch64-unknown-linux-gnu": "70b6e3f78e996eaa852359053027c6bc808940943719ebb8622eaa8704d2b31f",
+    "armv7-linux-androideabi": "ee9cc3afa8d98131595983133549fe2615d4671c7855e954c9334fcc4f9d40ec",
+    "x86_64-apple-darwin": "4d7c541ca7311058967278794ddd0bd61eb4dd546f54631fc6746ec0ace31731",
+    "x86_64-apple-ios": "c4036f87a6bfd335714aaaf514b99eed8c43c292658eec8a33acfd5666ad80a2",
+    "x86_64-linux-android": "74cf75f7f7661e1ce2511b5e3ab49ffae8016f52dcf170bbf6db6a262980fea4",
+    "x86_64-pc-windows-msvc": "daf31a2d568bbe603c9f6d09b85a4fa6b25efe11b0810e285bfc78191cb8ef37",
+    "x86_64-unknown-linux-gnu": "cd36269bd931efa2e7664bd8e41176ce626bc6d5b3b66694d6ecfc281b75f13a"
   }
 }

@@ -1,11 +1,16 @@
-## Unreleased
+## 2.11.0
 
-- The Rust viewer starts drawing as soon as a document opens and the view has a size. The first
-  page no longer waits for the next frame to start rendering.
-- **Rust engine**: uses much less memory for scans, large drawings and large files, and gives it back when
-  the reader rests on Android
-- The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
-  layers on annotations.
+The Rust engine needs much less memory, and adds less to the size of an app. Your code needs no changes.
+
+- **Rust engine**: uses much less memory for scans, large drawings and large files. On an iPhone 15 Pro, the
+  whole app needs 222 instead of 313 MB with a page of large drawings, and 229 instead of 288 MB with
+  a scan. On Android it also gives memory back while the reader rests
+- **Rust engine**: the library is about 15% smaller on 64-bit Android, 14% on iPhones and 13% on the web
+- **Rust engine**: the first page starts to draw as soon as the document is open and the view has a size,
+  without waiting for the next frame
+- **Rust engine**: draws zero-length lines and dashed outlines correctly, and respects hidden layers on
+  annotations
+- **Rust engine**: opens PDFs with Brotli-compressed content
 
 ## 2.10.0
 

@@ -559,7 +559,7 @@ PDFKit, which is part of iOS, draws the pages unless your app chooses the engine
 
 ```yaml
 dependencies:
-  flutter_pdfview: ^2.10.0
+  flutter_pdfview: ^2.11.0
   flutter_pdfview_ios_rust: ^0.1.0
 ```
 
