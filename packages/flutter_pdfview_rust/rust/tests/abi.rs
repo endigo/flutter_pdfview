@@ -488,6 +488,8 @@ fn unicode_ligature_and_surrogate() {
         ]),
         None,
     );
+    let pixels = doc.render(0, 1., [0, 0, 200, 200], 0);
+    assert!(pixels.iter().any(|&v| v != 255));
     let t = doc.json(0, true);
     assert_eq!(t["text"], "fi😀");
     let b = t["boxes"].as_array().unwrap();

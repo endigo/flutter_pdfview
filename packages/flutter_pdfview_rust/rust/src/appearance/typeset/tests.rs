@@ -144,7 +144,7 @@ fn joins_and_reorders_arabic() {
 
 /// A file whose object 4 is a font resource dictionary that holds Helvetica's built-in program as an embedded font.
 fn embedded_font_file() -> Vec<u8> {
-    let (data, _) = StandardFont::Helvetica.get_font_data();
+    let (data, _) = StandardFont::Helvetica.font_data();
     let program: &[u8] = (*data).as_ref();
     let mut file = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();

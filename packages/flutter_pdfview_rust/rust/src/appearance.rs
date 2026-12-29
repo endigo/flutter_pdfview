@@ -43,7 +43,6 @@ struct AppearanceStream {
     matrix: Option<[f64; 6]>,
     fonts: Vec<(Vec<u8>, FontSource)>,
     graphics_state: Option<GraphicsState>,
-    xobjects: Vec<(Vec<u8>, ObjectIdentifier)>,
     content: Content,
     system_glyphs: SystemGlyphs,
 }
@@ -67,7 +66,6 @@ impl AppearanceStream {
             matrix: None,
             fonts: Vec::new(),
             graphics_state: None,
-            xobjects: Vec::new(),
             content: Content::default(),
             system_glyphs: BTreeMap::new(),
         }
@@ -110,18 +108,10 @@ struct Appearance {
     state: Option<Vec<u8>>,
 }
 
-enum Change {
-    Generated(Appearance),
-    /// Draws the existing appearance inside a form that carries the annotation's
-    /// optional content, which hayro checks for forms but not for annotations.
-    Wrapped(ObjectIdentifier, [f64; 4]),
-}
-
 struct Job<'a> {
     id: ObjectIdentifier,
     raw: &'a [u8],
-    optional_content: Option<&'a [u8]>,
-    change: Change,
+    appearance: Appearance,
 }
 
 /// Piggyback on the required page validation. Many books repeat the same
@@ -238,32 +228,10 @@ fn job<'a>(id: ObjectIdentifier, annot: &Dict<'a>, form: &fields::AcroForm<'_>) 
     } else {
         None
     };
-    let has_optional_content = annot.contains_key(b"OC");
-    if generated.is_none() && !has_optional_content {
-        return None;
-    }
-    let raw = annot.data();
-    let optional_content = if has_optional_content {
-        update::dict_entries(raw)?
-            .into_iter()
-            .find(|(key, _)| Name::new(key).as_deref() == Some(b"OC"))
-            .map(|(_, value)| value)
-    } else {
-        None
-    };
-    let change = match generated {
-        Some(appearance) => Change::Generated(appearance),
-        None => {
-            optional_content.as_ref()?;
-            let stream = selected_appearance(annot)?;
-            Change::Wrapped(stream.obj_id(), transformed_bbox(&stream)?)
-        }
-    };
     Some(Job {
         id,
-        raw,
-        optional_content,
-        change,
+        raw: annot.data(),
+        appearance: generated?,
     })
 }
 
@@ -282,6 +250,7 @@ fn has_normal_appearance(annot: &Dict<'_>) -> bool {
 }
 
 /// The normal appearance that hayro draws for `annot`.
+#[cfg(test)]
 fn selected_appearance<'a>(annot: &Dict<'a>) -> Option<Stream<'a>> {
     match annot.get::<Dict<'_>>(b"AP")?.get::<Object<'_>>(b"N")? {
         Object::Stream(stream) => Some(stream),
@@ -296,22 +265,6 @@ fn selected_appearance<'a>(annot: &Dict<'a>) -> Option<Stream<'a>> {
 fn coordinates(dict: &Dict<'_>, key: &[u8]) -> Option<[f64; 4]> {
     dict.get::<[f64; 4]>(key)
         .filter(|values| values.iter().all(|v| v.abs() <= 1e6))
-}
-
-fn transformed_bbox(stream: &Stream<'_>) -> Option<[f64; 4]> {
-    let [x0, y0, x1, y1] = coordinates(stream.dict(), b"BBox")?;
-    let [a, b, c, d, e, f] = stream
-        .dict()
-        .get::<[f64; 6]>(b"Matrix")
-        .unwrap_or([1., 0., 0., 1., 0., 0.]);
-    let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
-        .map(|(x, y)| (a * x + c * y + e, b * x + d * y + f));
-    let xs = corners.map(|p| p.0);
-    let ys = corners.map(|p| p.1);
-    let min = |v: [f64; 4]| v.into_iter().fold(f64::INFINITY, f64::min);
-    let max = |v: [f64; 4]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
-    let bbox = [min(xs), min(ys), max(xs), max(ys)];
-    bbox.iter().all(|v| v.abs() <= 1e6).then_some(bbox)
 }
 
 struct Writer<'a> {
@@ -394,45 +347,33 @@ impl<'a> Writer<'a> {
     }
 
     fn job(&mut self, job: &Job<'_>) -> Option<()> {
-        let oc = job.optional_content;
         let mut replaced: Vec<&[u8]> = vec![b"AP"];
         let mut added = b"/AP<</N ".to_vec();
-        match &job.change {
-            Change::Generated(appearance) => {
-                match &appearance.normal {
-                    Normal::Single(stream) => {
-                        let id = self.stream(stream, oc)?;
-                        added.extend_from_slice(&reference(id));
-                    }
-                    Normal::States(states) => {
-                        added.extend_from_slice(b"<<");
-                        for (state, stream) in states {
-                            let id = self.stream(stream, oc)?;
-                            let mut name = Content::default();
-                            name.name(state);
-                            added.extend_from_slice(&name.0);
-                            added.extend_from_slice(&reference(id));
-                        }
-                        added.extend_from_slice(b">>");
-                    }
-                }
-                added.extend_from_slice(b">>");
-                if let Some(state) = &appearance.state {
-                    replaced.push(b"AS");
+        let appearance = &job.appearance;
+        match &appearance.normal {
+            Normal::Single(stream) => {
+                let id = self.stream(stream)?;
+                added.extend_from_slice(&reference(id));
+            }
+            Normal::States(states) => {
+                added.extend_from_slice(b"<<");
+                for (state, stream) in states {
+                    let id = self.stream(stream)?;
                     let mut name = Content::default();
                     name.name(state);
-                    added.extend_from_slice(b"/AS");
                     added.extend_from_slice(&name.0);
+                    added.extend_from_slice(&reference(id));
                 }
-            }
-            Change::Wrapped(original, bbox) => {
-                let mut wrapper = AppearanceStream::new(*bbox);
-                wrapper.xobjects.push((b"X0".to_vec(), *original));
-                wrapper.content.name(b"X0").op("Do");
-                let id = self.stream(&wrapper, oc)?;
-                added.extend_from_slice(&reference(id));
                 added.extend_from_slice(b">>");
             }
+        }
+        added.extend_from_slice(b">>");
+        if let Some(state) = &appearance.state {
+            replaced.push(b"AS");
+            let mut name = Content::default();
+            name.name(state);
+            added.extend_from_slice(b"/AS");
+            added.extend_from_slice(&name.0);
         }
         let body = rewritten(job.raw, &replaced, &added)?;
         self.replace(job.id, job.raw, &body)
@@ -598,7 +539,7 @@ impl<'a> Writer<'a> {
         Some(())
     }
 
-    fn stream(&mut self, stream: &AppearanceStream, oc: Option<&[u8]>) -> Option<ObjectIdentifier> {
+    fn stream(&mut self, stream: &AppearanceStream) -> Option<ObjectIdentifier> {
         let mut dict = Content::default();
         dict.raw(b"/Type/XObject/Subtype/Form/BBox[");
         for value in stream.bbox {
@@ -641,17 +582,7 @@ impl<'a> Writer<'a> {
             }
             dict.raw(b">>>>");
         }
-        if !stream.xobjects.is_empty() {
-            dict.raw(b"/XObject<<");
-            for (name, id) in &stream.xobjects {
-                dict.name(name).raw(&reference(*id));
-            }
-            dict.raw(b">>");
-        }
         dict.raw(b">>");
-        if let Some(oc) = oc {
-            dict.raw(b"/OC").raw(oc);
-        }
         let id = self.allocate()?;
         self.update.stream(id, &dict.0, &stream.content.0);
         Some(id)

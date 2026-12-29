@@ -1,37 +1,26 @@
-Based on hayro-interpret 0.10.0 from crates.io (Apache-2.0 OR MIT).
-The instruction loop and its helpers in context, interpret and x_object
-take a device trait object so text extraction, scan detection, ordinary
-rendering, Type 3 shapes and stencil patterns share the same interpreter.
-For glyph runs, only build the paint and stroke properties the chosen
-draw mode uses. Move the path paint into the single draw instead of
-cloning it. The order of draw calls is unchanged.
-The manifest omits the two extraction examples and the image dev dependency.
-Native builds add a path dependency on pdfview-parallel.
-Borrow the transfer function and build only the selected paint. Visibility,
-font size, rise and horizontal scale are constant within a text string.
+LaurenzV/hayro at `670292085ab2c33b8e568b285e3cdc9f87a54e25`
+(`hayro-interpret`, Apache-2.0 OR MIT). Workspace fields are expanded for
+the engine. Only library sources, runtime assets and licenses are packaged.
 
-Cache exact four-byte DeviceCMYK colours in a small direct-mapped table per
-thread. Mesh subdivisions repeatedly ask for the same rounded colours.
-On native targets split large four-channel ICC image transforms into whole
-pixels using the engine's existing bounded executor, including inside forms.
-A standalone upstream patch could take the executor as an optional callback.
-The same queue handles large RGB profile transforms, including in-place ones.
+Use one interpreter for the engine's rendering, scan, path and text devices
+through dynamic dispatch. Forward the font program size for cache eviction.
 
-PageCache is an opt-in, one-page display list for a fixed interpreter setup.
-It records paint calls during the normal first render. The replay uses the
-original sequence of transforms, reruns clip elimination and hairline tests
-in device space and keeps the font's positioned outline glyphs. Recording
-stops on patterns, Shading operators, colours with more than four components,
-transparency groups, soft masks, Type 3 text, inline images, stencils, unsupported
-image state or more than 512 KiB of commands including reserved capacity.
-Keep samples of one unmasked, resolution-independent image (16 KiB to
-3 MiB as RGB) by paint occurrence. This bounds the retained buffer while
-another image is decoded and avoids spending the slot on small icons.
+PageCache records at most 512 KiB of commands for a single page with fixed
+settings. Replay repeats matrix operations in their original order and tests
+clips and fill hairlines at the new scale. Keep at most one unmasked image
+of 16 KiB to 3 MiB, excluding resolution-dependent samples. Unsupported
+state or commands discard the list during the first draw. The engine's
+path-only recorder defers the same hairline test until it has a transform.
 
-Device::defers_hairlines lets a recorder receive the original fill geometry.
-Both display lists use fill_hairline with the current transform on replay.
-InterpreterCache forwards the decoded font program byte count from hayro-font.
+Distinguish form and pattern boundaries from explicit clip operators.
+Preserve that distinction during replay and Type 3 interpretation.
 
-The packaged copy omits registry metadata, Cargo.lock, Cargo.toml.orig,
-README files and CHANGELOG. The manifest drops the generated header, authors
-and readme fields.
+Keep moxcms 0.8.2 for the released CMYK output. Full-size DCT samples
+can be replayed at any resolution. JPX remains resolution dependent.
+
+Use the engine's bounded executor for large native RGB and CMYK profile
+transforms, including in-place RGB. A 1024-entry thread-local cache keyed
+by all four input bytes avoids repeated DeviceCMYK mesh conversions.
+
+InterpreterCache::for_rendering selects the painting-only font cache.
+Text extraction uses the full interpreter cache.

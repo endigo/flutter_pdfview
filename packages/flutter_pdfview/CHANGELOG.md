@@ -1,3 +1,12 @@
+## Unreleased
+
+- The Rust viewer starts drawing as soon as a document opens and the view has a size. The first
+  page no longer waits for the next frame to start rendering.
+- **Rust engine**: uses much less memory for scans, large drawings and large files, and gives it back when
+  the reader rests on Android
+- The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
+  layers on annotations.
+
 ## 2.10.0
 
 Large online documents show their first pages while they download, and Chinese, Hindi and Thai text shows

@@ -101,7 +101,7 @@ runs:
           fi
           git ls-files -z -- "${paths[@]}" | xargs -0 touch -t 202001010000
           # hayro-font watches the directory itself with rerun-if-changed.
-          touch -t 202001010000 "$rust/vendor/hayro-font/tables"
+          touch -t 202001010000 "$rust/vendor/hayro-font/src/generated"
         fi
         mkdir -p build
         echo "$SOURCES" > "$revision"

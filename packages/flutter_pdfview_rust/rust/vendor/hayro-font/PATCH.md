@@ -1,25 +1,25 @@
-Based on the crates.io release of hayro-font 0.6.0 (Apache-2.0 OR MIT).
-The maps from src/generated are in tables with their entries unchanged.
-Only their declarations changed to slices, read by build.rs and the tests.
-The build compiles the same perfect hashes over glyph names with 16-bit
-string IDs and values. Byte encodings use direct indexes and the reverse
-Unicode map uses sorted pairs. The conversion checks that every width and
-code fits exactly. src/generated.rs reads the tables, and standard_font.rs
-converts the widths back to f32. Font programs and licenses are unchanged.
-For an exact standard font without a program advance, skip looking up
-the same width twice to stretch the glyph to its own width.
+LaurenzV/hayro at `670292085ab2c33b8e568b285e3cdc9f87a54e25`
+(`hayro-font`, Apache-2.0 OR MIT). Workspace fields are expanded for
+the engine. Only library sources, runtime assets and licenses are packaged.
 
-Run `cargo test --release --locked -p hayro-font --lib` from the engine
-workspace to check every entry, including missing codes and WinAnsi fallback.
+Box decoded programs to release spare inflate capacity. FontCache exposes
+the total bytes of resolved programs for the engine's page-turn budget.
 
-Cargo discovers build.rs in place of upstream’s build = false. The build uses
-phf_generator and the library uses phf_shared in place of phf macros.
-FontCache::program_bytes sums the buffers of successfully loaded programs.
-Embedded programs use boxed slices so spare decompression capacity is released.
-For programs of at least 1 MiB, src/program/mod.rs shares one content hash
-between renderers using the same allocation and face index. A weak reference
-prevents address reuse from matching and lets the font data go on eviction.
+Apply pr/simple-glyph-map (ed8d5c92) to resolve simple font codes on demand.
 
-The packaged copy omits registry metadata, Cargo.lock, Cargo.toml.orig,
-README files and CHANGELOG. The manifest drops the generated header, authors
-and readme fields.
+Apply final/share-standard-widths (29678ebe) to share Latin width tables.
+
+Compile the upstream character maps at build time into 16-bit string IDs
+and byte-indexed encodings. Only visibility changes in the source maps.
+Keep the shared upstream width tables. Run cargo test --locked -p hayro-font
+--lib to compare every entry and the missing-code fallbacks.
+
+Share one content hash for fonts of at least 1 MiB when the allocation
+and face match. The key holds a weak reference so eviction frees the font.
+
+FontCache::for_rendering omits ToUnicode maps used solely for extraction.
+CID fonts with a substitute program still need Unicode to select glyphs.
+The ordinary font cache continues to resolve all maps.
+
+OutlineGlyph::glyph_key hashes the same fields as GlyphIdentifier by
+reference, avoiding a font program clone for every glyph lookup.

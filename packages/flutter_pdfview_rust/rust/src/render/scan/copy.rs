@@ -32,6 +32,12 @@ impl Layer {
         {
             return None;
         }
+        let source = (self.source.width, self.source.height);
+        if let Some(data) = self.rgb()
+            && source == (placement.width.into(), placement.height.into())
+        {
+            return self.copy_samples::<3>(data, ctx, placement, clipped, out);
+        }
         let samples = [&self.scaled, &self.samples]
             .into_iter()
             .flatten()

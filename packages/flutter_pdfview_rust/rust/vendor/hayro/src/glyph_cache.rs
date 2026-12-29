@@ -1,6 +1,6 @@
 use crate::Renderer;
 use ab_glyph_rasterizer::{Rasterizer, point};
-use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
+use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape, Vec2};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 use vello_cpu::color::palette::css::BLACK;
@@ -9,23 +9,6 @@ use vello_cpu::peniko::{self, ImageAlphaType, ImageQuality, ImageSampler};
 use vello_cpu::{Image, ImageSource, PixelMetadata, Pixmap, Tint, TintMode};
 
 const SUBPIXEL_STEPS: f64 = 4.0;
-const MAX_CACHED_SIZE: f64 = 128.0;
-
-pub(crate) type GlyphCache = FxHashMap<GlyphKey, Option<Arc<CachedGlyph>>>;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct GlyphKey {
-    glyph: u128,
-    hinted: bool,
-    linear: [u64; 4],
-    subpixel: u8,
-}
-
-pub(crate) struct CachedGlyph {
-    pixmap: Arc<Pixmap>,
-    x: i32,
-    y: i32,
-}
 
 impl Renderer<'_> {
     pub(crate) fn fill_cached_glyph(
@@ -48,43 +31,56 @@ impl Renderer<'_> {
             subpixel,
         };
 
-        let cached = self.global.glyph_cache.borrow().get(&key).cloned();
-        let cached = match cached {
-            Some(cached) => cached,
-            None => {
-                // Rounding to the subpixel grid can move an edge by up to half a pixel.
-                let bounds = transform.transform_rect_bbox(outline.control_box());
-                if bounds.is_finite() && self.misses_target(bounds.inflate(1.0, 1.0)) {
-                    return true;
+        let offset = f64::from(subpixel) / SUBPIXEL_STEPS;
+        let transform = Affine::new([a, b, c, d, offset, 0.0]);
+        let mut cache = self.global.glyph_cache.borrow_mut();
+        let origin = Vec2::new(f64::from(x), f64::from(y));
+        let cached = cache.entry(key).or_insert_with(|| {
+            if !self.target().contains(origin.to_point()) {
+                // A large glyph can fall back to an unsnapped path. Allow for rounding.
+                let bbox = transform
+                    .transform_rect_bbox(outline.control_box())
+                    .inflate(1.0, 1.0);
+                if bbox.is_finite() {
+                    return Some(CachedGlyph { bbox, pixmap: None });
                 }
-                let offset = f64::from(subpixel) / SUBPIXEL_STEPS;
-                let Some(rasterized) = rasterize(outline, Affine::new([a, b, c, d, offset, 0.0]))
-                else {
-                    return false;
-                };
-                let rasterized = rasterized.map(Arc::new);
-                self.global
-                    .glyph_cache
-                    .borrow_mut()
-                    .insert(key, rasterized.clone());
-                rasterized
             }
-        };
-
-        let Some(cached) = cached else {
+            Some(CachedGlyph {
+                bbox: Rect::ZERO,
+                pixmap: None,
+            })
+        });
+        let Some(glyph) = cached else {
             return true;
         };
-
-        let (width, height) = (cached.pixmap.width(), cached.pixmap.height());
-        let x = f64::from(x) + f64::from(cached.x);
-        let y = f64::from(y) + f64::from(cached.y);
-        if self.misses_target(Rect::new(x, y, x + f64::from(width), y + f64::from(height))) {
+        if glyph.bbox != Rect::ZERO && self.misses_target(glyph.bbox + origin) {
             return true;
         }
-        self.ctx.set_transform(Affine::translate((x, y)));
+        let pixmap = if let Some(pixmap) = &glyph.pixmap {
+            pixmap
+        } else {
+            let path = transform * outline;
+            let bbox = path.bounding_box();
+            if bbox.width() > MAX_CACHED_SIZE || bbox.height() > MAX_CACHED_SIZE {
+                cache.remove(&key);
+                return false;
+            }
+            if !bbox.is_finite() || bbox.is_zero_area() {
+                *cached = None;
+                return true;
+            }
+            glyph.bbox = bbox.expand();
+            if self.misses_target(glyph.bbox + origin) {
+                return true;
+            }
+            glyph.pixmap.insert(Arc::new(rasterize(&path, glyph.bbox)))
+        };
+        let bbox = glyph.bbox;
+        self.ctx
+            .set_transform(Affine::translate(bbox.origin().to_vec2() + origin));
         self.ctx.set_paint_transform(Affine::IDENTITY);
         self.ctx.set_paint(Image {
-            image: ImageSource::Pixmap(cached.pixmap.clone()),
+            image: ImageSource::Pixmap(pixmap.clone()),
             sampler: ImageSampler {
                 x_extend: peniko::Extend::Pad,
                 y_extend: peniko::Extend::Pad,
@@ -99,8 +95,7 @@ impl Renderer<'_> {
                 mode: TintMode::AlphaMask,
             }));
         }
-        self.ctx
-            .fill_rect(&Rect::new(0.0, 0.0, f64::from(width), f64::from(height)));
+        self.ctx.fill_rect(&bbox.size().to_rect());
         if tint {
             self.ctx.set_tint(None);
         }
@@ -109,25 +104,28 @@ impl Renderer<'_> {
     }
 }
 
-fn rasterize(outline: &BezPath, transform: Affine) -> Option<Option<CachedGlyph>> {
-    let path = transform * outline.clone();
-    let bbox = path.bounding_box();
+pub(crate) type GlyphCache = FxHashMap<GlyphKey, Option<CachedGlyph>>;
 
-    if bbox.width() > MAX_CACHED_SIZE || bbox.height() > MAX_CACHED_SIZE {
-        return None;
-    }
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct GlyphKey {
+    glyph: u128,
+    hinted: bool,
+    linear: [u64; 4],
+    subpixel: u8,
+}
 
-    if bbox.is_zero_area() {
-        return Some(None);
-    }
+pub(crate) struct CachedGlyph {
+    bbox: Rect,
+    pixmap: Option<Arc<Pixmap>>,
+}
 
-    let x0 = bbox.x0.floor();
-    let y0 = bbox.y0.floor();
-    let width = (bbox.x1.ceil() - x0) as u16;
-    let height = (bbox.y1.ceil() - y0) as u16;
+const MAX_CACHED_SIZE: f64 = 128.0;
 
+fn rasterize(path: &BezPath, bbox: Rect) -> Pixmap {
+    let width = bbox.width() as u16;
+    let height = bbox.height() as u16;
     let mut rasterizer = Rasterizer::new(usize::from(width), usize::from(height));
-    let to_point = |p: Point| point((p.x - x0) as f32, (p.y - y0) as f32);
+    let to_point = |p: Point| point((p.x - bbox.x0) as f32, (p.y - bbox.y0) as f32);
     let mut start = Point::ZERO;
     let mut last = Point::ZERO;
 
@@ -171,7 +169,7 @@ fn rasterize(outline: &BezPath, transform: Affine) -> Option<Option<CachedGlyph>
         data[idx * 4 + 3] = (coverage.min(1.0) * 255.0).round() as u8;
     });
 
-    let pixmap = Pixmap::from_parts(
+    Pixmap::from_parts(
         data,
         width,
         height,
@@ -179,11 +177,5 @@ fn rasterize(outline: &BezPath, transform: Affine) -> Option<Option<CachedGlyph>
             may_have_transparency: true,
             alpha_type: ImageAlphaType::AlphaPremultiplied,
         },
-    );
-
-    Some(Some(CachedGlyph {
-        pixmap: Arc::new(pixmap),
-        x: x0 as i32,
-        y: y0 as i32,
-    }))
+    )
 }

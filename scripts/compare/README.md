@@ -17,7 +17,7 @@ uv pip install --python build/compare-venv/bin/python pypdfium2==5.16.0 pillow==
 ## Usage
 
 ```bash
-# Generate the 67 deterministic PDFs into build/compare/pdfs/
+# Generate the deterministic PDFs into build/compare/pdfs/
 build/compare-venv/bin/python scripts/compare/make_pdfs.py
 
 # Build the Rust engine (if needed), compare all pages, write HTML report,

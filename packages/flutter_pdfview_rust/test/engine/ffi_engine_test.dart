@@ -43,6 +43,23 @@ void main() {
     height: 600,
   );
 
+  test('upload buffers are exclusive and ordinary pixel views stay usable', () async {
+    final doc = await engine.open(fixture('demo-text.pdf'));
+    addTearDown(doc.close);
+    final regular = doc.render(firstPage) as PdfUploadTask;
+    final bytes = await regular.pixels;
+    expect(regular.takePixels, throwsStateError);
+    final upload = doc.render(firstPage) as PdfUploadTask;
+    try {
+      expect(await upload.takePixels(), bytes);
+    } finally {
+      upload.releasePixels();
+    }
+    expect(() => upload.pixels, throwsStateError);
+    expect(upload.takePixels, throwsStateError);
+    expect(await regular.pixels, same(bytes));
+  });
+
   test('a memory warning releases cached work without closing the document', () async {
     final doc = await engine.open(fixture('demo-text.pdf'));
     addTearDown(doc.close);

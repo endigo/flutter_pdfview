@@ -184,7 +184,7 @@ async function handleInit(msg) {
   exports = instExports;
   memory = instExports.memory;
   dead = false;
-  return { id: msg.id, ok: true, protocolVersion: WORKER_PROTOCOL_VERSION };
+  return { id: msg.id, ok: true, protocolVersion: WORKER_PROTOCOL_VERSION, returnsInput: true };
 }
 
 function handleOpen(msg) {
@@ -467,6 +467,10 @@ self.onmessage = async (event) => {
       case 'open':
         outcome = handleOpen(msg);
         if (outcome.reply.ok) documents.add(outcome.reply.doc);
+        if (msg.returnInput) {
+          outcome.reply.openBuffer = msg.data;
+          (outcome.transfer ??= []).push(msg.data);
+        }
         break;
       case 'close':
         outcome = handleClose(msg);

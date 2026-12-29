@@ -79,7 +79,7 @@ impl<'a> Scan<'a> {
     pub(super) fn fonts(&mut self, fonts: &Dict<'a>) {
         for key in fonts.keys().take(self.entries_left) {
             self.entries_left -= 1;
-            if let Some(MaybeRef::Ref(id)) = fonts.get_raw::<Dict<'_>>(key.as_ref()) {
+            if let Some(id) = fonts.get_ref(key.as_ref()) {
                 let id = ObjectIdentifier::from(id);
                 if self.fonts_seen.len() < MAX_FONTS
                     && self.fonts_seen.insert(id)
@@ -95,7 +95,7 @@ impl<'a> Scan<'a> {
     pub(super) fn xobjects(&mut self, xobjects: &Dict<'a>) {
         for key in xobjects.keys().take(self.entries_left) {
             self.entries_left -= 1;
-            if let Some(MaybeRef::Ref(id)) = xobjects.get_raw::<Stream<'_>>(key.as_ref()) {
+            if let Some(id) = xobjects.get_ref(key.as_ref()) {
                 self.form(id.into());
             }
         }
@@ -115,10 +115,7 @@ impl<'a> Scan<'a> {
         if !fonts::can_substitute() || !may_show_text(annot) {
             return;
         }
-        let Some(normal) = annot
-            .get::<Dict<'a>>(b"AP")
-            .and_then(|ap| ap.get_raw::<Dict<'a>>(b"N"))
-        else {
+        let Some(normal) = annot.get::<Dict<'a>>(b"AP").and_then(|ap| ap.get_raw(b"N")) else {
             return;
         };
         let states = match normal {
@@ -126,11 +123,12 @@ impl<'a> Scan<'a> {
                 self.form(id.into());
                 return;
             }
-            MaybeRef::NotRef(states) => states,
+            MaybeRef::NotRef(hayro::hayro_syntax::object::Object::Dict(states)) => states,
+            _ => return,
         };
         for key in states.keys().take(self.entries_left) {
             self.entries_left -= 1;
-            if let Some(MaybeRef::Ref(id)) = states.get_raw::<Stream<'_>>(key.as_ref()) {
+            if let Some(id) = states.get_ref(key.as_ref()) {
                 self.form(id.into());
             }
         }

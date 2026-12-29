@@ -23,6 +23,7 @@ class NativeBuildTest(unittest.TestCase):
                 'echo "ios=$IPHONEOS_DEPLOYMENT_TARGET macos=$MACOSX_DEPLOYMENT_TARGET"\n'
                 'echo "lto=$CARGO_PROFILE_NATIVE_LTO"\n'
                 'echo "sdk=$SDKROOT"\n'
+                'echo "rustflags=$RUSTFLAGS"\n'
                 'exit "$FAKE_STATUS"\n'
             )
             cargo.chmod(0o755)
@@ -50,9 +51,17 @@ class NativeBuildTest(unittest.TestCase):
         self.assertIn("ios=15.0", output)
         self.assertIn("lto=off", output)
         self.assertIn("sdk=\n", output)
+        self.assertIn("-Wl,-headerpad_max_install_names -Cforce-unwind-tables=no", output)
 
     def test_desktop_preserves_release_profile_and_build_failure(self):
         output = self.run_build("aarch64-apple-darwin", 7)
         self.assertIn("shared/flutter_pdfview_rust/build/cargo", output)
         self.assertIn("macos=13.0", output)
         self.assertIn("lto=\n", output)
+        self.assertIn("-Wl,-headerpad_max_install_names -Cforce-unwind-tables=no", output)
+
+    def test_linux_preserves_extra_flags_and_windows_requires_unwind_tables(self):
+        output = self.run_build("x86_64-unknown-linux-gnu", 0, RUSTFLAGS="-Cdebuginfo=0")
+        self.assertIn("rustflags=-Cforce-unwind-tables=no -Cdebuginfo=0", output)
+        output = self.run_build("aarch64-pc-windows-msvc", 0)
+        self.assertIn("rustflags=\n", output)

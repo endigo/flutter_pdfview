@@ -87,10 +87,8 @@ impl<'a> Field<'a> {
         &self.chain[0]
     }
 
-    fn get<T: TryFrom<Object<'a>>>(&self, key: &[u8]) -> Option<T> {
-        self.chain
-            .iter()
-            .find_map(|d| T::try_from(d.get::<Object<'a>>(key)?).ok())
+    fn get<T: hayro::hayro_syntax::object::FromObject<'a>>(&self, key: &[u8]) -> Option<T> {
+        self.chain.iter().find_map(|d| d.get(key))
     }
 
     fn flags(&self) -> u32 {

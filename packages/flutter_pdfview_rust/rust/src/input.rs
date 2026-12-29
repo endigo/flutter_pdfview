@@ -16,6 +16,8 @@ pub(crate) struct Input {
 
 pub(crate) enum Backing {
     Memory(Arc<Vec<u8>>),
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    Staged(PdfData, std::path::PathBuf),
     #[cfg(not(target_arch = "wasm32"))]
     Private(File),
     /// The caller's file, mapped while nothing can change it.
@@ -83,6 +85,8 @@ impl Backing {
 
     pub(crate) fn append(self, len: usize, tail: &[u8]) -> Result<PdfData, i32> {
         match self {
+            #[cfg(any(target_vendor = "apple", target_os = "android"))]
+            Self::Staged(bytes, _) => Self::Shared(bytes).append(len, tail),
             Self::Memory(bytes) => {
                 let mut owned = match Arc::try_unwrap(bytes) {
                     Ok(bytes) => bytes,

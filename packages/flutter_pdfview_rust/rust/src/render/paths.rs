@@ -57,7 +57,6 @@ fn decimal([x, y]: [i32; 2]) -> Point {
 
 impl Paths {
     // Most coordinates on technical drawings fit exactly in two shorts.
-    // Escape other coordinates, including Hayro’s tiny offsets on zero-length lines.
     fn point(&mut self, p: Point) -> Option<()> {
         let (x, y) = (p.x as i16, p.y as i16);
         if x != i16::MIN && f64::from(x) == p.x && f64::from(y) == p.y {

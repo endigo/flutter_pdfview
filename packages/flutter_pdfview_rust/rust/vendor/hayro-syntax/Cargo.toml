@@ -1,0 +1,77 @@
+[package]
+name = "hayro-syntax"
+version = "0.10.0"
+description = "A low-level crate for reading PDF files."
+edition = "2024"
+rust-version = "1.92"
+repository = "https://github.com/LaurenzV/hayro"
+license = "Apache-2.0 OR MIT"
+
+[features]
+default = ["std", "images", "brotli"]
+std = ["hayro-ccitt?/std", "hayro-jbig2?/std", "hayro-jpeg2000?/std", "dep:rustc-hash", "zune-jpeg?/std", "brotli-decompressor?/std"]
+images = ["dep:zune-jpeg", "dep:hayro-ccitt", "dep:hayro-jbig2", "dep:hayro-jpeg2000"]
+brotli = ["dep:brotli-decompressor"]
+unsafe = [
+    "std",
+    "dep:zlib-rs",
+    "dep:memchr",
+    "hayro-jbig2?/simd",
+    "hayro-jpeg2000?/simd",
+    "zune-jpeg?/x86",
+    "zune-jpeg?/neon",
+]
+
+[dependencies]
+rustc-hash = { version = "2", optional = true }
+smallvec = { version = "1" }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+zlib-rs = { version = "0.6.8", default-features = false, features = ["rust-allocator"], optional = true }
+memchr = { version = "2.8.0", default-features = false, features = ["alloc"], optional = true }
+
+brotli-decompressor = { version = "6.2", default-features = false, optional = true }
+zune-jpeg = { version = "0.5.19", default-features = false, optional = true }
+hayro-ccitt = { version = "0.6.0", default-features = false, optional = true }
+hayro-jbig2 = { version = "0.5.0", default-features = false, optional = true }
+hayro-jpeg2000 = { version = "0.6.0", default-features = false, optional = true }
+
+[dev-dependencies]
+sha2 = "0.11"
+md5 = "0.8"
+aes = "0.9"
+cbc = "0.2"
+
+[lints.clippy]
+collection_is_never_read = "warn"
+dbg_macro = "warn"
+debug_assert_with_mut_call = "warn"
+default_trait_access = "warn"
+doc_markdown = "warn"
+fn_to_numeric_cast_any = "warn"
+infinite_loop = "warn"
+large_stack_arrays = "warn"
+mismatching_type_param_order = "warn"
+negative_feature_names = "warn"
+redundant_feature_names = "warn"
+same_functions_in_if_condition = "warn"
+semicolon_if_nothing_returned = "warn"
+todo = "warn"
+too_many_arguments = "allow"
+unseparated_literal_suffix = "warn"
+use_self = "warn"
+wildcard_dependencies = "warn"
+
+[lints.rust]
+elided_lifetimes_in_paths = "warn"
+keyword_idents_2024 = "forbid"
+missing_docs = "warn"
+non_ascii_idents = "forbid"
+non_local_definitions = "forbid"
+trivial_numeric_casts = "warn"
+unnameable_types = "warn"
+unreachable_pub = "warn"
+unsafe_op_in_unsafe_fn = "forbid"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+unused_qualifications = "warn"

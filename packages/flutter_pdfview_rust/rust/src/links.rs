@@ -37,7 +37,7 @@ pub(super) enum Target {
     },
 }
 
-type NameTree<'a> = HashMap<Vec<u8>, MaybeRef<Object<'a>>>;
+type NameTree<'a> = HashMap<Vec<u8>, MaybeRef<'a>>;
 
 pub(super) struct Destinations<'a> {
     pdf: &'a Pdf,
@@ -115,7 +115,7 @@ impl<'a> Destinations<'a> {
     }
 
     /// Resolves `raw` without a trace of where it was found.
-    pub(super) fn object(&self, raw: MaybeRef<Object<'a>>) -> Option<Object<'a>> {
+    pub(super) fn object(&self, raw: MaybeRef<'a>) -> Option<Object<'a>> {
         match raw {
             MaybeRef::Ref(id) => self.pdf.xref().get(id.into()),
             MaybeRef::NotRef(o) => Some(o),
@@ -181,15 +181,15 @@ impl<'a> Destinations<'a> {
         let mut raw = array.raw_iter();
         let page = match raw.next()? {
             MaybeRef::Ref(id) => *self.pages.get(&id.into())?,
-            MaybeRef::NotRef(index) => usize::try_from(index.into_i32()?).ok()?,
+            MaybeRef::NotRef(index) => usize::try_from(index.cast::<i32>()?).ok()?,
         };
         let target_page = self.pdf.pages().get(page)?;
         let crop = target_page.intersected_crop_box();
         // Resolving the page dictionary here would discard same-page links
         // when Hayro detects the back-reference to its containing page.
         let mut items = raw.map_while(|item| self.object(item));
-        let mode = items.next()?.into_name()?;
-        let mut number = || items.next()?.into_number().map(|n| n.as_f64());
+        let mode = items.next()?.cast::<Name<'_>>()?;
+        let mut number = || items.next()?.cast::<f64>();
         let transform = target_page.initial_transform(true).to_kurbo();
         let point = match &*mode {
             b"XYZ" => match (number(), number()) {

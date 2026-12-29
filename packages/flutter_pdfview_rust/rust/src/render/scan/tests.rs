@@ -147,7 +147,7 @@ fn in_place_conversion_handles_partial_blocks() {
 
 fn page_with_slow_hidden_font() -> Pdf {
     let mut font = StandardFont::Helvetica
-        .get_font_data()
+        .font_data()
         .0
         .as_ref()
         .as_ref()
@@ -556,7 +556,7 @@ fn only_identical_single_photos_can_move_between_workers() {
         local
             .draw(&pdf, tile, &mut pixels, |scan| {
                 let scan = scan.unwrap();
-                store.restore(index % 2, index, &pdf, scan);
+                store.restore(index % 2, index, order, &pdf, scan);
                 assert_eq!(!scan.layers.is_empty(), reused);
             })
             .unwrap();
@@ -605,5 +605,117 @@ fn one_image_replays_only_an_unmodified_placement() {
                 .image_transform
                 .is_none()
         );
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+#[test]
+fn volatile_photo_matches_normal_decode_on_fit_reuse_and_replacement() {
+    let pdf = images("q 64 0 0 48 0 0 cm /I0 Do Q", vec![photo("")]);
+    let page = &pdf.pages()[0];
+    let mut scan = Scan::new(page).unwrap();
+    let store = Store::default();
+    for (order, scale) in [0.25, 1., 0.25, 0.375, 1.].into_iter().enumerate() {
+        store.restore(0, 0, order as u32, &pdf, &mut scan);
+        if order == 2 {
+            // The replacement must refill the donated allocation even if it survived.
+            scan.layers[0].source = Source::default();
+        }
+        scan.prepare_photo(page, 1).unwrap();
+        let tile = Tile {
+            index: 0,
+            scale,
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 12,
+        };
+        let mut actual = vec![0; 16 * 12 * 4];
+        scan.draw(
+            page,
+            tile.width,
+            tile.height,
+            tile.transform(page),
+            &mut actual,
+        )
+        .unwrap();
+        let normal = Local {
+            uses: 1,
+            ..Default::default()
+        }
+        .pixels(&pdf, tile);
+        assert_eq!(actual, normal);
+        assert!(scan.layers[0].rgb.is_some());
+        store.retain(0, 0, order as u32, &mut scan);
+        assert!(store.sizes()[0] >= 32 * 24 * 3);
+    }
+
+    let mut scan = Scan::new(page).unwrap();
+    scan.prepare_photo(page, 1).unwrap();
+    for x in [-4, 2] {
+        let tile = Tile {
+            index: 0,
+            scale: 0.25,
+            x,
+            y: 2,
+            width: 8,
+            height: 6,
+        };
+        let mut actual = vec![0; 8 * 6 * 4];
+        scan.draw(page, 8, 6, tile.transform(page), &mut actual)
+            .unwrap();
+        let normal = Local {
+            uses: 1,
+            ..Default::default()
+        }
+        .pixels(&pdf, tile);
+        assert_eq!(actual, normal, "tile at {x}");
+    }
+
+    let inverted = images(
+        "q 64 0 0 48 0 0 cm /I0 Do Q",
+        vec![photo("/Decode [1 0 1 0 1 0]")],
+    );
+    let page = &inverted.pages()[0];
+    assert!(Scan::new(page).unwrap().prepare_photo(page, 1).is_none());
+}
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn scanlines_match_the_full_jpeg_including_the_short_final_strip() {
+    let pdf = images("q 64 0 0 48 0 0 cm /I0 Do Q", vec![photo("")]);
+    let stream = super::images(&pdf.pages()[0]).next().unwrap();
+    use hayro::hayro_syntax::object::stream::ImageDecodeParams;
+    let expected = stream
+        .decoded_image(&ImageDecodeParams {
+            width: 32,
+            height: 24,
+            num_components: Some(3),
+            ..Default::default()
+        })
+        .unwrap()
+        .data;
+    let actual = stream
+        .with_rgb_rows(32, 24, |read| {
+            let mut pixels = Vec::new();
+            let mut block = [0; 32 * 3 * 16];
+            while pixels.len() < 32 * 24 * 3 {
+                let count = read(&mut block)?;
+                pixels.extend_from_slice(&block[..count * 32 * 3]);
+            }
+            Some(pixels)
+        })
+        .unwrap();
+    assert_eq!(actual.as_slice(), expected.as_ref());
+    assert!(stream.with_rgb_rows(32, 25, |_| Some(())).is_none());
+    let rgba = stream.decode_opaque_rgba(32, 24).unwrap();
+    assert_eq!(rgba.len(), 32 * 24 * 4);
+    for (pixel, &[r, g, b]) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<3>().0)
+    {
+        assert_eq!(*pixel, [r, g, b, 255]);
     }
 }

@@ -163,6 +163,11 @@ Future<File> _cargoBuild(
     '--',
     '-C',
     'llvm-args=--inline-threshold=50',
+    if (target == 'aarch64-linux-android') ...<String>[
+      // Outlining small instruction sequences costs more in calls and unwind records.
+      '-Cllvm-args=--enable-machine-outliner=always',
+      '-Cllvm-args=--outliner-benefit-threshold=192',
+    ],
   ];
   final ProcessResult result;
   try {
@@ -174,14 +179,17 @@ Future<File> _cargoBuild(
         if (code.targetOS == OS.macOS) ...<String, String>{
           'MACOSX_DEPLOYMENT_TARGET':
               '${code.macOS.deploymentVersion.major}.${code.macOS.deploymentVersion.minor}',
-          // Flutter rewrites the install name to a longer one.
-          'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names',
         },
         if (code.targetOS == OS.iOS) ...<String, String>{
           'IPHONEOS_DEPLOYMENT_TARGET':
               '${code.iOS.deploymentVersion.major}.${code.iOS.deploymentVersion.minor}',
-          'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names',
         },
+        // Flutter rewrites the install name to a longer one.
+        if (code.targetOS == OS.macOS || code.targetOS == OS.iOS)
+          'RUSTFLAGS': '-C link-arg=-Wl,-headerpad_max_install_names -Cforce-unwind-tables=no',
+        if (code.targetOS == OS.linux)
+          'RUSTFLAGS': '-Cforce-unwind-tables=no ${Platform.environment['RUSTFLAGS'] ?? ''}'
+              .trimRight(),
         if (code.targetOS == OS.android) ...androidCargoEnvironment(code, target),
       },
     );
@@ -214,10 +222,13 @@ Map<String, String> androidCargoEnvironment(CodeConfig code, String target) {
   final String clangTarget = target.replaceFirst('armv7-', 'armv7a-');
   return <String, String>{
     'CARGO_TARGET_${target.toUpperCase().replaceAll('-', '_')}_LINKER': clang.toFilePath(),
-    'RUSTFLAGS':
-        '-C link-arg=--target=$clangTarget${code.android.targetNdkApi} '
-        // Android 15 devices may have memory pages of 16 KB.
-        '-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android',
+    'RUSTFLAGS': <String>[
+      '-C link-arg=--target=$clangTarget${code.android.targetNdkApi}',
+      // Android 15 devices may have memory pages of 16 KB.
+      '-C link-arg=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android,--icf=all',
+      // Keep the tables needed for panic unwinding, without forcing them on every function.
+      if (target == 'aarch64-linux-android') '-Cforce-unwind-tables=no',
+    ].join(' '),
   };
 }
 
