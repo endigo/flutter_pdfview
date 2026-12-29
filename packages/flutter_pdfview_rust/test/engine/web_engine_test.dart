@@ -549,6 +549,30 @@ self.onmessage = ({data}) => {
       expect(pixels![2], inInclusiveRange(155, 175));
     });
 
+    test('a worker that stops while it holds a document leaves the engine usable', () async {
+      final trap = Uint8List.fromList(_trappingWasm);
+      const openResult = 350;
+      expect(trap.sublist(openResult, openResult + 2), [0x41, 1], reason: 'i32.const 1');
+      trap.setAll(openResult, [0x00, 0x01]);
+      final blob = web.Blob(<JSAny>[trap.toJS].toJS, web.BlobPropertyBag(type: 'application/wasm'));
+      final trapUrl = web.URL.createObjectURL(blob);
+      addTearDown(() => web.URL.revokeObjectURL(trapUrl));
+      var attempts = 0;
+      final trapEngine = WebPdfEngine(wasmUrlProvider: () => ++attempts == 1 ? trapUrl : null);
+      addTearDown(trapEngine.dispose);
+
+      final snapshot = trapEngine.snapshotBytes(Uint8List.fromList(_demoProtectedPdf).toJS.toDart);
+      final failed = throwsA(_isEngineError(PdfEngineError.internal));
+      await Future.wait([
+        expectLater(snapshot.open(password: 'wrong'), failed),
+        expectLater(snapshot.open(password: 'hunter2'), failed),
+      ]);
+      await snapshot.close();
+      final other = await trapEngine.open(_demoTextPdf);
+      addTearDown(other.close);
+      expect(other.pageSizes, isNotEmpty);
+    });
+
     test('decodes an outline', () {
       expect(
         decodeOutlineJson(

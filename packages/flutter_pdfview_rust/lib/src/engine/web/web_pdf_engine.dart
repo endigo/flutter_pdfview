@@ -108,14 +108,17 @@ final class WebPdfEngine implements PdfBufferEngine {
       generation: generation,
       docHandle: null,
       priority: WorkPriority.urgent,
-      buildMessage: (id) => _WorkerRequest.open(
-        id: id,
-        type: 'open',
-        data: buffer,
-        returnInput: lend,
-        password: password,
-        fonts: offeredFonts,
-      ),
+      buildMessage: (id) {
+        if (lend) snapshot.bytes = null;
+        return _WorkerRequest.open(
+          id: id,
+          type: 'open',
+          data: buffer,
+          returnInput: lend,
+          password: password,
+          fonts: offeredFonts,
+        );
+      },
       transfer: <JSAny>[buffer],
     );
 
@@ -456,13 +459,20 @@ final class WebPdfEngine implements PdfBufferEngine {
       final id = _nextRequestId++;
       next.requestId = id;
       _inFlight = next;
-      final message = next.buildMessage(id);
-      if (next.transfer != null && next.transfer!.isNotEmpty) {
-        worker.postMessage(message, next.transfer!.toJS);
-      } else {
-        worker.postMessage(message);
+      try {
+        final message = next.buildMessage(id);
+        if (next.transfer != null && next.transfer!.isNotEmpty) {
+          worker.postMessage(message, next.transfer!.toJS);
+        } else {
+          worker.postMessage(message);
+        }
+        return;
+      } on Object catch (e) {
+        _inFlight = null;
+        next.completer.completeError(
+          PdfEngineException(PdfEngineError.internal, 'Could not reach the PDF worker: $e'),
+        );
       }
-      return;
     }
   }
 
@@ -584,13 +594,24 @@ final class _WebSnapshot implements PdfFileSnapshot {
   _WebSnapshot(this.engine, this.bytes);
 
   final WebPdfEngine engine;
-  Uint8List bytes;
+
+  /// Null while the worker has them, and for good if it stops before it returns them.
+  Uint8List? bytes;
   Future<void> _idle = Future.value();
 
   @override
   Future<PdfEngineDocument> open({String? password}) {
     // Only one password attempt may own the transferred bytes at a time.
-    final result = _idle.then((_) => engine._open(bytes, password, this));
+    final result = _idle.then((_) {
+      final held = bytes;
+      if (held == null) {
+        throw const PdfEngineException(
+          PdfEngineError.internal,
+          'The PDF worker stopped with this document; load it again.',
+        );
+      }
+      return engine._open(held, password, this);
+    });
     _idle = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
@@ -598,7 +619,7 @@ final class _WebSnapshot implements PdfFileSnapshot {
   @override
   Future<void> close() async {
     await _idle;
-    releaseBuffer(bytes);
+    if (bytes case final held?) releaseBuffer(held);
   }
 }
 

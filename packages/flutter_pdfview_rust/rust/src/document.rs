@@ -98,32 +98,42 @@ impl Document {
                 // Let the first frame and queued page draws finish before
                 // writing. A short-lived preview should need no copy at all.
                 std::thread::sleep(std::time::Duration::from_millis(100));
+                let try_after_next_draw = |dir| {
+                    if let Some(doc) = owner.upgrade() {
+                        doc.stage(Some(dir));
+                    }
+                };
                 let Some(current) = current.upgrade() else {
-                    return;
+                    return try_after_next_draw(dir);
                 };
                 let Ok(input) = crate::snapshot::store(current.pdf.data().as_ref(), &dir) else {
                     return;
                 };
-                if let Some(doc) = owner.upgrade() {
-                    doc.replace_backing(&current, input.data);
+                if let Some(doc) = owner.upgrade()
+                    && !doc.replace_backing(&current, input.data)
+                {
+                    try_after_next_draw(dir);
                 }
             });
     }
 
     #[cfg(any(target_vendor = "apple", target_os = "android"))]
-    fn replace_backing(&self, current: &Arc<Parsed>, data: PdfData) {
+    /// Returns false if `current` was replaced in the meantime.
+    fn replace_backing(&self, current: &Arc<Parsed>, data: PdfData) -> bool {
         let Ok(pdf) = Pdf::new_with_password(data, &self.password) else {
-            return;
+            return true;
         };
         if pdf.pages().len() != current.pdf.pages().len() || limits::document(&pdf).is_err() {
-            return;
+            return true;
         }
         let mut next = Parsed::new(pdf);
         next.cache.reuse_scans(&current.cache);
         let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
-        if Arc::ptr_eq(&active, current) {
+        let is_current = Arc::ptr_eq(&active, current);
+        if is_current {
             *active = Arc::new(next);
         }
+        is_current
     }
 
     /// The scripts that it has text in, that the app offers a font for and that have none.
@@ -325,6 +335,31 @@ mod tests {
         drop(current);
         drop(doc);
         assert!(tree.upgrade().is_none());
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn a_document_with_new_fonts_still_moves_to_its_snapshot() {
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let prepared = Prepared {
+            original: bytes.len(),
+            pdf: Pdf::new(bytes.to_vec()).unwrap(),
+            missing: 0,
+        };
+        let doc = Arc::new(Document::new(prepared, ""));
+        let dir = tempfile::tempdir().unwrap();
+        doc.stage(Some(dir.path().into()));
+        let opened = doc.for_page(0).unwrap();
+        doc.after_draw(&opened);
+        drop(opened);
+        doc.refresh_fonts().unwrap();
+        let refreshed = doc.for_page(0).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while Arc::ptr_eq(&refreshed, &doc.for_page(0).unwrap()) {
+            assert!(std::time::Instant::now() < end);
+            doc.after_draw(&refreshed);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     #[cfg(any(target_vendor = "apple", target_os = "android"))]

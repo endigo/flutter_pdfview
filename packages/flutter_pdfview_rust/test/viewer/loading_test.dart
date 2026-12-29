@@ -98,6 +98,24 @@ void main() {
     expect(viewer.events.where((String event) => event.contains('rror')), isEmpty);
   });
 
+  testWidgets('reloading in onRender reports the load of the new document only', (
+    WidgetTester tester,
+  ) async {
+    final FakeEngine engine = FakeEngine()
+      ..openGate = Completer<void>()
+      ..brokenPages.add(0)
+      ..brokenPageError = PdfEngineError.unreadable;
+    final ViewerTester viewer = ViewerTester(tester, engine: engine);
+    viewer.onRender = () {
+      if (engine.brokenPages.remove(0)) unawaited(viewer.controller!.reload());
+    };
+    await viewer.pump();
+    engine.openGate!.complete();
+    await tester.pumpAndSettle();
+    expect(engine.documents, hasLength(2));
+    expect(viewer.events.where((String event) => event.startsWith('load')), <String>['load 5']);
+  });
+
   testWidgets('draws again when a font arrives', (WidgetTester tester) async {
     addTearDown(PdfFonts.reset);
     final Completer<Uint8List> font = Completer<Uint8List>();

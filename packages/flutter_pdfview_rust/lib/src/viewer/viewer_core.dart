@@ -447,6 +447,7 @@ class ViewerCore {
       _renderPending = false;
       _drawn = (viewport.offset, viewport.zoom);
       _callbacks?.onRender?.call(text.pageCount);
+      if (viewport.layout == null) return;
       if (!_loadReported) {
         _loadReported = true;
         _callbacks?.onLoadComplete?.call(text.pageCount);

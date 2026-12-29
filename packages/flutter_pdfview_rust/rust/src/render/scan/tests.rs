@@ -650,6 +650,28 @@ fn volatile_photo_matches_normal_decode_on_fit_reuse_and_replacement() {
         assert!(store.sizes()[0] >= 32 * 24 * 3);
     }
 
+    let mut scan = Scan::new(page).unwrap();
+    scan.prepare_photo(page, 1).unwrap();
+    for x in [-4, 2] {
+        let tile = Tile {
+            index: 0,
+            scale: 0.25,
+            x,
+            y: 2,
+            width: 8,
+            height: 6,
+        };
+        let mut actual = vec![0; 8 * 6 * 4];
+        scan.draw(page, 8, 6, tile.transform(page), &mut actual)
+            .unwrap();
+        let normal = Local {
+            uses: 1,
+            ..Default::default()
+        }
+        .pixels(&pdf, tile);
+        assert_eq!(actual, normal, "tile at {x}");
+    }
+
     let inverted = images(
         "q 64 0 0 48 0 0 cm /I0 Do Q",
         vec![photo("/Decode [1 0 1 0 1 0]")],

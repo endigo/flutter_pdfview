@@ -32,8 +32,9 @@ impl Layer {
         {
             return None;
         }
+        let source = (self.source.width, self.source.height);
         if let Some(data) = self.rgb()
-            && self.scaled.is_none()
+            && source == (placement.width.into(), placement.height.into())
         {
             return self.copy_samples::<3>(data, ctx, placement, clipped, out);
         }

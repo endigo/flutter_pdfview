@@ -360,11 +360,14 @@ mod worker {
         }
 
         pub(crate) fn trim(&self) {
-            for slot in &self.workers {
-                if let Some(worker) = slot.get() {
+            for (slot, worker) in self.workers.iter().enumerate() {
+                if let Some(worker) = worker.get() {
                     // The caller is a background isolate. Queue the trim
                     // after any two outstanding draws, even on a full queue.
                     let _ = worker.sender.send(Request::Trim);
+                } else {
+                    // Scans from before a change of backing have no worker yet.
+                    self.scans.clear(slot);
                 }
             }
         }
@@ -415,6 +418,48 @@ mod worker {
                 .map_err(|_| ERR_INTERNAL)?;
             rx.recv().map_err(|_| ERR_INTERNAL)?
         }
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn trimming_reaches_scans_from_before_a_change_of_backing() {
+        let samples = vec![b'7'; 32 * 24 * 3];
+        let pdf = Arc::new(tests::document(&[
+            ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+            ("/Type /Pages /Kids [3 0 R] /Count 1".into(), vec![]),
+            (
+                "/Type /Page /Parent 2 0 R /MediaBox [0 0 32 24] /Contents 4 0 R
+                 /Resources << /XObject << /I 5 0 R >> >>"
+                    .into(),
+                vec![],
+            ),
+            (String::new(), b"q 32 0 0 24 0 0 cm /I Do Q".to_vec()),
+            (
+                "/Type /XObject /Subtype /Image /Width 32 /Height 24
+                 /ColorSpace /DeviceRGB /BitsPerComponent 8"
+                    .into(),
+                samples,
+            ),
+        ]));
+        let previous = Cache::default();
+        for order in 0..2 {
+            let tile = Tile {
+                index: 0,
+                scale: 1.,
+                x: 0,
+                y: 0,
+                width: 32,
+                height: 24,
+            };
+            previous
+                .render(&pdf, tile, order, &mut [0; 32 * 24 * 4])
+                .unwrap();
+        }
+        let mut cache = Cache::default();
+        cache.reuse_scans(&previous);
+        assert!(cache.retained()[0] > 0);
+        cache.trim();
+        assert_eq!(cache.retained(), [0, 0]);
     }
 
     #[test]
