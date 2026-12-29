@@ -32,7 +32,7 @@ npm pack
 
 The prepack step builds CommonJS and declarations in `lib/` and prepares the iOS XCFramework. Metro and Codegen use `src/`. The tarball is about 10 MB and includes the device arm64 and simulator arm64/x86_64 binaries. SwiftPM checks the prepared slices' SHA-256 digests when it evaluates the manifest. Xcode embeds the framework and the reader's privacy resource.
 
-iOS preparation and Gradle check downloads from [engine 0.5.0](https://github.com/endigo/flutter_pdfview/releases/tag/flutter_pdfview_rust-engine-v0.5.0) against `engine/prebuilt.json` (ABI 5). Set `PDFVIEW_CACHE_DIR` to change the cache root from `~/.cache/react-native-pdfview`. Once the targets are cached, use `PDFVIEW_OFFLINE=1` or Gradle `--offline`. Other dependencies need their own caches.
+iOS preparation and Gradle check downloads from [engine 0.6.0](https://github.com/endigo/flutter_pdfview/releases/tag/flutter_pdfview_rust-engine-v0.6.0) against `engine/prebuilt.json` (ABI 5). Set `PDFVIEW_CACHE_DIR` to change the cache root from `~/.cache/react-native-pdfview`. Once the targets are cached, use `PDFVIEW_OFFLINE=1` or Gradle `--offline`. Other dependencies need their own caches.
 
 For **source builds**, install Rust and the matching targets. The default crate is `../flutter_pdfview_rust/rust`. Set `PDFVIEW_RUST_DIR` to its absolute path when preparing an installed package or using another checkout.
 

@@ -14,7 +14,7 @@ instead. Add its package next to `flutter_pdfview`:
 
 ```yaml title="pubspec.yaml"
 dependencies:
-  flutter_pdfview: ^2.10.0
+  flutter_pdfview: ^2.11.0
   flutter_pdfview_ios_rust: ^0.1.0
 ```
 

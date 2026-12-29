@@ -1,9 +1,13 @@
-## Unreleased
+## 0.1.3
 
-- The Rust viewer starts drawing as soon as a document opens and the view has a size. The first
-  page no longer waits for the next frame to start rendering.
-- The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
-  layers on annotations.
+For `flutter_pdfview` 2.11.0.
+
+- Uses much less memory for scans, large drawings and large files
+- The engine library is about 14% smaller on iPhones
+- The first page starts to draw as soon as the document is open and the view has a size, without waiting
+  for the next frame
+- Zero-length lines and dashed outlines are drawn correctly, and hidden layers also hide annotations
+- Opens PDFs with Brotli-compressed streams
 
 ## 0.1.2
 
