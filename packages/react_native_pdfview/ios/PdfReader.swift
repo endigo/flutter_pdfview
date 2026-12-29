@@ -67,6 +67,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
     private var pages = [Int: PageLayer]()
     private var shown = [Tile]()
     private var shownZoom: CGFloat = 0
+    private var marksZoom: CGFloat = 0
     private let renderer = PageRenderer()
     private var input: PdfSource?
     private var opening: Task<Void, Never>?
@@ -583,8 +584,10 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
         let zoom = scroll.zoomScale
         let settled = !pinching && animation == nil
         let present = Set(visible).union(renderer.layers.map(\.page))
+        let stretched = marksZoom != zoom
+        marksZoom = zoom
         if shown == renderer.layers, shownZoom == zoom || !settled, present == Set(pages.keys) {
-            if shownZoom != zoom, let page = marks.selectedPage { showMarks(on: page) }
+            if stretched, let page = marks.selectedPage { showMarks(on: page) }
             return
         }
         let resized = shownZoom != zoom
@@ -615,7 +618,7 @@ public final class PdfReader: UIView, UIScrollViewDelegate {
                 frame = page.layer.frame
             }
             page.place(frame, scale: frame.width / document.pages[index].width)
-            if isNew || resized { showMarks(on: index) }
+            if isNew || resized || stretched { showMarks(on: index) }
         }
     }
 
