@@ -325,7 +325,15 @@ internal class PdfView(private val react: ThemedReactContext) : View(react) {
         if (isVisible) refresh() else suspendRendering()
     }
 
+    private fun finishZoom() {
+        val view = viewport ?: return
+        motion?.finish(view)
+        val limit = clamp(view.zoom)
+        if (view.zoom != limit) ZoomMotion(view.zoom, limit, width / 2.0, height / 2.0).finish(view)
+    }
+
     private fun suspendRendering() {
+        finishZoom()
         stopMotion()
         touching = false
         pinching = false

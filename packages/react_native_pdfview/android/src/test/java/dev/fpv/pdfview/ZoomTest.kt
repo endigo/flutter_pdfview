@@ -228,6 +228,14 @@ class ZoomTest {
         }
     }
 
+    @Test fun interruptedSpringCanFinishAtItsLimit() {
+        val spring = ZoomMotion(8.0, 6.0, 333.0, 410.0, spring = true)
+        assertFalse(spring.step(view, 100.0))
+        assertTrue(view.zoom > 6)
+        assertTrue(spring.finish(view))
+        assertEquals(6.0, view.zoom, 0.0)
+    }
+
     @Test fun pagingKeepsTheZoomedPageAcrossDifferentFocalPoints() {
         for (horizontal in listOf(false, true)) {
             for (end in listOf(380.0, 200.0)) {
