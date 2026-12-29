@@ -1,4 +1,4 @@
-# Working on react-native-pdfview
+# Working on @endigo/react-native-pdfview
 
 The Fabric view and the TurboModule are in `src/`, `ios/` and `android/`. They use the Rust engine in
 `../flutter_pdfview_rust/rust`, which Flutter uses too.
@@ -35,7 +35,7 @@ Raise `version` in `package.json`, add it to `CHANGELOG.md`, merge, and push the
 
 npm accepts the workflow only as a trusted publisher of a package that exists, so the first version is published by hand from the merged `main`:
 
-1. `npm login` and `unset PDFVIEW_BUILD_FROM_SOURCE`, then `npm ci --prefix example --ignore-scripts`, `npm pack` and `npm publish react-native-pdfview-<version>.tgz --access public`.
+1. `npm login` and `unset PDFVIEW_BUILD_FROM_SOURCE`, then `npm ci --prefix example --ignore-scripts`, `npm pack` and `npm publish endigo-react-native-pdfview-<version>.tgz`.
 2. In the package's settings on npmjs.com, add a trusted publisher: GitHub Actions, `endigo`, `flutter_pdfview`, `publish-npm.yml`, and allow `npm publish`.
 3. Push the tag, which creates the GitHub release.
 
@@ -45,8 +45,8 @@ The example uses React Native 0.89.1, Java 17, Android SDK 37, NDK 28.2.13676358
 
 ```sh
 (cd example && npm ci --ignore-scripts && npm run typecheck && npm run lint && npm test)
-(cd example/android && ./gradlew --max-workers=4 :react-native-pdfview:testDebugUnitTest \
-  :react-native-pdfview:lintRelease :app:lintRelease :app:assembleRelease :app:assembleReleaseAndroidTest)
+(cd example/android && ./gradlew --max-workers=4 :endigo_react-native-pdfview:testDebugUnitTest \
+  :endigo_react-native-pdfview:lintRelease :app:lintRelease :app:assembleRelease :app:assembleReleaseAndroidTest)
 bash tests/apk.sh
 bash tests/abi.sh
 bash tests/swift.sh

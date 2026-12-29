@@ -1,7 +1,7 @@
 // From example/android: PDFVIEW_BUILD_FROM_SOURCE=1 ./gradlew -I ../../tests/engine-inputs.gradle help
 gradle.projectsEvaluated {
     if (gradle.parent != null) return
-    def reader = rootProject.project(":react-native-pdfview")
+    def reader = rootProject.project(":endigo_react-native-pdfview")
     def inputs = reader.tasks.named("buildEngine").get().inputs.files.files
     def engine = System.getenv("PDFVIEW_RUST_DIR") ?: "../../flutter_pdfview_rust/rust"
     def vendor = reader.projectDir.canonicalFile.toPath().resolve(engine).resolve("vendor").toFile()

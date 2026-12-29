@@ -1,6 +1,6 @@
 name: Publish to npm
 
-# Publishes packages/react_native_pdfview as react-native-pdfview for a tag like
+# Publishes packages/react_native_pdfview as @endigo/react-native-pdfview for a tag like
 # react_native_pdfview-v0.1.0, then creates its GitHub release. npm must have this workflow
 # as a trusted publisher of the package, so no token is stored here. A version that is
 # already on npm only gets its GitHub release.
@@ -72,13 +72,13 @@ jobs:
           VERSION: ${{ needs.pack.outputs.version }}
         run: |
           published="${VERSION%%+*}" # npm drops build metadata
-          if npm view "react-native-pdfview@$published" version 2> /dev/null | grep -qxF "$published"; then
+          if npm view "@endigo/react-native-pdfview@$published" version 2> /dev/null | grep -qxF "$published"; then
             echo "$published is already on npm"
             exit 0
           fi
           tag=latest
           if [[ "${VERSION%%+*}" == *-* ]]; then tag=next; fi
-          npm publish ./*.tgz --access public --tag "$tag"
+          npm publish ./*.tgz --tag "$tag"
 
   github-release:
     needs: [pack, publish]
@@ -99,5 +99,5 @@ jobs:
           python3 scripts/release_notes.py react_native_pdfview "$VERSION" > notes.md
           prerelease=false
           if [[ "${VERSION%%+*}" == *-* ]]; then prerelease=true; fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "react-native-pdfview $VERSION" \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "@endigo/react-native-pdfview $VERSION" \
             --notes-file notes.md --latest=false --prerelease="$prerelease"

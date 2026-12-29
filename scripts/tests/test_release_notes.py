@@ -42,7 +42,7 @@ class ReleaseNotesTest(unittest.TestCase):
 
     def test_shows_how_to_install_an_npm_package(self):
         self.assertIn(
-            "\nnpm install react-native-pdfview@^2.0.0\n",
+            "\nnpm install @endigo/react-native-pdfview@^2.0.0\n",
             notes("react_native_pdfview", "2.0.0", CHANGELOG),
         )
 

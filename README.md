@@ -18,7 +18,7 @@ describes the repository layout.
 | [`packages/flutter_pdfview_android_rust`](packages/flutter_pdfview_android_rust) | [`flutter_pdfview_android_rust`][pub-android-rust] | Opt-in: that engine on Android 7.0 and later. |
 | [`packages/flutter_pdfview_ios_rust`](packages/flutter_pdfview_ios_rust) | [`flutter_pdfview_ios_rust`][pub-ios-rust] | Opt-in: that engine on iOS 13 and later. |
 | [`packages/flutter_pdfview_platform_interface`](packages/flutter_pdfview_platform_interface) | [`flutter_pdfview_platform_interface`][pub-pi] | The interface every platform implementation implements, plus the shared value types and the default method-channel implementation. |
-| [`packages/react_native_pdfview`](packages/react_native_pdfview) | `react-native-pdfview` on npm | The Rust engine in a viewer for React Native, for iOS and Android. Not part of the Dart workspace. |
+| [`packages/react_native_pdfview`](packages/react_native_pdfview) | `@endigo/react-native-pdfview` on npm | The Rust engine in a viewer for React Native, for iOS and Android. Not part of the Dart workspace. |
 
 The repository is a [Dart pub workspace][workspace] driven by [Melos][melos].
 The plugin is [federated][federated]: adding a platform

@@ -12,7 +12,7 @@ cp "$package" package.tgz
 npm install ./package.tgz
 cat > App.tsx <<'EOF'
 import React from 'react';
-import {PdfView} from 'react-native-pdfview';
+import {PdfView} from '@endigo/react-native-pdfview';
 
 export default function App() {
   return <PdfView style={{flex: 1}} source={{asset: 'guide.pdf'}} onError={e => console.warn(e.message)} />;
@@ -27,7 +27,7 @@ case "$platform" in
     "${JAVA_HOME:+$JAVA_HOME/bin/}jar" tf app/build/outputs/apk/release/app-release.apk > files.txt
     grep -q lib/arm64-v8a/libflutter_pdfview_engine.so files.txt
     grep -q lib/arm64-v8a/libpdfview_jni.so files.txt
-    test ! -e ../node_modules/react-native-pdfview/android/build/engine
+    test ! -e ../node_modules/@endigo/react-native-pdfview/android/build/engine
     ;;
   ios)
     npx react-native spm update

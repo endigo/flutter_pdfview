@@ -1,4 +1,4 @@
-# react-native-pdfview
+# @endigo/react-native-pdfview
 
 A fast PDF viewer for React Native on **iOS and Android**. Open a file, a URL or bytes, then read,
 search, select and copy text, follow links and jump through the table of contents.
@@ -38,7 +38,7 @@ platforms. It is the engine of [flutter_pdfview](https://pub.dev/packages/flutte
 ## Install
 
 ```sh
-npm install react-native-pdfview
+npm install @endigo/react-native-pdfview
 ```
 
 **Android** needs no setup.
@@ -56,7 +56,7 @@ The engine adds about 5 MB to an app for each processor architecture.
 ## Use
 
 ```tsx
-import {PdfView} from 'react-native-pdfview';
+import {PdfView} from '@endigo/react-native-pdfview';
 
 export function Reader() {
   return (
@@ -75,7 +75,7 @@ The view needs a size, such as `flex: 1`. Use a ref to control it:
 ```tsx
 import {useRef} from 'react';
 import {Button} from 'react-native';
-import {PdfView, type PdfViewRef} from 'react-native-pdfview';
+import {PdfView, type PdfViewRef} from '@endigo/react-native-pdfview';
 
 export function PagedReader({path}: {path: string}) {
   const pdf = useRef<PdfViewRef>(null);
@@ -141,7 +141,7 @@ const preview = await reader.renderPage(0, {width: 240});
 
 Use a named `PdfView` import. The following mapping covers the [published reader API](https://github.com/wonday/react-native-pdf/blob/master/README.md#configuration).
 
-| Existing usage | react-native-pdfview |
+| Existing usage | @endigo/react-native-pdfview |
 | --- | --- |
 | `source={{uri, headers, cache}}` | Same keys. Cache revalidates on each open. Only GET is supported. |
 | `bundle-assets://...` or PDF asset ID | Add a native asset and pass `{asset: 'name.pdf'}`. |
