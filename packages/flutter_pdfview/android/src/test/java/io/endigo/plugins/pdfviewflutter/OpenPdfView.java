@@ -10,6 +10,7 @@ import android.graphics.RectF;
 import android.hardware.display.DisplayManager;
 import android.view.ContextThemeWrapper;
 import android.view.Display;
+import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.pdf.PdfDocument;
@@ -29,6 +30,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.MethodCall;
@@ -47,14 +50,28 @@ final class OpenPdfView {
     final ViewGroup container;
     final PdfView pdfView;
     final List<MethodCall> events = new ArrayList<>();
+    private final int measureMillis;
+    private final AtomicInteger asked = new AtomicInteger();
+    private final AtomicInteger answered = new AtomicInteger();
 
     OpenPdfView(Map<String, Object> params, int height) throws Exception {
-        this(params, height, Collections.nCopies(5, PAGE), 5);
+        this(params, height, 0);
+    }
+
+    /** {@code PdfView} waits {@code measureMillis} for the size of each page. */
+    OpenPdfView(Map<String, Object> params, int height, int measureMillis) throws Exception {
+        this(params, height, Collections.nCopies(5, PAGE), 5, measureMillis);
     }
 
     /** The {@code PdfView} never learns the size of the pages after {@code measuredPages}. */
     OpenPdfView(Map<String, Object> params, int height, List<int[]> pageSizes, int measuredPages)
             throws Exception {
+        this(params, height, pageSizes, measuredPages, 0);
+    }
+
+    private OpenPdfView(Map<String, Object> params, int height, List<int[]> pageSizes,
+            int measuredPages, int measureMillis) throws Exception {
+        this.measureMillis = measureMillis;
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         // Robolectric's activity has no display of its own.
         Context context = new ContextThemeWrapper(activity, android.R.style.Theme_Light_NoTitleBar) {
@@ -71,9 +88,21 @@ final class OpenPdfView {
         for (int page = 0; page < pageSizes.size(); page++) infos.add(info(page, pageSizes));
         call("onDocumentOpened", new Class<?>[] {PdfDocument.class, List.class},
                 document(pageSizes, measuredPages), infos);
-        settle();
+        ShadowLooper.idleMainLooper();
+        // Robolectric keeps the window hidden, and PdfView learns page sizes only in a visible one.
+        container.dispatchWindowVisibilityChanged(View.VISIBLE);
         call("onFirstContentLoad", new Class<?>[0]);
+        awaitPageSizes();
         pdfView = (PdfView) container.getChildAt(0);
+    }
+
+    private void awaitPageSizes() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        int before;
+        do {
+            before = asked.get();
+            settle();
+        } while ((before != asked.get() || before != answered.get()) && System.nanoTime() < deadline);
     }
 
     static void settle() throws InterruptedException {
@@ -121,7 +150,7 @@ final class OpenPdfView {
         return new PdfDocument.PageInfo(page, size[1], size[0], Collections.emptyList());
     }
 
-    private static PdfDocument document(List<int[]> pageSizes, int measuredPages) {
+    private PdfDocument document(List<int[]> pageSizes, int measuredPages) {
         return (PdfDocument) Proxy.newProxyInstance(
                 OpenPdfView.class.getClassLoader(),
                 new Class<?>[] {PdfDocument.class},
@@ -132,6 +161,9 @@ final class OpenPdfView {
                         case "getPageCount":
                             return pageSizes.size();
                         case "getPageInfo":
+                            asked.incrementAndGet();
+                            Thread.sleep(measureMillis);
+                            answered.incrementAndGet();
                             int page = (Integer) args[0];
                             return page < measuredPages
                                     ? info(page, pageSizes)

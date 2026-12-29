@@ -298,6 +298,35 @@ void main() {
     }
   }, skip: !Platform.isIOS);
 
+  testWidgets('a long document opens far from its start', (WidgetTester tester) async {
+    const int page = 1200;
+    const Size size = Size(360, 500);
+    PDFViewController? controller;
+    bool rendered = false;
+    await tester.pumpWidget(
+      host(
+        size,
+        PDFView(
+          pdfData: _coloredPages(List<Size>.filled(1500, const Size(400, 600))),
+          defaultPage: page,
+          onViewCreated: (PDFViewController c) => controller = c,
+          onRender: (_) => rendered = true,
+        ),
+      ),
+    );
+    await until(tester, () async => rendered && controller != null);
+    if (!await controller!.isPagePositionSupported()) {
+      return markTestSkipped('This engine cannot tell where a page is.');
+    }
+    const PdfPagePosition middle = PdfPagePosition(pageIndex: page, position: Offset(200, 300));
+    Offset? place;
+    await until(tester, () async {
+      place = await controller!.pageToView(middle);
+      return place != null && (Offset.zero & size).contains(place!);
+    }, reason: () => 'the middle of page $page is at $place');
+    expect(await controller!.getCurrentPage(), page);
+  });
+
   testWidgets('page mode and direction change in place and keep the page', (
     WidgetTester tester,
   ) async {
