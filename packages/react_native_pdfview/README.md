@@ -23,7 +23,7 @@ Use a native build. Expo Go does not include this renderer.
 
 ### Building the tarball and engine
 
-Run these commands in this directory on a Mac with Xcode, Node 22.11+ and curl.
+Run these commands in this directory on a Mac with Xcode, Node 22.13+ or 24.3+ and curl.
 
 ```sh
 npm ci --prefix example --ignore-scripts
