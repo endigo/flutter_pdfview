@@ -1,9 +1,12 @@
-// Run with node tests/wasm.mjs after building wasm32-unknown-unknown in release.
+// Run with node tests/wasm.mjs after ../tool/build_wasm.sh.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 
-const wasm = readFileSync('target/wasm32-unknown-unknown/release/flutter_pdfview_engine.wasm');
+const built = readFileSync('target/wasm32-unknown-unknown/release/flutter_pdfview_engine.wasm');
+const wasm = readFileSync('../lib/src/engine/web/assets/flutter_pdfview_engine.wasm');
 const module = new WebAssembly.Module(wasm);
+assert.ok(wasm.length <= built.length);
+assert.deepEqual(WebAssembly.Module.exports(module), WebAssembly.Module.exports(new WebAssembly.Module(built)));
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const api = new WebAssembly.Instance(module).exports;
 assert.equal(api.fpv_abi_version(), 5);

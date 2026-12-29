@@ -333,6 +333,14 @@ impl Snapshot {
             LoadPdfError::Decryption(DecryptionError::InvalidEncryption)
             | LoadPdfError::Invalid => ERR_INVALID,
         })?;
+        #[cfg(any(target_vendor = "apple", target_os = "android"))]
+        let staged = match &*self {
+            Self::Original(input::Input {
+                backing: input::Backing::Staged(_, dir),
+                ..
+            }) => Some(dir.clone()),
+            _ => None,
+        };
         // Overlapping attempts must authenticate separately, but only one may
         // append appearances to the private backing file.
         let prepared = match std::mem::replace(self, Self::Failed) {
@@ -359,6 +367,8 @@ impl Snapshot {
             missing: prepared.missing,
         };
         let doc = Arc::new(Document::new(prepared, password));
+        #[cfg(any(target_vendor = "apple", target_os = "android"))]
+        doc.stage(staged);
         let mut registry = registry();
         let handle = registry.allocate()?;
         registry.docs.insert(handle, doc);
@@ -468,7 +478,8 @@ pub unsafe extern "C" fn fpv_render(
             return Err(ERR_ARGUMENT);
         }
         let index = page as usize;
-        let doc = document(doc)?.for_page(index)?;
+        let owner = document(doc)?;
+        let doc = owner.for_page(index)?;
         let page = doc.checked_page(index)?;
         let (w, h) = page.render_dimensions();
         if w.max(h) * scale > 16_777_216.0 {
@@ -496,6 +507,8 @@ pub unsafe extern "C" fn fpv_render(
             std::slice::from_raw_parts_mut(out, out_len)
         };
         doc.cache.render(&doc.pdf, tile, order, pixels)?;
+        #[cfg(any(target_vendor = "apple", target_os = "android"))]
+        owner.after_draw(&doc);
         if flags == 1 {
             render::dark(pixels);
         }

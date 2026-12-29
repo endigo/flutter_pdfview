@@ -157,13 +157,28 @@ class FakeDocument implements PdfFontDocument {
   Future<void> close() async => closed = true;
 }
 
-class FakeRenderTask implements PdfRenderTask {
+class FakeRenderTask implements PdfUploadTask {
   FakeRenderTask(this.document, this.request);
 
   final FakeDocument document;
   final PdfRenderRequest request;
   bool cancelled = false;
   bool promoted = false;
+  bool uploading = false;
+  int releases = 0;
+
+  @override
+  Future<Uint8List?> takePixels() {
+    uploading = true;
+    return pixels;
+  }
+
+  @override
+  void releasePixels() {
+    assert(uploading);
+    uploading = false;
+    releases++;
+  }
 
   @override
   void promote() => promoted = true;

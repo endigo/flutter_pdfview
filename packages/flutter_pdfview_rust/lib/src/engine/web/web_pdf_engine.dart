@@ -13,6 +13,7 @@ import '../engine.dart';
 import '../outline_codec.dart';
 import '../work_queue.dart';
 import 'abi_codec.dart';
+import 'buffer.dart';
 
 // Independent of the wasm ABI. Must match WORKER_PROTOCOL_VERSION in pdf_worker.js.
 const int _workerProtocolVersion = 1;
@@ -44,7 +45,7 @@ const String _wasmFileName = 'flutter_pdfview_engine.wasm';
 ///   are not required).
 /// - `connect-src 'self'` (or the configured `assetBase` origin) so the worker
 ///   can fetch `flutter_pdfview_engine.wasm`.
-final class WebPdfEngine implements PdfEngine {
+final class WebPdfEngine implements PdfBufferEngine {
   /// Creates a web PDF engine. Worker startup is deferred until the first
   /// [open] call.
   ///
@@ -67,12 +68,22 @@ final class WebPdfEngine implements PdfEngine {
   int _generation = 0;
   int _nextRequestId = 1;
   bool _disposed = false;
+  bool _canReturnInput = false;
 
   final _queue = WorkQueue<_QueuedOp>();
   _QueuedOp? _inFlight;
 
   @override
-  Future<PdfEngineDocument> open(Uint8List bytes, {String? password}) async {
+  PdfFileSnapshot snapshotBytes(Uint8List bytes) => _WebSnapshot(this, bytes);
+
+  @override
+  Future<PdfEngineDocument> open(Uint8List bytes, {String? password}) => _open(bytes, password);
+
+  Future<PdfEngineDocument> _open(
+    Uint8List bytes,
+    String? password, [
+    _WebSnapshot? snapshot,
+  ]) async {
     if (_disposed) {
       throw const PdfEngineException(PdfEngineError.unavailable, 'Engine has been disposed.');
     }
@@ -84,26 +95,37 @@ final class WebPdfEngine implements PdfEngine {
     await _ensureWorkerReady();
     final generation = _generation;
 
-    // Always a copy: transferring a buffer empties it, and the caller passes the
-    // same bytes again when a password is retried. With dart2wasm too, where
-    // assets and downloads are often views of a JavaScript buffer.
-    final copy = Uint8List.fromList(bytes);
-    final buffer = copy.buffer.toJS;
+    // A private snapshot can lend its entire buffer to a compatible worker.
+    // Other users keep their bytes, including any surrounding a subview.
+    final lend =
+        snapshot != null &&
+        _canReturnInput &&
+        bytes.offsetInBytes == 0 &&
+        bytes.lengthInBytes == bytes.buffer.lengthInBytes;
+    final buffer = (lend ? bytes : Uint8List.fromList(bytes)).buffer.toJS;
 
     final reply = await _enqueue(
       generation: generation,
       docHandle: null,
       priority: WorkPriority.urgent,
-      buildMessage: (id) => _WorkerRequest.open(
-        id: id,
-        type: 'open',
-        data: buffer,
-        password: password,
-        fonts: offeredFonts,
-      ),
+      buildMessage: (id) {
+        if (lend) snapshot.bytes = null;
+        return _WorkerRequest.open(
+          id: id,
+          type: 'open',
+          data: buffer,
+          returnInput: lend,
+          password: password,
+          fonts: offeredFonts,
+        );
+      },
       transfer: <JSAny>[buffer],
     );
 
+    if (lend) {
+      snapshot.bytes = reply.openBuffer!.toDart.asUint8List();
+    }
+    if (!reply.ok) throw _replyToException(reply);
     final handle = reply.doc;
     final sizesBuffer = reply.pageSizes;
     if (handle == null || sizesBuffer == null) {
@@ -237,6 +259,7 @@ final class WebPdfEngine implements PdfEngine {
             ),
           );
         } else {
+          _canReturnInput = reply.returnsInput ?? false;
           initCompleter.complete();
         }
         return;
@@ -436,13 +459,20 @@ final class WebPdfEngine implements PdfEngine {
       final id = _nextRequestId++;
       next.requestId = id;
       _inFlight = next;
-      final message = next.buildMessage(id);
-      if (next.transfer != null && next.transfer!.isNotEmpty) {
-        worker.postMessage(message, next.transfer!.toJS);
-      } else {
-        worker.postMessage(message);
+      try {
+        final message = next.buildMessage(id);
+        if (next.transfer != null && next.transfer!.isNotEmpty) {
+          worker.postMessage(message, next.transfer!.toJS);
+        } else {
+          worker.postMessage(message);
+        }
+        return;
+      } on Object catch (e) {
+        _inFlight = null;
+        next.completer.completeError(
+          PdfEngineException(PdfEngineError.internal, 'Could not reach the PDF worker: $e'),
+        );
       }
-      return;
     }
   }
 
@@ -472,7 +502,7 @@ final class WebPdfEngine implements PdfEngine {
     }
 
     if (!active.completer.isCompleted) {
-      if (reply.ok) {
+      if (reply.ok || reply.openBuffer != null) {
         active.completer.complete(reply);
       } else {
         active.completer.completeError(_replyToException(reply));
@@ -557,6 +587,39 @@ final class WebPdfEngine implements PdfEngine {
       PdfEngineError.internal,
       reply.message ?? 'Unexpected PDF worker failure.',
     );
+  }
+}
+
+final class _WebSnapshot implements PdfFileSnapshot {
+  _WebSnapshot(this.engine, this.bytes);
+
+  final WebPdfEngine engine;
+
+  /// Null while the worker has them, and for good if it stops before it returns them.
+  Uint8List? bytes;
+  Future<void> _idle = Future.value();
+
+  @override
+  Future<PdfEngineDocument> open({String? password}) {
+    // Only one password attempt may own the transferred bytes at a time.
+    final result = _idle.then((_) {
+      final held = bytes;
+      if (held == null) {
+        throw const PdfEngineException(
+          PdfEngineError.internal,
+          'The PDF worker stopped with this document; load it again.',
+        );
+      }
+      return engine._open(held, password, this);
+    });
+    _idle = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  @override
+  Future<void> close() async {
+    await _idle;
+    if (bytes case final held?) releaseBuffer(held);
   }
 }
 
@@ -761,7 +824,7 @@ final class _WebPdfDocument implements PdfFontDocument, PdfRenderCache {
   }
 }
 
-final class _WebPdfRenderTask implements PdfRenderTask {
+final class _WebPdfRenderTask implements PdfUploadTask {
   _WebPdfRenderTask(this._engine, this._op, Future<_WorkerReply> replyFuture) {
     unawaited(
       replyFuture.then(
@@ -770,6 +833,7 @@ final class _WebPdfRenderTask implements PdfRenderTask {
             return;
           }
           if (_op.cancelled) {
+            if (reply.pixels case final buffer?) releaseBuffer(buffer.toDart.asUint8List());
             _completer.complete(null);
             return;
           }
@@ -800,8 +864,30 @@ final class _WebPdfRenderTask implements PdfRenderTask {
   final _QueuedOp _op;
   final Completer<Uint8List?> _completer = Completer<Uint8List?>();
 
+  bool? _forUpload;
+  Uint8List? _upload;
+
   @override
-  Future<Uint8List?> get pixels => _completer.future;
+  Future<Uint8List?> get pixels {
+    if (_forUpload == true) throw StateError('Pixels already taken for upload.');
+    _forUpload = false;
+    return _completer.future;
+  }
+
+  @override
+  Future<Uint8List?> takePixels() {
+    if (_forUpload != null) throw StateError('Pixels already requested.');
+    _forUpload = true;
+    return _completer.future.then((pixels) => _upload = pixels);
+  }
+
+  @override
+  void releasePixels() {
+    if (_upload case final pixels?) {
+      _upload = null;
+      releaseBuffer(pixels);
+    }
+  }
 
   @override
   void promote() => _engine._queue.promote(_op);
@@ -872,6 +958,7 @@ extension type _WorkerRequest._(JSObject _) implements JSObject {
     required int id,
     required String type,
     required JSArrayBuffer data,
+    required bool returnInput,
     required int fonts,
     String? password,
   });
@@ -935,6 +1022,9 @@ extension type _WorkerReply._(JSObject _) implements JSObject {
   @JS('ok')
   external JSBoolean? get _ok;
   bool get ok => _ok?.toDart ?? false;
+
+  external bool? get returnsInput;
+  external JSArrayBuffer? get openBuffer;
 
   @JS('protocolVersion')
   external JSAny? get _protocolVersion;

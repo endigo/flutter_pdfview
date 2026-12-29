@@ -1,4 +1,4 @@
-/* C ABI of flutter_pdfview_engine, version 4.
+/* C ABI of flutter_pdfview_engine, version 5.
  *
  * The same functions are exported by the native libraries and, unmangled and
  * without any imports, by the WebAssembly module (size_t is 32 bits there).

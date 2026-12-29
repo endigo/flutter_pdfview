@@ -29,7 +29,6 @@ use vello_common::util::strip_bbox;
 use vello_common::viewport::ViewportState;
 
 /// Single-threaded implementation of the rendering dispatcher.
-#[derive(Debug)]
 pub(crate) struct SingleThreadedDispatcher {
     /// Reusable coarse bucketer that converts recorded commands into per-row render commands.
     bucketer: RefCell<CommandBucketer>,
@@ -41,6 +40,12 @@ pub(crate) struct SingleThreadedDispatcher {
     strip_storage: StripStorage,
     /// SIMD level for fearless SIMD dispatch.
     level: Level,
+}
+
+impl core::fmt::Debug for SingleThreadedDispatcher {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SingleThreadedDispatcher { .. }")
+    }
 }
 
 impl SingleThreadedDispatcher {
@@ -584,6 +589,15 @@ mod tests {
     use crate::kurbo::Shape;
     use vello_common::color::palette::css::BLUE;
     use vello_common::paint::PremulColor;
+
+    #[test]
+    fn debug_omits_render_buffers() {
+        let dispatcher = SingleThreadedDispatcher::new(100, 100, Level::new());
+        assert_eq!(
+            alloc::format!("{dispatcher:?}"),
+            "SingleThreadedDispatcher { .. }"
+        );
+    }
 
     /// Verifies that `reset()` properly clears all internal buffers and state.
     ///

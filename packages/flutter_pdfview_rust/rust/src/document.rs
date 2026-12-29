@@ -62,6 +62,8 @@ pub(super) struct Document {
     password: Box<str>,
     original: usize,
     missing: AtomicU32,
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    staged: Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Document {
@@ -71,7 +73,67 @@ impl Document {
             password: password.into(),
             original: prepared.original,
             missing: AtomicU32::new(prepared.missing),
+            #[cfg(any(target_vendor = "apple", target_os = "android"))]
+            staged: Mutex::new(None),
         }
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    pub fn stage(&self, dir: Option<std::path::PathBuf>) {
+        *self.staged.lock().unwrap() = dir;
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    // Hand off only the bytes we opened. A font refresh or a concurrent
+    // reparse wins, and existing readers can finish on the old tree.
+    pub fn after_draw(self: &Arc<Self>, current: &Arc<Parsed>) {
+        let Some(dir) = self.staged.lock().unwrap().take() else {
+            return;
+        };
+        let owner = Arc::downgrade(self);
+        let current = Arc::downgrade(current);
+        let _ = std::thread::Builder::new()
+            .name("pdf-snapshot".into())
+            .spawn(move || {
+                // Let the first frame and queued page draws finish before
+                // writing. A short-lived preview should need no copy at all.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let try_after_next_draw = |dir| {
+                    if let Some(doc) = owner.upgrade() {
+                        doc.stage(Some(dir));
+                    }
+                };
+                let Some(current) = current.upgrade() else {
+                    return try_after_next_draw(dir);
+                };
+                let Ok(input) = crate::snapshot::store(current.pdf.data().as_ref(), &dir) else {
+                    return;
+                };
+                if let Some(doc) = owner.upgrade()
+                    && !doc.replace_backing(&current, input.data)
+                {
+                    try_after_next_draw(dir);
+                }
+            });
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    /// Returns false if `current` was replaced in the meantime.
+    fn replace_backing(&self, current: &Arc<Parsed>, data: PdfData) -> bool {
+        let Ok(pdf) = Pdf::new_with_password(data, &self.password) else {
+            return true;
+        };
+        if pdf.pages().len() != current.pdf.pages().len() || limits::document(&pdf).is_err() {
+            return true;
+        }
+        let mut next = Parsed::new(pdf);
+        next.cache.reuse_scans(&current.cache);
+        let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_current = Arc::ptr_eq(&active, current);
+        if is_current {
+            *active = Arc::new(next);
+        }
+        is_current
     }
 
     /// The scripts that it has text in, that the app offers a font for and that have none.
@@ -218,10 +280,7 @@ mod tests {
             first.pdf.data().as_ref(),
             second.pdf.data().as_ref()
         ));
-        assert_eq!(
-            page.page_stream(),
-            second.checked_page(0).unwrap().page_stream()
-        );
+        assert_eq!(page.content(), second.checked_page(0).unwrap().content());
         second.checked_page(1).unwrap();
     }
 
@@ -255,6 +314,92 @@ mod tests {
                     .windows(2)
                     .any(|w| w == b"Tj")
             );
+        }
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn closing_a_preview_releases_the_tree_while_a_snapshot_is_pending() {
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let prepared = Prepared {
+            original: bytes.len(),
+            pdf: Pdf::new(bytes.to_vec()).unwrap(),
+            missing: 0,
+        };
+        let doc = Arc::new(Document::new(prepared, ""));
+        let dir = tempfile::tempdir().unwrap();
+        doc.stage(Some(dir.path().into()));
+        let current = doc.for_page(0).unwrap();
+        let tree = Arc::downgrade(&current);
+        doc.after_draw(&current);
+        drop(current);
+        drop(doc);
+        assert!(tree.upgrade().is_none());
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn a_document_with_new_fonts_still_moves_to_its_snapshot() {
+        let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
+        let prepared = Prepared {
+            original: bytes.len(),
+            pdf: Pdf::new(bytes.to_vec()).unwrap(),
+            missing: 0,
+        };
+        let doc = Arc::new(Document::new(prepared, ""));
+        let dir = tempfile::tempdir().unwrap();
+        doc.stage(Some(dir.path().into()));
+        let opened = doc.for_page(0).unwrap();
+        doc.after_draw(&opened);
+        drop(opened);
+        doc.refresh_fonts().unwrap();
+        let refreshed = doc.for_page(0).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while Arc::ptr_eq(&refreshed, &doc.for_page(0).unwrap()) {
+            assert!(std::time::Instant::now() < end);
+            doc.after_draw(&refreshed);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn deferred_snapshot_preserves_existing_readers_and_never_reopens_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.pdf");
+        let mut bytes =
+            std::fs::read("../../flutter_pdfview/example/assets/demo-protected.pdf").unwrap();
+        let trailer = bytes.windows(9).rposition(|s| s == b"startxref").unwrap();
+        bytes.splice(trailer..trailer, std::iter::repeat_n(b' ', 16 << 20));
+        std::fs::write(&path, &bytes).unwrap();
+        let input = crate::snapshot::load(&path, Some(dir.path()), false).unwrap();
+        let Backing::Staged(_, pending) = &input.backing else {
+            panic!("expected staged path")
+        };
+        let pending = pending.clone();
+        let pdf = Pdf::new_with_password(input.data, "hunter2").unwrap();
+        let prepared = input.backing.prepare(pdf, "hunter2").unwrap();
+        let doc = Arc::new(Document::new(prepared, "hunter2"));
+        doc.stage(Some(pending));
+        let old = doc.for_page(0).unwrap();
+        let page = old.checked_page(0).unwrap();
+        std::fs::write(&path, b"other file").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        doc.after_draw(&old);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let current = doc.for_page(0).unwrap();
+            if !Arc::ptr_eq(&old, &current) {
+                assert_eq!(old.pdf.data().as_ref(), current.pdf.data().as_ref());
+                assert_eq!(
+                    page.render_dimensions(),
+                    current.checked_page(0).unwrap().render_dimensions()
+                );
+                assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+                break;
+            }
+            assert!(std::time::Instant::now() < end);
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
 }

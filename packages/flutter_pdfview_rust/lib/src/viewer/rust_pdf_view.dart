@@ -61,6 +61,7 @@ class _RustPdfViewState extends State<RustPdfView>
   late final ViewerCore _core;
   late final ViewerInput _input;
   late final ViewerShortcuts _shortcuts;
+  bool _tickersEnabled = true;
 
   /// Changes when the gesture recognizer must be created anew.
   int _recognizerGeneration = 0;
@@ -91,6 +92,21 @@ class _RustPdfViewState extends State<RustPdfView>
         );
         _core.start(widget.creationParams.settings.password);
       });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickersEnabled = TickerMode.valuesOf(context).enabled;
+    _updatePreparation(WidgetsBinding.instance.lifecycleState);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _updatePreparation(state);
+
+  void _updatePreparation(AppLifecycleState? state) {
+    _core.renderer.preparationEnabled =
+        _tickersEnabled && state != AppLifecycleState.hidden && state != AppLifecycleState.paused;
   }
 
   @override

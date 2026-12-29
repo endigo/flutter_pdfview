@@ -3,6 +3,14 @@ use super::icc::ICCProfile;
 use std::cell::Cell;
 use std::sync::LazyLock;
 
+static CMYK_TRANSFORM: LazyLock<ICCProfile> = LazyLock::new(|| {
+    ICCProfile::new(
+        include_bytes!("../../assets/CGATS001Compat-v2-micro.icc"),
+        4,
+    )
+    .unwrap()
+});
+
 #[derive(Debug, Clone)]
 pub(crate) struct DeviceCmyk;
 
@@ -14,8 +22,9 @@ impl ToRgb for DeviceCmyk {
             <[u8; 4]>::try_from(input),
             <&mut [u8; 3]>::try_from(&mut *output),
         ) {
+            type Entry = Cell<Option<(u32, [u8; 3])>>;
             thread_local! {
-                static COLORS: [Cell<Option<(u32, [u8; 3])>>; 1024] =
+                static COLORS: [Entry; 1024] =
                     const { [const { Cell::new(None) }; 1024] };
             }
             let key = u32::from_ne_bytes(pixel);
@@ -37,11 +46,3 @@ impl ToRgb for DeviceCmyk {
         CMYK_TRANSFORM.convert(input, output)
     }
 }
-
-static CMYK_TRANSFORM: LazyLock<ICCProfile> = LazyLock::new(|| {
-    ICCProfile::new(
-        include_bytes!("../../assets/CGATS001Compat-v2-micro.icc"),
-        4,
-    )
-    .unwrap()
-});

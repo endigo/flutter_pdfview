@@ -11,6 +11,7 @@ import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_inte
 import '../../viewer/platform/platform_files_io.dart';
 import '../engine.dart';
 import '../work_queue.dart';
+import 'idle_release.dart';
 import 'jobs.dart';
 import 'library.dart';
 import 'worker_pool.dart';
@@ -21,6 +22,17 @@ PdfEngine createPdfEngine() => const _FfiEngine();
 /// Shared by every document, so many open views do not multiply isolates.
 /// One core is left for the UI.
 final WorkerPool _pool = WorkerPool((Platform.numberOfProcessors - 1).clamp(1, 4));
+
+final IdleRelease? _idle = Platform.isAndroid ? IdleRelease(const AndroidPurge()) : null;
+
+Future<T> _whileBusy<T>(Future<T> Function() work, {bool droppedCache = false}) async {
+  _idle?.begin();
+  try {
+    return await work();
+  } finally {
+    _idle?.end(droppedCache: droppedCache);
+  }
+}
 
 final class _FfiEngine implements PdfFileEngine {
   const _FfiEngine();
@@ -37,13 +49,14 @@ final class _FfiEngine implements PdfFileEngine {
   }
 
   @override
-  Future<PdfFileSnapshot> snapshotFile(String path) =>
-      withDocumentPath(path, (String local, bool temporary) async {
-        final int? handle = await _pool
-            .submit(SnapshotJob(local, temporary: temporary), priority: WorkPriority.urgent)
-            .result;
-        return _FfiSnapshot(handle!);
-      });
+  Future<PdfFileSnapshot> snapshotFile(String path) => _whileBusy(
+    () => withDocumentPath(path, (String local, bool temporary) async {
+      final int? handle = await _pool
+          .submit(SnapshotJob(local, temporary: temporary), priority: WorkPriority.urgent)
+          .result;
+      return _FfiSnapshot(handle!);
+    }),
+  );
 
   @override
   Future<PdfEngineDocument> openFile(String path, {String? password}) async {
@@ -70,10 +83,10 @@ Future<T> _withShared<T>(Uint8List bytes, Future<T> Function(int address) use) a
   }
 }
 
-Future<PdfEngineDocument> _open(OpenJob job) async {
+Future<PdfEngineDocument> _open(OpenJob job) => _whileBusy(() async {
   final OpenedDocument? opened = await _pool.submit(job, priority: WorkPriority.urgent).result;
   return _FfiDocument(opened!);
-}
+});
 
 final class _FfiSnapshot implements PdfFileSnapshot {
   const _FfiSnapshot(this._handle);
@@ -90,7 +103,7 @@ final class _FfiSnapshot implements PdfFileSnapshot {
   }
 }
 
-final class _FfiDocument implements PdfFontDocument, PdfRenderCache {
+final class _FfiDocument implements PdfFontDocument, PdfRenderCache, PdfViewActivity {
   _FfiDocument(OpenedDocument opened)
     : _handle = opened.handle,
       pageSizes = List<Size>.unmodifiable(opened.pageSizes),
@@ -105,6 +118,10 @@ final class _FfiDocument implements PdfFontDocument, PdfRenderCache {
   /// Queued and running work, so that [close] can drop what has not started.
   final Set<WorkerTask<Object?>> _tasks = <WorkerTask<Object?>>{};
   int _renders = 0;
+  int _trimmed = 0;
+
+  @override
+  void deferIdleWork() => _idle?.defer();
 
   @override
   final List<Size> pageSizes;
@@ -158,7 +175,12 @@ final class _FfiDocument implements PdfFontDocument, PdfRenderCache {
   @override
   Future<void> trimMemory() async {
     if (_closing == null) {
-      await _submit(TrimMemoryJob(_handle), priority: WorkPriority.urgent).result;
+      final hasCache = _trimmed != _renders;
+      _trimmed = _renders;
+      await _whileBusy(
+        () => _submit(TrimMemoryJob(_handle), priority: WorkPriority.urgent).result,
+        droppedCache: hasCache,
+      );
     }
   }
 
@@ -169,34 +191,77 @@ final class _FfiDocument implements PdfFontDocument, PdfRenderCache {
     for (final WorkerTask<Object?> task in _tasks.toList()) {
       task.cancel();
     }
-    await _pool.submit(CloseJob(_handle), priority: WorkPriority.urgent).result;
+    await _whileBusy(
+      () => _pool.submit(CloseJob(_handle), priority: WorkPriority.urgent).result,
+      droppedCache: true,
+    );
   }
 }
 
-final class _FfiRenderTask implements PdfRenderTask {
+final class _FfiRenderTask implements PdfUploadTask {
   _FfiRenderTask(_FfiDocument document, PdfRenderRequest request)
     : _task = document._submit(
         RenderJob(document._handle, request, document._renders++),
         priority: request.background ? WorkPriority.background : WorkPriority.urgent,
       ) {
-    pixels = _task.result.then((int? address) {
+    _idle?.begin();
+    _pixels = _receive(request);
+  }
+
+  Future<Uint8List?> _receive(PdfRenderRequest request) async {
+    int freed = 0;
+    try {
+      final int? address = await _task.result;
       if (address == null) {
         return null;
       }
       final Pointer<Uint8> pixels = Pointer<Uint8>.fromAddress(address);
+      final length = request.width * request.height * 4;
       if (_cancelled) {
         malloc.free(pixels);
+        freed = length;
         return null;
       }
-      return pixels.asTypedList(request.width * request.height * 4, finalizer: malloc.nativeFree);
-    });
+      if (_forUpload == true) {
+        _length = length;
+        _allocation = pixels;
+        return pixels.asTypedList(length);
+      }
+      return pixels.asTypedList(length, finalizer: malloc.nativeFree);
+    } finally {
+      if (_allocation == null) _idle?.end(bytes: freed);
+    }
   }
 
   final WorkerTask<int> _task;
+  late final Future<Uint8List?> _pixels;
+  Pointer<Uint8>? _allocation;
+  late final int _length;
+  bool? _forUpload;
   bool _cancelled = false;
 
   @override
-  late final Future<Uint8List?> pixels;
+  Future<Uint8List?> get pixels {
+    if (_forUpload == true) throw StateError('Pixels already taken for upload.');
+    _forUpload = false;
+    return _pixels;
+  }
+
+  @override
+  Future<Uint8List?> takePixels() {
+    if (_forUpload != null) throw StateError('Pixels already requested.');
+    _forUpload = true;
+    return _pixels;
+  }
+
+  @override
+  void releasePixels() {
+    if (_allocation case final allocation?) {
+      _allocation = null;
+      malloc.free(allocation);
+      _idle?.end(bytes: _length);
+    }
+  }
 
   @override
   void promote() => _task.promote();

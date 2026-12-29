@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_pdfview_platform_interface/flutter_pdfview_platform_interface.dart';
+import 'package:flutter_pdfview_rust/src/engine/engine.dart' show PdfViewActivity;
 import 'package:flutter_pdfview_rust/src/viewer/page_layout.dart';
 import 'package:flutter_pdfview_rust/src/viewer/page_renderer.dart';
 import 'package:flutter_pdfview_rust/src/viewer/tile_cache.dart';
@@ -64,7 +65,50 @@ class Rig {
   }
 }
 
+class _ActivityDocument extends FakeDocument implements PdfViewActivity {
+  _ActivityDocument(super.engine);
+
+  int updates = 0;
+
+  @override
+  void deferIdleWork() => updates++;
+}
+
 void main() {
+  test('a cached viewport update still defers idle work', () async {
+    final rig = Rig();
+    addTearDown(rig.renderer.dispose);
+    final document = _ActivityDocument(rig.engine);
+    rig.renderer.attach(document, rig.engine.pageSizes);
+    rig.update();
+    await rig.finish();
+    final renders = document.tasks.length;
+    rig.update();
+    expect(document.tasks, hasLength(renders));
+    expect(document.updates, 2);
+  });
+
+  test('a settled fit sheds old pages and keeps the last turn and the next fit', () async {
+    final rig = Rig(ratio: 1);
+    addTearDown(rig.renderer.dispose);
+    rig.decoder.realSize = true;
+    for (int page = 0; page < 4; page++) {
+      rig.viewport.scrollTo(rig.viewport.pageOffset(page));
+      rig.update();
+      await rig.finish();
+      rig.update();
+    }
+    expect(rig.cached.map((key) => key.page), [2, 3]);
+    expect(rig.decoder.alive, 2);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await rig.finish();
+    expect(rig.cached.map((key) => key.page), [2, 3, 4]);
+    rig.viewport.scrollTo(rig.viewport.pageOffset(4));
+    rig.update();
+    await rig.finish();
+    expect(rig.document.tasks.map((task) => task.request.pageIndex), [0, 1, 2, 3, 4]);
+  });
+
   test('opening starts the fitted page immediately', () async {
     final Rig rig = Rig()..update(opening: true);
     await rig.finish();
@@ -612,21 +656,26 @@ void main() {
     runZonedGuarded(rig.update, (Object error, _) => uncaught.add(error));
     await pumpEventQueue();
     expect(uncaught.toSet(), <Object>{'no image'});
+    expect(rig.document.tasks.single.releases, 1);
     rig.decoder.error = null;
     rig.update();
     await rig.finish();
     expect(rig.cached.map((TileKey key) => key.page), contains(0));
+    expect(rig.document.tasks.last.releases, 1);
     rig.renderer.dispose();
   });
 
-  test('disposing while images decode leaks none', () async {
+  test('disposing during decode releases the pixels only after the decoder returns', () async {
     final Rig rig = Rig();
     final Completer<void> gate = rig.decoder.gate = Completer<void>();
     rig.update();
     await pumpEventQueue();
     rig.renderer.dispose();
+    final task = rig.document.tasks.single;
+    expect(task.uploading, isTrue);
     gate.complete();
     await pumpEventQueue();
+    expect(task.releases, 1);
     expect(rig.decoder.images, isNotEmpty);
     expect(rig.decoder.alive, 0);
   });

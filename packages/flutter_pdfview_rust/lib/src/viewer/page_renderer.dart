@@ -53,6 +53,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   final Set<int> _reportedPages = <int>{};
   final Map<(int, double), _Grid> _grids = {};
   double? _lastOffset;
+  bool _preparationEnabled = true;
   bool _prefetch = false;
   bool _jump = false;
   double _zoom = 1;
@@ -116,6 +117,18 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     reset();
   }
 
+  /// A covered viewer keeps its current frame but needs no speculative draws.
+  set preparationEnabled(bool enabled) {
+    if (_preparationEnabled == enabled) return;
+    _preparationEnabled = enabled;
+    if (!enabled) didHaveMemoryPressure();
+  }
+
+  PdfEngineDocument? get _renderDocument {
+    final document = _document;
+    return document is PdfGrowingDocument ? document.whole ?? document : document;
+  }
+
   @override
   void didHaveMemoryPressure() {
     _clearThumbnails();
@@ -127,9 +140,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     _queue.removeWhere((job) => !job.visible);
     if (_preparing case final job? when !job.cancelled) _cancel(job);
     cache.removeWhere((key) => !cache.pinned.contains(key));
-    final document = _document;
-    final target = document is PdfGrowingDocument ? document.whole ?? document : document;
-    if (target is PdfRenderCache) {
+    if (_renderDocument case final PdfRenderCache target) {
       // Closing a worker can race a memory warning.
       target.trimMemory().ignore();
     }
@@ -155,6 +166,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   }) {
     if (_document == null || viewport.layout == null || _disposed) return;
     _stopIdle();
+    if (_renderDocument case final PdfViewActivity activity) activity.deferIdleWork();
     if (dark != _dark) {
       _clearThumbnails();
       _dark = dark;
@@ -162,7 +174,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     }
     final double offset = viewport.mainOffset;
     final double extent = viewport.horizontal ? viewport.size.width : viewport.size.height;
-    if (!settled || viewport.zoom != _zoom) {
+    if (!_preparationEnabled || !settled || viewport.zoom != _zoom) {
       _prefetch = _jump = false;
     } else if (_lastOffset != null && offset != _lastOffset) {
       // After a jump either worker's next scan can evict the current page.
@@ -266,7 +278,14 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       _watchFit(job);
     }
     wanted.keys.forEach(cache.touch);
-    cache.trim();
+    // Fitted pages need less history than a pan. Keep the entire prefetch area
+    // even when tiles straddling its edges exceed two screens.
+    final wantedBytes = cache.maxBytes - remaining;
+    cache.trim(
+      targetBytes: settled && _zoom == 1
+          ? (viewBytes * 2).round().clamp(wantedBytes, cache.maxBytes)
+          : null,
+    );
     _stale.removeWhere((TileKey key) => !cache.contains(key));
     _grids.removeWhere((id, _) {
       final (page, scale) = id;
@@ -281,6 +300,9 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
             _available(job.key.page))
           job,
     ];
+    for (final _Job job in _queue) {
+      job.opening = opening;
+    }
     // Request the current page last so its scan can stay decoded for zoom.
     // Native workers still draw adjacent pages concurrently.
     if (settled &&
@@ -292,7 +314,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
         _queue.every((job) => job.key.isPreview)) {
       _queue = _queue.reversed.toList();
     }
-    if (settled && _zoom == 1 && !_prefetch) {
+    if (_preparationEnabled && settled && _zoom == 1 && !_prefetch) {
       final int next = viewport.visiblePages().last + 1;
       if (next < _pageSizes.length && _available(next)) {
         final job = _pageImage(next, targetScale(viewport, next));
@@ -465,7 +487,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
           background: !job.visible,
         ),
       );
-      return await task.pixels;
+      return await (task is PdfUploadTask ? task.takePixels() : task.pixels);
     } finally {
       if (_rendering[job.worker] == job) {
         _rendering[job.worker] = null;
@@ -515,7 +537,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _watchFit(_Job job) {
-    if (!job.fitted || !job.visible) {
+    if (!_preparationEnabled || !job.fitted || !job.visible) {
       job.timer?.cancel();
       job.timer = null;
       return;
@@ -575,6 +597,7 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
         if (_reportedPages.add(job.key.page)) onPageError(job.key.page, error);
       }
     } finally {
+      if (job.task case final PdfUploadTask task) task.releasePixels();
       job.timer?.cancel();
       pending?.dispose();
       if (job.temporary case final Tile tile) cache.removeIfUnpinned(tile);
@@ -596,7 +619,11 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
     job.cancelled = true;
     job.timer?.cancel();
     _active.remove(job.key);
-    if (job == _preparing && _rendering[job.worker] == job) _rendering[job.worker] = null;
+    // The other native worker can take over. An app often restores its page as soon as
+    // the document is open, which must not wait for the first page.
+    if ((job == _preparing || job.opening) && _rendering[job.worker] == job) {
+      _rendering[job.worker] = null;
+    }
     job.task?.cancel();
   }
 
@@ -645,6 +672,9 @@ class _Job {
   bool fitted = false;
   bool visible = false;
   bool cancelled = false;
+
+  /// Whether it was requested when the document opened.
+  bool opening = false;
 }
 
 class _Grid {

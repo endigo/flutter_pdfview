@@ -232,6 +232,61 @@ void main() {
       expect(links, isA<List<PdfPageLink>>());
     });
 
+    test('only an exclusive upload releases its transferred pixels', () async {
+      final doc = await engine.open(_demoLandscapePdf);
+      addTearDown(doc.close);
+      const request = PdfRenderRequest(pageIndex: 0, scale: 1, width: 4, height: 4);
+      final upload = doc.render(request) as PdfUploadTask;
+      final view = (await upload.takePixels())!;
+      expect(view, hasLength(64));
+      expect(() => upload.pixels, throwsStateError);
+      upload.releasePixels();
+      upload.releasePixels();
+      expect(view.buffer.toJS.toDart.lengthInBytes, 0);
+
+      final ordinary = doc.render(request) as PdfUploadTask;
+      final pixels = await ordinary.pixels;
+      expect(ordinary.takePixels, throwsStateError);
+      ordinary.releasePixels();
+      expect(pixels, hasLength(64));
+      expect(await ordinary.pixels, same(pixels));
+    });
+
+    test('a private buffer survives overlapping password attempts without a second copy', () async {
+      final bytes = Uint8List.fromList(_demoProtectedPdf).toJS.toDart;
+      final snapshot = engine.snapshotBytes(bytes);
+      final missing = expectLater(
+        snapshot.open(),
+        throwsA(_isEngineError(PdfEngineError.passwordMissing)),
+      );
+      final wrong = expectLater(
+        snapshot.open(password: 'wrong'),
+        throwsA(_isEngineError(PdfEngineError.passwordIncorrect)),
+      );
+      final opened = snapshot.open(password: 'hunter2');
+      await Future.wait([missing, wrong]);
+      final doc = await opened;
+      addTearDown(doc.close);
+      expect(bytes.buffer.toJS.toDart.lengthInBytes, 0);
+      await snapshot.close();
+      expect(doc.pageSizes, hasLength(2));
+      expect(
+        await doc
+            .render(const PdfRenderRequest(pageIndex: 0, scale: 1, width: 4, height: 4))
+            .pixels,
+        hasLength(64),
+      );
+    });
+
+    test('a private subview never transfers the surrounding bytes', () async {
+      final bytes = Uint8List.fromList([9, ..._demoTextPdf, 8]).toJS.toDart;
+      final snapshot = engine.snapshotBytes(Uint8List.sublistView(bytes, 1, bytes.length - 1));
+      final doc = await snapshot.open();
+      addTearDown(doc.close);
+      await snapshot.close();
+      expect(bytes, [9, ..._demoTextPdf, 8]);
+    });
+
     test('handles password-protected PDF without detaching caller bytes', () async {
       final bytes = Uint8List.fromList(_demoProtectedPdf);
 
@@ -492,6 +547,30 @@ self.onmessage = ({data}) => {
           .pixels;
       expect(pixels, isNotNull);
       expect(pixels![2], inInclusiveRange(155, 175));
+    });
+
+    test('a worker that stops while it holds a document leaves the engine usable', () async {
+      final trap = Uint8List.fromList(_trappingWasm);
+      const openResult = 350;
+      expect(trap.sublist(openResult, openResult + 2), [0x41, 1], reason: 'i32.const 1');
+      trap.setAll(openResult, [0x00, 0x01]);
+      final blob = web.Blob(<JSAny>[trap.toJS].toJS, web.BlobPropertyBag(type: 'application/wasm'));
+      final trapUrl = web.URL.createObjectURL(blob);
+      addTearDown(() => web.URL.revokeObjectURL(trapUrl));
+      var attempts = 0;
+      final trapEngine = WebPdfEngine(wasmUrlProvider: () => ++attempts == 1 ? trapUrl : null);
+      addTearDown(trapEngine.dispose);
+
+      final snapshot = trapEngine.snapshotBytes(Uint8List.fromList(_demoProtectedPdf).toJS.toDart);
+      final failed = throwsA(_isEngineError(PdfEngineError.internal));
+      await Future.wait([
+        expectLater(snapshot.open(password: 'wrong'), failed),
+        expectLater(snapshot.open(password: 'hunter2'), failed),
+      ]);
+      await snapshot.close();
+      final other = await trapEngine.open(_demoTextPdf);
+      addTearDown(other.close);
+      expect(other.pageSizes, isNotEmpty);
     });
 
     test('decodes an outline', () {

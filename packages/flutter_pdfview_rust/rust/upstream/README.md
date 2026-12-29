@@ -1,7 +1,7 @@
-# Patches for hayro 0.10
+# Proposed fix for hayro 0.10
 
-Not part of the build. They fix what the engine cannot fix through hayro's public API,
-and apply with `patch -p1` in a checkout of [hayro](https://github.com/LaurenzV/hayro).
+This historical patch targets the 0.10 release. The build uses the sources
+in `../vendor`. Each crate's `PATCH.md` lists the changes in use.
 
 - `hayro-non-isolated-groups.patch`: hayro draws every transparency group into an
   isolated layer, because `Renderer` drops the isolated flag. A non-isolated group that
@@ -9,7 +9,6 @@ and apply with `patch -p1` in a checkout of [hayro](https://github.com/LaurenzV/
   alone, so it now draws onto the backdrop and its blend modes see the page. Other
   non-isolated groups and knockout groups need a layer that starts from the backdrop,
   which vello_cpu does not offer.
-- `hayro-annotation-optional-content.patch`: hayro draws annotations whose `/OC` is
-  hidden. The engine works around this by wrapping such appearances in a form that
-  carries the `/OC` (see `src/appearance.rs`); with this patch upstream, that wrapper
-  can go.
+
+Hayro now checks annotation visibility itself (a4f1ad23, #2163). The engine
+no longer needs the optional-content patch or the form wrapper.

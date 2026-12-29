@@ -203,9 +203,11 @@ fn embedded_fonts<'a>(
 }
 
 fn source_of(fonts: &Dict<'_>, name: &[u8]) -> Option<FontSource> {
-    Some(match fonts.get_raw::<Dict<'_>>(name)? {
+    Some(match fonts.get_raw(name)? {
         MaybeRef::Ref(id) => FontSource::Existing(id.into()),
-        MaybeRef::NotRef(dict) if dict.data().len() <= 65536 => {
+        MaybeRef::NotRef(hayro::hayro_syntax::object::Object::Dict(dict))
+            if dict.data().len() <= 65536 =>
+        {
             FontSource::Direct(dict.data().into())
         }
         _ => return None,

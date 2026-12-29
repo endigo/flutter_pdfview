@@ -19,6 +19,12 @@ abstract interface class PdfEngine {
   Future<PdfEngineDocument> open(Uint8List bytes, {String? password});
 }
 
+/// An engine that can own a viewer's private download through password retries.
+abstract interface class PdfBufferEngine implements PdfEngine {
+  /// Takes ownership of the bytes. The caller must not access them again.
+  PdfFileSnapshot snapshotBytes(Uint8List bytes);
+}
+
 /// Native engines can read a path without staging the document in Dart.
 abstract interface class PdfFileEngine implements PdfEngine {
   /// Reads a private snapshot for one or more password attempts.
@@ -28,7 +34,7 @@ abstract interface class PdfFileEngine implements PdfEngine {
   Future<PdfEngineDocument> openFile(String path, {String? password});
 }
 
-/// A private native copy, independent of the original path.
+/// A private copy, independent of the original path.
 abstract interface class PdfFileSnapshot {
   /// Tries a password without reading the source again.
   Future<PdfEngineDocument> open({String? password});
@@ -64,6 +70,12 @@ abstract interface class PdfEngineDocument {
 abstract interface class PdfRenderCache implements PdfEngineDocument {
   /// Asks the renderer to release its cached images, commands and fonts.
   Future<void> trimMemory();
+}
+
+/// A document that postpones idle work while the viewer paints cached tiles.
+abstract interface class PdfViewActivity {
+  /// Restarts the quiet period, even when no new renders are needed.
+  void deferIdleWork();
 }
 
 /// A document that can draw with fonts that the app supplies.
@@ -176,6 +188,15 @@ abstract interface class PdfRenderTask {
 
   /// Drops the render if it has not started yet. Safe to call at any time.
   void cancel();
+}
+
+/// A render that can lend its buffer to a single image decoder.
+abstract interface class PdfUploadTask implements PdfRenderTask {
+  /// Use instead of [pixels]. The view is valid only until [releasePixels].
+  Future<Uint8List?> takePixels();
+
+  /// Called once the decoder has finished, including on cancellation or error.
+  void releasePixels();
 }
 
 /// A link on a page: exactly one of [uri] and [pageIndex] is set.

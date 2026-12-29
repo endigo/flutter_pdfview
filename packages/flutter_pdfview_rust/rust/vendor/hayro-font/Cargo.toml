@@ -1,57 +1,34 @@
 [package]
-edition = "2024"
-rust-version = "1.92"
 name = "hayro-font"
 version = "0.6.0"
-autolib = false
-autobins = false
-autoexamples = false
-autotests = false
-autobenches = false
 description = "A crate for parsing the fonts of PDF files."
-license = "Apache-2.0 OR MIT"
+edition = "2024"
+rust-version = "1.92"
 repository = "https://github.com/LaurenzV/hayro"
-resolver = "2"
+license = "Apache-2.0 OR MIT"
+
+[dependencies]
+bitflags = { version = "2.10" }
+hayro-cmap = { version = "0.1.2", default-features = false }
+hayro-syntax = { version = "0.10.0", default-features = false, features = ["std"] }
+kurbo = { version = "0.13.2" }
+phf = { version = "0.14", default-features = false, features = ["macros"] }
+rustc-hash = { version = "2" }
+siphasher = { version = "1" }
+skrifa = { version = "0.50.0", features = ["type1"] }
+phf_shared = { version = "0.14", default-features = false }
+
+[build-dependencies]
+phf = { version = "0.14", default-features = false, features = ["macros"] }
+phf_generator = "0.14"
 
 [features]
 default = ["embed-fonts"]
+# Embed a light-weight set of fonts (around 240KB) that can be used as a substitute for the 14 PDF standard fonts.
 embed-fonts = []
 
-[lib]
-name = "hayro_font"
-path = "src/lib.rs"
-
-[dependencies.bitflags]
-version = "2.10"
-
-[dependencies.hayro-cmap]
-version = "0.1.2"
-default-features = false
-
-[dependencies.hayro-syntax]
-version = "0.10.0"
-features = ["std"]
-default-features = false
-
-[dependencies.kurbo]
-version = "0.13.0"
-
-[build-dependencies.phf_generator]
-version = "0.13.1"
-
-[dependencies.phf_shared]
-version = "0.13.1"
-default-features = false
-
-[dependencies.rustc-hash]
-version = "2"
-
-[dependencies.siphasher]
-version = "1"
-
-[dependencies.skrifa]
-version = "0.50.0"
-features = ["type1"]
+[dev-dependencies]
+hayro-test-support = { path = "../hayro-test-support" }
 
 [lints.clippy]
 collection_is_never_read = "warn"

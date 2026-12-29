@@ -1,3 +1,10 @@
+## Unreleased
+
+- The Rust viewer starts drawing as soon as a document opens and the view has a size. The first
+  page no longer waits for the next frame to start rendering.
+- The Rust engine draws zero-length lines and dashed outlines correctly and respects hidden
+  layers on annotations.
+
 ## 0.1.2
 
 - Chinese text whose font is not in the PDF shows all of its characters. The first such document on a

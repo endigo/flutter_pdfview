@@ -54,8 +54,8 @@ pub(super) fn content(page: &Page<'_>, decoded: &AtomicUsize) -> Result<(), i32>
             .try_for_each(|s| check_size(&s))?,
         _ => {}
     }
-    let stream = page.page_stream().unwrap_or_default();
-    decoded.fetch_add(stream.len(), Ordering::Relaxed);
+    let stream = page.content();
+    decoded.fetch_add(page.cached_content_bytes(), Ordering::Relaxed);
     let mut forms = Forms::default();
     let mut total = 0u64;
     let annots = page.raw().get::<Array<'_>>(b"Annots").unwrap_or_default();
@@ -234,12 +234,12 @@ mod tests {
         }
     }
 
-    fn page_with(content: &[u8]) -> Pdf {
+    fn page_with(filter: &str, content: &[u8]) -> Pdf {
         let mut file = format!(
             "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
              2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
              3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Contents 4 0 R>>endobj\n\
-             4 0 obj<</Filter/FlateDecode/Length {}>>stream\n",
+             4 0 obj<</Filter/{filter}/Length {}>>stream\n",
             content.len()
         )
         .into_bytes();
@@ -249,11 +249,51 @@ mod tests {
     }
 
     #[test]
+    fn only_extra_storage_counts_toward_the_stream_budget() {
+        let object = "ID 0 obj<</Length 3>>stream\nq Q\nendstream endobj\n";
+        let pdf = with_multiplying_form("/Contents 20 0 R", &[object]);
+        let page = &pdf.pages()[0];
+        let decoded = AtomicUsize::new(0);
+        content(page, &decoded).unwrap();
+        assert_eq!(page.content(), b"q Q");
+        assert!(
+            pdf.data()
+                .as_ref()
+                .as_ptr_range()
+                .contains(&page.content().as_ptr())
+        );
+        assert_eq!(decoded.load(Ordering::Relaxed), 0);
+
+        let joined = with_multiplying_form("/Contents [20 0 R 20 0 R]", &[object]);
+        let page = &joined.pages()[0];
+        content(page, &decoded).unwrap();
+        assert_eq!(page.content(), b"q Q q Q ");
+        assert_eq!(decoded.load(Ordering::Relaxed), 8);
+
+        let compressed = miniz_oxide::deflate::compress_to_vec_zlib(b"q Q", 1);
+        let filtered = page_with("FlateDecode", &compressed);
+        let page = &filtered.pages()[0];
+        content(page, &decoded).unwrap();
+        assert_eq!(page.content(), b"q Q");
+        assert_eq!(decoded.load(Ordering::Relaxed), 11);
+    }
+
+    #[test]
     fn deflate_bomb_is_refused() {
         let compress = |len| miniz_oxide::deflate::compress_to_vec_zlib(&vec![b' '; len], 1);
         for (len, expected) in [(1 << 20, Ok(())), (MAX_CONTENT + 1, Err(ERR_INVALID))] {
-            let pdf = page_with(&compress(len));
+            let pdf = page_with("FlateDecode", &compress(len));
             assert_eq!(content(&pdf.pages()[0], &AtomicUsize::new(0)), expected);
         }
+    }
+
+    #[test]
+    fn brotli_bomb_is_not_expanded() {
+        // One space more than MAX_CONTENT.
+        let pdf = page_with(
+            "BrotliDecode",
+            include_bytes!("../tests/fixtures/spaces.br"),
+        );
+        assert!(pdf.pages()[0].content().is_empty());
     }
 }

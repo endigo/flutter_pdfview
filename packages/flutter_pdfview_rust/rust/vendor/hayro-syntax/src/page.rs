@@ -1,0 +1,497 @@
+//! Reading the pages of a PDF document.
+
+use crate::object::Array;
+use crate::object::Dict;
+use crate::object::Name;
+use crate::object::ObjectIdentifier;
+use crate::object::Rect;
+use crate::object::Stream;
+use crate::object::array::ArrayIter;
+use crate::object::dict::keys::*;
+use crate::object::{MaybeRef, Object};
+use crate::sync::{FxHashSet, OnceLock};
+use crate::transform::Transform;
+use crate::util::FloatExt;
+use crate::xref::XRef;
+use alloc::borrow::Cow;
+#[cfg(not(feature = "std"))]
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::ops::{Deref, Range};
+
+/// A structure holding the pages of a PDF document.
+pub struct Pages<'a> {
+    pages: Vec<Page<'a>>,
+    xref: &'a XRef,
+}
+
+impl<'a> Pages<'a> {
+    /// Return the xref table (of the document the pages belong to).
+    pub fn xref(&self) -> &'a XRef {
+        self.xref
+    }
+
+    fn new(pages_dict: &Dict<'a>, xref: &'a XRef) -> Option<Self> {
+        let mut pages = vec![];
+        resolve_pages(pages_dict, &mut pages, Inherited::default(), xref)?;
+
+        Some(Self { pages, xref })
+    }
+
+    fn new_brute_force(xref: &'a XRef) -> Option<Self> {
+        let mut pages = vec![];
+
+        for object in xref.objects() {
+            if let Some(dict) = object.cast::<Dict<'_>>()
+                && dict.contains_key(CONTENTS)
+            {
+                pages.push(Page::new(dict, Inherited::default(), xref));
+            }
+        }
+
+        if pages.is_empty() {
+            return None;
+        }
+
+        Some(Self { pages, xref })
+    }
+}
+
+impl<'a> Deref for Pages<'a> {
+    type Target = [Page<'a>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.pages
+    }
+}
+
+const POINTS_PER_INCH: f64 = 72.0;
+const POINTS_PER_MM: f64 = 1.0 / (10.0 * 2.54) * POINTS_PER_INCH;
+
+/// The dimension of an A4 page.
+pub const A4: Rect = Rect {
+    x0: 0.0,
+    y0: 0.0,
+    x1: 210.0 * POINTS_PER_MM,
+    y1: 297.0 * POINTS_PER_MM,
+};
+
+// Storing a borrow in OnceLock would make Page invariant in its lifetime.
+enum Content {
+    Source(Range<usize>),
+    Decoded(Box<[u8]>),
+}
+
+/// A PDF page.
+pub struct Page<'a> {
+    inner: Dict<'a>,
+    content: OnceLock<Content>,
+    resources: Resources<'a>,
+    media_box: Rect,
+    crop_box: Rect,
+    rotation: Rotation,
+    xref: &'a XRef,
+}
+
+impl<'a> Page<'a> {
+    /// Decode the content of the page.
+    pub fn content(&self) -> &[u8] {
+        match self.content.get_or_init(|| self.cache_content()) {
+            Content::Source(range) => self.xref.source().get(range.clone()).unwrap_or_default(),
+            Content::Decoded(bytes) => bytes,
+        }
+    }
+
+    /// Bytes retained for page content in addition to the PDF itself.
+    pub fn cached_content_bytes(&self) -> usize {
+        match self.content.get() {
+            Some(Content::Decoded(bytes)) => bytes.len(),
+            _ => 0,
+        }
+    }
+
+    fn cache_content(&self) -> Content {
+        let data = self.decode_content();
+        if let Cow::Borrowed(bytes) = data {
+            let source = self.xref.source();
+            let start = bytes.as_ptr().addr().wrapping_sub(source.as_ptr().addr());
+            if start <= source.len() && bytes.len() <= source.len() - start {
+                return Content::Source(start..start + bytes.len());
+            }
+        }
+        Content::Decoded(data.into_owned().into_boxed_slice())
+    }
+
+    fn decode_content(&self) -> Cow<'a, [u8]> {
+        if let Some(stream) = self.inner.get::<Stream<'a>>(CONTENTS) {
+            return stream.decoded_data().unwrap_or_default();
+        }
+
+        let streams = self.inner.get::<Array<'a>>(CONTENTS).unwrap_or_default();
+        let mut data = vec![];
+
+        for stream in streams.filter_iter::<Stream<'a>>() {
+            if let Ok(decoded) = stream.decoded_data() {
+                data.extend_from_slice(&decoded);
+                // Streams must have at least one whitespace in-between.
+                data.push(b' ');
+            }
+        }
+
+        data.into()
+    }
+
+    /// Get the resources of the page.
+    pub fn resources(&self) -> &Resources<'a> {
+        &self.resources
+    }
+
+    /// Get the media box of the page.
+    pub fn media_box(&self) -> Rect {
+        self.media_box
+    }
+
+    /// Get the rotation of the page.
+    pub fn rotation(&self) -> Rotation {
+        self.rotation
+    }
+
+    /// Get the crop box of the page.
+    pub fn crop_box(&self) -> Rect {
+        self.crop_box
+    }
+
+    /// Return the intersection of crop box and media box.
+    pub fn intersected_crop_box(&self) -> Rect {
+        self.crop_box().intersect(self.media_box())
+    }
+
+    /// Return the dimensions of the intersected crop box, or A4 for zero-area pages.
+    pub fn base_dimensions(&self) -> (f32, f32) {
+        let crop_box = self.intersected_crop_box();
+
+        if (crop_box.width() as f32).is_nearly_zero() || (crop_box.height() as f32).is_nearly_zero()
+        {
+            (A4.width() as f32, A4.height() as f32)
+        } else {
+            (
+                crop_box.width().max(1.0) as f32,
+                crop_box.height().max(1.0) as f32,
+            )
+        }
+    }
+
+    /// Return the rotated width and height of the page.
+    pub fn render_dimensions(&self) -> (f32, f32) {
+        let (mut base_width, mut base_height) = self.base_dimensions();
+
+        if matches!(
+            self.rotation(),
+            Rotation::Horizontal | Rotation::FlippedHorizontal
+        ) {
+            core::mem::swap(&mut base_width, &mut base_height);
+        }
+
+        (base_width, base_height)
+    }
+
+    /// Get the raw dictionary of the page.
+    pub fn raw(&self) -> &Dict<'a> {
+        &self.inner
+    }
+
+    /// Get the xref table (of the document the page belongs to).
+    pub fn xref(&self) -> &'a XRef {
+        self.xref
+    }
+
+    /// Return the initial transform for rendering the page.
+    pub fn initial_transform(&self, invert_y: bool) -> Transform {
+        let crop_box = self.intersected_crop_box();
+        let (_, base_height) = self.base_dimensions();
+        let (width, height) = self.render_dimensions();
+
+        let horizontal_t = Transform::ROTATE_CW_90 * Transform::translate((0.0, -width as f64));
+        let flipped_horizontal_t =
+            Transform::translate((0.0, height as f64)) * Transform::ROTATE_CCW_90;
+
+        let rotation_transform = match self.rotation() {
+            Rotation::None => Transform::IDENTITY,
+            Rotation::Horizontal => {
+                if invert_y {
+                    horizontal_t
+                } else {
+                    flipped_horizontal_t
+                }
+            }
+            Rotation::Flipped => {
+                Transform::scale(-1.0) * Transform::translate((-width as f64, -height as f64))
+            }
+            Rotation::FlippedHorizontal => {
+                if invert_y {
+                    flipped_horizontal_t
+                } else {
+                    horizontal_t
+                }
+            }
+        };
+
+        let inversion_transform = if invert_y {
+            Transform::new([1.0, 0.0, 0.0, -1.0, 0.0, base_height as f64])
+        } else {
+            Transform::IDENTITY
+        };
+
+        rotation_transform
+            * inversion_transform
+            * Transform::translate((-crop_box.x0, -crop_box.y0))
+    }
+
+    fn new(dict: Dict<'a>, inherited: Inherited<'a>, xref: &'a XRef) -> Self {
+        let media_box = dict
+            .get::<Rect>(MEDIA_BOX)
+            .or(inherited.media_box)
+            .unwrap_or(A4);
+        let crop_box = dict
+            .get::<Rect>(CROP_BOX)
+            .or(inherited.crop_box)
+            .unwrap_or(media_box);
+        let degrees = dict.get::<i32>(ROTATE).or(inherited.rotate).unwrap_or(0);
+        let rotation = match degrees.rem_euclid(360) {
+            90 => Rotation::Horizontal,
+            180 => Rotation::Flipped,
+            270 => Rotation::FlippedHorizontal,
+            _ => Rotation::None,
+        };
+        Self {
+            resources: Resources::new(dict.get(RESOURCES).unwrap_or(inherited.resources)),
+            inner: dict,
+            content: OnceLock::new(),
+            media_box,
+            crop_box,
+            rotation,
+            xref,
+        }
+    }
+}
+
+/// The rotation of the page.
+#[derive(Debug, Copy, Clone)]
+pub enum Rotation {
+    /// No rotation.
+    None,
+    /// A rotation of 90 degrees.
+    Horizontal,
+    /// A rotation of 180 degrees.
+    Flipped,
+    /// A rotation of 270 degrees.
+    FlippedHorizontal,
+}
+
+/// A structure keeping track of the resources of a page.
+#[derive(Clone, Debug)]
+pub struct Resources<'a> {
+    /// The raw dictionary of external graphics states.
+    pub ext_g_states: Dict<'a>,
+    /// The raw dictionary of fonts.
+    pub fonts: Dict<'a>,
+    /// The raw dictionary of properties.
+    pub properties: Dict<'a>,
+    /// The raw dictionary of color spaces.
+    pub color_spaces: Dict<'a>,
+    /// The raw dictionary of x objects.
+    pub x_objects: Dict<'a>,
+    /// The raw dictionary of patterns.
+    pub patterns: Dict<'a>,
+    /// The raw dictionary of shadings.
+    pub shadings: Dict<'a>,
+}
+
+impl<'a> Resources<'a> {
+    /// Create a new `Resources` object.
+    pub fn new(resources: Dict<'a>) -> Self {
+        let ext_g_states = resources.get::<Dict<'_>>(EXT_G_STATE).unwrap_or_default();
+        let fonts = resources.get::<Dict<'_>>(FONT).unwrap_or_default();
+        let color_spaces = resources.get::<Dict<'_>>(COLORSPACE).unwrap_or_default();
+        let x_objects = resources.get::<Dict<'_>>(XOBJECT).unwrap_or_default();
+        let patterns = resources.get::<Dict<'_>>(PATTERN).unwrap_or_default();
+        let shadings = resources.get::<Dict<'_>>(SHADING).unwrap_or_default();
+        let properties = resources.get::<Dict<'_>>(PROPERTIES).unwrap_or_default();
+
+        Self {
+            ext_g_states,
+            fonts,
+            color_spaces,
+            properties,
+            x_objects,
+            patterns,
+            shadings,
+        }
+    }
+
+    /// Get an external graphics state by name.
+    pub fn get_ext_g_state(&self, name: &Name<'_>) -> Option<Dict<'a>> {
+        self.ext_g_states.get(name)
+    }
+
+    /// Get a color space by name.
+    pub fn get_color_space(&self, name: &Name<'_>) -> Option<Object<'a>> {
+        self.color_spaces.get(name)
+    }
+
+    /// Get a font by name.
+    pub fn get_font(&self, name: &Name<'_>) -> Option<Dict<'a>> {
+        self.fonts.get(name)
+    }
+
+    /// Get a pattern by name.
+    pub fn get_pattern(&self, name: &Name<'_>) -> Option<Object<'a>> {
+        self.patterns.get(name)
+    }
+
+    /// Get an x object by name.
+    pub fn get_x_object(&self, name: &Name<'_>) -> Option<Stream<'a>> {
+        self.x_objects.get(name)
+    }
+
+    /// Get a shading by name.
+    pub fn get_shading(&self, name: &Name<'_>) -> Option<Object<'a>> {
+        self.shadings.get(name)
+    }
+}
+
+pub(crate) mod cached {
+    use crate::object::dict::keys::PAGES;
+    use crate::page::Pages;
+    use crate::xref::XRef;
+    use core::ops::Deref;
+
+    // Keep in sync with the `sync` module.
+    #[cfg(feature = "std")]
+    use std::sync::Arc;
+
+    #[cfg(not(feature = "std"))]
+    use alloc::rc::Rc as Arc;
+
+    pub(crate) struct CachedPages {
+        pages: Pages<'static>,
+        // Must come after `pages`, which borrows from it.
+        _xref: Arc<XRef>,
+    }
+
+    impl CachedPages {
+        pub(crate) fn new(xref: Arc<XRef>) -> Option<Self> {
+            // SAFETY:
+            // - The XRef's location is stable in memory:
+            //   - We wrapped it in a `Arc` (or `Rc` in `no_std`), which implements `StableDeref`.
+            //   - The struct owns the `Arc`, ensuring that the inner value is not dropped during the whole
+            //     duration.
+            // - The internal 'static lifetime is not leaked because its rewritten
+            //   to the self-lifetime in `pages()`.
+            let xref_reference: &'static XRef = unsafe { core::mem::transmute(xref.deref()) };
+
+            let pages = xref_reference
+                .root()
+                .and_then(|root| Pages::new(&root.get(PAGES)?, xref_reference))
+                .or_else(|| Pages::new_brute_force(xref_reference))?;
+
+            Some(Self { pages, _xref: xref })
+        }
+
+        pub(crate) fn get(&self) -> &Pages<'_> {
+            &self.pages
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Inherited<'a> {
+    media_box: Option<Rect>,
+    crop_box: Option<Rect>,
+    rotate: Option<i32>,
+    resources: Dict<'a>,
+}
+
+fn resolve_pages<'a>(
+    pages_dict: &Dict<'a>,
+    entries: &mut Vec<Page<'a>>,
+    inherited: Inherited<'a>,
+    xref: &'a XRef,
+) -> Option<()> {
+    let mut visited = FxHashSet::default();
+    // Inline nodes have no identifier, so a cycle through them only shows in their `Kids`.
+    let mut visited_kids = FxHashSet::default();
+
+    if let Some(id) = pages_dict.obj_id() {
+        visited.insert(id);
+    }
+
+    visited_kids.extend(pages_dict.get_ref(KIDS).map(ObjectIdentifier::from));
+
+    let mut stack = vec![PageTreeFrame::new(pages_dict, inherited)?];
+
+    while let Some(frame) = stack.last_mut() {
+        let Some(kid) = frame.kids.next() else {
+            stack.pop();
+
+            continue;
+        };
+
+        let dict = match kid {
+            MaybeRef::Ref(id) => {
+                if !visited.insert(id.into()) {
+                    continue;
+                }
+
+                xref.get::<Dict<'a>>(id.into())
+            }
+            MaybeRef::NotRef(object) => object.cast::<Dict<'_>>(),
+        };
+
+        let Some(dict) = dict else {
+            continue;
+        };
+
+        match dict.get::<Name<'_>>(TYPE).as_deref() {
+            Some(PAGES) => {
+                let kids = dict.get_ref(KIDS).map(ObjectIdentifier::from);
+
+                if kids.is_some_and(|kids| visited_kids.contains(&kids)) {
+                    continue;
+                }
+
+                if let Some(child) = PageTreeFrame::new(&dict, frame.inherited.clone()) {
+                    visited_kids.extend(kids);
+                    stack.push(child);
+                }
+            }
+            // Lenient: treat a missing or unknown `Type` as a page (corpus 0083781).
+            _ => entries.push(Page::new(dict, frame.inherited.clone(), xref)),
+        }
+    }
+
+    Some(())
+}
+
+struct PageTreeFrame<'a> {
+    kids: ArrayIter<'a>,
+    inherited: Inherited<'a>,
+}
+
+impl<'a> PageTreeFrame<'a> {
+    fn new(dict: &Dict<'a>, mut inherited: Inherited<'a>) -> Option<Self> {
+        inherited.media_box = dict.get::<Rect>(MEDIA_BOX).or(inherited.media_box);
+        inherited.crop_box = dict.get::<Rect>(CROP_BOX).or(inherited.crop_box);
+        inherited.rotate = dict.get::<i32>(ROTATE).or(inherited.rotate);
+
+        if let Some(resources) = dict.get::<Dict<'a>>(RESOURCES) {
+            inherited.resources = resources;
+        }
+
+        Some(Self {
+            kids: dict.get::<Array<'a>>(KIDS)?.raw_iter(),
+            inherited,
+        })
+    }
+}

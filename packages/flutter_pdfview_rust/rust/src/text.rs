@@ -5,15 +5,15 @@ mod layout;
 mod letters;
 
 use hayro::hayro_interpret::{
-    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
-    InterpreterCache, InterpreterSettings, SoftMask, TransformExt,
+    ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache,
+    InterpreterSettings, Path, TransformExt, TransparencyGroup,
     font::{Glyph, GlyphRun},
     hayro_cmap::{BfString, WritingMode},
     interpret_page,
 };
 use hayro::hayro_syntax::object::{Dict, String as PdfString};
 use hayro::hayro_syntax::page::Page;
-use hayro::kurbo::{Affine, BezPath, Rect};
+use hayro::kurbo::{Affine, Rect};
 
 use self::layout::{Glyphs, Replacement};
 use crate::ERR_INTERNAL;
@@ -98,7 +98,7 @@ impl<'a> Device<'a> for Collector {
             } else {
                 match &**glyph {
                     Glyph::Outline(g) => g.advance_width(),
-                    Glyph::Type3(g) => g.advance_width(),
+                    Glyph::Type3(g) => Some(g.advance_width()),
                 }
                 .map_or(500., f64::from)
             };
@@ -140,16 +140,8 @@ impl<'a> Device<'a> for Collector {
         self.clips.pop();
     }
 
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
-    fn push_transparency_group(
-        &mut self,
-        _: f32,
-        _: Option<SoftMask<'a>>,
-        _: BlendMode,
-        _: bool,
-        _: bool,
-    ) {
-    }
+    fn draw_path(&mut self, _: &Path, _: DrawProps<'a>, _: &DrawMode) {}
+    fn push_transparency_group(&mut self, _: TransparencyGroup<'a>) {}
     fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
     fn pop_transparency_group(&mut self) {}
 }

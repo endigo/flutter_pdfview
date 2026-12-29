@@ -112,6 +112,15 @@ public class FlutterPDFViewLayoutTest {
     }
 
     @Test
+    public void defaultPage_isReachedWhenPageSizesArriveLate() throws Exception {
+        opened = new OpenPdfView(Collections.singletonMap("defaultPage", 2), 800, 50);
+        view = opened.view;
+        pdfView = opened.pdfView;
+        assertEquals(100, topLeftOf(2).y, 1);
+        assertEquals(2, currentPage());
+    }
+
+    @Test
     public void resize_keepsACurrentPageBelowTheTopInView() throws Exception {
         open(Collections.singletonMap("pageMode", "double"));
         // All three pairs fit, so a jump does not scroll.

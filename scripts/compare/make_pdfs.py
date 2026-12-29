@@ -807,6 +807,16 @@ def make_flag_print_only() -> bytes:
 # ---------------------------------------------------------------------------
 
 
+def make_zero_length_caps() -> bytes:
+    pdf = PdfBuilder()
+    pdf.add_page(
+        "24 w 0 0.5 0 RG 1 J 160 120 m 160 120 l S\n"
+        "1 0 0 RG 0 J 80 120 m 80 120 l S\n"
+        "2 J 240 120 m 240 120 l S\n"
+    )
+    return pdf.build()
+
+
 def make_blend_modes() -> bytes:
     pdf = PdfBuilder()
     f1 = pdf.add_std_font("Helvetica")
@@ -2234,6 +2244,7 @@ GENERATORS: dict[str, Callable[[], bytes]] = {
     "flag_print_only": make_flag_print_only,
     # Transparency
     "blend_modes": make_blend_modes,
+    "zero_length_caps": make_zero_length_caps,
     "soft_mask": make_soft_mask,
     "transparency_group": make_transparency_group,
     # Shadings and patterns

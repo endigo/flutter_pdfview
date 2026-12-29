@@ -163,7 +163,7 @@ fn finish(helper: std::io::Result<std::thread::ScopedJoinHandle<'_, ()>>) {
 /// Both threads decode an image that crosses the middle, so only small ones may.
 #[cfg(not(target_arch = "wasm32"))]
 fn is_worth_two_threads(page: &Page<'_>) -> bool {
-    let mut content = page.page_stream().unwrap_or_default().len();
+    let mut content = page.content().len();
     let mut pixels = 0usize;
     let objects = &page.resources().x_objects;
     for object in objects
@@ -301,7 +301,7 @@ mod worker {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let index = tile.index;
                         let result = local.draw(&pdf, tile, out, |scan| match scan {
-                            Some(scan) => scans.restore(slot, index, &pdf, scan),
+                            Some(scan) => scans.restore(slot, index, order, &pdf, scan),
                             // Text pages share the primary font cache. Keep the
                             // opposite page's scan for a turn back to its cover.
                             None => scans.clear(index % 2),
@@ -332,6 +332,11 @@ mod worker {
     }
 
     impl Cache {
+        #[cfg(any(target_vendor = "apple", target_os = "android"))]
+        pub(crate) fn reuse_scans(&mut self, previous: &Self) {
+            self.scans.clone_from(&previous.scans);
+        }
+
         fn worker(
             &self,
             slot: usize,
@@ -355,11 +360,14 @@ mod worker {
         }
 
         pub(crate) fn trim(&self) {
-            for slot in &self.workers {
-                if let Some(worker) = slot.get() {
+            for (slot, worker) in self.workers.iter().enumerate() {
+                if let Some(worker) = worker.get() {
                     // The caller is a background isolate. Queue the trim
                     // after any two outstanding draws, even on a full queue.
                     let _ = worker.sender.send(Request::Trim);
+                } else {
+                    // Scans from before a change of backing have no worker yet.
+                    self.scans.clear(slot);
                 }
             }
         }
@@ -410,6 +418,48 @@ mod worker {
                 .map_err(|_| ERR_INTERNAL)?;
             rx.recv().map_err(|_| ERR_INTERNAL)?
         }
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn trimming_reaches_scans_from_before_a_change_of_backing() {
+        let samples = vec![b'7'; 32 * 24 * 3];
+        let pdf = Arc::new(tests::document(&[
+            ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+            ("/Type /Pages /Kids [3 0 R] /Count 1".into(), vec![]),
+            (
+                "/Type /Page /Parent 2 0 R /MediaBox [0 0 32 24] /Contents 4 0 R
+                 /Resources << /XObject << /I 5 0 R >> >>"
+                    .into(),
+                vec![],
+            ),
+            (String::new(), b"q 32 0 0 24 0 0 cm /I Do Q".to_vec()),
+            (
+                "/Type /XObject /Subtype /Image /Width 32 /Height 24
+                 /ColorSpace /DeviceRGB /BitsPerComponent 8"
+                    .into(),
+                samples,
+            ),
+        ]));
+        let previous = Cache::default();
+        for order in 0..2 {
+            let tile = Tile {
+                index: 0,
+                scale: 1.,
+                x: 0,
+                y: 0,
+                width: 32,
+                height: 24,
+            };
+            previous
+                .render(&pdf, tile, order, &mut [0; 32 * 24 * 4])
+                .unwrap();
+        }
+        let mut cache = Cache::default();
+        cache.reuse_scans(&previous);
+        assert!(cache.retained()[0] > 0);
+        cache.trim();
+        assert_eq!(cache.retained(), [0, 0]);
     }
 
     #[test]
@@ -672,6 +722,41 @@ mod tests {
     }
 
     #[test]
+    fn only_round_caps_paint_zero_length_lines() {
+        let pdf = document(&[
+            ("/Type /Catalog /Pages 2 0 R".into(), vec![]),
+            ("/Type /Pages /Count 1 /Kids [3 0 R]".into(), vec![]),
+            (
+                "/Type /Page /Parent 2 0 R /MediaBox [0 0 60 20] /Contents 4 0 R".into(),
+                vec![],
+            ),
+            (
+                String::new(),
+                b"10 w 0 J 10 10 m 10 10 l S 1 J 30 10 m 30 10 l S 2 J 50 10 m 50 10 l S".to_vec(),
+            ),
+        ]);
+        let tile = Tile {
+            index: 0,
+            scale: 1.0,
+            x: 0,
+            y: 0,
+            width: 60,
+            height: 20,
+        };
+        let pixels = Local::default().pixels(&pdf, tile);
+        for row in pixels.as_chunks::<{ 60 * 4 }>().0 {
+            assert!(
+                row[..20 * 4]
+                    .iter()
+                    .chain(&row[40 * 4..])
+                    .all(|&v| v == 255)
+            );
+        }
+        let middle = (10 * 60 + 30) * 4;
+        assert_eq!(&pixels[middle..middle + 4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
     fn recorded_text_dashes_clips_and_images_match_a_fresh_interpretation() {
         let content = "q 1.1 0 0 0.9 0 2 cm 10 10 120 180 re W n
             q 180 0 0 190 0 0 cm /Im Do Q
@@ -724,24 +809,21 @@ mod tests {
     fn adjacent_tiles_join_like_a_single_render() {
         let bytes = include_bytes!("../../../flutter_pdfview/example/assets/demo-text.pdf");
         let pdf = Pdf::new(bytes.to_vec()).unwrap();
-        let mut local = Local::default();
-        let mut draw = |x, y, width, height| {
-            local.pixels(
-                &pdf,
-                Tile {
-                    index: 0,
-                    scale: 2700. / 612.,
-                    x,
-                    y,
-                    width,
-                    height,
-                },
-            )
+        let tile = |x, y, width, height| Tile {
+            index: 0,
+            scale: 2700. / 612.,
+            x,
+            y,
+            width,
+            height,
         };
-        let whole = draw(512, 256, 1536, 128);
+        let whole = Local::default().pixels(&pdf, tile(512, 256, 1536, 128));
+        let mut local = Local::default();
+        // The first tile misses the text. Later tiles must still paint those glyphs.
+        local.pixels(&pdf, tile(0, 0, 32, 32));
         for (x, width) in [(0, 256), (256, 1280)] {
             for (y, height) in [(0, 32), (32, 96)] {
-                let tile = draw(512 + x, 256 + y, width, height);
+                let tile = local.pixels(&pdf, tile(512 + x, 256 + y, width, height));
                 let stride = usize::from(width) * 4;
                 for (row, pixels) in tile.chunks_exact(stride).enumerate() {
                     let start = ((y as usize + row) * 1536 + x as usize) * 4;

@@ -9,9 +9,36 @@ import 'package:flutter_pdfview_rust/src/viewer/platform/platform_files_web.dart
 import 'package:flutter_test/flutter_test.dart';
 import 'package:web/web.dart' as web;
 
+import 'fake_engine.dart';
 import 'viewer_tester.dart';
 
 void main() {
+  testWidgets('releases the asset after unlocking and leaves caller bytes intact', (tester) async {
+    final asset = Uint8List.fromList([1, 2, 3]).toJS.toDart;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    int loads = 0;
+    messenger.setMockMessageHandler('flutter/assets', (_) async {
+      loads++;
+      return ByteData.sublistView(asset);
+    });
+    addTearDown(() => messenger.setMockMessageHandler('flutter/assets', null));
+    final viewer = ViewerTester(tester, engine: FakeEngine(password: 'secret'));
+    await viewer.pump(
+      params: PdfViewCreationParams(assetPath: 'locked.pdf', settings: PdfViewSettings()),
+    );
+    expect(await viewer.controller!.unlock('wrong'), isFalse);
+    expect(asset, [1, 2, 3]);
+    expect(await viewer.controller!.unlock('secret'), isTrue);
+    expect(loads, 1);
+    expect(asset.buffer.toJS.toDart.lengthInBytes, 0);
+
+    final caller = Uint8List.fromList([1, 2, 3]).toJS.toDart;
+    await ViewerTester(tester).pump(
+      params: PdfViewCreationParams(pdfData: caller, settings: PdfViewSettings()),
+    );
+    expect(caller, [1, 2, 3]);
+  });
+
   test('fetches data and blob URLs', () async {
     expect(await readDocumentFile('data:application/pdf;base64,AQID'), <int>[1, 2, 3]);
     final web.Blob blob = web.Blob(
