@@ -111,6 +111,11 @@ Push the interface's tag first when a release needs a new interface version. Pub
 (`flutter_pdfview_rust-engine-v<version>`) before that: see `packages/flutter_pdfview_rust/tool/README.md`. Each package needs
 automated publishing enabled on pub.dev with the matching tag pattern (`v{{version}}`, etc.).
 
+Breaking changes, including a new default engine or a higher minimum platform version, go out as a
+beta first (`3.0.0-beta.1`). Make it stable after at least 7 days on pub.dev or npm without a serious
+regression; otherwise publish the next beta and wait again. Bug fixes and small features can go out as
+stable directly.
+
 To publish by hand instead, run from the package directory, never the workspace root (the root
 is `publish_to: none`). For `flutter_pdfview_rust`, run `tool/build_wasm.sh` first: git does not
 have the web engine, and pub does not warn when it is missing:
@@ -320,4 +325,4 @@ The example app is a showcase, one screen per file under `example/lib/src/`:
 1. Update version in `packages/flutter_pdfview/pubspec.yaml`
 2. Update `packages/flutter_pdfview/CHANGELOG.md` with changes
 3. Run tests and example app
-4. Publish from the package directory
+4. Merge, then publish by pushing the tag: see [Publishing](#publishing)
