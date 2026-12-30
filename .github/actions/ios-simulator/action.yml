@@ -23,7 +23,9 @@ runs:
     - name: Unpack the test app and wait for boot
       shell: bash
       run: |
-        zstd -dc build/simulator.tar.zst | tar -xf - -C build
+        # In a pipe, zstd fails when tar stops reading at the end of the archive.
+        zstd -d build/simulator.tar.zst -o build/simulator.tar
+        tar -xf build/simulator.tar -C build
         bash scripts/run_ios_simulator_boot.sh wait "$RUNNER_TEMP/ios-sim"
     - name: Find the fonts of iOS
       if: inputs.engine == 'rust' && inputs.shard != '1/2'

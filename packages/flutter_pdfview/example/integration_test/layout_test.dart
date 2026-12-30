@@ -3,7 +3,6 @@
 //
 //   flutter test integration_test/layout_test.dart
 
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -14,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'colored_pages.dart';
 import 'viewer_frames.dart';
 
 /// Which opt-in engine the example was built with; see text_layer_test.dart.
@@ -29,48 +29,8 @@ final int _iosVersion = int.parse(
 /// Five pages of 400 × 600 points.
 const PdfSource _story = PdfSource.asset('assets/coast.pdf');
 
-/// A document with a page of each of [sizes], in points: red, blue, red, …
-Uint8List _coloredPages(List<Size> sizes) {
-  final StringBuffer pdf = StringBuffer('%PDF-1.4\n');
-  final List<int> offsets = <int>[];
-  void object(String body) {
-    offsets.add(pdf.length);
-    pdf.write('${offsets.length} 0 obj\n$body\nendobj\n');
-  }
-
-  object('<</Type/Catalog/Pages 2 0 R>>');
-  final String kids = <String>[for (int i = 0; i < sizes.length; i++) '${3 + 2 * i} 0 R'].join(' ');
-  object('<</Type/Pages/Count ${sizes.length}/Kids[$kids]>>');
-  for (int i = 0; i < sizes.length; i++) {
-    final String box = '0 0 ${sizes[i].width} ${sizes[i].height}';
-    object('<</Type/Page/Parent 2 0 R/MediaBox[$box]/Contents ${4 + 2 * i} 0 R>>');
-    final String fill = '${i.isEven ? '1 0 0' : '0 0 1'} rg $box re f';
-    object('<</Length ${fill.length}>>stream\n$fill\nendstream');
-  }
-  final int xref = pdf.length;
-  pdf.write('xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n');
-  for (final int offset in offsets) {
-    pdf.write('${'$offset'.padLeft(10, '0')} 00000 n \n');
-  }
-  pdf.write('trailer<</Size ${offsets.length + 1}/Root 1 0 R>>\nstartxref\n$xref\n%%EOF\n');
-  return ascii.encode(pdf.toString());
-}
-
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-
-  /// Pumps until [condition] holds; the native viewers report in real time.
-  Future<void> until(
-    WidgetTester tester,
-    Future<bool> Function() condition, {
-    String Function()? reason,
-  }) async {
-    final DateTime deadline = DateTime.now().add(viewerTimeout);
-    while (!await condition()) {
-      if (DateTime.now().isAfter(deadline)) fail(reason?.call() ?? 'timed out');
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-  }
 
   /// Gives [child] exactly [size], also when that is wider than the screen.
   Widget host(Size size, Widget child) => MaterialApp(
@@ -84,47 +44,13 @@ void main() {
     ),
   );
 
-  /// Where the red and blue pages of [_coloredPages] are across the middle of a
-  /// view of [size], from left to right.
-  Future<List<({double left, double right})>> pagesShown(
-    PDFViewController controller,
-    Size size,
-  ) async {
-    final Directory directory = await getTemporaryDirectory();
-    final String path = await controller.getScreenshot('${directory.path}/pages.png');
-    final ui.Codec codec = await ui.instantiateImageCodec(await File(path).readAsBytes());
-    final ui.Image image = (await codec.getNextFrame()).image;
-    final ByteData pixels = (await image.toByteData())!;
-    final double scale = image.width / size.width;
-    final int row = 4 * image.width * (image.height ~/ 2);
-    final List<({double left, double right})> pages = <({double left, double right})>[];
-    int start = 0;
-    String previous = '';
-    for (int x = 0; x <= image.width; x++) {
-      String color = '';
-      if (x < image.width) {
-        final int red = pixels.getUint8(row + 4 * x);
-        final int green = pixels.getUint8(row + 4 * x + 1);
-        final int blue = pixels.getUint8(row + 4 * x + 2);
-        if (green < 100 && (red - blue).abs() > 100) color = red > blue ? 'red' : 'blue';
-      }
-      if (color == previous) continue;
-      if (previous != '') pages.add((left: start / scale, right: x / scale));
-      start = x;
-      previous = color;
-    }
-    image.dispose();
-    codec.dispose();
-    return pages;
-  }
-
   testWidgets('a pair is shown whole, also after a change of the mode', (
     WidgetTester tester,
   ) async {
     // The last page has no partner; in the second document it is wider.
     final Map<double, Uint8List> documents = <double, Uint8List>{
       for (final double last in <double>[400, 800])
-        last: _coloredPages(<Size>[...List<Size>.filled(4, const Size(400, 600)), Size(last, 600)]),
+        last: coloredPages(<Size>[...List<Size>.filled(4, const Size(400, 600)), Size(last, 600)]),
     };
     for (final (bool horizontal, bool animate, double lastWidth) in <(bool, bool, double)>[
       (false, true, 400),
@@ -194,45 +120,6 @@ void main() {
       }
     }
   }, skip: Platform.isAndroid);
-
-  testWidgets('pages use the whole width of a phone in landscape', (WidgetTester tester) async {
-    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-      DeviceOrientation.landscapeLeft,
-    ]);
-    // An iPad may stay as it is, and has no safe area at the sides.
-    await settleViewer(tester, rotating: true);
-    final Uint8List data = _coloredPages(List<Size>.filled(4, const Size(400, 600)));
-    for (final PdfPageMode pageMode in <PdfPageMode>[PdfPageMode.single, PdfPageMode.double]) {
-      PDFViewController? controller;
-      bool rendered = false;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: PDFView(
-            key: ValueKey<PdfPageMode>(pageMode),
-            pdfData: data,
-            swipeHorizontal: true,
-            pageMode: pageMode,
-            onViewCreated: (PDFViewController c) => controller = c,
-            onRender: (_) => rendered = true,
-          ),
-        ),
-      );
-      await until(tester, () async => rendered && controller != null);
-      await settleViewer(tester);
-      for (final int page in <int>[0, 2]) {
-        await controller!.setPage(page);
-        await settleViewer(tester);
-        final Size size = tester.getSize(find.byType(PDFView));
-        final List<({double left, double right})> shown = await pagesShown(controller!, size);
-        final String reason = '$pageMode, page $page of $size: $shown';
-        expect(shown, hasLength(pageMode == PdfPageMode.single ? 1 : 2), reason: reason);
-        expect(shown.first.left, lessThan(10), reason: reason);
-        expect(shown.last.right, greaterThan(size.width - 10), reason: reason);
-      }
-    }
-    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
-    await settleViewer(tester, rotating: true);
-  }, skip: !Platform.isIOS);
 
   testWidgets('a fitted page still fits after the view grows', (WidgetTester tester) async {
     Future<double> scaleOf(Key key, List<Size> sizes) async {
@@ -307,7 +194,7 @@ void main() {
       host(
         size,
         PDFView(
-          pdfData: _coloredPages(List<Size>.filled(1500, const Size(400, 600))),
+          pdfData: coloredPages(List<Size>.filled(1500, const Size(400, 600))),
           defaultPage: page,
           onViewCreated: (PDFViewController c) => controller = c,
           onRender: (_) => rendered = true,

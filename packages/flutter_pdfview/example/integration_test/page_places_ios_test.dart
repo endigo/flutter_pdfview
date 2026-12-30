@@ -231,31 +231,7 @@ class Viewer {
 }
 
 void main() {
-  final IntegrationTestWidgetsFlutterBinding binding =
-      IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-
-  // Layout can leave the phone in landscape. Finish rotating before the first viewer mounts.
-  if (Platform.isIOS) {
-    setUpAll(() async {
-      await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.portraitUp,
-      ]);
-      final ui.FlutterView view = binding.platformDispatcher.implicitView!;
-      final Stopwatch time = Stopwatch()..start();
-      for (int polls = 1; view.physicalSize.aspectRatio >= 1; polls++) {
-        if (time.elapsed.inSeconds >= 40) fail('Still in landscape: ${view.physicalSize}');
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        // A busy iOS drops the request, and Flutter only sends one that differs from the last.
-        if (polls % 100 == 0) {
-          await SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
-          await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-            DeviceOrientation.portraitUp,
-          ]);
-        }
-      }
-    });
-    tearDownAll(() => SystemChrome.setPreferredOrientations(<DeviceOrientation>[]));
-  }
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   void testOnIos(String description, WidgetTesterCallback body, {bool skip = false}) =>
       testWidgets(description, body, skip: skip || !Platform.isIOS);

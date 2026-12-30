@@ -22,3 +22,16 @@ Future<void> settleViewer(
     await tester.pump(const Duration(milliseconds: 50));
   }
 }
+
+/// Pumps until [condition] holds; the native viewers report in real time.
+Future<void> until(
+  WidgetTester tester,
+  Future<bool> Function() condition, {
+  String Function()? reason,
+}) async {
+  final DateTime deadline = DateTime.now().add(viewerTimeout);
+  while (!await condition()) {
+    if (DateTime.now().isAfter(deadline)) fail(reason?.call() ?? 'timed out');
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}

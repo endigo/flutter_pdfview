@@ -283,7 +283,8 @@ measures scans and large files.
 
 `example/integration_test/` drives the real native viewers end to end (`password_test.dart`,
 `text_layer_test.dart`, `layout_test.dart`, `page_tap_test.dart`, `outline_test.dart`, `annotation_test.dart`, `pdf_document_test.dart`); `all_suites.dart`
-runs them all, so add new files there. Fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`,
+runs them all, so add new files there. `landscape_test.dart` stays last, because a busy iOS simulator
+can ignore the request to turn back. Fixtures: `scripts/make_text_pdf.py` → `assets/demo-text.pdf`,
 `scripts/make_fonts_pdf.py` → `assets/demo-fonts.pdf` (Chinese, Hindi and Thai without fonts),
 `scripts/make_outline_pdf.py` → `assets/demo-outline.pdf` (outline, rotated, cropped and wide pages).
 

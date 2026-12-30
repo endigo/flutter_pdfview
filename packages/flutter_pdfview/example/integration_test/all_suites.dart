@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'annotation_test.dart' as annotation;
+import 'landscape_test.dart' as landscape;
 import 'layout_test.dart' as layout;
 import 'outline_test.dart' as outline;
 import 'page_places_ios_test.dart' as page_places_ios;
@@ -30,6 +31,8 @@ const List<_Suite> _suites = <_Suite>[
   (name: 'sources', run: sources.main, balanced: '1/2', rust: 'rust-2'),
   (name: 'text layer', run: text_layer.main, balanced: '1/2', rust: 'rust-2'),
   (name: 'zoom', run: zoom.main, balanced: '2/2', rust: 'rust-2'),
+  // Last: a busy iOS can ignore the request to turn back to portrait.
+  (name: 'landscape', run: landscape.main, balanced: '1/2', rust: 'rust-1'),
 ];
 
 const Set<String> _validShards = <String>{'', '1/2', '2/2', 'rust-1', 'rust-2'};

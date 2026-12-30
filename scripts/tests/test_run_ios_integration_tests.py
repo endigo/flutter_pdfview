@@ -33,9 +33,10 @@ ALL_SUITES = [
     "sources",
     "text layer",
     "zoom",
+    "landscape",
 ]
 SHARD_1_SUITES = [name for name in ALL_SUITES if name not in ("page places on iOS", "zoom")]
-RUST_1_SUITES = ["layout", "page places on iOS"]
+RUST_1_SUITES = ["layout", "page places on iOS", "landscape"]
 
 CLOSE_HANG_TAIL = (
     STOPPED
@@ -85,11 +86,11 @@ def build_suite_log(
 
 
 class RetryTest(unittest.TestCase):
-    def run_attempts(self, *attempts, broken="", extra_env=None, extra_args=()):
+    def run_attempts(self, *attempts, broken="", hangs_once="", extra_env=None, extra_args=()):
         """Runs the script; each attempt is the (output, exit code) of flutter.
 
         Returns the exit code, supervised commands, and stdout.
-        The simctl command named by [broken] fails.
+        The simctl command named by [broken] fails, and [hangs_once] times out the first time.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -118,6 +119,7 @@ class RetryTest(unittest.TestCase):
             self.write_tool(
                 root / "xcrun",
                 '[ "$2" != "$BROKEN" ] || exit 1\n'
+                'if [ "$2" = "$HANGS_ONCE" ] && mkdir "$FAKES/hung" 2>/dev/null; then exit 124; fi\n'
                 'case "$2" in\n'
                 '  get_app_container) echo "$FAKES";;\n'
                 '  launch) test "$(cat "$FAKES/tmp/pdfview-shard")" = "$IOS_TEST_SHARD" || exit 2\n'
@@ -128,6 +130,7 @@ class RetryTest(unittest.TestCase):
                 "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
                 "FAKES": str(root),
                 "BROKEN": broken,
+                "HANGS_ONCE": hangs_once,
                 "SIMULATOR": "udid",
             }
             if extra_env:
@@ -140,6 +143,7 @@ class RetryTest(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
+            (root / "runs").touch()
             for run in (root / "runs").read_text().splitlines():
                 if standalone:
                     self.assertIn("simctl launch --console udid example.bundle", run)
@@ -166,10 +170,10 @@ class RetryTest(unittest.TestCase):
     def test_success_runs_once(self):
         self.assert_runs_once(PASSED, 0)
 
-    def run_app(self, *attempts):
+    def run_app(self, *attempts, **kwargs):
         return self.run_attempts(*attempts, extra_env={
             "IOS_TEST_APP": "Runner.app", "IOS_TEST_ENGINE": "rust", "IOS_TEST_SHARD": "2/2",
-        })
+        }, **kwargs)
 
     @staticmethod
     def app_report():
@@ -209,6 +213,17 @@ class RetryTest(unittest.TestCase):
         for output in (FAILED + hang, STARTED + STOPPED, STARTED + hang,
                        "Uncaught error: bad shard\n" + hang):
             self.assertEqual(self.run_app((output, 124))[:2], (124, [*prepare, "1200 launch"]))
+
+    def test_prebuilt_app_is_prepared_again_after_a_hang(self):
+        prepare = ["180 install", "60 get_app_container"]
+        for count, command in enumerate(("install", "get_app_container"), start=1):
+            with self.subTest(command):
+                rc, commands, _ = self.run_app((self.app_report(), 0), hangs_once=command)
+                self.assertEqual(rc, 0)
+                self.assertEqual(commands, [*prepare[:count], *REBOOT, *prepare, "780 launch"])
+        rc, commands, _ = self.run_app(broken="install")
+        self.assertEqual(rc, 1)
+        self.assertEqual(commands, [prepare[0], *REBOOT, prepare[0], *REBOOT, prepare[0]])
 
     def test_hang_while_closing_without_complete_suites_fails(self):
         self.assert_runs_once(
