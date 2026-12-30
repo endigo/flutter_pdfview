@@ -35,7 +35,7 @@ Raise `version` in `package.json`, add it to `CHANGELOG.md`, merge, and push the
 
 npm must know the workflow as a trusted publisher of the package. **It drops a new one after 2 days unless a version is published through it**, so add it right before you push the tag of a new version: in the package's settings on npmjs.com, choose GitHub Actions, `endigo`, `flutter_pdfview`, `publish-npm.yml`, and allow `npm publish`. After that first release it stays valid.
 
-To publish by hand instead, from the merged `main` and before you push the tag: `npm login`, `unset PDFVIEW_BUILD_FROM_SOURCE`, `npm ci --prefix example --ignore-scripts`, `npm pack`, then `npm publish endigo-react-native-pdfview-<version>.tgz`. npm asks for the second factor in the browser, so run it in an interactive terminal.
+To publish by hand instead, from the merged `main` and before you push the tag: `npm login`, `unset PDFVIEW_BUILD_FROM_SOURCE`, `npm ci --prefix example --ignore-scripts`, `npm pack`, then `npm publish endigo-react-native-pdfview-<version>.tgz`. Add `--tag next` for a beta. npm asks for the second factor in the browser, so run it in an interactive terminal.
 
 ## Tests
 
