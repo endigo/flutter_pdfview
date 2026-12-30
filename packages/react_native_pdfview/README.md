@@ -124,7 +124,8 @@ Use the ref after `onLoad` to reuse the open document.
 ```ts
 const outline = await reader.getOutline();
 const {text, boxes} = await reader.getPageText(0);
-const result = await reader.searchText('chapter', {caseSensitive: false});
+const {matches} = await reader.searchText('chapter', {caseSensitive: false});
+console.log(matches.length, 'matches, the first on page', matches[0]?.page);
 reader.nextMatch();
 reader.previousMatch();
 reader.clearSearch();
@@ -132,7 +133,7 @@ const preview = await reader.renderPage(0, {width: 240});
 ```
 
 - The flat `boxes` array has four coordinates per UTF-16 code unit. A page with no embedded text has no searchable words. There is no OCR.
-- Search matches literal text across whitespace runs, including common ligatures. `onSearchResultChanged` receives `{matches, current, truncated}`. Navigation wraps, with index −1 for no matches. A new search or `clearSearch()` cancels the previous search. Results stop after 8 Mi UTF-16 units or 250,000 rectangles and indicate truncation.
+- Search matches literal text across whitespace runs, including common ligatures. `searchText()` returns `{matches, current, truncated}`, and `onSearchResultChanged` receives the same. `matches` is a list of `{page, start, end, text, rects}`, and `current` is the index of the highlighted match, or −1 without matches. Navigation wraps. A new search or `clearSearch()` cancels the previous search. Results stop after 8 Mi UTF-16 units or 250,000 rectangles and indicate truncation.
 - Long press a word, drag either handle within the page and tap Copy. `onTextSelectionChanged` receives `{page, start, end, text, rects}` or null. The end is exclusive. `clearSelection()` dismisses it. `enableCopy={false}` hides Copy and makes `copySelection()` return false. `enableSelection={false}` disables selection. These are UI controls. Apps can still read the text through the API.
 - Images are PNG data URIs with pixel dimensions. Use `<Image source={{uri: preview.uri}} style={{width: preview.width, height: preview.height}} />`. Width defaults to 240 and can be 1–2048 pixels. Height is limited to 4096 pixels and the image to 4,194,304 pixels. Set `dark` to override the viewer color for a thumbnail.
 - The standalone exports `getPageText(source, page, password?)`, `getPageTextWithPositions(source, page, password?)` and `renderPage(source, page, {width, dark, password}?)` each open a separate snapshot. They return a string, a positioned page and a PNG descriptor respectively.

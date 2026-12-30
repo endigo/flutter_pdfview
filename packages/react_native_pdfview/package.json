@@ -1,6 +1,6 @@
 {
   "name": "@endigo/react-native-pdfview",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fast PDF viewer for React Native on iOS and Android, with search, text selection, outlines, links and thumbnails",
   "keywords": ["react-native", "pdf", "pdf-viewer", "pdf-reader", "viewer", "ios", "android", "fabric", "turbomodule", "rust"],
   "homepage": "https://github.com/endigo/flutter_pdfview/tree/main/packages/react_native_pdfview#readme",
