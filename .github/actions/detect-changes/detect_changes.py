@@ -42,7 +42,6 @@ IGNORED_EXACT = frozenset({
 IGNORED_PREFIXES = (
     "doc/",
     "website/",
-    ".grok/",
 )
 
 

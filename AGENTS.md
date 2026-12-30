@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for coding agents that work in this repository.
 
 ## Project Overview
 
@@ -8,6 +8,7 @@ This is a Flutter plugin that shows PDFs on iOS, Android, web, macOS, Windows an
 - **iOS**: Uses native PDFKit (iOS 13.0+), implemented in Swift. `packages/flutter_pdfview_ios_rust` is an opt-in override that uses the Rust engine below
 - **Android**: Uses Jetpack androidx.pdf (Android's own renderer, `PdfView` + `SandboxedPdfLoader`), implemented in Kotlin. The 1.x AndroidPdfViewer/PDFium engine lives on as the deprecated, opt-in `packages/flutter_pdfview_android_pdfium` package (no new features; federated override: an app that depends on it directly gets it instead). `packages/flutter_pdfview_android_rust` is opt-in the same way and uses the Rust engine below
 - **Web, macOS, Windows, Linux**: `packages/flutter_pdfview_rust`, a Rust engine ([hayro](https://github.com/LaurenzV/hayro)) with a viewer written in Flutter. Endorsed, so apps get it without adding it
+- **React Native** (iOS and Android): `packages/react_native_pdfview`, a separate viewer on the same Rust engine. It is an npm package and not part of the Dart workspace; see its `README.md`
 
 ## Repository Layout
 
@@ -38,6 +39,7 @@ packages/
     lib/src/engine/       Dart bindings: ffi/ (isolate pool) and web/ (Web Worker)
     lib/src/viewer/       the viewer widget and its controller
     tool/                 wasm build, release checks and release steps
+  react_native_pdfview/                 React Native viewer (npm), with copies of the engine's header and prebuilt.json
 ```
 
 Paths in the rest of this file are relative to `packages/flutter_pdfview/` unless they start
@@ -102,7 +104,7 @@ release with the notes of the package's `CHANGELOG.md`:
 | `flutter_pdfview_rust-v<version>` | `packages/flutter_pdfview_rust` |
 | `flutter_pdfview_android_rust-v<version>` | `packages/flutter_pdfview_android_rust` |
 | `flutter_pdfview_ios_rust-v<version>` | `packages/flutter_pdfview_ios_rust` |
-| `react_native_pdfview-v<version>` | `packages/react_native_pdfview`, to npm as `react-native-pdfview` with `publish-npm.yml` |
+| `react_native_pdfview-v<version>` | `packages/react_native_pdfview`, to npm as `@endigo/react-native-pdfview` with `publish-npm.yml` |
 
 Push the interface's tag first when a release needs a new interface version. Publish
 `flutter_pdfview_rust` before a `flutter_pdfview` that needs it, and its engine release
