@@ -1,5 +1,5 @@
 {
-  "name": "react-native-pdfview",
+  "name": "@endigo/react-native-pdfview",
   "version": "0.1.0",
   "description": "Fast PDF viewer for React Native on iOS and Android, with search, text selection, outlines, links and thumbnails",
   "keywords": ["react-native", "pdf", "pdf-viewer", "pdf-reader", "viewer", "ios", "android", "fabric", "turbomodule", "rust"],
@@ -11,6 +11,9 @@
     "directory": "packages/react_native_pdfview"
   },
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./lib/index.js",
   "react-native": "./src/index.tsx",
   "types": "./lib/index.d.ts",

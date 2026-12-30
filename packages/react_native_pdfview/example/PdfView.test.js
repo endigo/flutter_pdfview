@@ -8,7 +8,7 @@ jest.mock('react-native', () => ({
   useColorScheme: () => 'light',
   TurboModuleRegistry: {get: () => null, getEnforcing: () => ({})},
 }));
-const {PdfView} = require('react-native-pdfview');
+const {PdfView} = require('@endigo/react-native-pdfview');
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 let tree;

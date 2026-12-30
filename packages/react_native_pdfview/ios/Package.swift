@@ -6,7 +6,7 @@ import PackageDescription
 let engine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Engine")
 let manifest = engine.appendingPathComponent("sha256.json")
 guard FileManager.default.fileExists(atPath: manifest.path) else {
-    fatalError("Missing FpvEngine. Run npm run prepare:ios in react-native-pdfview before resolving packages.")
+    fatalError("Missing FpvEngine. Run npm run prepare:ios in @endigo/react-native-pdfview before resolving packages.")
 }
 let checksums = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: manifest))
 for slice in ["ios-arm64", "ios-arm64_x86_64-simulator"] {

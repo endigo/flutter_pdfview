@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import {sample} from './sample';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
-import {PdfView, getPageText, renderPage, type PdfError, type PdfImage, type PdfOutline, type PdfSource, type PdfViewProps, type PdfViewRef} from 'react-native-pdfview';
+import {PdfView, getPageText, renderPage, type PdfError, type PdfImage, type PdfOutline, type PdfSource, type PdfViewProps, type PdfViewRef} from '@endigo/react-native-pdfview';
 
 const outlineSource = 'asset:///demo-outline.pdf';
 type Demo = {tab: string; title: string; source: PdfSource; options?: Partial<PdfViewProps>; hint?: string};
