@@ -93,6 +93,7 @@ flutter test integration_test/sources_test.dart
 flutter test integration_test/password_test.dart
 flutter test integration_test/text_layer_test.dart
 flutter test integration_test/layout_test.dart   # two pages, right to left, fit
+flutter test integration_test/landscape_test.dart   # iPhone only
 flutter test integration_test/page_tap_test.dart
 flutter test integration_test/outline_test.dart
 flutter test integration_test/pdf_document_test.dart   # pages drawn without a viewer

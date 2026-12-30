@@ -293,6 +293,14 @@ finished_suites() {
   ' "$test_log"
 }
 
+# Fails when the simulator hangs, which can happen right after it started.
+prepare_app() {
+  local data
+  limited 180 xcrun simctl install "$SIMULATOR" "$app" || return
+  data="$(limited 60 xcrun simctl get_app_container "$SIMULATOR" "$bundle" data)" || return
+  printf '%s' "$shard" > "$data/tmp/pdfview-shard"
+}
+
 test_log="$(mktemp)" || exit 1
 trap 'rm -f "$test_log"' EXIT
 # Compiling the whole app takes up to 8 minutes on a slow runner, and the tests take 7.
@@ -314,16 +322,17 @@ if [[ -n "$app" ]]; then
 fi
 for attempt in 1 2 3; do
   echo "=== iOS integration tests (attempt $attempt)"
-  if [[ -n "$app" ]]; then
-    limited 180 xcrun simctl install "$SIMULATOR" "$app" || exit 1
-    data="$(limited 60 xcrun simctl get_app_container "$SIMULATOR" "$bundle" data)" || exit 1
-    printf '%s' "$shard" > "$data/tmp/pdfview-shard" || exit 1
-    echo "Launching $engine ${shard:-all}"
-  fi
   : > "$test_log"
   rc=0
-  python3 "$supervisor" --timeout "$limit" --kill-after 30 "${watchdog[@]}" -- \
-    "${command[@]}" 2>&1 | tee "$test_log" || rc=$?
+  prepared=true
+  if [[ -n "$app" ]]; then
+    prepare_app || { rc=$?; prepared=false; }
+  fi
+  if [[ "$prepared" == true ]]; then
+    [[ -z "$app" ]] || echo "Launching $engine ${shard:-all}"
+    python3 "$supervisor" --timeout "$limit" --kill-after 30 "${watchdog[@]}" -- \
+      "${command[@]}" 2>&1 | tee "$test_log" || rc=$?
+  fi
   if [[ "$rc" -eq 0 ]]; then
     if [[ -n "$app" ]] && ! finished_suites; then
       echo "::error::Missing or failed $engine integration results for ${shard:-all}"
@@ -342,7 +351,9 @@ for attempt in 1 2 3; do
   fi
 
   retry=false
-  if [[ -n "$app" ]]; then
+  if [[ "$prepared" == false ]]; then
+    retry=true
+  elif [[ -n "$app" ]]; then
     if [[ "$rc" -eq 124 ]] &&
       grep -qF -- '--- no output for 120s after app install' "$test_log" &&
       ! grep -qE 'Uncaught error:|Unhandled Exception:|\[E\]|EXCEPTION CAUGHT BY' "$test_log"; then
