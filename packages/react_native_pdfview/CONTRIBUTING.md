@@ -33,11 +33,9 @@ Install Rust and the targets you need. `PDFVIEW_RUST_DIR` is the absolute path o
 
 Raise `version` in `package.json`, add it to `CHANGELOG.md`, merge, and push the tag `react_native_pdfview-v<version>`. `publish-npm.yml` packs the package, publishes it to npm and creates the GitHub release. A version that is already on npm is not published again and only gets its GitHub release.
 
-npm accepts the workflow only as a trusted publisher of a package that exists, so the first version is published by hand from the merged `main`:
+npm must know the workflow as a trusted publisher of the package. **It drops a new one after 2 days unless a version is published through it**, so add it right before you push the tag of a new version: in the package's settings on npmjs.com, choose GitHub Actions, `endigo`, `flutter_pdfview`, `publish-npm.yml`, and allow `npm publish`. After that first release it stays valid.
 
-1. `npm login` and `unset PDFVIEW_BUILD_FROM_SOURCE`, then `npm ci --prefix example --ignore-scripts`, `npm pack` and `npm publish endigo-react-native-pdfview-<version>.tgz`.
-2. In the package's settings on npmjs.com, add a trusted publisher: GitHub Actions, `endigo`, `flutter_pdfview`, `publish-npm.yml`, and allow `npm publish`.
-3. Push the tag, which creates the GitHub release.
+To publish by hand instead, from the merged `main` and before you push the tag: `npm login`, `unset PDFVIEW_BUILD_FROM_SOURCE`, `npm ci --prefix example --ignore-scripts`, `npm pack`, then `npm publish endigo-react-native-pdfview-<version>.tgz`. Add `--tag next` for a beta. npm asks for the second factor in the browser, so run it in an interactive terminal.
 
 ## Tests
 
