@@ -75,6 +75,17 @@ void main() {
     expect((after.point - before.point).distance, lessThan(1e-6));
   });
 
+  test('zooming in steps ends where one step does', () {
+    const Offset belowTheMiddle = Offset(200, 320);
+    final ViewportModel viewport = model(pages: 1, page: const Size(400, 200));
+    final ViewportModel destination = viewport.zoomed(4, belowTheMiddle);
+    final ViewportPlace from = viewport.place;
+    for (final double zoom in <double>[1.5, 2, 3, 4]) {
+      viewport.zoomTo(zoom, belowTheMiddle, from: from);
+    }
+    expect(viewport.place, destination.place);
+  });
+
   test('zoom and scroll offset stay within their limits', () {
     final ViewportModel viewport = model()..zoomTo(100, Offset.zero);
     expect(viewport.zoom, 4);

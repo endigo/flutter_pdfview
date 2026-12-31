@@ -25,6 +25,16 @@ class ViewportMotion {
   /// Where a motion between two scroll offsets leads in another layout.
   ({Offset? Function()? target, int? page})? _elsewhere;
 
+  /// What a zoom leads to while it is on its way there.
+  ViewportModel? get destination => _destination;
+  ViewportModel? _destination;
+
+  /// Called when a zoom has a new [destination] and when it has arrived, but not
+  /// when it is stopped.
+  VoidCallback? onDestinationChanged;
+
+  void Function()? _startZoomHere;
+
   /// Whether something is moving.
   bool get isActive => _ticker.isActive;
 
@@ -33,6 +43,8 @@ class ViewportMotion {
     _step = null;
     _onEnd = null;
     _elsewhere = null;
+    _destination = null;
+    _startZoomHere = null;
     if (_ticker.isActive) _ticker.stop();
   }
 
@@ -44,9 +56,10 @@ class ViewportMotion {
   }
 
   /// Ends a motion between two scroll offsets, which mean nothing in a new layout,
-  /// and goes to where it was heading at once. Runs while the widget tree is
-  /// being laid out.
+  /// and goes to where it was heading at once. A zoom goes on from where it is.
+  /// Runs while the widget tree is being laid out.
   void layoutChanged() {
+    _startZoomHere?.call();
     final ({Offset? Function()? target, int? page})? elsewhere = _elsewhere;
     if (elsewhere == null) return;
     stop();
@@ -94,17 +107,25 @@ class ViewportMotion {
     double target,
     Offset focal, {
     Duration duration = const Duration(milliseconds: 200),
-    VoidCallback? onEnd,
   }) {
     final double from = viewport.zoom;
+    late ViewportPlace start;
     final double length = duration.inMicroseconds / Duration.microsecondsPerSecond;
     _start((double seconds) {
       final double t = math.min(1, seconds / length);
       // Equal ratios look like a steady zoom, equal differences do not.
       final double zoom = from * math.pow(target / from, Curves.easeInOut.transform(t)).toDouble();
-      viewport.zoomTo(t < 1 ? zoom : target, focal);
+      viewport.zoomTo(t < 1 ? zoom : target, focal, from: start);
       return t >= 1;
-    }, onEnd);
+    }, () => onDestinationChanged?.call());
+    void startHere() {
+      start = viewport.place;
+      _destination = viewport.zoomed(target, focal);
+    }
+
+    startHere();
+    _startZoomHere = startHere;
+    onDestinationChanged?.call();
   }
 
   /// Continues a drag that ended with [velocity], between [min] and [max].
