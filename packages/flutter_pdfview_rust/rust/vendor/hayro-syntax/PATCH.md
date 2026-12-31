@@ -27,3 +27,8 @@ of zeros need not ship in read-only data.
 
 Use one stable sort for dictionary offsets, with a comparator for the
 abbreviation pass and another for key order. Equal keys retain input order.
+
+Ignore empty media and crop boxes, and a crop box outside the media box.
+
+Open a document whose crypt filters leave strings and streams alone without
+its password. Only its attachments stay encrypted.

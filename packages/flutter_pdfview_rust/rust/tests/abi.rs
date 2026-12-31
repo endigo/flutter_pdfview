@@ -580,11 +580,14 @@ fn damaged_pages_are_still_drawn() {
 }
 
 #[test]
-fn forms_that_multiply_are_refused() {
+fn a_form_that_draws_itself_is_drawn_once() {
     let itself = stream("/Subtype /Form /BBox [0 0 20 20]", "/Fm Do /Fm Do");
     let objects = [ROOT, TREE, FORM_PAGE, &stream("", "/Fm Do"), &itself];
-    assert_eq!(use_page(&objects), (-1, -1));
+    assert_eq!(use_page(&objects), (0, 0));
+}
 
+#[test]
+fn forms_that_multiply_are_refused() {
     let mut objects: Vec<String> = [ROOT, TREE, FORM_PAGE].map(String::from).into();
     objects.push(stream("", "/Fm Do"));
     // Each of 40 forms draws the next one twice.
