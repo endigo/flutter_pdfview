@@ -3,8 +3,10 @@ use crate::CharCode;
 use crate::FontLoader;
 use crate::GlyphId;
 use crate::generated::glyph_names;
+use crate::glyph_order::GlyphOrder;
 use crate::program::{FontProgram, ProgramKind};
 use crate::query::FontFlags;
+use crate::stand_in::StandIns;
 use crate::standard_font::{StandardMatch, select_standard_font};
 use crate::{FallbackFontQuery, FontQuery, read_to_unicode, stretch_factor, strip_subset_prefix};
 use hayro_cmap::{BfString, CMap, CharacterCollection, Cid, CidFamily, WritingMode};
@@ -34,6 +36,8 @@ pub(crate) struct Type0Font {
     postscript_name: Option<String>,
     font_flags: FontFlags,
     fallback: bool,
+    glyph_order: Option<GlyphOrder>,
+    stand_ins: Option<StandIns>,
 }
 
 impl Type0Font {
@@ -63,8 +67,8 @@ impl Type0Font {
             .and_then(|a| read_widths(&a))
             .unwrap_or_default();
 
-        let (program, fallback) = match load_program(&font_descriptor, loader) {
-            Some(program) => (program, false),
+        let (program, stand_ins) = match load_program(&font_descriptor, loader) {
+            Some(program) => (program, None),
             None => {
                 let is_cjk = character_collection.as_ref().is_some_and(|cc| {
                     matches!(
@@ -90,9 +94,19 @@ impl Type0Font {
                     ))
                 };
 
-                (loader.programs.resolve(&query)?, true)
+                let (is_serif, is_fixed_pitch) = match &query {
+                    FontQuery::Standard(font) => (font.is_serif(), font.is_fixed_pitch()),
+                    FontQuery::Fallback(query) => (query.is_serif, query.is_fixed_pitch),
+                    FontQuery::Character(_) => (false, false),
+                };
+
+                (
+                    loader.programs.resolve(&query)?,
+                    Some(loader.programs.stand_ins(is_serif, is_fixed_pitch)),
+                )
             }
         };
+        let fallback = stand_ins.is_some();
 
         let default_width = descendant_font.get::<f32>(DW).unwrap_or(1000.0);
         let dw2 = descendant_font
@@ -118,6 +132,19 @@ impl Type0Font {
 
         let font_flags = FontFlags::from_descriptor(&font_descriptor);
 
+        // Without the font, the glyph IDs that the text consists of say nothing but what
+        // they mean in similar fonts.
+        let has_glyph_ids = fallback
+            && program.kind() != ProgramKind::Sfnt
+            && character_collection
+                .as_ref()
+                .is_none_or(|cc| cc.family == CidFamily::AdobeIdentity)
+            && descendant_font.get::<Name<'_>>(SUBTYPE).as_deref() == Some(CID_FONT_TYPE2);
+        let glyph_order = postscript_name
+            .as_deref()
+            .filter(|_| has_glyph_ids)
+            .and_then(GlyphOrder::new);
+
         Some(Self {
             horizontal,
             encoding: cmap,
@@ -131,6 +158,8 @@ impl Type0Font {
             postscript_name,
             font_flags,
             fallback,
+            glyph_order,
+            stand_ins,
         })
     }
 
@@ -143,6 +172,7 @@ impl Type0Font {
             && let Some(glyph) = self.map_via_unicode(code, cid)
         {
             if self.wants_vertical_form(code, cid)
+                && self.stand_in(glyph).is_none()
                 && let Some(vertical) = self.program.vertical_glyph(glyph)
             {
                 return vertical;
@@ -153,6 +183,7 @@ impl Type0Font {
 
         match self.program.kind() {
             ProgramKind::Sfnt => self.cid_to_gid_map.map(cid as u16),
+            ProgramKind::Cff | ProgramKind::Type1 if self.fallback => GlyphId::NOTDEF,
             ProgramKind::Cff => {
                 if self.program.is_cid_keyed() {
                     // Acrobat applies `CIDToGIDMap`s to CFF fonts inversely (pdf.js PR 15563).
@@ -173,10 +204,25 @@ impl Type0Font {
         self.program.clone()
     }
 
+    pub(crate) fn stand_ins(&self) -> Option<&StandIns> {
+        self.stand_ins.as_ref()
+    }
+
+    fn stand_in(&self, glyph: GlyphId) -> Option<(FontProgram, GlyphId)> {
+        self.stand_ins.as_ref()?.resolve(glyph)
+    }
+
+    fn glyph_advance(&self, glyph: GlyphId) -> Option<f32> {
+        match self.stand_in(glyph) {
+            Some((program, id)) => program.advance_width(id),
+            None => self.program.advance_width(glyph),
+        }
+    }
+
     pub(crate) fn glyph_stretch(&self, glyph: GlyphId, code: CharCode) -> f64 {
         if self.fallback
             && let Some(cid) = self.code_to_cid(code)
-            && let Some(actual_width) = self.program.advance_width(glyph)
+            && let Some(actual_width) = self.glyph_advance(glyph)
             // Stretching to `DW` gives bad results, so only explicit `W` entries count.
             && let Some(expected_width) = self.widths.get(cid)
         {
@@ -260,6 +306,13 @@ impl Type0Font {
             UnicodeMap::ByCode(cmap) => lookup_unicode(cmap, code.value),
             UnicodeMap::ByCid(cmap) => cmap.lookup_bf_string(self.code_to_cid(code).unwrap_or(0)),
         }
+        .or_else(|| self.unicode_from_glyph_order(self.code_to_cid(code)?))
+    }
+
+    fn unicode_from_glyph_order(&self, cid: Cid) -> Option<BfString> {
+        let glyph = self.cid_to_gid_map.map(u16::try_from(cid).ok()?);
+
+        self.glyph_order?.character(glyph).map(BfString::Char)
     }
 
     fn wants_vertical_form(&self, code: CharCode, cid: u32) -> bool {
@@ -278,10 +331,11 @@ impl Type0Font {
 
     fn map_via_unicode(&self, code: CharCode, cid: Cid) -> Option<GlyphId> {
         let unicode = match &self.to_unicode {
-            UnicodeMap::None => return None,
-            UnicodeMap::ByCode(cmap) => lookup_unicode(cmap, code.value)?,
-            UnicodeMap::ByCid(cmap) => lookup_unicode(cmap, cid)?,
-        };
+            UnicodeMap::None => None,
+            UnicodeMap::ByCode(cmap) => lookup_unicode(cmap, code.value),
+            UnicodeMap::ByCid(cmap) => lookup_unicode(cmap, cid),
+        }
+        .or_else(|| self.unicode_from_glyph_order(cid))?;
 
         let string = match unicode {
             BfString::Char(c) => return self.char_glyph(c),
@@ -313,6 +367,7 @@ impl Type0Font {
                 glyph_names::get_reverse(c).and_then(|name| self.program.glyph_by_name(name))
             }
         }
+        .or_else(|| self.stand_ins.as_ref()?.glyph(c))
     }
 
     fn horizontal_width(&self, cid: u32) -> f32 {
@@ -600,6 +655,7 @@ mod tests {
             recorded.lock().unwrap().push(match query {
                 FontQuery::Standard(s) => format!("{s:?}"),
                 FontQuery::Fallback(f) => format!("{:?}", f.character_collection.as_ref()?.family),
+                FontQuery::Character(_) => return None,
             });
             Some(StandardFont::Helvetica.font_data())
         });

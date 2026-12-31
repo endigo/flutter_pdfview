@@ -4,9 +4,10 @@ use crate::generated::{glyph_names, metrics, standard, symbol, zapf_dings};
 use crate::glyph_name::{glyph_name_to_unicode, normalized_glyph_name};
 use crate::outline::OutlineSource;
 use crate::program::FontProgram;
-use crate::simple::{GlyphMap, SimpleEncoding, Widths};
+use crate::simple::{GlyphMap, SimpleEncoding, Widths, non_nul_to_unicode};
+use crate::stand_in::StandIns;
 use crate::{FallbackFontQuery, FontQuery, stretch_factor, strip_subset_prefix};
-use hayro_cmap::BfString;
+use hayro_cmap::{BfString, CMap};
 use hayro_syntax::object::dict::keys::{BASE_FONT, FONT_DESC, FONT_WEIGHT, ITALIC_ANGLE, WIDTHS};
 use hayro_syntax::object::{Array, Dict, Name};
 
@@ -167,6 +168,7 @@ pub(crate) struct StandardKind {
     widths: Widths,
     fallback: bool,
     code_to_glyph: GlyphMap,
+    stand_ins: StandIns,
 }
 
 impl StandardKind {
@@ -213,6 +215,7 @@ impl StandardKind {
             program,
             widths,
             code_to_glyph: GlyphMap::new(),
+            stand_ins: loader.stand_ins(base_font.is_serif(), base_font.is_fixed_pitch()),
             fallback,
             encoding,
         })
@@ -225,8 +228,13 @@ impl StandardKind {
         )
     }
 
-    pub(crate) fn map_code(&self, code: u8) -> GlyphId {
-        self.code_to_glyph.get(code, || self.lookup_glyph(code))
+    pub(crate) fn stand_ins(&self) -> &StandIns {
+        &self.stand_ins
+    }
+
+    pub(crate) fn map_code(&self, code: u8, to_unicode: Option<&CMap>) -> GlyphId {
+        self.code_to_glyph
+            .get(code, || self.lookup_glyph(code, to_unicode))
     }
 
     pub(crate) fn glyph_stretch(&self, glyph: GlyphId, code: u8) -> f64 {
@@ -234,6 +242,16 @@ impl StandardKind {
             self.code_to_ps_name(code)
                 .and_then(|name| self.base_font.width(name))
         };
+
+        if let Some((program, id)) = self.stand_ins.resolve(glyph) {
+            let expected = self.widths.explicit(code).or_else(standard_width);
+
+            return match (expected, program.advance_width(id)) {
+                (Some(expected), Some(actual)) => stretch_factor(expected, actual),
+                _ => 1.0,
+            };
+        }
+
         let actual = self
             .program
             .as_ref()
@@ -252,11 +270,17 @@ impl StandardKind {
         }
     }
 
-    pub(crate) fn glyph_width(&self, code: u8) -> Option<f32> {
-        self.widths.get(code).or_else(|| {
-            self.code_to_ps_name(code)
-                .and_then(|c| self.base_font.width(c))
-        })
+    pub(crate) fn glyph_width(&self, code: u8, to_unicode: Option<&CMap>) -> Option<f32> {
+        self.widths
+            .get(code)
+            .or_else(|| {
+                self.code_to_ps_name(code)
+                    .and_then(|c| self.base_font.width(c))
+            })
+            .or_else(|| {
+                let (program, id) = self.stand_ins.resolve(self.map_code(code, to_unicode))?;
+                program.advance_width(id)
+            })
     }
 
     pub(crate) fn char_code_to_unicode(&self, code: u8) -> Option<BfString> {
@@ -265,7 +289,7 @@ impl StandardKind {
             .and_then(|name| glyph_name_to_unicode(name, is_zapf_dingbats))
     }
 
-    fn lookup_glyph(&self, code: u8) -> GlyphId {
+    fn lookup_glyph(&self, code: u8, to_unicode: Option<&CMap>) -> GlyphId {
         let Some(program) = &self.program else {
             return GlyphId::NOTDEF;
         };
@@ -281,12 +305,28 @@ impl StandardKind {
                     })
                     .or_else(|| program.glyph_by_name(normalized_glyph_name(c)))
             })
+            .or_else(|| {
+                let c = non_nul_to_unicode(to_unicode, code.into())
+                    .or_else(|| self.char_code_to_unicode(code))
+                    .and_then(|text| first_char(&text))?;
+
+                glyph_names::get_reverse(c)
+                    .and_then(|name| program.glyph_by_name(name))
+                    .or_else(|| self.stand_ins.glyph(c))
+            })
             .unwrap_or(GlyphId::NOTDEF)
     }
 
     fn code_to_ps_name(&self, code: u8) -> Option<&str> {
         self.encoding
             .glyph_name(code, || self.base_font.code_to_name(code))
+    }
+}
+
+fn first_char(text: &BfString) -> Option<char> {
+    match text {
+        BfString::Char(c) => Some(*c),
+        BfString::String(s) => s.chars().next(),
     }
 }
 

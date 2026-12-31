@@ -416,19 +416,65 @@ fn draws_non_embedded_cyrillic_with_a_system_font() {
     let data = page_with_arial("afii10024");
     let length = data.len();
     let pdf = prepared(data);
-    if !system_font_for('Ж') {
-        assert_eq!(pdf.data().as_ref().len(), length);
-        return;
+    assert_eq!(pdf.data().as_ref().len(), length, "the file stays as it is");
+    if system_font_for('Ж') {
+        assert!(has_dark_pixel(&pdf, 12..50, 40..65));
     }
-    let font = pdf
-        .xref()
-        .get::<Dict<'_>>(ObjectIdentifier::new(4, 0))
-        .unwrap();
-    assert_eq!(
-        font.get::<Name<'_>>(b"Subtype").as_deref(),
-        Some(&b"Type0"[..])
-    );
-    assert!(has_dark_pixel(&pdf, 12..50, 40..65));
+}
+
+/// A page that shows `text` in a font that is not embedded, with `font` as its entries.
+fn page_with_font(font: &str, text: &str) -> Pdf {
+    let content = format!("BT /F1 60 Tf 10 30 Td {text} Tj ET");
+    prepared(file(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        &format!("<< /Type /Font {font} >>"),
+        &format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ]))
+}
+
+fn pixels(pdf: &Pdf) -> Vec<[u8; 4]> {
+    (0..100)
+        .flat_map(|y| (0..100).map(move |x| pixel(pdf, x, y)))
+        .collect()
+}
+
+#[test]
+fn a_missing_letter_does_not_change_the_font_of_the_others() {
+    const ENCODING: &str = "/Encoding << /Differences [1 /afii10024] >>";
+    for base_font in ["Times-Bold", "Courier", "Helvetica-Oblique"] {
+        let simple = format!("/Subtype /Type1 /BaseFont /{base_font}");
+        let plain = page_with_font(&simple, "(R)");
+        let with_missing = page_with_font(&format!("{simple} {ENCODING}"), "(R)");
+        assert!(pixels(&plain) == pixels(&with_missing), "{base_font}");
+    }
+}
+
+/// A composite font that says nothing about the characters of its glyph IDs.
+fn glyph_ids(base_font: &str) -> String {
+    format!(
+        "/Subtype /Type0 /BaseFont /{base_font} /Encoding /Identity-H /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{base_font} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 722 >>]"
+    )
+}
+
+#[test]
+fn glyph_ids_of_a_font_that_is_not_embedded_give_its_letters() {
+    let ids = page_with_font(&glyph_ids("ArialMT"), "<0035>");
+    let letter = page_with_font("/Subtype /TrueType /BaseFont /ArialMT", "(R)");
+    assert!(pixels(&ids) == pixels(&letter));
+    let text = crate::text::extract(&ids.pages()[0]).unwrap();
+    assert!(text.starts_with(br#"{"text":"R""#));
+
+    let cyrillic = page_with_font(&glyph_ids("ArialMT"), "<0240>");
+    if system_font_for('Ж') {
+        assert!(has_dark_pixel(&cyrillic, 12..55, 30..70));
+    }
+    let unknown = page_with_font(&glyph_ids("Calibri"), "<0035>");
+    assert!(!has_dark_pixel(&unknown, 0..100, 0..100), "a wrong letter");
 }
 
 #[test]
@@ -609,7 +655,7 @@ fn update_reserves_room_for_shared_fonts_and_xref() {
 #[test]
 fn custom_cmap_without_code_zero() {
     let encoding = "begincmap\n1 begincodespacerange <8100><81FF> endcodespacerange\n1 begincidchar <8141> 34 endcidchar\nendcmap";
-    let unicode = to_unicode_cmap(2, [(0x8141, 'Ж')].into_iter());
+    let unicode = to_unicode_cmap([(0x8141, 'Ж')].into_iter());
     let stream = |text: &str| format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len());
     let data = file(&[
         "<< /Type/Catalog /Pages 2 0 R /AcroForm << /DR << /Font << /F 5 0 R >> >> >> >>",
@@ -624,13 +670,6 @@ fn custom_cmap_without_code_zero() {
     let pdf = prepared(data);
     assert!(contains(&normal_appearance(&pdf, 4), b"<8141>"));
     if system_font_for('Ж') {
-        let font = pdf
-            .xref()
-            .get::<Dict<'_>>(ObjectIdentifier::new(5, 0))
-            .unwrap();
-        assert_ne!(
-            font.get::<Name<'_>>(b"BaseFont").unwrap().as_ref(),
-            b"ArialMT"
-        );
+        assert!(has_dark_pixel(&pdf, 0..20, 80..100));
     }
 }

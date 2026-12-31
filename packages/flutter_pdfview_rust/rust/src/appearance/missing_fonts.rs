@@ -1,50 +1,32 @@
-//! Non-embedded fonts whose characters the standard fonts lack, such as Cyrillic Arial,
-//! drawn with a system face that has them. hayro gives every non-embedded simple font a
-//! standard font, and every non-embedded composite font whose name it knows one too, so
-//! such a font is rewritten to name the system face instead.
+//! Finds the scripts of a document's text that need a font from the app, before any of it
+//! is drawn. Only fonts that are not embedded can lack characters.
 
 use std::cell::OnceCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjectIdentifier, Stream};
 use hayro_font::hayro_cmap::BfString;
-use hayro_font::{CharCode, Font, FontCache, FontGlyph, GlyphId};
+use hayro_font::{CharCode, Font, FontCache, FontGlyph, FontQuery, FontResolverFn, GlyphId};
 
-use super::text::{standard_font, vertical_metrics};
+use super::text::standard_font;
 use super::typeset::{char_codes, is_embedded, standard_chars};
-use crate::fonts::{self, Face, FaceId, Script};
+use crate::fonts::{self, Face, FaceId, Script, Style};
 
 const MAX_FONTS: usize = 1_000;
 const MAX_FORMS: usize = 2_000;
 
-pub(super) enum Kind {
-    /// A simple font, which becomes a composite font with one-byte codes.
-    Simple {
-        texts: Vec<(u8, String)>,
-        widths: Vec<f32>,
-        ascent: f32,
-        descent: f32,
-    },
-    /// A composite font, which keeps everything but its name.
-    Composite,
-}
-
-pub(super) struct Substitute {
-    pub(super) id: ObjectIdentifier,
-    pub(super) face: FaceId,
-    pub(super) kind: Kind,
-}
-
 pub(super) struct Scan<'a> {
     pdf: &'a Pdf,
     cache: FontCache<'a>,
+    /// Leaves out the fonts that stand in for missing characters.
+    resolver: FontResolverFn,
     standard_chars: OnceCell<HashSet<char>>,
     fonts_seen: HashSet<ObjectIdentifier>,
     forms_seen: HashSet<ObjectIdentifier>,
     /// Resources of forms still to scan.
     pending: Vec<Dict<'a>>,
-    substitutes: Vec<Substitute>,
     entries_left: usize,
     codes_left: usize,
 }
@@ -54,17 +36,20 @@ impl<'a> Scan<'a> {
         Self {
             pdf,
             cache: FontCache::new(),
+            resolver: Arc::new(|query| match query {
+                FontQuery::Character(_) => None,
+                _ => (fonts::settings().font_resolver)(query),
+            }),
             standard_chars: OnceCell::new(),
             fonts_seen: HashSet::new(),
             forms_seen: HashSet::new(),
             pending: Vec::new(),
-            substitutes: Vec::new(),
             entries_left: 200_000,
             codes_left: 2_000_000,
         }
     }
 
-    pub(super) fn finish(mut self) -> Vec<Substitute> {
+    pub(super) fn finish(mut self) {
         while let Some(resources) = self.pending.pop() {
             if let Some(fonts) = resources.get::<Dict<'_>>(b"Font") {
                 self.fonts(&fonts);
@@ -73,7 +58,6 @@ impl<'a> Scan<'a> {
                 self.xobjects(&objects);
             }
         }
-        self.substitutes
     }
 
     pub(super) fn fonts(&mut self, fonts: &Dict<'a>) {
@@ -84,9 +68,8 @@ impl<'a> Scan<'a> {
                 if self.fonts_seen.len() < MAX_FONTS
                     && self.fonts_seen.insert(id)
                     && let Some(dict) = self.pdf.xref().get::<Dict<'a>>(id)
-                    && let Some(substitute) = self.substitute(id, &dict)
                 {
-                    self.substitutes.push(substitute);
+                    self.font(&dict);
                 }
             }
         }
@@ -112,7 +95,7 @@ impl<'a> Scan<'a> {
     }
 
     pub(super) fn appearances(&mut self, annot: &Dict<'a>) {
-        if !fonts::can_substitute() || !may_show_text(annot) {
+        if !may_show_text(annot) {
             return;
         }
         let Some(normal) = annot.get::<Dict<'a>>(b"AP").and_then(|ap| ap.get_raw(b"N")) else {
@@ -134,9 +117,8 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// How a non-embedded font that hayro would draw with a standard font lacking some of
-    /// its characters is to be drawn instead.
-    fn substitute(&mut self, id: ObjectIdentifier, dict: &Dict<'a>) -> Option<Substitute> {
+    /// Records the scripts of the characters that no font has.
+    fn font(&mut self, dict: &Dict<'a>) -> Option<()> {
         let subtype = dict.get::<Name<'_>>(b"Subtype")?;
         let composite = match subtype.as_ref() {
             b"Type1" | b"MMType1" | b"TrueType" => false,
@@ -146,34 +128,22 @@ impl<'a> Scan<'a> {
         if is_embedded(dict) || !composite && has_standard_characters(dict) {
             return None;
         }
-        let cjk = composite && is_cjk(dict);
-        if cjk && fonts::supplied::offered() == 0 {
-            return None;
-        }
-        let settings = fonts::settings();
         // The resolver records that a Chinese, Japanese or Korean font is missing.
+        let settings = fonts::settings();
         let font = self
             .cache
-            .font(dict, &settings.font_resolver, &settings.cmap_resolver)?;
-        if cjk {
+            .font(dict, &self.resolver, &settings.cmap_resolver)?;
+        if composite && is_cjk(dict) {
             return None;
         }
         let codes = char_codes(composite);
-        let mut texts = Vec::new();
         self.codes_left = self.codes_left.checked_sub(codes.len())?;
-        let mut missing = Vec::new();
-        let mut seen = HashSet::new();
+        let mut missing = HashSet::new();
         for code in codes {
             let glyph = font.map_code(code);
-            let Some(text) = unicode(&font, glyph, code) else {
+            let Some(c) = first_char(&font, glyph, code) else {
                 continue;
             };
-            let Some(c) = text.chars().next().filter(|c| !c.is_control()) else {
-                continue;
-            };
-            if !composite {
-                texts.push((code.value as u8, text));
-            }
             let lacking = if composite {
                 !self
                     .standard_chars
@@ -182,34 +152,18 @@ impl<'a> Scan<'a> {
             } else {
                 glyph == GlyphId::NOTDEF
             };
-            if lacking && !c.is_whitespace() && seen.insert(c) {
-                missing.push(c);
+            if lacking && !c.is_control() && !c.is_whitespace() {
+                missing.insert(c);
             }
         }
-        if missing.is_empty() {
-            return None;
+        if !missing.is_empty() {
+            let base_font = dict
+                .get::<Name<'_>>(b"BaseFont")
+                .map(|n| n.as_str().to_owned())
+                .unwrap_or_default();
+            note_missing(&missing, standard_font(&base_font).style);
         }
-        let base_font = dict
-            .get::<Name<'_>>(b"BaseFont")
-            .map(|n| n.as_str().to_owned())
-            .unwrap_or_default();
-        let standard = standard_font(&base_font);
-        let face = face_for(&missing, &standard)?;
-        let kind = if composite {
-            Kind::Composite
-        } else {
-            let widths = (0..=255u32)
-                .map(|value| font.code_advance(CharCode { value, len: 1 }).x as f32)
-                .collect();
-            let (ascent, descent) = vertical_metrics(dict, &standard);
-            Kind::Simple {
-                texts,
-                widths,
-                ascent,
-                descent,
-            }
-        };
-        Some(Substitute { id, face, kind })
+        Some(())
     }
 }
 
@@ -255,49 +209,32 @@ fn is_cjk(dict: &Dict<'_>) -> bool {
         )
 }
 
-fn unicode(font: &Font<'_>, glyph: GlyphId, code: CharCode) -> Option<String> {
+fn first_char(font: &Font<'_>, glyph: GlyphId, code: CharCode) -> Option<char> {
     let unicode = match font.glyph(glyph, code) {
         FontGlyph::Outline(glyph) => glyph.as_unicode(),
         FontGlyph::Type3(glyph) => glyph.as_unicode(),
     };
     match unicode? {
-        BfString::Char(c) => Some(c.to_string()),
-        BfString::String(s) => Some(s),
+        BfString::Char(c) => Some(c),
+        BfString::String(s) => s.chars().next(),
     }
 }
 
-/// The system face, in the font's style, with the most of the missing characters.
-fn face_for(missing: &[char], standard: &super::text::Standard) -> Option<FaceId> {
-    let script = missing
-        .iter()
-        .find_map(|&c| fonts::script_of(c))
-        .unwrap_or(Script::Latin);
-    let candidates = fonts::candidates(script, standard.style)
-        .into_iter()
-        .chain(fonts::candidates(Script::Other, standard.style));
-    let mut best: Option<(usize, FaceId)> = None;
-    for id in candidates {
-        let Some(face) = Face::load(id) else {
-            continue;
-        };
-        let covered = missing.iter().filter(|&&c| face.glyph(c).is_some()).count();
-        if covered == missing.len() && covered > 0 {
-            fonts::supplied::note_use(id, script);
-            return Some(id);
-        }
-        if covered > best.map_or(0, |(count, _)| count) {
-            best = Some((covered, id));
-        }
-    }
-    let best = best.map(|(_, id)| id);
-    if let Some(id) = best {
-        fonts::supplied::note_use(id, script);
-    }
-    let face = best.and_then(Face::load);
+/// Records the scripts of those of `missing` that no system font or font of the app has.
+fn note_missing(missing: &HashSet<char>, style: Style) {
+    let mut loaded: HashMap<Script, Vec<(FaceId, Face)>> = HashMap::new();
     for &c in missing {
-        if face.as_ref().is_none_or(|face| face.glyph(c).is_none()) {
-            fonts::supplied::note_missing(fonts::script_of(c).unwrap_or(Script::Latin));
+        let script = fonts::script_of(c).unwrap_or(Script::Latin);
+        let faces = loaded.entry(script).or_insert_with(|| {
+            fonts::candidates(script, style)
+                .into_iter()
+                .chain(fonts::candidates(Script::Other, style))
+                .filter_map(|id| Some((id, Face::load(id)?)))
+                .collect()
+        });
+        match faces.iter().find(|(_, face)| face.glyph(c).is_some()) {
+            Some((id, _)) => fonts::supplied::note_use(*id, script),
+            None => fonts::supplied::note_missing(script),
         }
     }
-    best
 }

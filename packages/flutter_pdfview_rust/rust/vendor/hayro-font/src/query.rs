@@ -14,6 +14,20 @@ pub enum FontQuery {
     Standard(StandardFont),
     /// A query for a font that is not embedded in the PDF file.
     Fallback(FallbackFontQuery),
+    /// A query for any font with a glyph for a character that the font found for one of
+    /// the queries above lacks.
+    Character(CharacterQuery),
+}
+
+/// A query for a font that has a character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CharacterQuery {
+    /// The character.
+    pub character: char,
+    /// Whether a serif font fits best.
+    pub is_serif: bool,
+    /// Whether a monospaced font fits best.
+    pub is_fixed_pitch: bool,
 }
 
 /// A query for a font with specific properties.
