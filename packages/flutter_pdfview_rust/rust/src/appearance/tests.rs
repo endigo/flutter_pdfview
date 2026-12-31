@@ -478,6 +478,35 @@ fn glyph_ids_of_a_font_that_is_not_embedded_give_its_letters() {
 }
 
 #[test]
+fn only_a_copy_of_the_glyph_ids_is_no_unicode_map() {
+    for (map, expected) in [("<0041> 65", "A"), ("<0003> 3 <0035> 53", "R")] {
+        let map = format!("begincmap 2 begincidchar {map} endcidchar endcmap");
+        let code = if expected == "A" { "0041" } else { "0035" };
+        let content = format!("BT /F1 60 Tf 10 30 Td <{code}> Tj ET");
+        let stream =
+            |data: &str| format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len());
+        let pdf = prepared(file(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            &format!(
+                "<< /Type /Font {} /ToUnicode 6 0 R >>",
+                glyph_ids("ArialMT")
+            ),
+            &stream(&content),
+            &stream(&map),
+        ]));
+        let text = crate::text::extract(&pdf.pages()[0]).unwrap();
+        let start = format!(r#"{{"text":"{expected}""#);
+        assert!(
+            text.starts_with(start.as_bytes()),
+            "{}",
+            String::from_utf8_lossy(&text)
+        );
+    }
+}
+
+#[test]
 fn keeps_every_letter_of_a_glyph_name() {
     let pdf = prepared(page_with_arial("f_f_i"));
     let text = crate::text::extract(&pdf.pages()[0]).unwrap();

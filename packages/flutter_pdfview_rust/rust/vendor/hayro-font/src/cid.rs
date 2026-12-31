@@ -301,17 +301,32 @@ impl Type0Font {
     }
 
     pub(crate) fn char_code_to_unicode(&self, code: CharCode) -> Option<BfString> {
+        self.declared_unicode(code)
+            .or_else(|| self.unicode_from_glyph_order(self.code_to_cid(code)?))
+    }
+
+    pub(crate) fn is_unlikely(&self, code: CharCode) -> bool {
+        let has_width = || {
+            self.code_to_cid(code)
+                .is_some_and(|cid| self.widths.get(cid).is_some())
+        };
+
+        self.glyph_order.is_some() && self.declared_unicode(code).is_none() && !has_width()
+    }
+
+    fn declared_unicode(&self, code: CharCode) -> Option<BfString> {
         match &self.to_unicode {
             UnicodeMap::None => None,
             UnicodeMap::ByCode(cmap) => self.unicode_by_code(cmap, code),
             UnicodeMap::ByCid(cmap) => cmap.lookup_bf_string(self.code_to_cid(code).unwrap_or(0)),
         }
-        .or_else(|| self.unicode_from_glyph_order(self.code_to_cid(code)?))
     }
 
     fn unicode_by_code(&self, cmap: &CMap, code: CharCode) -> Option<BfString> {
-        // A copy of `Identity-H` as the `ToUnicode` map only repeats the glyph IDs.
+        // A copy of `Identity-H` as the `ToUnicode` map only repeats the glyph IDs. It shows
+        // in the ID of the space, which is a control character in Unicode.
         if self.glyph_order.is_some()
+            && cmap.lookup_cid_code(3, 2) == Some(3)
             && cmap.lookup_cid_code(code.value, code.len) == Some(code.value)
         {
             return cmap.lookup_bf_string(code.value);
@@ -649,7 +664,7 @@ fn is_variation_selector(c: char) -> bool {
 mod tests {
     use super::read_widths;
     use crate::standard_font::StandardFont;
-    use crate::{CMapResolverFn, FontCache, FontQuery, FontResolverFn};
+    use crate::{CMapResolverFn, CharCode, FontCache, FontQuery, FontResolverFn};
     use hayro_syntax::object::{Array, Dict, FromBytes};
     use std::sync::{Arc, Mutex};
 
@@ -674,6 +689,42 @@ mod tests {
 
         let _ = FontCache::new().font(&dict, &font_resolver, &cmap_resolver);
         queries.lock().unwrap().join(", ")
+    }
+
+    #[test]
+    fn glyph_ids_without_a_width_are_unlikely() {
+        for entries in ["", "/ToUnicode /Identity-H"] {
+            let data = format!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /ArialMT /Encoding /Identity-H {entries} \
+                 /DescendantFonts [ << /Type /Font /Subtype /CIDFontType2 /W [53 [722]] \
+                 /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >> ] >>"
+            );
+            let dict = Dict::from_bytes(data.as_bytes()).unwrap();
+            let font_resolver: FontResolverFn =
+                Arc::new(|_| Some(StandardFont::Helvetica.font_data()));
+            let cmap_resolver: CMapResolverFn = Arc::new(|_| None);
+            let cache = FontCache::new();
+            let font = cache.font(&dict, &font_resolver, &cmap_resolver).unwrap();
+            let is_unlikely = |value| font.is_unlikely(CharCode { value, len: 2 });
+
+            assert!(!is_unlikely(0x35), "{entries}");
+            assert!(is_unlikely(0x240), "{entries}");
+        }
+    }
+
+    #[test]
+    fn stand_ins_count_toward_the_program_bytes_once() {
+        let cache = FontCache::new();
+        let (data, index) = StandardFont::Helvetica.font_data();
+        cache.0.faces.load(data.clone(), index).unwrap();
+        assert_eq!(cache.program_bytes(), data.as_ref().as_ref().len());
+
+        let font_resolver: FontResolverFn = Arc::new(move |_| Some((data.clone(), index)));
+        let bytes = cache.program_bytes();
+        cache
+            .standard_font(StandardFont::Helvetica, &font_resolver)
+            .unwrap();
+        assert_eq!(cache.program_bytes(), bytes);
     }
 
     #[test]

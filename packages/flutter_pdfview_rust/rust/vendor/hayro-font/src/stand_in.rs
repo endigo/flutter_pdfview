@@ -91,7 +91,13 @@ impl Debug for StandIns {
 }
 
 impl Faces {
-    fn load(&self, data: FontData, index: u32) -> Option<usize> {
+    pub(crate) fn programs(&self) -> Vec<FontProgram> {
+        let loaded = self.loaded.borrow();
+
+        loaded.iter().map(|face| face.program.clone()).collect()
+    }
+
+    pub(crate) fn load(&self, data: FontData, index: u32) -> Option<usize> {
         let known = self
             .loaded
             .borrow()

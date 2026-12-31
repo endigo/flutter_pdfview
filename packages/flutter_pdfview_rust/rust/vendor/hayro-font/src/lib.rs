@@ -31,6 +31,7 @@ use program::FontProgram;
 use skrifa::ScalerFont;
 use stand_in::{Faces, StandIns};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::ops::Deref;
 use std::rc::Rc;
@@ -82,13 +83,17 @@ impl<'a> FontCache<'a> {
 
     /// Bytes held by resolved font programs, excluding failed lookups.
     pub fn program_bytes(&self) -> usize {
-        self.0
-            .programs
-            .0
-            .borrow()
+        let programs = self.0.programs.0.borrow();
+        let stand_ins = self.0.faces.programs();
+        let mut counted = HashSet::new();
+
+        programs
             .values()
             .flatten()
-            .map(|program| program.data().as_ref().as_ref().len())
+            .chain(&stand_ins)
+            .map(|program| program.data().as_ref().as_ref())
+            .filter(|data| counted.insert(data.as_ptr()))
+            .map(<[u8]>::len)
             .sum()
     }
 
@@ -149,6 +154,15 @@ impl<'a> Font<'a> {
             FontType::Type3(t) => {
                 FontGlyph::Type3(Type3Glyph::new(t.clone(), glyph, char_code.value))
             }
+        }
+    }
+
+    /// Whether text hardly uses `code`: its character only follows from the glyph ID, and the
+    /// font gives the glyph no width.
+    pub fn is_unlikely(&self, code: CharCode) -> bool {
+        match &self.0 {
+            FontType::Outline(OutlineFont::Type0(f)) => f.is_unlikely(code),
+            _ => false,
         }
     }
 

@@ -139,7 +139,7 @@ impl<'a> Scan<'a> {
         let codes = char_codes(composite);
         self.codes_left = self.codes_left.checked_sub(codes.len())?;
         let mut missing = HashSet::new();
-        for code in codes {
+        for code in codes.filter(|code| !font.is_unlikely(*code)) {
             let glyph = font.map_code(code);
             let Some(c) = first_char(&font, glyph, code) else {
                 continue;
