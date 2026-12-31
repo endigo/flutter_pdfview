@@ -18,8 +18,9 @@ use crate::ERR_INVALID;
 const MAX_PAGES: usize = 100_000;
 /// Expanded size of one content stream.
 const MAX_CONTENT: usize = 256 << 20;
-/// Operators on a page, counting a form each time it is drawn.
-const MAX_OPERATIONS: u64 = 200_000_000;
+/// Operators on a page, counting a form each time it is drawn. A drawing of 90 million
+/// takes 860 MB for each of the parts that are drawn at once.
+const MAX_OPERATIONS: u64 = 20_000_000;
 /// Hayro draws no forms nested deeper than this.
 const MAX_FORM_DEPTH: usize = 50;
 /// Bytes of forms that have to be counted more than once.
