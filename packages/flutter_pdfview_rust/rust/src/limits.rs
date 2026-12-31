@@ -19,8 +19,11 @@ const MAX_PAGES: usize = 100_000;
 /// Expanded size of one content stream.
 const MAX_CONTENT: usize = 256 << 20;
 /// Operators on a page, counting a form each time it is drawn.
-const MAX_OPERATIONS: u64 = 20_000_000;
-const MAX_FORM_DEPTH: usize = 64;
+const MAX_OPERATIONS: u64 = 200_000_000;
+/// Hayro draws no forms nested deeper than this.
+const MAX_FORM_DEPTH: usize = 50;
+/// Bytes of forms that have to be counted more than once.
+const MAX_READ_AGAIN: usize = 8 << 20;
 /// DEFLATE cannot expand further than this.
 const MAX_DEFLATE_RATIO: usize = 1032;
 
@@ -69,7 +72,7 @@ pub(super) fn content(page: &Page<'_>, decoded: &AtomicUsize) -> Result<(), i32>
                     _ => None,
                 });
         if let Some(form) = normal {
-            total = total.saturating_add(forms.form(&form, page.resources(), None, 0)?);
+            total = total.saturating_add(forms.form(&form, page.resources(), None)?.operations);
         }
     }
     // An operator takes at least a byte, so most pages need no count.
@@ -77,7 +80,8 @@ pub(super) fn content(page: &Page<'_>, decoded: &AtomicUsize) -> Result<(), i32>
     if page.resources().x_objects.is_empty() && most <= MAX_OPERATIONS {
         return Ok(());
     }
-    total = total.saturating_add(forms.operations(stream, page.resources(), None, 0)?);
+    let count = forms.operations(stream, page.resources(), None)?;
+    total = total.saturating_add(count.operations);
     if total > MAX_OPERATIONS {
         return Err(ERR_INVALID);
     }
@@ -104,16 +108,30 @@ fn check_size(stream: &Stream<'_>) -> Result<(), i32> {
     }
 }
 
-/// Counts operators, visiting each form once however often it is drawn. One without
-/// resources uses those around it, so it counts again for each form that has some.
+/// Counts the operators that hayro draws. It leaves out a form inside itself or nested too
+/// deeply, and so does the count.
 ///
-/// A form is `None` while it is being counted. Meeting it again then means that it
-/// draws itself, which PDF forbids and which takes exponential time to draw.
+/// Each form is read once however often it is drawn, unless what it leaves out depends on
+/// the forms around it. One without resources uses those around it, so it counts again for
+/// each form that has some.
 #[derive(Default)]
-struct Forms(HashMap<(ObjectIdentifier, Owner), Option<u64>>);
+struct Forms {
+    /// `None` for a form that has to be read again.
+    counts: HashMap<(ObjectIdentifier, Owner), Option<u64>>,
+    active: Vec<ObjectIdentifier>,
+    read_again: usize,
+}
 
 /// The form that has the resources in use, or `None` for those of the page.
 type Owner = Option<ObjectIdentifier>;
+
+struct Count {
+    operations: u64,
+    /// The outermost active form that something was left out for.
+    depends_on: usize,
+}
+
+const NOTHING: usize = usize::MAX;
 
 impl Forms {
     fn operations(
@@ -121,12 +139,14 @@ impl Forms {
         data: &[u8],
         resources: &Resources<'_>,
         owner: Owner,
-        depth: usize,
-    ) -> Result<u64, i32> {
-        let mut total = 0u64;
+    ) -> Result<Count, i32> {
+        let mut count = Count {
+            operations: 0,
+            depends_on: NOTHING,
+        };
         let mut ops = UntypedIter::new(data);
         while let Some(op) = ops.next() {
-            total = total.saturating_add(1);
+            count.operations += 1;
             if &**op.operator != b"Do" {
                 continue;
             }
@@ -135,15 +155,16 @@ impl Forms {
                     && let Some(stream) = resources.get_x_object(name)
                     && stream.dict().get::<Name<'_>>(b"Subtype").as_deref() == Some(b"Form")
                 {
-                    total =
-                        total.saturating_add(self.form(&stream, resources, owner, depth + 1)?);
-                    if total > MAX_OPERATIONS {
+                    let form = self.form(&stream, resources, owner)?;
+                    count.operations = count.operations.saturating_add(form.operations);
+                    count.depends_on = count.depends_on.min(form.depends_on);
+                    if count.operations > MAX_OPERATIONS {
                         return Err(ERR_INVALID);
                     }
                 }
             }
         }
-        Ok(total)
+        Ok(count)
     }
 
     fn form(
@@ -151,26 +172,48 @@ impl Forms {
         stream: &Stream<'_>,
         resources: &Resources<'_>,
         owner: Owner,
-        depth: usize,
-    ) -> Result<u64, i32> {
-        if depth > MAX_FORM_DEPTH {
-            return Err(ERR_INVALID);
-        }
+    ) -> Result<Count, i32> {
         let id = stream.obj_id();
+        let left_out = |depends_on| Count {
+            operations: 0,
+            depends_on,
+        };
+        if let Some(position) = self.active.iter().position(|active| *active == id) {
+            return Ok(left_out(position));
+        }
+        if self.active.len() >= MAX_FORM_DEPTH {
+            return Ok(left_out(0));
+        }
         let own = stream.dict().get::<Dict<'_>>(b"Resources");
         let owner = if own.is_some() { Some(id) } else { owner };
         let key = (id, owner);
-        if let Some(known) = self.0.get(&key) {
-            return known.ok_or(ERR_INVALID);
+        let known = self.counts.get(&key).copied();
+        if let Some(Some(operations)) = known {
+            return Ok(Count {
+                operations,
+                depends_on: NOTHING,
+            });
         }
-        self.0.insert(key, None);
         check_size(stream)?;
         let data = stream.decoded_data().unwrap_or_default();
+        if known.is_some() {
+            self.read_again += data.len();
+            if self.read_again > MAX_READ_AGAIN {
+                return Err(ERR_INVALID);
+            }
+        }
         let own = own.map(Resources::new);
         let resources = own.as_ref().unwrap_or(resources);
-        let total = self.operations(&data, resources, owner, depth)?;
-        self.0.insert(key, Some(total));
-        Ok(total)
+        self.active.push(id);
+        let mut count = self.operations(&data, resources, owner)?;
+        self.active.pop();
+        if count.depends_on >= self.active.len() {
+            count.depends_on = NOTHING;
+        }
+        let is_final = count.depends_on == NOTHING;
+        self.counts
+            .insert(key, is_final.then_some(count.operations));
+        Ok(count)
     }
 }
 
@@ -232,6 +275,43 @@ mod tests {
             let result = content(&pdf.pages()[0], &AtomicUsize::new(0));
             assert_eq!(result, expected);
         }
+    }
+
+    #[test]
+    fn a_form_inside_itself_does_not_refuse_the_page() {
+        let uses = |x: u32, y: u32| format!("/Resources<</XObject<</X {x} 0 R/Y {y} 0 R>>>>");
+        let entries = "/Contents 22 0 R/Resources<</XObject<</X 20 0 R>>>>";
+        let page = "ID 0 obj<</Length 5>>stream\n/X Do\nendstream endobj\n";
+        let objects = [
+            form("ID", &uses(21, 12), "/X Do /Y Do"),
+            form("ID", &uses(20, 12), "/X Do /Y Do"),
+            page.to_owned(),
+        ];
+        let objects: Vec<_> = objects.iter().map(String::as_str).collect();
+        let pdf = with_multiplying_form(entries, &objects);
+        content(&pdf.pages()[0], &AtomicUsize::new(0)).unwrap();
+    }
+
+    #[test]
+    fn forms_that_all_draw_each_other_are_refused() {
+        let names: Vec<_> = (21..37).map(|id| format!("/F{id}")).collect();
+        let list: String = names
+            .iter()
+            .zip(21..)
+            .map(|(n, id)| format!("{n} {id} 0 R"))
+            .collect();
+        let resources = format!("/Resources<</XObject<<{list}>>>>");
+        let draws: String = names.iter().map(|n| format!("{n} Do ")).collect();
+        let mut objects = vec![format!(
+            "ID 0 obj<</Length {}>>stream\n{draws}\nendstream endobj\n",
+            draws.len()
+        )];
+        objects.extend(names.iter().map(|_| form("ID", &resources, &draws)));
+        let objects: Vec<_> = objects.iter().map(String::as_str).collect();
+        let entries = format!("/Contents 20 0 R{resources}");
+        let pdf = with_multiplying_form(&entries, &objects);
+        let result = content(&pdf.pages()[0], &AtomicUsize::new(0));
+        assert_eq!(result, Err(ERR_INVALID));
     }
 
     fn page_with(filter: &str, content: &[u8]) -> Pdf {

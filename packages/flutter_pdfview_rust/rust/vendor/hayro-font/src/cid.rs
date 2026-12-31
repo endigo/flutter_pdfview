@@ -303,10 +303,21 @@ impl Type0Font {
     pub(crate) fn char_code_to_unicode(&self, code: CharCode) -> Option<BfString> {
         match &self.to_unicode {
             UnicodeMap::None => None,
-            UnicodeMap::ByCode(cmap) => lookup_unicode(cmap, code.value),
+            UnicodeMap::ByCode(cmap) => self.unicode_by_code(cmap, code),
             UnicodeMap::ByCid(cmap) => cmap.lookup_bf_string(self.code_to_cid(code).unwrap_or(0)),
         }
         .or_else(|| self.unicode_from_glyph_order(self.code_to_cid(code)?))
+    }
+
+    fn unicode_by_code(&self, cmap: &CMap, code: CharCode) -> Option<BfString> {
+        // A copy of `Identity-H` as the `ToUnicode` map only repeats the glyph IDs.
+        if self.glyph_order.is_some()
+            && cmap.lookup_cid_code(code.value, code.len) == Some(code.value)
+        {
+            return cmap.lookup_bf_string(code.value);
+        }
+
+        lookup_unicode(cmap, code.value)
     }
 
     fn unicode_from_glyph_order(&self, cid: Cid) -> Option<BfString> {
@@ -332,7 +343,7 @@ impl Type0Font {
     fn map_via_unicode(&self, code: CharCode, cid: Cid) -> Option<GlyphId> {
         let unicode = match &self.to_unicode {
             UnicodeMap::None => None,
-            UnicodeMap::ByCode(cmap) => lookup_unicode(cmap, code.value),
+            UnicodeMap::ByCode(cmap) => self.unicode_by_code(cmap, code),
             UnicodeMap::ByCid(cmap) => lookup_unicode(cmap, cid),
         }
         .or_else(|| self.unicode_from_glyph_order(cid))?;

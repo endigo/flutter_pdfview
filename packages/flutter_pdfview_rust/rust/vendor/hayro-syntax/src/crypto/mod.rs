@@ -123,7 +123,7 @@ impl Decryptor {
         let user_string = dict.get::<object::String<'_>>(U).ok_or(InvalidEncryption)?;
         let permissions = dict.get::<i64>(P).ok_or(InvalidEncryption)? as u32;
 
-        let mut key = if revision <= 4 {
+        let key = if revision <= 4 {
             let handler = StandardRev234 {
                 revision,
                 key_length: usize::from(key_length),
@@ -134,10 +134,24 @@ impl Decryptor {
                 encrypt_metadata,
             };
 
-            handler.file_key(password)?
+            handler.file_key(password)
         } else {
-            file_key_rev56(dict, revision, password, &owner_string, &user_string)?
+            file_key_rev56(dict, revision, password, &owner_string, &user_string)
         };
+
+        // Without the password, only the attachments of such a document are out of reach.
+        if matches!(key, Err(PasswordProtected)) && filters.are_attachments_only() {
+            return Ok(Self {
+                key: Vec::new(),
+                strings: Cipher::Identity,
+                streams: Cipher::Identity,
+                crypt_filters: HashMap::new(),
+                plain_metadata: false,
+                metadata_id: None,
+            });
+        }
+
+        let mut key = key?;
 
         // See pdf.js issue 19484.
         if version == 4 && key.len() < 16 {
@@ -202,6 +216,13 @@ impl CryptFilters {
             streams: Cipher::Rc4,
             named: HashMap::new(),
         }
+    }
+
+    fn are_attachments_only(&self) -> bool {
+        matches!(
+            (self.strings, self.streams),
+            (Cipher::Identity, Cipher::Identity)
+        )
     }
 
     fn from_dict(dict: &Dict<'_>) -> Result<Self, DecryptionError> {
@@ -461,13 +482,33 @@ fn pdf_doc_byte(c: char) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::aes::decrypt_cbc_128;
-    use super::decrypt_aes;
+    use super::{DecryptionError, Decryptor, decrypt_aes};
+    use crate::object::{Dict, FromBytes};
     use aes::Aes128;
     use cbc::Encryptor;
     use cbc::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 
     const KEY: [u8; 16] = [1; 16];
     const IV: [u8; 16] = [2; 16];
+
+    #[test]
+    fn only_attachments_need_the_password() {
+        let new = |streams: &str| {
+            let zeros = "00".repeat(32);
+            let dict = format!(
+                "<</Filter/Standard/V 4/R 4/Length 128/P -4/O<{zeros}>/U<{zeros}>\
+                 /CF<</StdCF<</CFM/AESV2/AuthEvent/EFOpen>>>>/EFF/StdCF/StmF/{streams}/StrF/Identity>>"
+            );
+
+            Decryptor::new(&Dict::from_bytes(dict.as_bytes()).unwrap(), b"", b"")
+        };
+
+        assert!(new("Identity").is_ok());
+        assert!(matches!(
+            new("StdCF"),
+            Err(DecryptionError::PasswordProtected)
+        ));
+    }
 
     #[test]
     fn aes_padding() {
