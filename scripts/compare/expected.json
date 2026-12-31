@@ -413,8 +413,9 @@
       "notes": "PDFium drops every character outside WinAnsi from generated FreeText. Rust draws Cyrillic, Greek and CJK with system fonts, completes Polish letters, and shows a box for characters no font has (private use, Ethiopic on macOS)."
     },
     "text_nonembedded_alphabets:p0": {
-      "classification": "pass",
-      "notes": "Non-embedded ArialMT (TrueType with Cyrillic glyph names, and Type0 with ToUnicode) and TimesNewRomanPSMT (Greek glyph names) drawn with the system Arial and Times New Roman. Native only: the web has no system fonts and draws nothing for these letters."
+      "classification": "acceptable",
+      "max_diff_pct": 0.5,
+      "notes": "Non-embedded ArialMT (TrueType with Cyrillic glyph names, and Type0 with ToUnicode) and TimesNewRomanPSMT (Greek glyph names). Rust draws the Cyrillic and Greek letters with the system fonts and the rest with its own, whose outlines differ slightly from PDFium's. The web has no system fonts and leaves these letters out."
     },
     "form_page_font_noap:p0": {
       "classification": "pdfium_wrong",
