@@ -1,3 +1,12 @@
+## Unreleased
+
+- **Rust engine**: after a double tap, the page is sharp as soon as the zoom animation ends. On an older
+  Android phone that takes about 0.3 instead of 0.5 to 0.65 seconds
+- **Rust engine**: text whose font is not in the PDF keeps its style, such as Times or bold, when the font
+  that replaces it lacks a letter. More of such text shows the right letters
+- **Rust engine**: opens documents that need a password only for their attachments, and pages with an empty
+  crop box or with a form that draws itself
+
 ## 2.11.0
 
 The Rust engine needs much less memory, and adds less to the size of an app. Your code needs no changes.
