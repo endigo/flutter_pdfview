@@ -32,5 +32,18 @@ void main() {
     scene.viewport.scrollTo(Offset.zero);
     expect(images(), [preview.image, crop.image]);
     await tester.pumpAndSettle();
+
+    scene.viewport.scrollTo(Offset.zero);
+    await tester.pumpAndSettle();
+    const Offset corner = Offset(20, 20);
+    await tester.tapAt(corner);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(corner);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(scene.viewport.zoom, inExclusiveRange(1, 2.5));
+    expect(images().last, isNot(preview.image), reason: 'sharper pages stay on top on the way out');
+    await tester.pumpAndSettle();
+    await viewer.waitForDoubleTap();
   });
 }

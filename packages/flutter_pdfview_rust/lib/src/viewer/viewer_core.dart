@@ -30,7 +30,7 @@ class ViewerCore {
     required TickerProvider vsync,
   }) : options = ViewerOptions(params.settings),
        pageWidgetsBuilder = ValueNotifier<PdfPageWidgetsBuilder?>(_callbacks?.pageWidgetsBuilder) {
-    motion = ViewportMotion(vsync, viewport);
+    motion = ViewportMotion(vsync, viewport)..onDestinationChanged = _onDestinationChanged;
     navigator = ViewportNavigator(viewport: viewport, motion: motion, options: options);
     renderer = PageRenderer(decodePixels: services.decodePixels, onPageError: _onRenderError);
     content = PageContent(onPageError: _onPageError);
@@ -427,6 +427,16 @@ class ViewerCore {
     _scheduleUpdate();
   }
 
+  /// Renders what a zoom leads to while it is still moving, so that the page is
+  /// sharp when it gets there.
+  void _onDestinationChanged() {
+    if (motion.destination == null) {
+      settleZoom();
+    } else if (!_renderPending && !_disposed) {
+      _renderViewport();
+    }
+  }
+
   /// Runs [_update] once after the next frame, however often things change.
   void _scheduleUpdate() {
     if (_updateScheduled || _disposed) return;
@@ -470,11 +480,13 @@ class ViewerCore {
       final (:int first, :int last) = viewport.visiblePages();
       document.request(first, last);
     }
+    final ViewportModel? destination = motion.destination;
     renderer.update(
-      viewport: viewport,
+      viewport: destination ?? viewport,
+      leaving: destination == null ? null : viewport,
       devicePixelRatio: devicePixelRatio,
       dark: options.dark,
-      settled: _settleTimer == null,
+      settled: destination != null || _settleTimer == null,
       opening: opening,
     );
   }

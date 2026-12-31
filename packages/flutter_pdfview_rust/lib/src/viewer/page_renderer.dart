@@ -157,8 +157,12 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
   ///
   /// While a zoom is changing ([settled] is false), only previews are rendered:
   /// tiles would be at the wrong scale before they arrived.
+  ///
+  /// During an animated zoom, [viewport] is where it leads. What [leaving] shows
+  /// is then still on screen and kept.
   void update({
     required ViewportModel viewport,
+    ViewportModel? leaving,
     required double devicePixelRatio,
     required bool dark,
     required bool settled,
@@ -276,6 +280,11 @@ class PageRenderer extends ChangeNotifier with WidgetsBindingObserver {
       job.visible = next.visible;
       job.fitted = next.fitted;
       _watchFit(job);
+    }
+    if (leaving?.visiblePages() case (:final int first, :final int last)) {
+      for (int page = first; page <= last; page++) {
+        cache.pinned.addAll(cache.tilesOf(page).map((Tile tile) => tile.key));
+      }
     }
     wanted.keys.forEach(cache.touch);
     // Fitted pages need less history than a pan. Keep the entire prefetch area

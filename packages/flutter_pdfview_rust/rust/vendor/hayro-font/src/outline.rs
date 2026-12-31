@@ -101,6 +101,20 @@ impl OutlineFont {
         }
     }
 
+    /// Find the font program of a glyph and the glyph's ID in it.
+    pub(crate) fn resolve(&self, glyph: GlyphId) -> (OutlineSource, GlyphId) {
+        let stand_ins = match self {
+            Self::Type1(t) => t.stand_ins(),
+            Self::TrueType(t) => t.stand_ins(),
+            Self::Type0(t) => t.stand_ins(),
+        };
+
+        match stand_ins.and_then(|s| s.resolve(glyph)) {
+            Some((program, id)) => (OutlineSource::Program(program), id),
+            None => (self.source(), glyph),
+        }
+    }
+
     // Standard fonts have an empty `.notdef`, but their substitutes might not.
     pub(crate) fn hides_notdef(&self) -> bool {
         match self {

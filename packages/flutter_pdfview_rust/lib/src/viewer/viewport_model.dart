@@ -8,6 +8,9 @@ import 'page_layout.dart';
 /// A point on a page, in points from the page's top left corner.
 typedef PagePoint = ({int page, Offset point});
 
+/// A scroll offset and the zoom it belongs to.
+typedef ViewportPlace = ({Offset offset, double zoom});
+
 /// The scroll offset and zoom of a viewer, and the conversions they define.
 class ViewportModel extends ChangeNotifier {
   PageLayout? _layout;
@@ -180,8 +183,25 @@ class ViewportModel extends ChangeNotifier {
     zoomTo(_zoom, size.center(Offset.zero));
   }
 
-  /// Zooms to [target], keeping the point at [focal] where it is.
-  void zoomTo(double target, Offset focal) {
+  /// Where the viewer is.
+  ViewportPlace get place => (offset: _offset, zoom: _zoom);
+
+  /// A copy that is where [zoomTo] leads.
+  ViewportModel zoomed(double target, Offset focal) => ViewportModel()
+    .._layout = _layout
+    .._offset = _offset
+    .._zoom = _zoom
+    .._minZoom = _minZoom
+    .._maxZoom = _maxZoom
+    .._alignTop = _alignTop
+    .._pinnedPage = _pinnedPage
+    ..zoomTo(target, focal);
+
+  /// Zooms to [target], keeping the point that was at [focal] in [from] there.
+  ///
+  /// The steps of an animation all pass the place it began at. Limits on the way
+  /// then do not change where it ends.
+  void zoomTo(double target, Offset focal, {ViewportPlace? from}) {
     final double zoom = target.clamp(_minZoom, _maxZoom);
     if (zoom == _zoom) return;
     final PageLayout? layout = _layout;
@@ -192,7 +212,8 @@ class ViewportModel extends ChangeNotifier {
       return;
     }
     final int page = currentPage;
-    final Offset content = (focal + _offset - _insetAt(_zoom)) / _zoom;
+    final ViewportPlace start = from ?? place;
+    final Offset content = (focal + start.offset - _insetAt(start.zoom)) / start.zoom;
     Offset offset = content * zoom - focal + _insetAt(zoom);
     if (layout.paged) {
       // Zooming out must not slide a neighboring page into view.

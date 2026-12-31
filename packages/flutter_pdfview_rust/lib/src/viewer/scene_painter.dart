@@ -78,12 +78,16 @@ class ScenePainter extends CustomPainter {
     final Rect rect = alignedPageRect(page);
     final double scale = viewport.pageScale(page);
     final double target = renderer.targetScale(viewport, page);
+    final bool zoomingOut = target < scale * devicePixelRatio - 1e-6;
     canvas.save();
     canvas.clipRect(rect, doAntiAlias: false);
     // Previews first, then sharper and sharper tiles on top of them, with the
-    // ones for the current zoom last.
+    // ones for the current zoom last. On the way out, those are not the sharpest.
     final List<Tile> tiles = renderer.cache.tilesOf(page).toList()
-      ..sort((Tile a, Tile b) => _order(a, target).compareTo(_order(b, target)));
+      ..sort((Tile a, Tile b) {
+        final double? exact = zoomingOut ? null : target;
+        return _order(a, exact).compareTo(_order(b, exact));
+      });
     final Paint paint = Paint()
       ..isAntiAlias = false
       ..colorFilter = options.pageFilter
@@ -113,8 +117,8 @@ class ScenePainter extends CustomPainter {
     canvas.restore();
   }
 
-  static double _order(Tile tile, double target) {
-    if (tile.key.scale == target) return double.infinity;
+  static double _order(Tile tile, double? exact) {
+    if (tile.key.scale == exact) return double.infinity;
     return tile.key.isPreview ? tile.key.scale - 1e9 : tile.key.scale;
   }
 

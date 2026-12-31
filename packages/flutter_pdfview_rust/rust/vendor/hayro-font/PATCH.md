@@ -23,3 +23,11 @@ The ordinary font cache continues to resolve all maps.
 
 OutlineGlyph::glyph_key hashes the same fields as GlyphIdentifier by
 reference, avoiding a font program clone for every glyph lookup.
+
+A character that the substitute of a font that is not embedded lacks is drawn
+with another font, found with `FontQuery::Character`. A glyph ID above 16 bits
+names that font and the glyph in it. The rest of the text keeps its style.
+
+Glyph IDs of such a TrueType font without usable `ToUnicode` data are read in
+the order that Arial, Times New Roman and Courier New share. An ID that is not
+known shows nothing instead of the glyph that has this ID in the substitute.

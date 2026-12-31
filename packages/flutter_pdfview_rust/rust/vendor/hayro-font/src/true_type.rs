@@ -6,6 +6,7 @@ use crate::outline::{OutlineFontData, OutlineSource};
 use crate::program::{CmapPlatform, CmapSubtable, FontProgram, ProgramKind};
 use crate::query::FontFlags;
 use crate::simple::{Encoding, GlyphMap, SimpleEncoding, Widths};
+use crate::stand_in::StandIns;
 use crate::standard_font::{StandardFont, StandardKind, select_standard_font};
 use crate::strip_subset_prefix;
 use hayro_cmap::{BfString, CMap};
@@ -22,7 +23,6 @@ pub(crate) struct TrueTypeFont {
 
 impl TrueTypeFont {
     pub(crate) fn new(dict: &Dict<'_>, loader: &FontLoader<'_>) -> Option<Self> {
-        let to_unicode = loader.extraction_map(dict);
         let kind = match EmbeddedKind::new(dict, loader) {
             Some(embedded) => Kind::Embedded(embedded),
             None => Kind::Standard(
@@ -31,13 +31,25 @@ impl TrueTypeFont {
             ),
         };
 
-        Some(Self { kind, to_unicode })
+        let is_embedded = matches!(kind, Kind::Embedded(_));
+
+        Some(Self {
+            kind,
+            to_unicode: loader.unicode_map(dict, is_embedded),
+        })
     }
 
     pub(crate) fn source(&self) -> OutlineSource {
         match &self.kind {
             Kind::Embedded(e) => OutlineSource::Program(e.program.clone()),
             Kind::Standard(s) => s.source(),
+        }
+    }
+
+    pub(crate) fn stand_ins(&self) -> Option<&StandIns> {
+        match &self.kind {
+            Kind::Standard(s) => Some(s.stand_ins()),
+            Kind::Embedded(_) => None,
         }
     }
 
@@ -72,14 +84,14 @@ impl TrueTypeFont {
     pub(crate) fn map_code(&self, code: u8) -> GlyphId {
         match &self.kind {
             Kind::Embedded(e) => e.map_code(code),
-            Kind::Standard(s) => s.map_code(code),
+            Kind::Standard(s) => s.map_code(code, self.to_unicode.as_ref()),
         }
     }
 
     pub(crate) fn glyph_width(&self, code: u8) -> f32 {
         match &self.kind {
             Kind::Embedded(e) => e.glyph_width(code),
-            Kind::Standard(s) => s.glyph_width(code).unwrap_or(0.0),
+            Kind::Standard(s) => s.glyph_width(code, self.to_unicode.as_ref()).unwrap_or(0.0),
         }
     }
 

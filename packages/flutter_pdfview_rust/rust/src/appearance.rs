@@ -9,8 +9,8 @@
 mod content;
 mod fields;
 mod markup;
+mod missing_fonts;
 mod shaping;
-mod substitution;
 mod text;
 mod typeset;
 mod update;
@@ -23,8 +23,6 @@ use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIde
 
 use content::Content;
 use text::{FontSource, standard_font_dict};
-
-use substitution::{Kind, Substitute};
 
 use crate::fonts::{Face, FaceId};
 use update::{Trailer, Update};
@@ -119,17 +117,18 @@ struct Job<'a> {
 pub(super) fn prepare(pdf: &Pdf) -> Result<Option<Vec<u8>>, i32> {
     let mut candidates = Vec::new();
     let mut last_fonts = &[][..];
+    let app_has_fonts = crate::fonts::supplied::offered() != 0;
     crate::limits::check_pages(pdf, |index, page| {
         let resources = page.resources();
         let fonts = resources.fonts.data();
-        let check_fonts = crate::fonts::can_substitute()
+        let check_fonts = app_has_fonts
             && !fonts.is_empty()
             && !std::ptr::eq(fonts, last_fonts)
             && (fonts.len() > 4096 || fonts != last_fonts);
         if check_fonts {
             last_fonts = fonts;
         }
-        let check_forms = crate::fonts::can_substitute() && !resources.x_objects.is_empty();
+        let check_forms = app_has_fonts && !resources.x_objects.is_empty();
         if check_fonts || check_forms || page.raw().contains_key(b"Annots") {
             candidates.push((index, check_fonts));
         }
@@ -145,14 +144,14 @@ fn generate(pdf: &Pdf, candidates: Vec<(usize, bool)>, limit: usize) -> Option<V
     let mut form = None;
     let mut seen = HashSet::new();
     let mut remaining = MAX_ANNOTATIONS;
-    let mut scan = substitution::Scan::new(pdf);
+    let mut scan = (crate::fonts::supplied::offered() != 0).then(|| missing_fonts::Scan::new(pdf));
     'pages: for (index, check_fonts) in candidates {
         let page = &pdf.pages()[index];
         let resources = page.resources();
-        if check_fonts {
-            scan.fonts(&resources.fonts);
-        }
-        if crate::fonts::can_substitute() && !resources.x_objects.is_empty() {
+        if let Some(scan) = &mut scan {
+            if check_fonts {
+                scan.fonts(&resources.fonts);
+            }
             scan.xobjects(&resources.x_objects);
         }
         if remaining == 0 {
@@ -174,7 +173,9 @@ fn generate(pdf: &Pdf, candidates: Vec<(usize, bool)>, limit: usize) -> Option<V
             let reference = match item {
                 MaybeRef::Ref(reference) => reference,
                 MaybeRef::NotRef(Object::Dict(annot)) => {
-                    scan.appearances(&annot);
+                    if let Some(scan) = &mut scan {
+                        scan.appearances(&annot);
+                    }
                     continue;
                 }
                 _ => continue,
@@ -186,7 +187,9 @@ fn generate(pdf: &Pdf, candidates: Vec<(usize, bool)>, limit: usize) -> Option<V
             let Some(annot) = pdf.xref().get::<Dict<'_>>(id) else {
                 continue;
             };
-            scan.appearances(&annot);
+            if let Some(scan) = &mut scan {
+                scan.appearances(&annot);
+            }
             if form.library.exhausted() {
                 break 'pages;
             }
@@ -200,14 +203,8 @@ fn generate(pdf: &Pdf, candidates: Vec<(usize, bool)>, limit: usize) -> Option<V
             }
         }
     }
-    for substitute in scan.finish() {
-        if writer.is_none() {
-            writer = Some(Writer::new(pdf, limit)?);
-        }
-        let writer = writer.as_mut()?;
-        if !writer.append(|writer| writer.substitute(&substitute))? {
-            break;
-        }
+    if let Some(scan) = scan {
+        scan.finish();
     }
     writer?.finish()
 }
@@ -398,74 +395,6 @@ impl<'a> Writer<'a> {
         Some(())
     }
 
-    fn substitute(&mut self, substitute: &Substitute) -> Option<()> {
-        let name = substitute.face.font_name();
-        let Kind::Simple {
-            texts,
-            widths,
-            ascent,
-            descent,
-        } = &substitute.kind
-        else {
-            let raw = self.pdf.xref().get::<Dict<'_>>(substitute.id)?;
-            let body = rewritten(
-                raw.data(),
-                &[b"BaseFont"],
-                format!("/BaseFont/{name}").as_bytes(),
-            )?;
-            return self.replace(substitute.id, raw.data(), &body);
-        };
-        let (encoding, descendant, descriptor, to_unicode, glyph_map) = (
-            self.allocate()?,
-            self.allocate()?,
-            self.allocate()?,
-            self.allocate()?,
-            self.allocate()?,
-        );
-        let type0 = format!(
-            "<</Type/Font/Subtype/Type0/BaseFont/{name}/Encoding {}/DescendantFonts[{}]/ToUnicode {}>>",
-            String::from_utf8_lossy(&reference(encoding)),
-            String::from_utf8_lossy(&reference(descendant)),
-            String::from_utf8_lossy(&reference(to_unicode)),
-        );
-        let mut cid_font = format!(
-            "<</Type/Font/Subtype/CIDFontType2/BaseFont/{name}/FontDescriptor {}/CIDToGIDMap {}/DW 0/W[0[",
-            String::from_utf8_lossy(&reference(descriptor)),
-            String::from_utf8_lossy(&reference(glyph_map)),
-        )
-        .into_bytes();
-        let mut width_list = Content::default();
-        for width in widths {
-            width_list.number(f64::from(*width));
-        }
-        cid_font.extend_from_slice(&width_list.0);
-        cid_font.extend_from_slice(b"]]>>");
-        self.update.object(substitute.id, type0.as_bytes());
-        self.update.stream(
-            encoding,
-            b"/Type/CMap/CMapName/PdfViewOneByte",
-            ONE_BYTE_CMAP,
-        );
-        self.update.object(descendant, &cid_font);
-        self.update.object(
-            descriptor,
-            descriptor_body(&name, *ascent, *descent).as_bytes(),
-        );
-        // hayro finds a glyph through ToUnicode only for a single character.
-        let face = Face::load(substitute.face)?;
-        let mut glyphs = [0; 512];
-        for (code, text) in texts {
-            if let Some((glyph, _)) = text.chars().next().and_then(|c| face.glyph(c)) {
-                glyphs[usize::from(*code) * 2..][..2].copy_from_slice(&glyph.to_be_bytes());
-            }
-        }
-        self.update.stream(glyph_map, b"", &glyphs);
-        let codes = texts.iter().map(|(code, text)| (u32::from(*code), text));
-        self.update
-            .stream(to_unicode, b"", &to_unicode_cmap(1, codes));
-        Some(())
-    }
-
     fn standard_font(&mut self, base_font: &'static str) -> Option<ObjectIdentifier> {
         if let Some(&id) = self.standard_fonts.get(base_font) {
             return Some(id);
@@ -533,8 +462,7 @@ impl<'a> Writer<'a> {
             let codes = glyphs
                 .iter()
                 .filter_map(|(&glyph, &(c, _))| Some((u32::from(glyph), c?)));
-            self.update
-                .stream(to_unicode, b"", &to_unicode_cmap(2, codes));
+            self.update.stream(to_unicode, b"", &to_unicode_cmap(codes));
         }
         Some(())
     }
@@ -611,22 +539,10 @@ fn descriptor_body(name: &str, ascent: f32, descent: f32) -> String {
     )
 }
 
-/// An encoding whose one-byte codes are their own CIDs.
-const ONE_BYTE_CMAP: &[u8] = b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap\n/CMapName/PdfViewOneByte def/CMapType 1 def\n1 begincodespacerange <00><FF> endcodespacerange\n1 begincidrange <00><FF> 0 endcidrange\nendcmap CMapName currentdict/CMap defineresource pop end end\n";
-
-/// A ToUnicode CMap from codes of `code_bytes` bytes to the characters they show.
-fn to_unicode_cmap<T: Display>(
-    code_bytes: usize,
-    codes: impl Iterator<Item = (u32, T)>,
-) -> Vec<u8> {
-    let digits = code_bytes * 2;
-    let (first, last) = if code_bytes == 1 {
-        ("00", "FF")
-    } else {
-        ("0000", "FFFF")
-    };
-    let mut cmap = format!(
-        "/CIDInit/ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo<</Registry(Adobe)/Ordering(UCS)/Supplement 0>>def\n/CMapName/Adobe-Identity-UCS def/CMapType 2 def\n1 begincodespacerange <{first}><{last}> endcodespacerange\n",
+/// A ToUnicode CMap from two-byte codes to the characters they show.
+fn to_unicode_cmap<T: Display>(codes: impl Iterator<Item = (u32, T)>) -> Vec<u8> {
+    let mut cmap = String::from(
+        "/CIDInit/ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo<</Registry(Adobe)/Ordering(UCS)/Supplement 0>>def\n/CMapName/Adobe-Identity-UCS def/CMapType 2 def\n1 begincodespacerange <0000><FFFF> endcodespacerange\n",
     );
     let entries: Vec<(u32, T)> = codes.collect();
     for chunk in entries.chunks(100) {
@@ -637,7 +553,7 @@ fn to_unicode_cmap<T: Display>(
                 .encode_utf16()
                 .map(|unit| format!("{unit:04X}"))
                 .collect();
-            cmap.push_str(&format!("<{code:0digits$X}><{hex}>\n"));
+            cmap.push_str(&format!("<{code:04X}><{hex}>\n"));
         }
         cmap.push_str("endbfchar\n");
     }

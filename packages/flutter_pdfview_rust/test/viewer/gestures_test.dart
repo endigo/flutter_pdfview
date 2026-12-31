@@ -111,6 +111,52 @@ void main() {
       expect(await viewer.scale(), 3);
     });
 
+    testWidgets('a double tap draws the page it leads to at once', (WidgetTester tester) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      final List<FakeRenderTask> tasks = viewer.engine.document.tasks;
+      Future<List<PdfRenderRequest>> requestedAtSecondTap() async {
+        tasks.clear();
+        await tester.tapAt(center);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tapAt(center);
+        return [for (final FakeRenderTask task in tasks) task.request];
+      }
+
+      final List<PdfRenderRequest> zoomedIn = await requestedAtSecondTap();
+      expect(zoomedIn, isNotEmpty);
+      expect(zoomedIn.map((PdfRenderRequest request) => request.scale), everyElement(2));
+      await tester.pumpAndSettle();
+      await viewer.waitForDoubleTap();
+      expect(await viewer.scale(), 2);
+      expect(tasks.where((FakeRenderTask task) => task.cancelled), isEmpty);
+      expect(tasks, hasLength(zoomedIn.length), reason: 'nothing else is left to draw');
+
+      final List<PdfRenderRequest> zoomedOut = await requestedAtSecondTap();
+      expect(zoomedOut.map((PdfRenderRequest request) => request.scale), everyElement(1));
+      await tester.pumpAndSettle();
+      expect(await viewer.scale(), 1);
+    });
+
+    testWidgets('a double tap keeps the pages on screen until it arrives', (
+      WidgetTester tester,
+    ) async {
+      final ViewerTester viewer = ViewerTester(tester);
+      await viewer.pump();
+      await viewer.scroll(const Offset(0, 300));
+      final int shown = viewer.decoder.alive;
+      expect(shown, greaterThanOrEqualTo(2));
+      const Offset onSecondPage = Offset(200, 580);
+      await tester.tapAt(onSecondPage);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(onSecondPage);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(viewer.decoder.images.take(2).map((image) => image.debugDisposed), [false, false]);
+      await tester.pumpAndSettle();
+      await viewer.waitForDoubleTap();
+    });
+
     testWidgets('a double tap does not zoom without enableDoubleTap', (WidgetTester tester) async {
       final ViewerTester viewer = ViewerTester(tester);
       final PdfViewSettings off = PdfViewSettings(enableDoubleTap: false);

@@ -148,6 +148,7 @@ class ViewportNavigator {
     if (disableAnimations) {
       motion.stop();
       viewport.zoomTo(target, focal);
+      motion.onDestinationChanged?.call();
     } else {
       motion.zoomTo(target, focal);
     }

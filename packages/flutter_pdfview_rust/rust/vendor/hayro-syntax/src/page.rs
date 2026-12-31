@@ -252,10 +252,12 @@ impl<'a> Page<'a> {
         let media_box = dict
             .get::<Rect>(MEDIA_BOX)
             .or(inherited.media_box)
+            .filter(|rect| !is_empty(rect))
             .unwrap_or(A4);
         let crop_box = dict
             .get::<Rect>(CROP_BOX)
             .or(inherited.crop_box)
+            .filter(|rect| !is_empty(&rect.intersect(media_box)))
             .unwrap_or(media_box);
         let degrees = dict.get::<i32>(ROTATE).or(inherited.rotate).unwrap_or(0);
         let rotation = match degrees.rem_euclid(360) {
@@ -274,6 +276,10 @@ impl<'a> Page<'a> {
             xref,
         }
     }
+}
+
+fn is_empty(rect: &Rect) -> bool {
+    (rect.width() as f32).is_nearly_zero() || (rect.height() as f32).is_nearly_zero()
 }
 
 /// The rotation of the page.
@@ -493,5 +499,41 @@ impl<'a> PageTreeFrame<'a> {
             kids: dict.get::<Array<'a>>(KIDS)?.raw_iter(),
             inherited,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::A4;
+    use crate::Pdf;
+    use alloc::format;
+
+    #[test]
+    fn empty_boxes_are_ignored() {
+        for (boxes, expected) in [
+            (
+                "/MediaBox[0 0 0 0]",
+                (A4.width() as f32, A4.height() as f32),
+            ),
+            ("/MediaBox[0 0 80 60]/CropBox[0 0 0 0]", (80.0, 60.0)),
+            ("/MediaBox[0 0 80 60]/CropBox[80 60 99 99]", (80.0, 60.0)),
+            ("/MediaBox[0 0 80 60]/CropBox[10 10 90 90]", (70.0, 50.0)),
+        ] {
+            let pdf = Pdf::new(
+                format!(
+                    "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+                     2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+                     3 0 obj<</Type/Page/Parent 2 0 R{boxes}>>endobj\n\
+                     trailer<</Root 1 0 R>>"
+                )
+                .into_bytes(),
+            )
+            .unwrap();
+            let page = &pdf.pages()[0];
+            let crop_box = page.intersected_crop_box();
+
+            assert_eq!(page.base_dimensions(), expected, "{boxes}");
+            assert_eq!(crop_box.width() as f32, expected.0, "{boxes}");
+        }
     }
 }

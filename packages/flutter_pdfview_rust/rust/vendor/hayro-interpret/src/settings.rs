@@ -24,6 +24,7 @@ impl Default for InterpreterSettings {
             font_resolver: Arc::new(|query| match query {
                 crate::font::FontQuery::Standard(s) => Some(s.font_data()),
                 crate::font::FontQuery::Fallback(f) => Some(f.pick_standard_font().font_data()),
+                crate::font::FontQuery::Character(_) => None,
             }),
             #[cfg(feature = "embed-cmaps")]
             cmap_resolver: Arc::new(hayro_cmap::load_embedded),

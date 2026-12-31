@@ -1,3 +1,13 @@
+## Unreleased
+
+- After a double tap, the page that the zoom leads to is drawn at once instead of after the animation
+- Text whose font is not in the PDF keeps its style when the font that replaces it lacks a letter. Only that
+  letter comes from another font, which does not always match in weight. Such documents also open faster
+- Text of a font that is not in the PDF shows the right letters more often when the PDF only has glyph
+  numbers, and nothing instead of wrong letters when they are not known
+- Opens documents that need a password only for their attachments
+- Pages with an empty crop box show their content, and a form that draws itself no longer makes the page fail
+
 ## 0.1.12
 
 For `flutter_pdfview` 2.11.0.

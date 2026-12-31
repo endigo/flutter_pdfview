@@ -3,8 +3,10 @@ use crate::CharCode;
 use crate::FontLoader;
 use crate::GlyphId;
 use crate::generated::glyph_names;
+use crate::glyph_order::GlyphOrder;
 use crate::program::{FontProgram, ProgramKind};
 use crate::query::FontFlags;
+use crate::stand_in::StandIns;
 use crate::standard_font::{StandardMatch, select_standard_font};
 use crate::{FallbackFontQuery, FontQuery, read_to_unicode, stretch_factor, strip_subset_prefix};
 use hayro_cmap::{BfString, CMap, CharacterCollection, Cid, CidFamily, WritingMode};
@@ -34,6 +36,8 @@ pub(crate) struct Type0Font {
     postscript_name: Option<String>,
     font_flags: FontFlags,
     fallback: bool,
+    glyph_order: Option<GlyphOrder>,
+    stand_ins: Option<StandIns>,
 }
 
 impl Type0Font {
@@ -63,8 +67,8 @@ impl Type0Font {
             .and_then(|a| read_widths(&a))
             .unwrap_or_default();
 
-        let (program, fallback) = match load_program(&font_descriptor, loader) {
-            Some(program) => (program, false),
+        let (program, stand_ins) = match load_program(&font_descriptor, loader) {
+            Some(program) => (program, None),
             None => {
                 let is_cjk = character_collection.as_ref().is_some_and(|cc| {
                     matches!(
@@ -90,9 +94,19 @@ impl Type0Font {
                     ))
                 };
 
-                (loader.programs.resolve(&query)?, true)
+                let (is_serif, is_fixed_pitch) = match &query {
+                    FontQuery::Standard(font) => (font.is_serif(), font.is_fixed_pitch()),
+                    FontQuery::Fallback(query) => (query.is_serif, query.is_fixed_pitch),
+                    FontQuery::Character(_) => (false, false),
+                };
+
+                (
+                    loader.programs.resolve(&query)?,
+                    Some(loader.programs.stand_ins(is_serif, is_fixed_pitch)),
+                )
             }
         };
+        let fallback = stand_ins.is_some();
 
         let default_width = descendant_font.get::<f32>(DW).unwrap_or(1000.0);
         let dw2 = descendant_font
@@ -118,6 +132,19 @@ impl Type0Font {
 
         let font_flags = FontFlags::from_descriptor(&font_descriptor);
 
+        // Without the font, the glyph IDs that the text consists of say nothing but what
+        // they mean in similar fonts.
+        let has_glyph_ids = fallback
+            && program.kind() != ProgramKind::Sfnt
+            && character_collection
+                .as_ref()
+                .is_none_or(|cc| cc.family == CidFamily::AdobeIdentity)
+            && descendant_font.get::<Name<'_>>(SUBTYPE).as_deref() == Some(CID_FONT_TYPE2);
+        let glyph_order = postscript_name
+            .as_deref()
+            .filter(|_| has_glyph_ids)
+            .and_then(GlyphOrder::new);
+
         Some(Self {
             horizontal,
             encoding: cmap,
@@ -131,6 +158,8 @@ impl Type0Font {
             postscript_name,
             font_flags,
             fallback,
+            glyph_order,
+            stand_ins,
         })
     }
 
@@ -143,6 +172,7 @@ impl Type0Font {
             && let Some(glyph) = self.map_via_unicode(code, cid)
         {
             if self.wants_vertical_form(code, cid)
+                && self.stand_in(glyph).is_none()
                 && let Some(vertical) = self.program.vertical_glyph(glyph)
             {
                 return vertical;
@@ -153,6 +183,7 @@ impl Type0Font {
 
         match self.program.kind() {
             ProgramKind::Sfnt => self.cid_to_gid_map.map(cid as u16),
+            ProgramKind::Cff | ProgramKind::Type1 if self.fallback => GlyphId::NOTDEF,
             ProgramKind::Cff => {
                 if self.program.is_cid_keyed() {
                     // Acrobat applies `CIDToGIDMap`s to CFF fonts inversely (pdf.js PR 15563).
@@ -173,10 +204,25 @@ impl Type0Font {
         self.program.clone()
     }
 
+    pub(crate) fn stand_ins(&self) -> Option<&StandIns> {
+        self.stand_ins.as_ref()
+    }
+
+    fn stand_in(&self, glyph: GlyphId) -> Option<(FontProgram, GlyphId)> {
+        self.stand_ins.as_ref()?.resolve(glyph)
+    }
+
+    fn glyph_advance(&self, glyph: GlyphId) -> Option<f32> {
+        match self.stand_in(glyph) {
+            Some((program, id)) => program.advance_width(id),
+            None => self.program.advance_width(glyph),
+        }
+    }
+
     pub(crate) fn glyph_stretch(&self, glyph: GlyphId, code: CharCode) -> f64 {
         if self.fallback
             && let Some(cid) = self.code_to_cid(code)
-            && let Some(actual_width) = self.program.advance_width(glyph)
+            && let Some(actual_width) = self.glyph_advance(glyph)
             // Stretching to `DW` gives bad results, so only explicit `W` entries count.
             && let Some(expected_width) = self.widths.get(cid)
         {
@@ -255,11 +301,44 @@ impl Type0Font {
     }
 
     pub(crate) fn char_code_to_unicode(&self, code: CharCode) -> Option<BfString> {
+        self.declared_unicode(code)
+            .or_else(|| self.unicode_from_glyph_order(self.code_to_cid(code)?))
+    }
+
+    pub(crate) fn is_unlikely(&self, code: CharCode) -> bool {
+        let has_width = || {
+            self.code_to_cid(code)
+                .is_some_and(|cid| self.widths.get(cid).is_some())
+        };
+
+        self.glyph_order.is_some() && self.declared_unicode(code).is_none() && !has_width()
+    }
+
+    fn declared_unicode(&self, code: CharCode) -> Option<BfString> {
         match &self.to_unicode {
             UnicodeMap::None => None,
-            UnicodeMap::ByCode(cmap) => lookup_unicode(cmap, code.value),
+            UnicodeMap::ByCode(cmap) => self.unicode_by_code(cmap, code),
             UnicodeMap::ByCid(cmap) => cmap.lookup_bf_string(self.code_to_cid(code).unwrap_or(0)),
         }
+    }
+
+    fn unicode_by_code(&self, cmap: &CMap, code: CharCode) -> Option<BfString> {
+        // A copy of `Identity-H` as the `ToUnicode` map only repeats the glyph IDs. It shows
+        // in the ID of the space, which is a control character in Unicode.
+        if self.glyph_order.is_some()
+            && cmap.lookup_cid_code(3, 2) == Some(3)
+            && cmap.lookup_cid_code(code.value, code.len) == Some(code.value)
+        {
+            return cmap.lookup_bf_string(code.value);
+        }
+
+        lookup_unicode(cmap, code.value)
+    }
+
+    fn unicode_from_glyph_order(&self, cid: Cid) -> Option<BfString> {
+        let glyph = self.cid_to_gid_map.map(u16::try_from(cid).ok()?);
+
+        self.glyph_order?.character(glyph).map(BfString::Char)
     }
 
     fn wants_vertical_form(&self, code: CharCode, cid: u32) -> bool {
@@ -278,10 +357,11 @@ impl Type0Font {
 
     fn map_via_unicode(&self, code: CharCode, cid: Cid) -> Option<GlyphId> {
         let unicode = match &self.to_unicode {
-            UnicodeMap::None => return None,
-            UnicodeMap::ByCode(cmap) => lookup_unicode(cmap, code.value)?,
-            UnicodeMap::ByCid(cmap) => lookup_unicode(cmap, cid)?,
-        };
+            UnicodeMap::None => None,
+            UnicodeMap::ByCode(cmap) => self.unicode_by_code(cmap, code),
+            UnicodeMap::ByCid(cmap) => lookup_unicode(cmap, cid),
+        }
+        .or_else(|| self.unicode_from_glyph_order(cid))?;
 
         let string = match unicode {
             BfString::Char(c) => return self.char_glyph(c),
@@ -313,6 +393,7 @@ impl Type0Font {
                 glyph_names::get_reverse(c).and_then(|name| self.program.glyph_by_name(name))
             }
         }
+        .or_else(|| self.stand_ins.as_ref()?.glyph(c))
     }
 
     fn horizontal_width(&self, cid: u32) -> f32 {
@@ -583,7 +664,7 @@ fn is_variation_selector(c: char) -> bool {
 mod tests {
     use super::read_widths;
     use crate::standard_font::StandardFont;
-    use crate::{CMapResolverFn, FontCache, FontQuery, FontResolverFn};
+    use crate::{CMapResolverFn, CharCode, FontCache, FontQuery, FontResolverFn};
     use hayro_syntax::object::{Array, Dict, FromBytes};
     use std::sync::{Arc, Mutex};
 
@@ -600,6 +681,7 @@ mod tests {
             recorded.lock().unwrap().push(match query {
                 FontQuery::Standard(s) => format!("{s:?}"),
                 FontQuery::Fallback(f) => format!("{:?}", f.character_collection.as_ref()?.family),
+                FontQuery::Character(_) => return None,
             });
             Some(StandardFont::Helvetica.font_data())
         });
@@ -607,6 +689,42 @@ mod tests {
 
         let _ = FontCache::new().font(&dict, &font_resolver, &cmap_resolver);
         queries.lock().unwrap().join(", ")
+    }
+
+    #[test]
+    fn glyph_ids_without_a_width_are_unlikely() {
+        for entries in ["", "/ToUnicode /Identity-H"] {
+            let data = format!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /ArialMT /Encoding /Identity-H {entries} \
+                 /DescendantFonts [ << /Type /Font /Subtype /CIDFontType2 /W [53 [722]] \
+                 /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >> ] >>"
+            );
+            let dict = Dict::from_bytes(data.as_bytes()).unwrap();
+            let font_resolver: FontResolverFn =
+                Arc::new(|_| Some(StandardFont::Helvetica.font_data()));
+            let cmap_resolver: CMapResolverFn = Arc::new(|_| None);
+            let cache = FontCache::new();
+            let font = cache.font(&dict, &font_resolver, &cmap_resolver).unwrap();
+            let is_unlikely = |value| font.is_unlikely(CharCode { value, len: 2 });
+
+            assert!(!is_unlikely(0x35), "{entries}");
+            assert!(is_unlikely(0x240), "{entries}");
+        }
+    }
+
+    #[test]
+    fn stand_ins_count_toward_the_program_bytes_once() {
+        let cache = FontCache::new();
+        let (data, index) = StandardFont::Helvetica.font_data();
+        cache.0.faces.load(data.clone(), index).unwrap();
+        assert_eq!(cache.program_bytes(), data.as_ref().as_ref().len());
+
+        let font_resolver: FontResolverFn = Arc::new(move |_| Some((data.clone(), index)));
+        let bytes = cache.program_bytes();
+        cache
+            .standard_font(StandardFont::Helvetica, &font_resolver)
+            .unwrap();
+        assert_eq!(cache.program_bytes(), bytes);
     }
 
     #[test]

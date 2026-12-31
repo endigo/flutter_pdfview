@@ -29,7 +29,9 @@ use kurbo::{BezPath, Vec2};
 use outline::{OutlineFont, OutlineSource};
 use program::FontProgram;
 use skrifa::ScalerFont;
+use stand_in::{Faces, StandIns};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::ops::Deref;
 use std::rc::Rc;
@@ -39,10 +41,12 @@ mod cid;
 #[path = "compact.rs"]
 mod generated;
 mod glyph_name;
+mod glyph_order;
 mod outline;
 mod program;
 mod query;
 mod simple;
+mod stand_in;
 mod standard_font;
 #[cfg(test)]
 mod table_tests;
@@ -55,7 +59,7 @@ pub use hayro_cmap;
 pub use hayro_syntax;
 pub use kurbo;
 pub use outline::OutlineFontData;
-pub use query::{FallbackFontQuery, FontQuery, FontStretch};
+pub use query::{CharacterQuery, FallbackFontQuery, FontQuery, FontStretch};
 pub use standard_font::StandardFont;
 pub use type3::{Type3Font, Type3Glyph};
 
@@ -79,13 +83,17 @@ impl<'a> FontCache<'a> {
 
     /// Bytes held by resolved font programs, excluding failed lookups.
     pub fn program_bytes(&self) -> usize {
-        self.0
-            .programs
-            .0
-            .borrow()
+        let programs = self.0.programs.0.borrow();
+        let stand_ins = self.0.faces.programs();
+        let mut counted = HashSet::new();
+
+        programs
             .values()
             .flatten()
-            .map(|program| program.data().as_ref().as_ref().len())
+            .chain(&stand_ins)
+            .map(|program| program.data().as_ref().as_ref())
+            .filter(|data| counted.insert(data.as_ptr()))
+            .map(<[u8]>::len)
             .sum()
     }
 
@@ -119,6 +127,7 @@ impl<'a> FontCache<'a> {
         ProgramLoader {
             font_resolver,
             cache: &self.0.programs,
+            faces: &self.0.faces,
         }
     }
 }
@@ -145,6 +154,15 @@ impl<'a> Font<'a> {
             FontType::Type3(t) => {
                 FontGlyph::Type3(Type3Glyph::new(t.clone(), glyph, char_code.value))
             }
+        }
+    }
+
+    /// Whether text hardly uses `code`: its character only follows from the glyph ID, and the
+    /// font gives the glyph no width.
+    pub fn is_unlikely(&self, code: CharCode) -> bool {
+        match &self.0 {
+            FontType::Outline(OutlineFont::Type0(f)) => f.is_unlikely(code),
+            _ => false,
         }
     }
 
@@ -290,10 +308,13 @@ impl OutlineGlyph {
     }
 
     fn new(font: OutlineFont, id: GlyphId, char_code: CharCode) -> Self {
+        let hidden = id == GlyphId::NOTDEF && font.hides_notdef();
+        let (source, id) = font.resolve(id);
+
         Self {
             id,
-            source: font.source(),
-            hidden: id == GlyphId::NOTDEF && font.hides_notdef(),
+            source,
+            hidden,
             font,
             char_code,
         }
@@ -412,8 +433,9 @@ struct FontLoader<'l> {
 }
 
 impl FontLoader<'_> {
-    fn extraction_map(&self, dict: &Dict<'_>) -> Option<CMap> {
-        if self.render_only {
+    /// Glyphs of an embedded font are painted without knowing their characters.
+    fn unicode_map(&self, dict: &Dict<'_>, is_embedded: bool) -> Option<CMap> {
+        if self.render_only && is_embedded {
             None
         } else {
             read_to_unicode(dict, self.cmap_resolver)
@@ -424,6 +446,7 @@ impl FontLoader<'_> {
 struct ProgramLoader<'l> {
     font_resolver: &'l FontResolverFn,
     cache: &'l Memo<u128, FontProgram>,
+    faces: &'l Rc<Faces>,
 }
 
 impl ProgramLoader<'_> {
@@ -436,6 +459,15 @@ impl ProgramLoader<'_> {
                 0,
             )
         })
+    }
+
+    fn stand_ins(&self, is_serif: bool, is_fixed_pitch: bool) -> StandIns {
+        StandIns::new(
+            self.font_resolver.clone(),
+            self.faces.clone(),
+            is_serif,
+            is_fixed_pitch,
+        )
     }
 
     fn resolve(&self, query: &FontQuery) -> Option<FontProgram> {
@@ -486,6 +518,7 @@ struct FontCacheInner<'a> {
     render_only: bool,
     fonts: Memo<u128, Font<'a>>,
     programs: Memo<u128, FontProgram>,
+    faces: Rc<Faces>,
 }
 
 #[cfg(test)]

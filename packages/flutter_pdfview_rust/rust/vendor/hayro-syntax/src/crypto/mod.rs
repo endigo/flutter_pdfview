@@ -3,9 +3,10 @@ use crate::crypto::md5::md5;
 use crate::crypto::rc4::rc4;
 use crate::object;
 use crate::object::dict::keys::{
-    CF, CFM, ENCRYPT_META_DATA, FILTER, LENGTH, O, OE, P, R, STM_F, STR_F, U, UE, V,
+    AUTH_EVENT, CF, CFM, EFF, ENCRYPT_META_DATA, FILTER, LENGTH, O, OE, P, R, STM_F, STR_F, U, UE,
+    V,
 };
-use crate::object::dict::names::{AESV2, AESV3, IDENTITY, NONE, STANDARD, V2};
+use crate::object::dict::names::{AESV2, AESV3, EF_OPEN, IDENTITY, NONE, STANDARD, V2};
 use crate::object::{Dict, Name, ObjectIdentifier};
 use crate::sync::HashMap;
 use alloc::vec::Vec;
@@ -55,10 +56,40 @@ impl Decryptor {
         id: &[u8],
         password: &[u8],
     ) -> Result<Self, DecryptionError> {
-        match Self::with_password(dict, id, password) {
-            Err(PasswordProtected) if !password.is_empty() => Self::with_password(dict, id, b""),
+        let mut result = Self::with_password(dict, id, password);
+
+        if matches!(result, Err(PasswordProtected)) && !password.is_empty() {
+            result = Self::with_password(dict, id, b"");
+        }
+
+        match result {
+            Err(PasswordProtected) => Self::without_password(dict),
             result => result,
         }
+    }
+
+    /// Open a document of which only the attachments need the password.
+    fn without_password(dict: &Dict<'_>) -> Result<Self, DecryptionError> {
+        let filters = match dict.get::<u8>(V) {
+            Some(4 | 5) => CryptFilters::from_dict(dict)?,
+            _ => return Err(PasswordProtected),
+        };
+
+        if !filters.need_no_password {
+            return Err(PasswordProtected);
+        }
+
+        let mut named = filters.named;
+        named.retain(|_, cipher| *cipher == Some(Cipher::Identity));
+
+        Ok(Self {
+            key: Vec::new(),
+            strings: Cipher::Identity,
+            streams: Cipher::Identity,
+            crypt_filters: named,
+            plain_metadata: false,
+            metadata_id: None,
+        })
     }
 
     pub(crate) fn set_metadata_id(&mut self, id: ObjectIdentifier) {
@@ -193,6 +224,8 @@ struct CryptFilters {
     strings: Cipher,
     streams: Cipher,
     named: HashMap<Vec<u8>, Option<Cipher>>,
+    /// Whether every filter that encrypts is only for attachments.
+    need_no_password: bool,
 }
 
 impl CryptFilters {
@@ -201,18 +234,25 @@ impl CryptFilters {
             strings: Cipher::Rc4,
             streams: Cipher::Rc4,
             named: HashMap::new(),
+            need_no_password: false,
         }
     }
 
     fn from_dict(dict: &Dict<'_>) -> Result<Self, DecryptionError> {
         let mut named = HashMap::new();
+        let attachments = dict.get::<Name<'_>>(EFF);
+        let mut are_for_attachments = true;
 
         if let Some(filters) = dict.get::<Dict<'_>>(CF) {
             for name in filters.keys() {
                 if name.as_ref() != IDENTITY
                     && let Some(filter) = filters.get::<Dict<'_>>(name.as_ref())
                 {
-                    named.insert(name.to_vec(), Cipher::from_crypt_filter(&filter));
+                    let cipher = Cipher::from_crypt_filter(&filter);
+                    are_for_attachments &= cipher == Some(Cipher::Identity)
+                        || filter.get::<Name<'_>>(AUTH_EVENT).as_deref() == Some(EF_OPEN)
+                        || attachments.as_deref() == Some(name.as_ref());
+                    named.insert(name.to_vec(), cipher);
                 }
             }
         }
@@ -226,10 +266,16 @@ impl CryptFilters {
             None => Ok(Cipher::Identity),
         };
 
+        let strings = default(STR_F)?;
+        let streams = default(STM_F)?;
+
         Ok(Self {
-            strings: default(STR_F)?,
-            streams: default(STM_F)?,
+            strings,
+            streams,
             named,
+            need_no_password: are_for_attachments
+                && strings == Cipher::Identity
+                && streams == Cipher::Identity,
         })
     }
 }
@@ -461,13 +507,83 @@ fn pdf_doc_byte(c: char) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::aes::decrypt_cbc_128;
-    use super::decrypt_aes;
+    use super::{
+        DecryptionError, DecryptionTarget, Decryptor, PASSWORD_PADDING, StandardRev234,
+        decrypt_aes, rc4_rounds,
+    };
+    use crate::object::{Dict, FromBytes, ObjectIdentifier};
     use aes::Aes128;
+    use alloc::format;
+    use alloc::string::String;
     use cbc::Encryptor;
     use cbc::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 
     const KEY: [u8; 16] = [1; 16];
     const IV: [u8; 16] = [2; 16];
+
+    #[test]
+    fn only_attachments_need_the_password() {
+        let attachments = "/StdCF<</CFM/AESV2/AuthEvent/EFOpen>>";
+        let plain = format!("{attachments}/Plain<</CFM/None>>");
+        let decryptor = open_with_filters(&plain, "Identity", [0; 32], b"").unwrap();
+        let id = ObjectIdentifier::new(1, 0);
+        let named = |name| decryptor.decrypt(id, b"text", DecryptionTarget::Named(name));
+        assert_eq!(named(b"Plain").as_deref(), Some(&b"text"[..]));
+        assert_eq!(named(b"StdCF"), None);
+
+        let unmarked = "/StdCF<</CFM/AESV2>>";
+        assert!(open_with_filters(unmarked, "Identity", [0; 32], b"").is_ok());
+
+        let pages = format!("{attachments}/Pages<</CFM/AESV2>>");
+        for (filters, streams) in [(attachments, "StdCF"), (&pages, "Identity")] {
+            assert!(matches!(
+                open_with_filters(filters, streams, [0; 32], b""),
+                Err(DecryptionError::PasswordProtected)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_wrong_password_still_opens_attachments_that_need_none() {
+        let key = StandardRev234 {
+            revision: 2,
+            key_length: 16,
+            owner_string: &[0; 32],
+            user_string: &[],
+            permissions: -4_i32 as u32,
+            id: b"",
+            encrypt_metadata: true,
+        }
+        .user_password_key(b"");
+        let user_string = rc4_rounds(&key, &PASSWORD_PADDING, 0..=0);
+        let filters = "/StdCF<</CFM/V2/AuthEvent/EFOpen>>";
+        let open = |password: &[u8]| {
+            let user_string = user_string.as_slice().try_into().unwrap();
+            open_with_filters(filters, "Identity", user_string, password).unwrap()
+        };
+
+        assert_eq!(open(b"").key, key);
+        assert_eq!(open(b"wrong").key, key);
+    }
+
+    fn open_with_filters(
+        filters: &str,
+        streams: &str,
+        user_string: [u8; 32],
+        password: &[u8],
+    ) -> Result<Decryptor, DecryptionError> {
+        let owner = "00".repeat(32);
+        let user: String = user_string
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let dict = format!(
+            "<</Filter/Standard/V 4/R 2/Length 128/P -4/O<{owner}>/U<{user}>\
+             /CF<<{filters}>>/EFF/StdCF/StmF/{streams}/StrF/Identity>>"
+        );
+
+        Decryptor::new(&Dict::from_bytes(dict.as_bytes()).unwrap(), b"", password)
+    }
 
     #[test]
     fn aes_padding() {

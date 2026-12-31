@@ -17,7 +17,7 @@ use std::cell::OnceCell;
 use std::sync::{Arc, LazyLock};
 
 use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_interpret::font::{FallbackFontQuery, FontData, FontQuery};
+use hayro::hayro_interpret::font::{CharacterQuery, FallbackFontQuery, FontData, FontQuery};
 use hayro::hayro_interpret::hayro_cmap::CidFamily;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
@@ -83,11 +83,6 @@ impl FaceId {
     fn from_font_name(name: &str) -> Option<Self> {
         name.strip_prefix(FACE_PREFIX)?.parse().ok().map(Self)
     }
-}
-
-/// Whether there are, or could be, fonts for text that hayro has none for.
-pub(crate) fn can_substitute() -> bool {
-    !system::FACES.is_empty() || supplied::offered() != 0
 }
 
 /// Faces with glyphs for `script`: those of the system, with the ones in `style` first,
@@ -234,6 +229,7 @@ static SETTINGS: LazyLock<InterpreterSettings> = LazyLock::new(|| {
     let standard = settings.font_resolver.clone();
     settings.font_resolver = Arc::new(move |query| match query {
         FontQuery::Fallback(fallback) => fallback_font(fallback).or_else(|| standard(query)),
+        FontQuery::Character(character) => character_font(character),
         FontQuery::Standard(_) => standard(query),
     });
     settings
@@ -242,6 +238,31 @@ static SETTINGS: LazyLock<InterpreterSettings> = LazyLock::new(|| {
 /// Interpreter settings whose font resolver also finds system fonts.
 pub(crate) fn settings() -> &'static InterpreterSettings {
     &SETTINGS
+}
+
+fn character_font(query: &CharacterQuery) -> Option<(FontData, u32)> {
+    let script = script_of(query.character).unwrap_or(Script::Latin);
+    let style = if query.is_fixed_pitch {
+        Style::Mono
+    } else if query.is_serif {
+        Style::Serif
+    } else {
+        Style::Sans
+    };
+    let found = candidates(script, style)
+        .into_iter()
+        .chain(candidates(Script::Other, style))
+        .find_map(|id| {
+            let face = Face::load(id)?;
+            face.glyph(query.character)?;
+            Some((id, face))
+        });
+    let Some((id, face)) = found else {
+        supplied::note_missing(script);
+        return None;
+    };
+    supplied::note_use(id, script);
+    Some((face.data, face.index))
 }
 
 fn fallback_font(query: &FallbackFontQuery) -> Option<(FontData, u32)> {
